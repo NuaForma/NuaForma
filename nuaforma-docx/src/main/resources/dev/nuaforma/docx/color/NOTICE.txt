@@ -1,0 +1,5 @@
+CGATS001Compat-v2-micro.icc is from Clinton Ingram's Compact ICC Profiles.
+The profile is distributed under Creative Commons CC0 1.0 Universal.
+Source: https://github.com/saucecontrol/Compact-ICC-Profiles
+License: https://creativecommons.org/publicdomain/zero/1.0/
+SHA-256: 73e1ba37d2bad5bab2a964f40a9eed96209666efc067c3322626214bbef234a0
