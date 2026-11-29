@@ -90,6 +90,11 @@ internal class NativeDocxTableStyles(
     fun supportsHorizontalSpans(): Boolean =
         flag("noVBand") || columnBand == 0 || conditional.none { it.first == "band1Vert" || it.first == "band2Vert" }
 
+    fun supportsOmittedColumns(leading: Int, trailing: Int): Boolean =
+        supportsHorizontalSpans() &&
+            (leading == 0 || !flag("firstColumn") || conditional.none { it.first in setOf("firstCol", "nwCell", "swCell") }) &&
+            (trailing == 0 || !flag("lastColumn") || conditional.none { it.first in setOf("lastCol", "neCell", "seCell") })
+
     fun layers(row: Int, column: Int, span: Int = 1): List<XmlElement> {
         context.checkActive()
         val top = flag("firstRow") && row < maxOf(1, headerRows)

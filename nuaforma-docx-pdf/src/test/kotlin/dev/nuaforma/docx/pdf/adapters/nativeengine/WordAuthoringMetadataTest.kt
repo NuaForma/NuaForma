@@ -111,4 +111,45 @@ class WordAuthoringMetadataTest {
             "<w:iCs unexpected=\"1\"/>", "<w:szCs w:val=\"20\"><w:t>hidden</w:t></w:szCs>"))
             assertThrows(NativeDocxReadException::class.java) { WordAuthoringMetadata.normalize(paragraph("<w:r><w:rPr>$property</w:rPr></w:r>"), "word/document.xml", false) }
     }
+
+    @Test
+    fun `legacy styles with a zero size retain their ordinary face when complex formatting is inactive`() {
+        fun styles() = ConversionXml(GenerationContext()).read("""
+            <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr>
+                <w:sz w:val="21"/><w:szCs w:val="0"/>
+              </w:rPr></w:style>
+            </w:styles>""".trimIndent().toByteArray())
+
+        val ordinary = styles()
+        WordAuthoringMetadata.normalize(ordinary, "word/styles.xml", false)
+        assertEquals(listOf("sz"), ordinary.elements().single().elements().last().elements().map { it.name.localPart })
+        val complex = styles()
+        WordAuthoringMetadata.normalize(complex, "word/styles.xml", true)
+        assertEquals(listOf("sz", "szCs"), complex.elements().single().elements().last().elements().map { it.name.localPart })
+    }
+
+
+    @Test
+    fun `passive smart tags keep nested run order and styling without exposing unqualified content`() {
+        val tagged = """<w:smartTag w:uri="urn:qualified" w:element="location">
+            <w:r><w:rPr><w:b/></w:rPr><w:t>First</w:t></w:r>
+            <w:smartTag w:uri="urn:qualified" w:element="city">
+                <w:r><w:t>Second</w:t></w:r>
+            </w:smartTag></w:smartTag>"""
+        val root = paragraph("""<w:r><w:t>Before</w:t></w:r>$tagged<w:r><w:t>After</w:t></w:r>""")
+        val originalRuns = root.descendants().filter { it.name.localPart == "r" }.toList()
+        WordAuthoringMetadata.normalize(root, "word/document.xml", false)
+        assertEquals(originalRuns, root.elements())
+        assertEquals(listOf("rPr", "t"), root.elements()[1].elements().map { it.name.localPart })
+
+        for (bad in listOf(tagged.replace("urn:qualified", "relative"),
+            tagged.replace("w:element=", "element="), tagged.replace("<w:t>Second</w:t>", "<w:fldChar/>"),
+            tagged.replace("<w:r><w:t>Second</w:t></w:r>", "<w:p/>"))) {
+            assertThrows(NativeDocxReadException::class.java) {
+                WordAuthoringMetadata.normalize(paragraph(bad), "word/document.xml", false)
+            }
+        }
+    }
+
 }

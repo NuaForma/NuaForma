@@ -121,6 +121,43 @@ class NativePrivateGlyphTest {
     }
 
     @Test
+    fun `explicit Word symbol keeps its named face glyph and text color`() {
+        val provider = configured(PdfFontEmbedding.SUBSET)
+        val part = "word/document.xml"
+        val parts = PdfFixture.parts()
+        val source = parts.getValue(part).decodeToString().replace("<w:b/>", """<w:color w:val="336699"/>""")
+        parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
+            .replace("DejaVu Sans", "Liberation Sans").toByteArray()
+        val authored = """<w:sym w:font="Font Awesome 6 Free Solid" w:char="F0A1"/>"""
+        val literal = """<w:rFonts w:ascii="Font Awesome 6 Free Solid" w:hAnsi="Font Awesome 6 Free Solid"/>"""
+
+        fun observed(mark: String, properties: String = ""): ByteArray {
+            val xml = source.replace("<w:t>Hello {name}</w:t>", mark)
+                .replace("<w:rPr>", "<w:rPr>$properties")
+            return PdfFixture.zip(parts + (part to xml.toByteArray()))
+        }
+
+        val expected = generate(provider, observed("<w:t>&#xF0A1;</w:t>", literal), "standard")
+        val actual = generate(provider, observed(authored), "standard")
+        Loader.loadPDF(expected).use { pua ->
+            Loader.loadPDF(actual).use { wordSymbol ->
+                assertEquals("\uF0A1", glyphs(wordSymbol).single().unicode)
+                assertImagesMatch(PDFRenderer(pua).renderImageWithDPI(0, 96f),
+                    PDFRenderer(wordSymbol).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                }
+            }
+        }
+        for (invalid in listOf(authored.replace("F0A1", "D052"), authored.replace("F0A1", "oops"),
+            authored + "<w:t>Unexpected mixed run</w:t>")) {
+            val problem = assertThrows(GenerationException::class.java) {
+                generate(provider, observed(invalid), "standard")
+            }
+            assertEquals(DiagnosticCodes.UNSUPPORTED_INPUT, problem.diagnostics.single().code)
+        }
+    }
+
+    @Test
     fun `a missing symbol family fails without publishing bytes instead of selecting another font`() {
         val output = ByteArrayOutputStream()
         val source = bytes("/private-glyphs/a4/source.docx")

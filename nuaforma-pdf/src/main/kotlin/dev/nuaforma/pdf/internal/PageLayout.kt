@@ -2,7 +2,8 @@ package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.*
 
-internal data class TextMetrics(val width: Float, val ascent: Float, val descent: Float, val naturalAscent: Float = ascent, val naturalDescent: Float = descent, val lineGap: Float = 0f)
+internal data class TextMetrics(val width: Float, val ascent: Float, val descent: Float, val naturalAscent: Float = ascent,
+    val naturalDescent: Float = descent, val lineGap: Float = 0f, val inkLeft: Float = 0f, val inkRight: Float = width)
 internal fun interface TextMeasurer {
 
     fun measure(text: String, style: PdfTextStyle): TextMetrics
@@ -24,7 +25,7 @@ internal data class PositionedStroke(val x: Float, val top: Float, val endX: Flo
 internal data class TabLinkArea(val offset: Float, val width: Float)
 internal data class TextBackground(val width: Float, val ascent: Float, val height: Float, val offset: Float = 0f)
 internal data class PositionedText(val text: String, val style: PdfTextStyle, val x: Float, val baseline: Float, val decoration: Boolean = false, val navigation: PdfTextNavigation? = null, val logicalOwner: String? = null, val span: PdfSpanSemantics? = null, val logicalOffset: Int? = null, val pageOffset: PdfParagraphPageOffset? = null, val trailingDecorationWidth: Float? = null, val requiresPhysicalBounds: Boolean = false, val background: TextBackground? = null,
-    val physicalLeftOverhang: Float? = null, val tabLinkArea: TabLinkArea? = null) : PositionedElement
+    val physicalLeftOverhang: Float? = null, val tabLinkArea: TabLinkArea? = null, val checkHorizontalInk: Boolean = false) : PositionedElement
 internal data class PositionedImage(val image: PdfImage, val x: Float, val top: Float, val foreground: Boolean = false, val pageOffset: PdfParagraphPageOffset? = null, val pageY: Boolean = false, val requiresPhysicalBounds: Boolean = false, val clip: RectangleClip? = null, val drawingOrder: PdfDrawingOrder? = null, val link: PdfLink.External? = null, val headerUnderlay: Boolean = false) : PositionedElement
 internal data class RectangleClip(val left: Float, val top: Float, val right: Float, val bottom: Float) {
 
@@ -67,6 +68,8 @@ internal object PageLayouter {
             checkCancellation()
             when (block) {
                 is PdfTextBox -> {
+                    if (block.anchorParagraphId != null)
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame owner requires paginated body flow")
                     if (block.wrap != PdfBoxWrap.NONE) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Wrapped frames require the paginated profile")
                     val placed = BoxLayouter.layout(block, page, top, measurer)
                     elements += placed
@@ -94,7 +97,7 @@ internal object PageLayouter {
                     if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && (block.runs.any { it is PdfTextRun && it.style.characterSpacing != 0f } ||
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL character spacing is not qualified")
-                    val automaticSpacing = format.automaticLineSpacing != null || block.minimumLineHeight != null
+                    val automaticSpacing = format.automaticLineSpacing != null || block.minimumLineHeight != null || block.lineGridPitch != null
                     if (automaticSpacing && format.textDirection != null) automaticBox(block, measurer, allowMixed = false)
                     if (format.textDirection != null && block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi tabs and inline images are not qualified")
@@ -113,10 +116,10 @@ internal object PageLayouter {
                     val markerAnchor = format.leftIndent + format.firstLineIndent
                     val markerLeft = markerAnchor - (marker?.width ?: 0f) * when (label?.alignment) { PdfAlignment.RIGHT -> 1f; PdfAlignment.CENTER -> .5f; else -> 0f }
                     val markerEnd = markerLeft + (marker?.width ?: 0f)
-                    // Flow measurement uses local coordinates. Word places a negative left-aligned marker
-                    // outside the paragraph and resumes the item at its indent when the marker fits before it.
+                    // Word can place a left-aligned marker in the margin even in a justified item.
+                    // The item starts at its indent when the marker fits before it.
                     val marginMarker = permitMarginOverflow && lineArea == null && format.textDirection == null &&
-                        format.alignment == PdfAlignment.LEFT && label?.alignment == PdfAlignment.LEFT &&
+                        format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label?.alignment == PdfAlignment.LEFT &&
                         label.suffix == PdfListSuffix.TAB && markerLeft < -.001f && markerEnd <= format.leftIndent + .001f
                     if (label != null && markerLeft < -.001f && !marginMarker)
                         overflow("List marker exceeds left boundary", -markerLeft, 0f)
@@ -144,6 +147,7 @@ internal object PageLayouter {
                     }
 
                     var rightTabEdge: Float? = null
+                    var consumedRightEdgeStop: Float? = null
 
                     fun lineEdge(): Float {
                         val paragraphEdge = width - format.rightIndent
@@ -161,11 +165,17 @@ internal object PageLayouter {
                     var lineWidth = 0f
                     var lineContainsAnchoredTab = false
                     val spaces = mutableListOf<Fragment>()
-                    val groups = words(block.runs, measurer, format.textDirection != null)
+                    val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping)
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
                         format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT)
+                    val leadingTab = block.runs.firstOrNull() as? PdfTab
+                    val alignedLeadingTab = format.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) &&
+                        format.textDirection == null && label == null && lineArea == null && format.tabs?.stops.isNullOrEmpty() &&
+                        leadingTab != null && leadingTab.navigation == null && !leadingTab.style.underline &&
+                        !leadingTab.style.strikethrough && leadingTab.style.background == null &&
+                        block.runs.size > 1 && block.runs.drop(1).all { it is PdfTextRun }
                     var rightFieldIndex = 0
                     val plainTrailingTabs = format.alignment == PdfAlignment.LEFT && block.runs.any { it is PdfTab } &&
                         format.tabs?.stops.orEmpty().all { stop ->
@@ -199,8 +209,17 @@ internal object PageLayouter {
                                     PdfImageRun(image).withPadding(fragment.imagePadding ?: PdfMargins(0f, 0f, 0f, 0f)).withLineClipping(fragment.imageClipToLine)
                                 } ?: PdfTextRun(fragment.text, requireNotNull(fragment.style))
                             }
-                            val lineParagraph = block.copy(runs = lineRuns, listLabel = block.listLabel.takeIf { firstLine })
-                            automaticBox(lineParagraph, measurer)
+                            val tabbedPicture = lineRuns.filterIsInstance<PdfImageRun>().singleOrNull()?.takeIf {
+                                line.size > 1 && line.all { fragment ->
+                                    val tab = fragment.tab
+                                    fragment.image != null || tab != null && fragment.navigation == null && !fragment.decoration &&
+                                        !tab.style.underline && !tab.style.strikethrough && tab.style.background == null
+                                }
+                            }
+                            val metricRuns = if (tabbedPicture == null) lineRuns else listOf(tabbedPicture)
+                            val lineParagraph = block.copy(runs = metricRuns, listLabel = block.listLabel.takeIf { firstLine })
+                            val tabFont = if (tabbedPicture == null) null else line.firstNotNullOf { it.tab?.style }
+                            naturalLineBox(lineParagraph, measurer, allowMixed = true, tabbedPictureFont = tabFont)
                         } else null
                         val lineStart = elements.size
                         val metricLine = if (automatic != null) line.filter { it.image != null || it.vector != null ||
@@ -208,7 +227,9 @@ internal object PageLayouter {
                         val ascent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.ascent else it.metrics.naturalAscent }, if (firstLine) (if (automatic == null) marker?.ascent else marker?.naturalAscent) ?: 0f else 0f)
                         val descent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.descent else it.metrics.naturalDescent }, if (firstLine) (if (automatic == null) marker?.descent else marker?.naturalDescent) ?: 0f else 0f)
                         val height = automatic?.first ?: format.exactLineHeight ?: (ascent + descent) * 1.2f
-                        if (top + height > bottom) overflow("Line box exceeds remaining area height", height, bottom - top)
+                        val availableHeight = bottom - top
+                        if (height > availableHeight + .001f)
+                            overflow("Line box exceeds remaining area height", height, availableHeight)
                         val baseline = top + (automatic?.second ?: format.exactLineHeight?.times(0.8f) ?: ascent)
 
                         fun background(style: PdfTextStyle, advance: Float, offset: Float = 0f): TextBackground? =
@@ -302,6 +323,7 @@ internal object PageLayouter {
                         lineWidth = 0f
                         lineContainsAnchoredTab = false
                         rightTabEdge = null
+                        consumedRightEdgeStop = null
                         firstLine = firstLine && deferredListLabel
                         lineIndex++
                     }
@@ -399,12 +421,12 @@ internal object PageLayouter {
                             lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             spaces.clear()
                             line += word
-                            flush(justify = !word.single().pageBreak)
+                            flush(justify = !word.single().pageBreak && block.justifySoftLineBreaks)
                             continue
                         }
                         val control = word.singleOrNull()?.tab
                         if (control != null) {
-                            if (!rightTabFields && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
+                            if (!rightTabFields && !alignedLeadingTab && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tab paragraphs require left alignment or qualified justification")
                             line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
                             val settings = format.tabs ?: PdfTabSettings()
@@ -421,11 +443,27 @@ internal object PageLayouter {
                                 decimalWidth += fragment.metrics.width
                                 decimalPrefix -= fragment.text.length
                             }
-                            val explicit = settings.stops.firstOrNull { it.position > cursor + .001f }
+                            val settingsRightEdge = settings.stops.lastOrNull()?.position
+                            val roundedStop = consumedRightEdgeStop?.takeIf { it == settingsRightEdge }
+                            consumedRightEdgeStop = null
+                            val plainTab = control.navigation == null && !control.style.underline &&
+                                !control.style.strikethrough && control.style.background == null
+                            val physicalRight = width + rightMarginAllowance
+                            val previousEdgeStop = roundedStop?.takeIf { stop ->
+                                plainTab && payloadWidth > 0f && following.all { it.style != null && it.navigation == null } &&
+                                    line.all { fragment ->
+                                        val style = fragment.tab?.style
+                                        style != null && fragment.navigation == null && !fragment.decoration &&
+                                            !style.underline && !style.strikethrough && style.background == null
+                                    } &&
+                                    nextDefaultTab(stop, settings.defaultInterval) + payloadWidth <= physicalRight + .001f
+                            }
+                            val stopCursor = maxOf(cursor, previousEdgeStop ?: cursor)
+                            val explicit = settings.stops.firstOrNull { it.position > stopCursor + .001f }
                             if (rightTabFields && explicit != settings.stops[rightFieldIndex++])
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require both explicit stops")
                             val position = explicit?.position
-                                ?: (kotlin.math.floor((cursor + .001f) / settings.defaultInterval) + 1) * settings.defaultInterval
+                                ?: nextDefaultTab(stopCursor, settings.defaultInterval)
                             val alignment = explicit?.alignment ?: PdfTabAlignment.LEFT
                             val leader = explicit?.leader ?: PdfTabLeader.NONE
                             val paragraphEdge = width - format.rightIndent
@@ -459,6 +497,16 @@ internal object PageLayouter {
                             }
                             var start = startAtCursor()
                             val anchored = alignment != PdfTabAlignment.LEFT
+                            val ordinaryEdge = format.alignment == PdfAlignment.LEFT && lineArea == null &&
+                                format.rightIndent == 0f && rightMarginAllowance > 0f && plainTab && leader == PdfTabLeader.NONE
+                            if (ordinaryEdge && explicit != null && explicit.position == settingsRightEdge &&
+                                alignment == PdfTabAlignment.RIGHT && payloadWidth == 0f &&
+                                position in paragraphEdge - .001f..paragraphEdge + .051f) {
+                                // A final right stop within the Word grid's edge rounding is consumed when capped to the line.
+                                consumedRightEdgeStop = position
+                            }
+                            if (previousEdgeStop != null && explicit == null && start > paragraphEdge)
+                                fieldEdge = start + payloadWidth
                             if (anchored && start + payloadWidth > fieldEdge + .001f &&
                                 explicit != null && format.alignment == PdfAlignment.LEFT && lineArea == null &&
                                 following.all { it.style != null } && line.any { it.text.isNotBlank() }) {
@@ -485,7 +533,7 @@ internal object PageLayouter {
                                     flush(justify = false)
                                     cursor = lineLeft()
                                     val next = settings.stops.firstOrNull { it.position > cursor + .001f }?.position
-                                        ?: (kotlin.math.floor((cursor + .001f) / settings.defaultInterval) + 1) * settings.defaultInterval
+                                        ?: nextDefaultTab(cursor, settings.defaultInterval)
                                     start = if (next <= fieldEdge + .001f) next else cursor
                                 } else if (groupIndex == groups.lastIndex) {
                                     start = cursor
@@ -533,7 +581,8 @@ internal object PageLayouter {
                         }
                         val simpleWebPath = oversizedWord && !movesToNextLine && !block.breakLongWords && line.isEmpty() && spaces.isEmpty() &&
                             ordinaryWebAddress(word) && WebAddressBreaks.isSimplePath(word.map { it.text })
-                        if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath)) {
+                        val filler = if (oversizedWord) fillerRange(word, format.textDirection) else null
+                        if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath || filler != null)) {
                             if (format.textDirection != null || word.any { it.style == null || it.text.isEmpty() })
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with bidi or inline objects is not qualified")
                             val leadingWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
@@ -542,7 +591,7 @@ internal object PageLayouter {
                             line += spaces
                             lineWidth += leadingWidth
                             spaces.clear()
-                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer)
+                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, filler)
                             while (breaks.hasMore) {
                                 checkCancellation()
                                 val parts = breaks.next(availableWidth() - lineWidth).map { slice -> word[slice.run].withSlice(slice) }
@@ -606,28 +655,41 @@ internal object PageLayouter {
         return PageLayout(page, ParagraphLines.connect(elements), lineBoxes.toList())
     }
 
-    internal fun automaticBox(p: PdfParagraph, measurer: TextMeasurer, allowMixed: Boolean = true): Pair<Float, Float>? {
+    internal fun automaticBox(p: PdfParagraph, measurer: TextMeasurer, allowMixed: Boolean = true): Pair<Float, Float>? =
+        naturalLineBox(p, measurer, allowMixed, tabbedPictureFont = null)
+
+    private fun naturalLineBox(p: PdfParagraph, measurer: TextMeasurer, allowMixed: Boolean,
+        tabbedPictureFont: PdfTextStyle?,
+    ): Pair<Float, Float>? {
         val minimumHeight = p.minimumLineHeight
-        val multiple = p.format.automaticLineSpacing?.multiple ?: if (minimumHeight != null) 1f else return null
+        val multiple = p.format.automaticLineSpacing?.multiple ?: if (minimumHeight != null || p.lineGridPitch != null) 1f else return null
         val vectorsOnly = p.runs.all { it is PdfVectorRun }
         val objectHeight = (p.runs.singleOrNull() as? PdfImageRun)?.let { it.image.height + it.padding.top + it.padding.bottom } ?:
             p.runs.takeIf { vectorsOnly }?.filterIsInstance<PdfVectorRun>()?.maxOfOrNull { it.height }
         if (objectHeight != null) {
-            val minimum = p.minimumLineStyle?.let { measurer.measure("", it) }
+            val minimum = (p.minimumLineStyle ?: tabbedPictureFont)?.let { measurer.measure("", it) }
             val fontBaseline = (minimum?.naturalAscent ?: 0f) + (minimum?.lineGap ?: 0f)
             // Word places a standalone inline shape at the bottom of the paragraph-mark box.
             // A paragraph with visible text retains its ordinary text baseline below.
             val baseline = maxOf(objectHeight, fontBaseline + if (vectorsOnly) minimum?.naturalDescent ?: 0f else 0f)
             // An unprinted paragraph mark supplies a minimum box, not extra descent below a taller image.
-            val naturalHeight = maxOf(baseline, fontBaseline + (minimum?.naturalDescent ?: 0f))
-            val height = maxOf(naturalHeight * multiple, minimumHeight ?: 0f)
+            val fontHeight = fontBaseline + (minimum?.naturalDescent ?: 0f)
+            val naturalHeight = maxOf(baseline, fontHeight)
+            // Unpainted tabs place the picture horizontally. Extra line spacing still uses the font's line height.
+            val spaced = if (tabbedPictureFont != null && multiple >= 1f)
+                naturalHeight + (multiple - 1f) * fontHeight else naturalHeight * multiple
+            val height = maxOf(spaced, minimumHeight ?: 0f)
             checkAutomaticHeight(height, naturalHeight)
             return height to (baseline + if (minimumHeight != null) height - naturalHeight else 0f)
         }
         val metricRuns = if (p.runs.any { it is PdfTextRun && it.text.any { character -> character != ' ' } })
             p.runs.filterNot { it is PdfTextRun && it.text.all { character -> character == ' ' } } else p.runs
+        val mixedImage = if (metricRuns.size > 1 && metricRuns.all { it is PdfTextRun || it is PdfImageRun })
+            metricRuns.filterIsInstance<PdfImageRun>().singleOrNull() else null
         val styles = metricRuns.mapNotNull { when (it) {
             is PdfVectorRun -> null
+            is PdfImageRun -> if (it === mixedImage) null else throw PdfRenderException(
+                PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
             is PdfTextRun -> it.style; is PdfTab -> it.style; is PdfLineBreak -> it.style; is PdfPageBreak -> it.style; is PdfPageField -> it.style
             else -> throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
         } } + listOfNotNull(p.listLabel?.style)
@@ -646,29 +708,98 @@ internal object PageLayouter {
             throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Minimum line metrics are unavailable")
         val all = metrics + listOfNotNull(minimum)
         val vectorHeight = p.runs.filterIsInstance<PdfVectorRun>().maxOfOrNull { it.height } ?: 0f
-        val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight)
+        val imageHeight = mixedImage?.let { it.image.height + it.padding.top + it.padding.bottom } ?: 0f
+        val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight)
         val descent = all.maxOfOrNull { it.naturalDescent } ?: 0f
         val naturalHeight = ascent + descent
-        val height = maxOf(naturalHeight * multiple, minimumHeight ?: 0f)
+        val gridHeight = p.lineGridPitch?.let { pitch -> kotlin.math.ceil(naturalHeight / pitch - .0001f) * pitch } ?: naturalHeight
+        val height = maxOf(gridHeight * multiple, minimumHeight ?: 0f)
         checkAutomaticHeight(height, naturalHeight * minOf(1f, multiple))
-        return height to (ascent * minOf(1f, multiple) + if (minimumHeight != null) height - naturalHeight else 0f)
+        val gridLeading = (gridHeight - naturalHeight) / 2f
+        return height to (ascent * minOf(1f, multiple) + gridLeading + if (minimumHeight != null) height - gridHeight else 0f)
     }
 
-    internal fun unwrappedTextWidth(runs: List<PdfInline>, measurer: TextMeasurer): Float =
-        maximumLineWidth(words(runs, measurer, false))
+    internal fun unwrappedTextWidth(paragraph: PdfParagraph, measurer: TextMeasurer): Float =
+        maximumLineWidth(words(paragraph.runs, measurer, false, paragraph.eastAsianCharacterWrapping))
 
-    internal fun intrinsicWidths(paragraph: PdfParagraph, measurer: TextMeasurer): Pair<Float, Float> {
+    internal data class IntrinsicWidths(val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
+
+    internal fun intrinsicWidths(paragraph: PdfParagraph, measurer: TextMeasurer, breakDottedFillers: Boolean = false): IntrinsicWidths {
         if (paragraph.anchoredImages.isNotEmpty())
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with tabs or floating images are not qualified")
-        val runs = if (paragraph.runs.any { it is PdfTab }) automaticTableTextRuns(paragraph) else paragraph.runs
-        val groups = words(runs, measurer, paragraph.format.textDirection != null)
-        if (groups.any { group -> group.any { it.discretionaryHyphen } })
-            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with discretionary hyphens are not qualified")
-        val widths = groups.map { group -> group.sumOf { it.metrics.width.toDouble() }.toFloat() }
-        val minimum = groups.indices.filter { index -> groups[index].any { fragment -> fragment.text.any { it != ' ' } } }.maxOfOrNull { widths[it] } ?: 0f
+        val tabIndex = paragraph.runs.indexOfFirst { it is PdfTab }
+        if (tabIndex >= 0) {
+            simpleInteriorTabWidth(paragraph, tabIndex, measurer)?.let { return IntrinsicWidths(it, it, 0f) }
+        }
+        val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
+        val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping)
+        var widestDottedFiller = 0f
+        val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { it != ' ' } } }.maxOfOrNull { group ->
+            val full = group.sumOf { it.metrics.width.toDouble() }.toFloat()
+            val filler = if (breakDottedFillers) fillerRange(group, paragraph.format.textDirection, includeUnderscores = false) else null
+            when {
+                group.any { it.discretionaryHyphen } -> minOf(full, discretionaryMinimumWidth(group, measurer))
+                filler != null -> {
+                    widestDottedFiller = maxOf(widestDottedFiller, full)
+                    LongWordBreaks(group.map { it.text to requireNotNull(it.style) }, measurer, filler).maximumUnbreakableWidth
+                }
+                else -> full
+            }
+        } ?: 0f
         val indent = paragraph.format.leftIndent + paragraph.format.rightIndent + maxOf(0f, paragraph.format.firstLineIndent)
         val label = paragraph.listLabel?.let { measurer.measure(it.value.text, it.style).width } ?: 0f
-        return maxOf(0f, minimum + indent + label) to maxOf(0f, maximumLineWidth(groups) + indent + label)
+        return IntrinsicWidths(maxOf(0f, minimum + indent + label), maxOf(0f, maximumLineWidth(groups) + indent + label),
+            if (widestDottedFiller == 0f) 0f else widestDottedFiller + indent + label)
+    }
+
+    private fun discretionaryMinimumWidth(word: List<Fragment>, measurer: TextMeasurer): Float {
+        val lastText = word.indexOfLast { !it.discretionaryHyphen }
+        var width = 0f
+        var minimum = 0f
+        for ((index, fragment) in word.withIndex()) {
+            checkCancellation()
+            if (!fragment.discretionaryHyphen) {
+                width += fragment.metrics.width
+            } else if (width > 0f && index < lastText) {
+                val hyphen = measurer.measure("-", requireNotNull(fragment.style)).width
+                minimum = maxOf(minimum, width + hyphen)
+                width = 0f
+            }
+        }
+        return maxOf(minimum, width)
+    }
+
+    private fun fillerRange(word: List<Fragment>, direction: PdfTextDirection?, includeUnderscores: Boolean = true): IntRange? {
+        if (direction != null || word.any {
+                it.style == null || it.style.fontFeatures.active || it.navigation != null || it.semantics != null ||
+                    it.tab != null || it.lineBreak != null || it.text.isEmpty()
+            }) return null
+        val text = word.joinToString("") { it.text }
+        return (if (includeUnderscores) LongWordBreaks.underscoreFiller(text) else null)
+            ?: LongWordBreaks.dottedFiller(text)
+    }
+
+    private fun nextDefaultTab(cursor: Float, interval: Float): Float =
+        (kotlin.math.floor((cursor + .001f) / interval) + 1) * interval
+
+    private fun simpleInteriorTabWidth(paragraph: PdfParagraph, index: Int, measurer: TextMeasurer): Float? {
+        val runs = paragraph.runs
+        if (index !in 1 until runs.lastIndex || paragraph.eastAsianCharacterWrapping) return null
+        val format = paragraph.format
+        val left = format.leftIndent + format.firstLineIndent
+        val settings = format.tabs ?: PdfTabSettings()
+        val tab = runs[index] as PdfTab
+        if (format.alignment != PdfAlignment.LEFT || format.textDirection != null || settings.stops.isNotEmpty() ||
+            left < 0 || format.rightIndent < 0 || tab.navigation != null || tab.style.underline || tab.style.strikethrough ||
+            tab.style.background != null) return null
+        val prefix = runs.subList(0, index)
+        val suffix = runs.subList(index + 1, runs.size)
+        if ((prefix + suffix).any { it !is PdfTextRun || it.navigation != null || it.semantics != null || softHyphen in it.text } ||
+            listOf(prefix, suffix).any { half -> half.none { (it as PdfTextRun).text.isNotBlank() } }) return null
+        val firstWidth = maximumLineWidth(words(prefix, measurer, bidi = false, eastAsianWrap = false))
+        val secondWidth = maximumLineWidth(words(suffix, measurer, bidi = false, eastAsianWrap = false))
+        // Keep the two plain fields on their measured tab grid while choosing the automatic cell width.
+        return nextDefaultTab(left + firstWidth, settings.defaultInterval) + secondWidth + format.rightIndent
     }
 
     private fun automaticTableTextRuns(paragraph: PdfParagraph): List<PdfInline> {
@@ -683,7 +814,7 @@ internal object PageLayouter {
             last.style.strikethrough || last.style.background != null ||
             runs.subList(lastTextIndex + 1, runs.size).any { (it as PdfTextRun).style != last.style } ||
             paragraph.runs.subList(runs.size, paragraph.runs.size).any { (it as PdfTab).style != last.style })
-            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths support only undecorated terminal default tabs")
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths require plain terminal tabs or one undecorated interior default tab")
         return runs
     }
 
@@ -708,12 +839,17 @@ internal object PageLayouter {
         )
     }
 
-    private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean): List<List<Fragment>> {
+    private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
         var sawSoftHyphen = false
-        for (run in shapingRuns(runs)) {
+        val shaped = shapingRuns(runs)
+        val horizontalEastAsian = eastAsianWrap && !bidi && shaped.none {
+            it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
+        }
+        val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped) else null
+        for (run in shaped) {
             if (run is PdfPageField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields require page-band resolution")
             if (run is PdfReferenceField || run is PdfSequenceField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "References require document-wide resolution")
             if (run is PdfNoteCall || run is PdfNoteLabel) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Notes require document-wide resolution")
@@ -749,15 +885,25 @@ internal object PageLayouter {
             if (softHyphen in run.text && (bidi || runs.any { it is PdfTextRun && it.style.fontFeatures.active } ||
                     runs.any { it is PdfTab } || run.navigation?.destinations?.isNotEmpty() == true))
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Discretionary hyphens with bidi, tabs, shaping or destinations are not qualified")
-            requireSupportedText(if (softHyphen in run.text) run.text.replace(softHyphen.toString(), "") else run.text, bidi)
+            requireSupportedText(if (softHyphen in run.text) run.text.replace(softHyphen.toString(), "") else run.text,
+                bidi, horizontalEastAsian)
             for (match in wordFragments.findAll(run.text)) {
                 val space = match.value[0] == ' '
-                if (space != previousSpace) groups += mutableListOf<Fragment>()
-                val discretionary = match.value.length == 1 && match.value[0] == softHyphen
-                if (discretionary) sawSoftHyphen = true
-                val metrics = if (discretionary) TextMetrics(0f, 0f, 0f) else measurer.measure(match.value, run.style)
-                groups.last() += Fragment(match.value, run.style, metrics, sourceStart = sourceOffset + match.range.first, navigation = run.navigation, semantics = run.semantics)
-                previousSpace = space
+                val end = match.range.last + 1
+                var start = match.range.first
+                while (start < end) {
+                    val boundary = breaks?.nextSetBit(sourceOffset + start + 1) ?: -1
+                    val limit = if (boundary < 0) end else minOf(end, boundary - sourceOffset)
+                    val text = run.text.substring(start, limit)
+                    if (space != previousSpace || breaks?.get(sourceOffset + start) == true) groups += mutableListOf<Fragment>()
+                    val discretionary = text.length == 1 && text[0] == softHyphen
+                    if (discretionary) sawSoftHyphen = true
+                    val metrics = if (discretionary) TextMetrics(0f, 0f, 0f) else measurer.measure(text, run.style)
+                    groups.last() += Fragment(text, run.style, metrics, sourceStart = sourceOffset + start,
+                        navigation = run.navigation, semantics = run.semantics)
+                    previousSpace = space
+                    start = limit
+                }
             }
             sourceOffset += run.text.length
         }
@@ -809,12 +955,14 @@ internal object PageLayouter {
         return result
     }
 
-    fun requireSupportedText(text: String, bidi: Boolean = false) {
+    fun requireSupportedText(text: String, bidi: Boolean = false, horizontalEastAsian: Boolean = false) {
         text.codePoints().forEach { point ->
             val script = Character.UnicodeScript.of(point)
             val category = Character.getType(point)
             val privateGlyph = category == Character.PRIVATE_USE.toInt() && point in 0xE000..0xF8FF
-            if ((script !in simpleScripts && !privateGlyph && !(bidi && script == Character.UnicodeScript.HEBREW && point !in 0xFB1D..0xFB4F)) ||
+            if ((script !in simpleScripts && !privateGlyph &&
+                    !(horizontalEastAsian && EastAsianLineBreaks.isUnshapedScript(script)) &&
+                    !(bidi && script == Character.UnicodeScript.HEBREW && point !in 0xFB1D..0xFB4F)) ||
                 Character.isISOControl(point) || category in unshapedForbiddenTypes ||
                 point != 32 && Character.isWhitespace(point)) {
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Text requires unsupported shaping or control handling")

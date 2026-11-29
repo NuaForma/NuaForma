@@ -69,4 +69,36 @@ class WordPageNumberControlsTest {
         assertFalse(WordPageNumberControls.normalizeSource(root))
         assertArrayEquals(before, xml.write(root))
     }
+
+    @Test
+    fun `paired editor bookmarks leave the stored page gallery text intact`() {
+        val start = """<w:bookmarkStart w:id="17" w:name="_GalleryArtifact" w:displacedByCustomXml="prev"/>"""
+        val end = """<w:bookmarkEnd w:id="17" w:displacedByCustomXml="next"/>"""
+        val p = "<w:p><w:r><w:t>Saved footer text</w:t></w:r></w:p>"
+        val valid = gallery(gallery(start + p + end))
+        val root = story(valid, "ftr")
+
+        assertTrue(WordPageNumberControls.normalizeSource(root) { true })
+        assertArrayEquals(xml.write(story(p, "ftr")), xml.write(root))
+
+        val rejected = listOf(
+            valid.replaceFirst("""w:id="17" w:displacedByCustomXml="next"""", """w:id="18" w:displacedByCustomXml="next""""),
+            valid.replace("_GalleryArtifact", "VisibleTarget"),
+            valid + start + end,
+            gallery(p + start + end),
+        )
+        for (contents in rejected) {
+            val invalid = story(contents, "ftr")
+            val prior = xml.write(invalid)
+            assertFalse(WordPageNumberControls.normalizeSource(invalid) { true })
+            assertArrayEquals(prior, xml.write(invalid))
+        }
+
+        val referencingBody = story("""<w:p><w:hyperlink w:anchor="_GalleryArtifact"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>""", "body")
+        val linked = story(valid, "ftr")
+        assertFalse(WordPageNumberControls.normalizeSource(linked) {
+            WordPageNumberControls.noReferenceConsumers(sequenceOf(linked, referencingBody), GenerationContext())
+        })
+        assertArrayEquals(xml.write(story(valid, "ftr")), xml.write(linked))
+    }
 }

@@ -31,12 +31,53 @@ data class PdfParagraphEdge @JvmOverloads constructor(val stroke: PdfLineStroke,
 /** Select physical pages within a page sequence, independent of their printed numbering. */
 enum class PdfPageFrameDisplay { ALL, FIRST, EXCEPT_FIRST }
 
-/** A uniform solid page frame. Offsets measure from each physical page edge to the outer ink. */
-data class PdfPageFrame @JvmOverloads constructor(
+/** Physical edges of a rectangular page frame. */
+enum class PdfPageEdge { TOP, RIGHT, BOTTOM, LEFT }
+
+/** Offsets measure from each physical page edge to the first visible stroke. */
+class PdfPageFrame private constructor(
     val offsets: PdfMargins,
     val border: PdfBorder,
-    val display: PdfPageFrameDisplay = PdfPageFrameDisplay.ALL,
-)
+    val display: PdfPageFrameDisplay,
+    wideOuterEdges: Set<PdfPageEdge>?,
+) {
+    @JvmOverloads constructor(
+        offsets: PdfMargins,
+        border: PdfBorder,
+        display: PdfPageFrameDisplay = PdfPageFrameDisplay.ALL,
+    ) : this(offsets, border, display, null)
+
+    /** Null is a solid frame. An empty set puts the wider stroke on the inside of every edge. */
+    val wideOuterEdges: Set<PdfPageEdge>? = wideOuterEdges?.let {
+        java.util.Collections.unmodifiableSet(it.toSet())
+    }
+
+    /** A compound frame has thin and wide strokes with a gap equal to the thin stroke. */
+    fun withCompoundStroke(wideOuterEdges: Set<PdfPageEdge>?): PdfPageFrame =
+        PdfPageFrame(offsets, border, display, wideOuterEdges)
+
+    internal val extent: Float get() = if (wideOuterEdges == null) border.width else 2 * border.width
+
+    operator fun component1(): PdfMargins = offsets
+    operator fun component2(): PdfBorder = border
+    operator fun component3(): PdfPageFrameDisplay = display
+
+    fun copy(offsets: PdfMargins = this.offsets, border: PdfBorder = this.border, display: PdfPageFrameDisplay = this.display): PdfPageFrame =
+        PdfPageFrame(offsets, border, display, wideOuterEdges)
+
+    override fun equals(other: Any?): Boolean = other is PdfPageFrame && offsets == other.offsets &&
+        border == other.border && display == other.display && wideOuterEdges == other.wideOuterEdges
+
+    override fun hashCode(): Int {
+        val base = (offsets.hashCode() * 31 + border.hashCode()) * 31 + display.hashCode()
+        return wideOuterEdges?.let { base * 31 + it.hashCode() } ?: base
+    }
+
+    override fun toString(): String {
+        val compound = wideOuterEdges?.let { ", wideOuterEdges=$it" }.orEmpty()
+        return "PdfPageFrame(offsets=$offsets, border=$border, display=$display$compound)"
+    }
+}
 
 /** Equal borders and indents on consecutive paragraphs form one frame. */
 data class PdfParagraphBorders @JvmOverloads constructor(

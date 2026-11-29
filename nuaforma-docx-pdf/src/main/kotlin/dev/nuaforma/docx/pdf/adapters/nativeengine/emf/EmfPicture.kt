@@ -21,6 +21,7 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
     private val saved = mutableListOf<EmfState>()
     private var path: Path2D.Double? = null
     private var recording = false
+    private var classicDrawing = false
     private var points = 0
     private var handles = 0
     private var clips = 0
@@ -46,6 +47,7 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
             var offset = firstSize
             var lastRecord = declaredRecords
             var recordNumber = 2
+            var pdfAlternative = false
             while (recordNumber <= lastRecord) {
                 context.checkActive()
                 check(offset.toLong() + 8 <= bytes.size, "Truncated record")
@@ -64,12 +66,17 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
                             input.getInt(offset + size) == 14, "Missing end record")
                         lastRecord++
                     }
-                    dispatch(record)
+                    if (type == 70 && record.int(8) != 0) {
+                        record.require(recordNumber == 2, "Unsupported EMF comment position")
+                        validatePdfAlternative(record)
+                        pdfAlternative = true
+                    } else dispatch(record)
                 }
                 offset += size
                 recordNumber++
             }
             check(offset == bytes.size && !recording, "Incomplete metafile")
+            check(!pdfAlternative || classicDrawing, "PDF alternative requires classic EMF drawing commands")
             return image?.let(::png)
         } finally { image?.flush(); image = null }
     }
@@ -113,6 +120,10 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
             10 -> state.window = r.point(8)
             11 -> { if (state.mapMode == 8) state.viewportExtent = extent(r) else r.point(8); checkMapping(r) }
             12 -> state.viewport = r.point(8)
+            13 -> {
+                // The neutral playback only qualifies the default brush origin.
+                r.require(r.bytes.size == 16 && r.int(8) == 0 && r.int(12) == 0, "Unsupported brush origin")
+            }
             16 -> r.require(r.int(8) == 0, "Unsupported mapper flags")
             17 -> {
                 r.require(r.int(8) in setOf(1, 8), "Unsupported map mode")
@@ -150,8 +161,30 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
             36 -> modifyTransform(r)
             58 -> { val m = r.float(8); r.require(m in 1.0..1000.0, "Invalid miter limit"); state.miter = m.toFloat() }
             70 -> r.require(r.int(8) == 0, "EMF comments/extensions are not qualified")
+            75 -> {
+                r.require(r.bytes.size == 16 && r.int(8) == 0 && r.int(12) == 5 && state.metaClip == null,
+                    "Unsupported explicit clipping region")
+                state.clip = null
+            }
             else -> throw EmfFailure("Unsupported record ${r.type} at ${r.offset}")
         }
+    }
+
+    /** Some editors store a PDF alternative before their ordinary Windows EMF drawing. */
+    private fun validatePdfAlternative(record: EmfRecord) {
+        val size = record.int(8)
+        record.require(size >= 49 && size.toLong() + 12 <= record.bytes.size && record.bytes.size - 12 - size in 0..3 &&
+            record.int(12) == 0x43494447 && record.int(16) == 0x40000004 && record.int(36) == 1 &&
+            record.int(40) == 0x50444620 && record.int(44) == 1,
+            "EMF comments/extensions are not qualified")
+        val topLeft = record.point(20)
+        val bottomRight = record.point(28)
+        val payload = record.int(48)
+        record.require(bottomRight.x > topLeft.x && bottomRight.y > topLeft.y &&
+            record.int(52) == 44 && payload == size - 44 &&
+            record.span(56, 5).contentEquals(byteArrayOf(37, 80, 68, 70, 45)),
+            "Invalid embedded PDF alternative declaration")
+        // The embedded bytes never go to a PDF parser. Playback uses the outer EMF.
     }
 
     private fun extent(r: EmfRecord): Point2D.Double = r.point(8).also { r.require(it.x != 0.0 && it.y != 0.0, "Zero mapping extent") }
@@ -338,6 +371,9 @@ internal class EmfPicture(private val context: GenerationContext, private val lo
     }
 
     private fun paint(shape: Shape, fill: Boolean, stroke: Boolean) {
+        if ((fill && state.brush.color != null || stroke && state.pen.color != null) && !shape.bounds2D.isEmpty) {
+            classicDrawing = true
+        }
         val canvas = image ?: return
         val matrix = state.transform(base)
         val graphics = canvas.createGraphics()

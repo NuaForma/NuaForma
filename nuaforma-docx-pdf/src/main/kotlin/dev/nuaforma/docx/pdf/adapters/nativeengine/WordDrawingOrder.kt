@@ -55,7 +55,26 @@ internal object WordDrawingOrder {
         if (anchor.attribute("", "hidden") !in setOf(null, "0", "false"))
             reject(anchor, "Hidden floating drawings are not qualified")
         unsigned(anchor, "relativeHeight", 4_294_967_295L, reject)
-        for (key in distances) if (anchor.attribute("", key) != null) unsigned(anchor, key, 182_880_000L, reject)
+        val unusedVerticalDistance = anchor.attribute("", "distT") == "4294967295" &&
+            anchor.attribute("", "distB") == "4294967295" && nonWrappingHorizontalLine(anchor)
+        for (key in distances) if (anchor.attribute("", key) != null &&
+            !(unusedVerticalDistance && key in setOf("distT", "distB"))) unsigned(anchor, key, 182_880_000L, reject)
+    }
+
+    private fun nonWrappingHorizontalLine(anchor: XmlElement): Boolean {
+        fun child(node: XmlElement?, namespace: String, name: String) =
+            node?.elements()?.singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == name }
+
+        val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart.startsWith("wrap") }
+        val wrapper = wrapping.singleOrNull()
+        val extent = child(anchor, wp, "extent")
+        if (wrapper?.name?.localPart != "wrapNone" || wrapper.attributes.isNotEmpty() || wrapper.children.isNotEmpty() ||
+            extent?.attribute("", "cy") != "0") return false
+        val graphic = child(anchor, drawing, "graphic")
+        val data = child(graphic, drawing, "graphicData")
+        if (data?.attribute("", "uri") != shape) return false
+        val properties = child(child(data, shape, "wsp"), shape, "spPr")
+        return child(properties, drawing, "prstGeom")?.attribute("", "prst") == "line"
     }
 
     private fun validateRelativeSizes(anchor: XmlElement, reject: (XmlElement, String) -> Nothing) {

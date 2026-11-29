@@ -2,6 +2,18 @@
 
 This source change follows published `0.4.0-alpha.7`. It adds no public API, dependency, output profile or NuaForma template syntax.
 
+## Stored form prompts
+
+The DOCX-to-PDF provider can print the visible text saved in an unbound Word
+control when it matches its entry in a local building-block catalog. The
+qualified shapes are inline runs, paragraphs and table cells. A date picker
+can show its saved prompt with the original character formatting.
+
+The provider validates the isolated catalog, its internal relationships and
+each matching saved control before excluding the catalog from the print
+model. Bound controls, divergent cached text and external catalog resources
+remain outside the qualified profile. [Microsoft Word content controls](https://learn.microsoft.com/en-us/office/client-developer/word/content-controls-in-word)
+
 ## Bookmark boundaries
 
 Word permits [`bookmarkEnd`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.bookmarkend?view=openxml-3.0.1) between body blocks. The native reader maps qualified body-level starts/ends to existing paragraph boundaries, including the first/last paragraph of an adjacent table. It inserts no layout paragraphs and retains original diagnostic coordinates. Destinations and page references remain supported. Nonempty ranges ending after a paragraph can include its paragraph mark; text references to block-level ends remain unqualified instead of silently losing paragraph semantics. The existing cross-paragraph text-reference restriction also remains. Duplicate, unmatched, malformed and misplaced boundaries remain explicit failures.
@@ -31,6 +43,8 @@ Four synthetic A4/Letter cases, each two pages, were exported with actual Word f
 Complex `FORMCHECKBOX` fields retain their own `ffData`. Current `checked` overrides `default`; absence of both means unchecked. The reader uses the existing opaque vector model, with a cross for checked legacy fields, without requiring Wingdings or creating interactive PDF forms. [`sizeAuto`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.automaticallysizeformfield?view=openxml-2.12.3) follows field-character formatting; explicit size uses half-points, within 1–200 points. Color and bold line weight follow the qualified style.
 
 Form metadata is limited to `name`, `enabled`, `calcOnExit` and `checkBox`. It executes no calculations or interaction. Macros, bindings, unknown metadata, invalid states, conflicting sizes, decoration, navigation and forced complex-script checkbox fields remain unsupported.
+
+A saved legacy form bookmark can start immediately after the field’s opening marker and close immediately after the field. The text input retains its saved value and bookmark destination. A checkbox retains its printed shape. PDF navigation to a legacy checkbox bookmark remains unsupported. Matching IDs and names are required. The original DOCX retains both markers.
 
 ## Verification and Playground
 

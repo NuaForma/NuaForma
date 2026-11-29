@@ -1,5 +1,7 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.PositionedTableBorder
+import dev.nuaforma.pdf.internal.TableBorderLayouter
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -16,19 +18,21 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
-    fun `protected and unbroken widths are confined to a single qualified cell`() {
+    fun `protected widths can span columns within one physical row`() {
         val preferred = PdfPreferredWidth.points(80f)
         val physical = PdfTableCell(listOf(text), preferredWidth = preferred).withProtectedPreferredWidth(true)
         assertTrue(physical.protectPreferredWidth)
         assertSame(physical, physical.withProtectedPreferredWidth(true))
         assertFalse(physical.withProtectedPreferredWidth(false).protectPreferredWidth)
         for (candidate in listOf(cell, PdfTableCell(listOf(text), preferredWidth = PdfPreferredWidth.percent(60f)),
-            PdfTableCell(listOf(text), columnSpan = 2, preferredWidth = preferred),
             PdfTableCell(listOf(text), rowSpan = 2, preferredWidth = preferred))) {
-            rejected("Protected cell width requires a positive physical preference and a single grid cell") {
+            rejected("Protected cell width requires a positive physical preference within one row") {
                 candidate.withProtectedPreferredWidth(true)
             }
         }
+        val spanning = PdfTableCell(listOf(text), columnSpan = 2, preferredWidth = preferred).withProtectedPreferredWidth(true)
+        assertEquals(2, spanning.columnSpan)
+        assertTrue(spanning.protectPreferredWidth)
         val unbroken = cell.withUnbrokenContent(true)
         assertSame(unbroken, unbroken.withUnbrokenContent(true))
         assertEquals(listOf(text), unbroken.printableBlocks)
@@ -36,6 +40,49 @@ class PdfTableLayoutOptionsTest {
         for (candidate in listOf(PdfTableCell(listOf(text), columnSpan = 2), PdfTableCell(listOf(text), rowSpan = 2),
             PdfTableCell(listOf(table)))) {
             rejected("Unbroken automatic cell content requires unmerged paragraphs") { candidate.withUnbrokenContent(true) }
+        }
+    }
+
+    @Test
+    fun `protected spans preserve ordinary geometry and reject competing minimum widths`() {
+        fun paragraph(value: String) = PdfParagraph(listOf(PdfTextRun(value, PdfTextStyle("regular", 10f))),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val protected = PdfTableCell(listOf(paragraph("MERGED")), columnSpan = 2,
+            preferredWidth = PdfPreferredWidth.points(170f)).withProtectedPreferredWidth(true)
+        fun render(right: String): ByteArray {
+            val lastCell = PdfTableCell(listOf(paragraph(right)))
+            val row = PdfTableRow(listOf(protected, lastCell))
+            val table = PdfTable(listOf(85f, 85f, 70f), listOf(row),
+                widthPolicy = PdfTableWidthPolicy.AUTO_FIT, preferredWidth = PdfPreferredWidth.points(240f))
+            val page = PdfPage(612f, 792f, PdfMargins(72f, 72f, 72f, 72f))
+            return PdfEngine().render(PdfDocument(page, listOf(table), PdfFlow()), FoundationLetter.fonts())
+        }
+        org.apache.pdfbox.Loader.loadPDF(render("RIGHT")).use { output ->
+            val found = org.apache.pdfbox.text.PDFTextStripper().getText(output)
+            assertTrue(found.contains("MERGED") && found.contains("RIGHT"))
+        }
+        val failure = assertThrows(PdfRenderException::class.java) { render("W".repeat(18)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertEquals("Competing column widths exceed the preferred size of a protected merged cell table", failure.message)
+    }
+
+    @Test
+    fun `vertical continuation borders contain immutable side strokes for every covered row`() {
+        val narrow = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val wide = PdfEdgeStroke(PdfBorder(1.5f, PdfColor(0, 0, 0)))
+        val origin = PdfTableCell(listOf(text), rowSpan = 2, borders = PdfCellBorders(left = narrow, right = narrow))
+        val input = mutableListOf(PdfCellBorders(right = wide))
+        val merged = origin.withContinuationSideBorders(input)
+        input.clear()
+        assertEquals(listOf(PdfCellBorders(right = wide)), merged.continuationSideBorders)
+        assertEquals(merged.continuationSideBorders, merged.withBlocks(listOf(blank)).continuationSideBorders)
+        assertSame(merged, merged.withContinuationSideBorders(listOf(PdfCellBorders(right = wide))))
+        assertTrue(merged.withContinuationSideBorders(emptyList()).continuationSideBorders.isEmpty())
+        assertTrue(origin.continuationSideBorders.isEmpty())
+        for (invalid in listOf(listOf(PdfCellBorders(top = narrow)), listOf(PdfCellBorders(), PdfCellBorders()))) {
+            rejected("Continuation borders require left and right edges for each following row") {
+                origin.withContinuationSideBorders(invalid)
+            }
         }
     }
 
@@ -105,4 +152,24 @@ class PdfTableLayoutOptionsTest {
             PdfTable(listOf(100f), listOf(row), widthPolicy = PdfTableWidthPolicy.AUTO_FIT).withTextRelativeTopOffset(0f)
         }
     }
+    @Test
+    fun `compound table strokes retain ordered ink bands and physical clearance`() {
+        val stroke = PdfEdgeStroke(PdfBorder(4.5f, PdfColor(30, 70, 110)), 14L)
+        val first = stroke.withLineStyle(PdfLineStyle.THIN_THICK_SMALL_GAP)
+        val last = stroke.withLineStyle(PdfLineStyle.THICK_THIN_SMALL_GAP)
+        assertEquals(first, first.copy())
+        assertEquals(14L, first.component2())
+        for ((horizontal, edge) in listOf(false to first, true to last)) {
+            val positioned = PositionedTableBorder(20f, 22f, 40f, horizontal, edge, Any())
+            val actual = TableBorderLayouter.rectangles(listOf(positioned), 100f, 100f)
+            if (horizontal) {
+                assertEquals(listOf(.75f, 3f), actual.map { it.height })
+                assertEquals(listOf(22f, 23.5f), actual.map { it.top })
+            } else {
+                assertEquals(listOf(3f, .75f), actual.map { it.width })
+                assertEquals(listOf(17.75f, 21.5f), actual.map { it.x })
+            }
+        }
+    }
+
 }

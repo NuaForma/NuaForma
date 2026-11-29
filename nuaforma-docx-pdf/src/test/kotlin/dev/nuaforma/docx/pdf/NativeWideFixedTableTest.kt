@@ -93,10 +93,21 @@ class NativeWideFixedTableTest {
             assertNotEquals(original, changed)
             parts["word/document.xml"] = changed.toByteArray()
             rejected(support, PdfFixture.zip(parts), "Table exceeds its containing width")
-            support.rejectChanged(source, "word/document.xml", "tbl") { xml ->
+            fun addTwips(xml: String, count: Int): String {
                 val width = Regex("""<w:tblW\b[^>]*\bw:w="([0-9]+)"""").find(xml)!!.groups[1]!!
-                xml.replaceRange(width.range, (width.value.toInt() + 1).toString())
+                return xml.replaceRange(width.range, (width.value.toInt() + count).toString())
             }
+            val rounded = PdfFixture.zip(parts + ("word/document.xml" to addTwips(original, 1).toByteArray()))
+            Loader.loadPDF(support.generate(rounded, "standard")).use { native ->
+                assertEquals(1, native.numberOfPages)
+                val golden = ImageIO.read(support.bytes("/wide-fixed-tables/15-zero/$paper/page-1.png").inputStream())
+                assertImagesMatch(golden, PDFRenderer(native).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+            support.rejectChanged(source, "word/document.xml", "tbl") { addTwips(it, 10) }
         }
     }
 

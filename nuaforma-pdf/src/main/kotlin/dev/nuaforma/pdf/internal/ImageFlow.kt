@@ -35,11 +35,19 @@ internal object ImageFlow {
         checkPage(anchorPage)
         val placements = p.anchoredImages.map { anchor ->
             val y = anchor.top + if (anchor.anchor == PdfBoxAnchor.PARAGRAPH) start else 0f
-            if (anchor.left + anchor.image.width > page.width + .001f || y < -.001f || y + anchor.image.height > page.height + .001f)
-                fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
+            val outside = anchor.left < -.001f || anchor.left + anchor.image.width > page.width + .001f ||
+                y < -.001f || y + anchor.image.height > page.height + .001f
+            val position = if (outside) {
+                val canClip = y < -.001f && anchor.left >= 0f && anchor.left + anchor.image.width <= page.width + .001f &&
+                    anchor.anchor == PdfBoxAnchor.PARAGRAPH && anchor.wrap == PdfImageWrap.NONE &&
+                    anchor.drawingOrder != null && anchor.link == null
+                if (!canClip) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
+                clipAnchoredPicture(anchor, anchor.left, y, page, foreground = true, pageY = false)
+                    ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
+            } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder, link = anchor.link)
             if (anchor.wrap != PdfImageWrap.NONE && (y - anchor.distances.top < start - .001f || y + anchor.image.height + anchor.distances.bottom > bottom + .001f))
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped image exceeds its body flow area")
-            PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder, link = anchor.link) to Exclusion(anchor.left - anchor.distances.left, y - anchor.distances.top,
+            position to Exclusion(anchor.left - anchor.distances.left, y - anchor.distances.top,
                 anchor.left + anchor.image.width + anchor.distances.right, y + anchor.image.height + anchor.distances.bottom, anchor.wrap)
         }
         val preceding = pages.getOrNull(anchorPage).orEmpty().filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()

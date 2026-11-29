@@ -25,6 +25,18 @@ class WordSavedFramePaintTest {
     }
 
     @Test
+    fun `an empty saved hidden outline is passive only with one explicitly invisible outline`() {
+        val emptyStored = """<a:ext uri="{91240B29-F687-4f45-9708-019B960494DF}"/>"""
+        val current = "<a:ln><a:noFill/></a:ln>"
+        val accepted = WordFramePaint.passivePaintMetadata(paint(current, emptyStored), ::reject)
+        assertEquals("extLst", accepted.single().name.localPart)
+        val ink = """<a:ln w="6350"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"""
+        for (invalid in listOf(paint("", emptyStored), paint(ink, emptyStored), paint(current, emptyStored + storedLine))) {
+            assertThrows(IllegalArgumentException::class.java) { WordFramePaint.passivePaintMetadata(invalid, ::reject) }
+        }
+    }
+
+    @Test
     fun `nonempty effects unrecognized payloads and competing visible paint are rejected`() {
         val invalid = listOf(
             paint(inactive, storedFill.repeat(2)),

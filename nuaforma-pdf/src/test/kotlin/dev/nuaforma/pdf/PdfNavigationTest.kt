@@ -17,18 +17,19 @@ class PdfNavigationTest {
     @TempDir lateinit var temporary: Path
     private val style = PdfTextStyle("regular", 11f, PdfColor(0, 80, 160))
     private val page = PdfPage(300f, 220f, PdfMargins(30f, 30f, 30f, 30f))
+    private val endTarget = "_destination=conclusion.1"
     private fun paragraph(text: String, navigation: PdfTextNavigation? = null, next: Boolean = false) =
         PdfParagraph(listOf(PdfTextRun(text, style, navigation)), 0f, 6f, PdfParagraphFormat(exactLineHeight = 16f, pageBreakBefore = next))
     private fun document(navigation: Boolean = true) = PdfDocument(page, listOf(
         paragraph("Open the project website and read its documentation ".repeat(5), if (navigation) PdfTextNavigation(PdfLink.External("https://nuaforma.dev/image-comparison/")) else null),
-        paragraph("Continue to the conclusion", if (navigation) PdfTextNavigation(PdfLink.Internal("Conclusion")) else null),
-        paragraph("Conclusion on the following page", if (navigation) PdfTextNavigation(destinations = listOf(PdfDestination("Conclusion", "Conclusion"))) else null, true),
-        paragraph("Return to the conclusion", if (navigation) PdfTextNavigation(PdfLink.Internal("Conclusion")) else null)), PdfFlow())
+        paragraph("Continue to the conclusion", if (navigation) PdfTextNavigation(PdfLink.Internal(endTarget)) else null),
+        paragraph("Conclusion on the following page", if (navigation) PdfTextNavigation(destinations = listOf(PdfDestination(endTarget, "Conclusion"))) else null, true),
+        paragraph("Return to the conclusion", if (navigation) PdfTextNavigation(PdfLink.Internal(endTarget)) else null)), PdfFlow())
 
     @Test fun `links follow final wrapped text rectangles and named targets resolve across pages`() {
         Loader.loadPDF(PdfEngine().render(document(), FoundationLetter.fonts())).use { pdf ->
             assertTrue(pdf.numberOfPages >= 2)
-            val destination = pdf.documentCatalog.names.dests.names.getValue("Conclusion")
+            val destination = pdf.documentCatalog.names.dests.names.getValue(endTarget)
             assertEquals(pdf.numberOfPages - 1, destination.retrievePageNumber())
             assertEquals("Conclusion", pdf.documentCatalog.documentOutline.firstChild.title)
             var external = 0
@@ -58,7 +59,7 @@ class PdfNavigationTest {
                         assertEquals("https://nuaforma.dev/image-comparison/", (link.action as PDActionURI).uri)
                         external++
                     } else {
-                        assertEquals("Conclusion", (link.destination as PDNamedDestination).namedDestination)
+                        assertEquals(endTarget, (link.destination as PDNamedDestination).namedDestination)
                         internal++
                     }
                 }
@@ -178,7 +179,7 @@ class PdfNavigationTest {
     }
 
     @Test fun `navigation and caller destinations are immutable and isolated across shared engine requests`() {
-        val entries = mutableListOf(PdfDestination("Conclusion", "Conclusion"))
+        val entries = mutableListOf(PdfDestination(endTarget, "Conclusion"))
         val snapshot = PdfTextNavigation(destinations = entries)
         entries.clear()
         assertEquals(1, snapshot.destinations.size)
@@ -188,7 +189,7 @@ class PdfNavigationTest {
             val engine = PdfEngine()
             val results = pool.invokeAll((1..8).map { index -> Callable {
                 Loader.loadPDF(engine.render(document(), FoundationLetter.fonts())).use { pdf ->
-                    assertEquals(setOf("Conclusion"), pdf.documentCatalog.names.dests.names.keys)
+                    assertEquals(setOf(endTarget), pdf.documentCatalog.names.dests.names.keys)
                     assertEquals("Conclusion", pdf.documentCatalog.documentOutline.firstChild.title)
                     index
                 }

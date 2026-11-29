@@ -16,15 +16,31 @@ data class PdfNoteSeparator @JvmOverloads constructor(
 }
 
 /** Numbering is resolved in source order, as for list labels; pagination never advances a counter. */
-class PdfNote @JvmOverloads constructor(
+class PdfNote private constructor(
     val id: String, val kind: PdfNoteKind, val number: PdfListValue, paragraphs: List<PdfParagraph>,
-    val separator: PdfNoteSeparator = PdfNoteSeparator(),
+    val separator: PdfNoteSeparator, val blankContinuationNotice: PdfParagraph?,
 ) {
+    @JvmOverloads
+    constructor(id: String, kind: PdfNoteKind, number: PdfListValue, paragraphs: List<PdfParagraph>,
+                separator: PdfNoteSeparator = PdfNoteSeparator()) : this(id, kind, number, paragraphs, separator, null)
+
+    /** An empty continuation notice reserves its measured paragraph space on pages that print footnotes. */
+    fun withBlankContinuationNotice(notice: PdfParagraph?): PdfNote =
+        if (notice === blankContinuationNotice) this else PdfNote(id, kind, number, paragraphs, separator, notice)
+
     val paragraphs: List<PdfParagraph> = Collections.unmodifiableList(ArrayList(paragraphs))
     val labelTarget: String get() = semanticChildId(id, "label")
     init {
         requireSemanticId(id)
         require(number.level == 0 && number.text.length <= 32) { "Invalid note number" }
+        require(blankContinuationNotice == null || kind == PdfNoteKind.FOOTNOTE &&
+            blankContinuationNotice.runs.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null &&
+                !it.style.underline && !it.style.strikethrough && it.style.background == null } &&
+            blankContinuationNotice.listLabel == null && blankContinuationNotice.endDestinations.isEmpty() &&
+            blankContinuationNotice.anchoredImages.isEmpty() && blankContinuationNotice.lines.isEmpty() &&
+            blankContinuationNotice.borders == null && blankContinuationNotice.background == null &&
+            blankContinuationNotice.contents == null && blankContinuationNotice.pageOffset == null &&
+            !blankContinuationNotice.format.pageBreakBefore) { "A footnote continuation notice must be an undecorated blank paragraph" }
         require(this.paragraphs.size in 1..128 && this.paragraphs.all { it.anchoredImages.isEmpty() && it.contents == null && it.runs.none { run -> run is PdfImageRun || run is PdfNoteCall } }) { "Unsupported note contents" }
         val markers = this.paragraphs.sumOf { it.runs.count { run -> run is PdfNoteLabel } }
         val labels = this.paragraphs.flatMap { it.runs }.filterIsInstance<PdfTextRun>().count { it.semantics?.id == labelTarget && it.semantics.role == PdfSemanticRole.LABEL }

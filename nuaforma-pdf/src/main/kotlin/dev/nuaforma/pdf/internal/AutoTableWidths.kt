@@ -4,7 +4,7 @@ import dev.nuaforma.pdf.*
 
 /** Request-local intrinsic measurement and bounded preferred-width negotiation. */
 internal object AutoTableWidths {
-    private data class Constraint(val placement: TablePlacement, val minimum: Float, val maximum: Float)
+    private data class Constraint(val placement: TablePlacement, val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
 
     fun resolve(table: PdfTable, measurer: TextMeasurer, availableWidth: Float): PdfTable {
         val available = minOf(14_400f, availableWidth - table.leftIndent + table.rightOverflow)
@@ -19,7 +19,8 @@ internal object AutoTableWidths {
             satisfy(maximum, constraint.placement, constraint.maximum, table.columnWidths)
         }
         maximum.indices.forEach { maximum[it] = maxOf(maximum[it], minimum[it]) }
-        if (minimum.sum() > available + .001f) return savedGridWithWrappedWords(table, available)
+        val minimumWidth = minimum.sum()
+        if (minimumWidth > available + .001f) return savedGridWithWrappedWords(table, minimumWidth, available)
         val hasPercent = constraints.any { it.placement.cell.preferredWidth?.percent != null }
         val physical = preferred(table.preferredWidth, availableWidth)
         val reference = minOf(available, physical ?: if (hasPercent) available else maximum.sum())
@@ -34,19 +35,81 @@ internal object AutoTableWidths {
             for (column in placement.column until placement.column + placement.cell.columnSpan) specified[column] = true
         }
         for (column in preferred.indices) if (!specified[column]) preferred[column] = maximum[column]
-        val target = minOf(available, maxOf(protected.sum(), physical ?: preferred.sum()))
-        val widths = if (protected.sum() > target) fit(protected, minimum, target) else fit(preferred, protected, target)
+        val protectedWidth = protected.sum()
+        val conflictingSpan = physical != null && protectedWidth > reference + .01f && constraints.any {
+                it.placement.cell.protectPreferredWidth && it.placement.cell.columnSpan > 1
+        }
+        val widths = if (conflictingSpan) {
+            if (!savedProtectedGridFits(table, constraints, available))
+                unsupported("Competing column widths exceed the preferred size of a protected merged cell table")
+            table.columnWidths
+        } else {
+            val fillerWidth = constraints.maxOfOrNull { it.widestDottedFiller } ?: 0f
+            val target = minOf(available, maxOf(protectedWidth, physical ?: preferred.sum(), fillerWidth))
+            if (protectedWidth > target) fit(protected, minimum, target) else fit(preferred, protected, target)
+        }
         return PdfTable(widths, table.rows, table.cellMargins, table.border, table.repeatedHeaderRows,
             table.leftIndent, semantics = table.semantics, preferredWidth = table.preferredWidth).withRightOverflow(table.rightOverflow).withAlignment(table.alignment)
     }
 
-    private fun savedGridWithWrappedWords(table: PdfTable, available: Float): PdfTable {
-        val row = table.rows.singleOrNull() ?: overflow()
+    private fun savedProtectedGridFits(table: PdfTable, constraints: List<Constraint>, available: Float): Boolean {
+        val preferred = table.preferredWidth?.points ?: return false
+        val width = table.columnWidths.sum()
+        if (table.rightOverflow <= 0f || table.leftIndent >= 0f || table.alignment != PdfTableAlignment.LEFT ||
+            width > available + .001f || kotlin.math.abs(width - preferred) > .05f) return false
+        return constraints.all { constraint ->
+            val placement = constraint.placement
+            val cell = placement.cell
+            val saved = table.columnWidths.subList(placement.column, placement.column + cell.columnSpan).sum()
+            val specified = cell.preferredWidth?.points
+            cell.rowSpan == 1 && cell.blocks.all { it is PdfParagraph } && constraint.minimum <= saved + .001f &&
+                (specified?.let { kotlin.math.abs(it - saved) <= .05f }
+                    ?: (cell.columnSpan == table.columnWidths.size && cell.preferredWidth == null))
+        }
+    }
+
+    data class SavedGrid(val table: PdfTable, val lineWidthAdjustments: Map<Pair<Int, Int>, Float>)
+
+    /** A decorated span can reuse an internally consistent saved grid while each cell fits it. */
+    fun resolveMixedBorderGrid(table: PdfTable, measurer: TextMeasurer, availableWidth: Float,
+                               hasOmittedSlot: Boolean = false, hasShorterLastSpan: Boolean = false): SavedGrid {
+        val width = table.columnWidths.sum()
+        val available = availableWidth - table.leftIndent + table.rightOverflow
+        if (width > available + .001f) overflow(width, available)
+        val requested = table.preferredWidth?.points
+        if (requested == null && !hasOmittedSlot && !hasShorterLastSpan || requested != null && kotlin.math.abs(requested - width) > .01f)
+            unsupported("Mixed borders on merged automatic cells require compatible saved widths")
+        val adjustments = mutableMapOf<Pair<Int, Int>, Float>()
+        for (constraint in constraints(table, measurer, 0)) {
+            val cell = constraint.placement
+            val saved = table.columnWidths.subList(cell.column, cell.column + cell.cell.columnSpan).sum()
+            val preferred = cell.cell.preferredWidth?.points
+            val shorterLastSpan = hasShorterLastSpan && cell.row == table.rows.lastIndex &&
+                cell.cell.columnSpan == table.columnWidths.size && preferred != null && preferred < saved - .001f
+            if (!shorterLastSpan && (preferred == null || kotlin.math.abs(preferred - saved) > .01f))
+                unsupported("Mixed borders on merged automatic cells require compatible saved widths")
+            val excess = constraint.minimum - saved
+            if (excess > .001f) {
+                val margin = (cell.cell.margins ?: table.cellMargins).right
+                // Word saves column widths in twentieths of a point. Fit that rounding difference
+                // inside existing right cell padding without moving the saved strokes or other cells.
+                if (excess > .025f || excess > margin) overflow(constraint.minimum, saved)
+                adjustments[cell.row to cell.column] = excess
+            }
+        }
+        val fixed = PdfTable(table.columnWidths, table.rows, table.cellMargins, table.border, table.repeatedHeaderRows,
+            table.leftIndent, semantics = table.semantics, preferredWidth = table.preferredWidth)
+            .withRightOverflow(table.rightOverflow).withAlignment(table.alignment)
+        return SavedGrid(fixed, adjustments)
+    }
+
+    private fun savedGridWithWrappedWords(table: PdfTable, minimum: Float, available: Float): PdfTable {
+        val row = table.rows.singleOrNull() ?: overflow(minimum, available)
         if (table.alignment != PdfTableAlignment.LEFT || table.columnWidths.sum() > available + .001f ||
             row.cells.any { cell ->
                 cell.columnSpan != 1 || cell.rowSpan != 1 || cell.protectPreferredWidth || cell.keepContentUnbroken ||
                     cell.printableBlocks.any { it !is PdfParagraph || !it.breakLongWords }
-            }) overflow()
+            }) overflow(minimum, available)
         return PdfTable(table.columnWidths, table.rows, table.cellMargins, table.border, table.repeatedHeaderRows,
             table.leftIndent, semantics = table.semantics, preferredWidth = table.preferredWidth)
             .withRightOverflow(table.rightOverflow).withAlignment(table.alignment)
@@ -64,9 +127,16 @@ internal object AutoTableWidths {
             val padding = margins.left + margins.right
             var minimum = 0f
             var maximum = 0f
+            var widestDottedFiller = 0f
+            val reflowFillers = depth == 0 && table.columnWidths.size == 1 && !placement.cell.keepContentUnbroken &&
+                !placement.cell.protectPreferredWidth
             for (block in placement.cell.printableBlocks) {
                 val widths = when (block) {
-                    is PdfParagraph -> PageLayouter.intrinsicWidths(block, measurer)
+                    is PdfParagraph -> {
+                        val result = PageLayouter.intrinsicWidths(block, measurer, reflowFillers)
+                        if (result.widestDottedFiller > 0f) widestDottedFiller = maxOf(widestDottedFiller, result.widestDottedFiller + padding)
+                        result.minimum to result.maximum
+                    }
                     is PdfTable -> {
                         if (block.widthPolicy == PdfTableWidthPolicy.FIXED) block.columnWidths.sum().let { it to it }
                         else {
@@ -87,7 +157,7 @@ internal object AutoTableWidths {
                 maximum = maxOf(maximum, widths.second)
             }
             if (!minimum.isFinite() || !maximum.isFinite() || minimum + padding > 14_400f) overflow()
-            Constraint(placement, minimum + padding + .001f, maximum + padding + .001f)
+            Constraint(placement, minimum + padding + .001f, maximum + padding + .001f, widestDottedFiller)
         }
     }
 
@@ -110,7 +180,10 @@ internal object AutoTableWidths {
         return preferred.map { it + extra * if (total > 0f) it / total else 1f / preferred.size }
     }
 
-    private fun overflow(): Nothing = throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Automatic table minimum widths exceed the containing width or layout limit")
+    private fun overflow(required: Float? = null, available: Float? = null): Nothing {
+        val detail = if (required != null && available != null) "; required=$required pt; available=$available pt" else ""
+        throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Automatic table minimum widths exceed the containing width or layout limit$detail")
+    }
 
     private fun unsupported(message: String): Nothing = throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
 

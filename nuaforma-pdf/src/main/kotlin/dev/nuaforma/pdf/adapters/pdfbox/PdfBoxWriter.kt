@@ -25,6 +25,9 @@ import java.nio.ByteOrder
 import org.apache.pdfbox.pdfwriter.compress.CompressParameters
 
 internal object PdfBoxWriter {
+    private const val underlineDot = 1.44f
+    private const val underlineDotPeriod = 2 * underlineDot
+    private data class UnderlineEnd(val x: Float, val center: Float, val owner: String?, val color: PdfColor, val phase: Float)
 
     fun render(document: PdfDocument, suppliedFonts: List<PdfFont>, options: PdfOutputOptions, control: PdfRenderControl, watermark: PdfWatermark?): ByteArray {
         control.checkActive()
@@ -78,17 +81,18 @@ internal object PdfBoxWriter {
                 }
                 val box = font.fontDescriptor.fontBoundingBox
                 val metricSize = style.lineMetricSize ?: style.size
+                val extraLeading = style.additionalLineLeading / 2f
                 return TextMetrics(width, maxOf(font.fontDescriptor.ascent, box.upperRightY) * style.size / 1000f + style.baselineShift,
                     maxOf(-font.fontDescriptor.descent, -box.lowerLeftY) * style.size / 1000f - style.baselineShift,
-                    lineMetrics[style.fontId]?.get(0)?.times(metricSize)?.plus(style.baselineShift) ?: Float.NaN,
-                    lineMetrics[style.fontId]?.get(1)?.times(metricSize)?.minus(style.baselineShift) ?: Float.NaN,
+                    lineMetrics[style.fontId]?.get(0)?.times(metricSize)?.plus(style.baselineShift + extraLeading) ?: Float.NaN,
+                    lineMetrics[style.fontId]?.get(1)?.times(metricSize)?.plus(extraLeading - style.baselineShift) ?: Float.NaN,
                     lineMetrics[style.fontId]?.get(2)?.times(metricSize) ?: Float.NaN)
               }
 
               override fun ink(text: String, style: PdfTextStyle): TextMetrics {
                 val font = fonts[style.fontId] ?: fail(PdfFailureCode.FONT_UNAVAILABLE, "Referenced font is not supplied")
                 val bounds = GlyphInkBounds.measure(font, shaper.inkShape(text, style), style, lineMetrics[style.fontId], control)
-                return measure(text, style).copy(ascent = bounds.first, descent = bounds.second)
+                return measure(text, style).copy(ascent = bounds.ascent, descent = bounds.descent, inkLeft = bounds.left, inkRight = bounds.right)
               }
 
               override fun gap(before: String, spaces: String, after: String, style: PdfTextStyle): TextMetrics {
@@ -184,6 +188,7 @@ internal object PdfBoxWriter {
                         fun backgroundGroup(value: PositionedElement?) = value is PositionedText || value is PositionedStroke && value.layer != StrokeLayer.BACKGROUND ||
                             value is PositionedTableBorder || value is PositionedRectangle && value.paragraph != null
 
+                        var dottedEnd: UnderlineEnd? = null
                         for ((elementIndex, element) in ordered.withIndex()) {
                             control.checkActive()
                             if (backgroundGroup(element) && !backgroundGroup(ordered.getOrNull(elementIndex - 1))) {
@@ -353,6 +358,8 @@ internal object PdfBoxWriter {
                                         command("Q")
                                         command("rg", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
                                     }
+                                    val dotted = element.style.underlinePattern == PdfUnderlinePattern.DOTTED
+                                    if (!element.style.underline || !dotted) dottedEnd = null
                                     if (element.style.underline) {
                                         val metrics = lineMetrics[element.style.fontId]
                                         val position = metrics?.getOrNull(3)?.takeIf { it.isFinite() } ?: fail(PdfFailureCode.INVALID_RESOURCE, "Font has no qualified underline metrics")
@@ -361,17 +368,39 @@ internal object PdfBoxWriter {
                                         val depth = if (element.style.thickUnderline) underline.bottom / element.style.size else position - thickness
                                         if (depth < font.fontDescriptor.fontBoundingBox.lowerLeftY / 1000f)
                                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Underline exceeds the qualified font bounds")
-                                        val underlineColor = element.style.underlineColor?.takeUnless { it == color }
-                                        if (underlineColor != null) {
-                                            command("q")
-                                            command("rg", number(underlineColor.red / 255f), number(underlineColor.green / 255f),
-                                                number(underlineColor.blue / 255f))
-                                        }
+                                        val underlineColor = element.style.underlineColor ?: color
+                                        val width = element.trailingDecorationWidth ?: measurer.measure(element.text, element.style).width
                                         // OpenType post.underlinePosition denotes the top edge, unlike PostScript's center coordinate.
-                                        command("re", number(element.x), number(canvasHeight - (element.baseline - element.style.baselineShift) + underline.bottom),
-                                            number(element.trailingDecorationWidth ?: measurer.measure(element.text, element.style).width), number(underline.thickness))
-                                        command("f")
-                                        if (underlineColor != null) command("Q")
+                                        val bottom = canvasHeight - (element.baseline - element.style.baselineShift) + underline.bottom
+                                        if (dotted) {
+                                            val center = bottom + underline.thickness / 2f
+                                            val phase = dottedEnd?.takeIf { end ->
+                                                kotlin.math.abs(end.x - element.x) < .05f && kotlin.math.abs(end.center - center) < .05f &&
+                                                    end.owner == element.logicalOwner && end.color == underlineColor
+                                            }?.phase ?: 0f
+                                            command("q")
+                                            command("RG", number(underlineColor.red / 255f), number(underlineColor.green / 255f),
+                                                number(underlineColor.blue / 255f))
+                                            val pattern = COSArray().apply { add(number(underlineDot)); add(number(underlineDot)) }
+                                            command("d", pattern, number(phase))
+                                            command("J", COSInteger.ZERO)
+                                            command("w", number(underline.thickness))
+                                            command("m", number(element.x), number(center))
+                                            command("l", number(element.x + width), number(center))
+                                            command("S")
+                                            command("Q")
+                                            dottedEnd = UnderlineEnd(element.x + width, center, element.logicalOwner, underlineColor,
+                                                (phase + width) % underlineDotPeriod)
+                                        } else {
+                                            if (underlineColor != color) {
+                                                command("q")
+                                                command("rg", number(underlineColor.red / 255f), number(underlineColor.green / 255f),
+                                                    number(underlineColor.blue / 255f))
+                                            }
+                                            command("re", number(element.x), number(bottom), number(width), number(underline.thickness))
+                                            command("f")
+                                            if (underlineColor != color) command("Q")
+                                        }
                                     }
                                     if (element.style.strikethrough) {
                                         val metrics = lineMetrics[element.style.fontId]
@@ -446,17 +475,21 @@ internal object PdfBoxWriter {
                     decoration?.paint(page, writer, layout.page.width, layout.page.height)
                     paint(layout.elements, layout.page.height, layout.page.width)
                     layout.pageFrame?.let { frame ->
-                        val (top, right, bottom, left) = frame.offsets
-                        val (width, color) = frame.border
                         command("BMC", COSName.ARTIFACT)
-                        command("q")
-                        command("RG", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
-                        command("w", number(width))
-                        command("j", COSInteger.ZERO)
-                        command("re", number(left + width / 2), number(bottom + width / 2),
-                            number(layout.page.width - left - right - width), number(layout.page.height - top - bottom - width))
-                        command("S")
-                        command("Q")
+                        if (frame.wideOuterEdges == null) {
+                            val (top, right, bottom, left) = frame.offsets
+                            val (width, color) = frame.border
+                            command("q")
+                            command("RG", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
+                            command("w", number(width))
+                            command("j", COSInteger.ZERO)
+                            command("re", number(left + width / 2), number(bottom + width / 2),
+                                number(layout.page.width - left - right - width), number(layout.page.height - top - bottom - width))
+                            command("S")
+                            command("Q")
+                        } else {
+                            paint(PageFrameBands.rectangles(frame, layout.page), layout.page.height, layout.page.width)
+                        }
                         command("EMC")
                     }
                 }

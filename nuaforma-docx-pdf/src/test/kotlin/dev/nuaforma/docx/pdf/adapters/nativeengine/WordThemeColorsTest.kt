@@ -119,6 +119,17 @@ class WordThemeColorsTest {
     private fun fill(properties: String) = root("""<w:shd xmlns:w="$word" xmlns:x="urn:unknown" w:val="clear" w:color="auto" $properties/>""")
 
     @Test
+    fun `a cell fill without a pattern is equivalent to an explicit clear background`() {
+        val colors = colors()
+        val implicit = root("""<w:shd xmlns:w="$word" w:fill="263747"/>""")
+        assertEquals(colors.cellFill(fill("w:fill=\"263747\"")), colors.cellFill(implicit))
+        for (properties in listOf("w:fill=\"auto\"", "w:fill=\"1234\"", "w:fill=\"263747\" w:color=\"auto\"")) {
+            val incomplete = root("""<w:shd xmlns:w="$word" $properties/>""")
+            assertThrows(NativeDocxReadException::class.java) { colors.cellFill(incomplete) }
+        }
+    }
+
+    @Test
     fun `cell fills prefer the actual theme and Word none removes the fill instead of using its cache`() {
         val selected = theme(palette.entries.joinToString("") { (name, value) ->
             "<a:$name><a:srgbClr val=\"${if (name == "dk2") "1F497D" else value}\"/></a:$name>"

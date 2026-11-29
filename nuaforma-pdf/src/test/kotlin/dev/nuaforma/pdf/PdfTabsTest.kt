@@ -58,6 +58,28 @@ class PdfTabsTest {
         assertEquals(2,block.runs.count {it is PdfTab})
     }
 
+    @Test
+    fun `a default leading tab participates in centered and right aligned line width`() {
+        val engine = PdfEngine()
+        val mark = PdfTextRun("Body", style)
+        fun start(block: PdfParagraph): Float = Loader.loadPDF(engine.render(PdfDocument(page, listOf(block)), fonts)).use {
+            positions(it).single { position -> position.unicode == "B" }.xDirAdj
+        }
+        for (alignment in listOf(PdfAlignment.CENTER, PdfAlignment.RIGHT)) {
+            for (interval in listOf(12f, 36f)) {
+                val control = p(listOf(mark), PdfTabSettings(defaultInterval = interval))
+                val format = control.format.copy(alignment = alignment, leftIndent = 7.2f)
+                val plain = control.copy(format = format)
+                val prefixed = plain.copy(runs = listOf(PdfTab(style), mark))
+                val extra = if (alignment == PdfAlignment.CENTER) (interval - 7.2f) / 2f else 0f
+                assertEquals(start(plain) + extra, start(prefixed), .02f)
+                val nonleading = plain.copy(runs = listOf(PdfTextRun("First", style), PdfTab(style), mark))
+                val error = assertThrows(PdfRenderException::class.java) { start(nonleading) }
+                assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+            }
+        }
+    }
+
     @Test fun `left tab content wraps and paginates with ordinary continuation indentation`() {
         val text=(1..8).joinToString(" "){"Q%02dWWWW".format(java.util.Locale.ROOT,it)}
         val block=p(listOf(PdfTextRun("L",style),PdfTab(style),PdfTextRun(text,style)),PdfTabSettings(listOf(PdfTabStop(60f))))

@@ -12,6 +12,9 @@ internal object WordPictureMetadata {
     private const val SHADOW_FLAG = "{53640926-AAD7-44D8-BBD7-CCE9431645EC}"
     private const val DPI = "{28A0092B-C50C-407e-A947-70E740481C1C}"
     private const val WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    private const val A16 = "http://schemas.microsoft.com/office/drawing/2014/main"
+    private const val CREATION_URI = "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"
+    private val drawingIdentifier = Regex("\\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\\}")
     private const val DECORATIVE = "http://schemas.microsoft.com/office/drawing/2017/decorative"
     private const val DECORATIVE_URI = "{C183D7F6-B498-43B3-948B-1728B52AA6E4}"
     private const val SVG = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
@@ -29,8 +32,12 @@ internal object WordPictureMetadata {
 
     fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
         if (root.name.namespaceURI != W || root.name.localPart !in setOf("document", "hdr", "ftr", "footnotes", "endnotes")) return
-        for (node in root.descendants().filter { it.isName(WP, "docPr") || it.isName(PIC, "cNvPr") }) decorativeList(node, reject)
-        for (node in root.descendants().filter { it.isName(PIC, "spPr") }) inactiveShadowList(node, reject)
+        for (node in root.descendants().filter { it.isName(WP, "docPr") || it.isName(PIC, "cNvPr") }) passivePropertyList(node, reject)
+        for (node in root.descendants().filter { it.isName(PIC, "spPr") }) {
+            inactiveShadowList(node, reject)
+            WordFramePaint.passivePaintMetadata(node, reject)
+        }
+        for (node in root.descendants().filter { it.isName(PIC, "blipFill") }) requireFullStretch(node, reject)
         for (node in root.descendants().filter { it.isName(A, "blip") }) {
             val valid = node.attributes.all { (name, value) ->
                 name.namespaceURI == R && name.localPart == "embed" || compressionState(name, value)
@@ -42,38 +49,58 @@ internal object WordPictureMetadata {
 
     fun normalize(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
         for (properties in root.elements().filter { it.isName(WP, "docPr") }) {
-            decorativeList(properties, reject)?.let { properties.children.remove(it) }
+            passivePropertyList(properties, reject)?.let { properties.children.remove(it) }
         }
         val pictures = root.descendants().filter { it.isName(PIC, "pic") }.toList()
         for (picture in pictures) for (parent in picture.descendants().toList()) {
             when {
-                parent.isName(PIC, "cNvPr") -> decorativeList(parent, reject)?.let { parent.children.remove(it) }
+                parent.isName(PIC, "cNvPr") -> passivePropertyList(parent, reject)?.let { parent.children.remove(it) }
                 parent.isName(PIC, "cNvPicPr") -> pictureLocks(parent, reject)
                 parent.isName(PIC, "spPr") -> {
                     inactiveShadowList(parent, reject)?.let { parent.children.remove(it) }
-                    noFill(parent, reject)
+                    val savedPaint = WordFramePaint.passivePaintMetadata(parent, reject)
+                    parent.children.removeAll(savedPaint.filter { it.isName(A, "extLst") }.toSet())
+                    noFill(parent, picture.elements().none { it.isName(PIC, "style") }, reject)
                 }
                 parent.isName(A, "blip") -> localDpi(parent, reject)
             }
         }
     }
 
-    private fun decorativeList(parent: XmlElement, reject: (XmlElement, String) -> Nothing): XmlElement? {
+    private fun passivePropertyList(parent: XmlElement, reject: (XmlElement, String) -> Nothing): XmlElement? {
         val lists = parent.elements().filter { it.isName(A, "extLst") }
         for (list in lists) {
             val extensions = list.elements()
-            val extension = extensions.firstOrNull {
-                it.isName(A, "ext") && it.attribute("", "uri")?.equals(DECORATIVE_URI, ignoreCase = true) == true
-            } ?: continue
-            requireNode(list, lists.size == 1 && extensions.size == 1 && list.attributes.isEmpty() &&
+            val identifiers = extensions.map { it.attribute("", "uri")?.uppercase(java.util.Locale.ROOT) }
+            if (identifiers.none { it == DECORATIVE_URI || it == CREATION_URI }) continue
+            requireNode(list, lists.size == 1 && identifiers.size in 1..2 && identifiers.distinct().size == identifiers.size &&
+                identifiers.all { it == DECORATIVE_URI || it == CREATION_URI } && list.attributes.isEmpty() &&
                 list.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, reject)
-            val flag = extension.elements().singleOrNull()
-            requireNode(extension, extension.attributes.size == 1 && extension.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
-                flag != null && flag.isName(DECORATIVE, "decorative"), reject)
-            requireNode(requireNotNull(flag), flag.attributes.size == 1 && flag.attribute("", "val") in booleans && empty(flag), reject)
+            for ((extension, identifier) in extensions.zip(identifiers)) {
+                val flag = extension.elements().singleOrNull()
+                val expected = if (identifier == CREATION_URI) QName(A16, "creationId") else QName(DECORATIVE, "decorative")
+                requireNode(extension, extension.isName(A, "ext") && extension.attributes.size == 1 &&
+                    extension.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && flag?.name == expected, reject)
+                requireNotNull(flag)
+                val value = if (identifier == CREATION_URI) flag.attribute("", "id")?.let(drawingIdentifier::matches) == true
+                    else flag.attribute("", "val") in booleans
+                requireNode(flag, flag.attributes.size == 1 && value && empty(flag), reject)
+            }
             return list
         }
         return null
+    }
+
+    fun requireFullStretch(fill: XmlElement, reject: (XmlElement, String) -> Nothing) {
+        val extent = fill.elements().singleOrNull { it.isName(A, "stretch") }
+            ?: reject(fill, "Missing or duplicate picture stretch")
+        val rectangle = extent.elements().singleOrNull()
+        if (extent.attributes.isNotEmpty() || extent.elements().size > 1 ||
+            extent.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+            rectangle != null && !rectangle.isName(A, "fillRect"))
+            reject(extent, "Unsupported picture stretch")
+        if (rectangle != null && (rectangle.attributes.isNotEmpty() || !empty(rectangle)))
+            reject(rectangle, "Inset image fill rectangles are not qualified")
     }
 
     private fun inactiveShadowList(parent: XmlElement, reject: (XmlElement, String) -> Nothing): XmlElement? {
@@ -83,19 +110,23 @@ internal object WordPictureMetadata {
                 entry.elements().any { it.isName(A14, "shadowObscured") }
         }
         if (candidates.isEmpty()) return null
-        val (list, entry) = candidates.first()
-        requireNode(list, lists.size == 1 && candidates.size == 1 && list.attributes.isEmpty() &&
+        val list = candidates.first().first
+        val hasEffects = parent.elements().any { it.isName(A, "effectLst") || it.isName(A, "effectDag") }
+        val savedCasePair = candidates.size == 2 && !hasEffects && list.elements().size == 2 &&
+            candidates.map { (_, entry) -> entry.attribute("", "uri") }.distinct().size == 2
+        requireNode(list, lists.size == 1 && (candidates.size == 1 || savedCasePair) && list.attributes.isEmpty() &&
             list.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, reject)
-        val flag = entry.elements().singleOrNull()
-        requireNode(entry, entry.isName(A, "ext") && entry.attributes.size == 1 &&
-            entry.attribute("", "uri")?.equals(SHADOW_FLAG, ignoreCase = true) == true &&
-            entry.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
-            flag != null && flag.isName(A14, "shadowObscured"), reject)
-        requireNode(requireNotNull(flag), empty(flag) &&
-            (flag.attributes.isEmpty() || flag.attributes.size == 1 && flag.attribute("", "val") in booleans), reject)
+        for ((_, entry) in candidates) {
+            val flag = entry.elements().singleOrNull()
+            requireNode(entry, entry.isName(A, "ext") && entry.attributes.size == 1 &&
+                entry.attribute("", "uri")?.equals(SHADOW_FLAG, ignoreCase = true) == true &&
+                entry.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                flag != null && flag.isName(A14, "shadowObscured"), reject)
+            requireNode(requireNotNull(flag), empty(flag) &&
+                (flag.attributes.isEmpty() || !savedCasePair && flag.attributes.size == 1 && flag.attribute("", "val") in booleans), reject)
+        }
         // The flag only controls occlusion of an existing shadow. Other extensions or effects still require support.
-        return list.takeIf { list.elements().size == 1 &&
-            parent.elements().none { it.isName(A, "effectLst") || it.isName(A, "effectDag") } }
+        return list.takeIf { list.elements().size == candidates.size && !hasEffects }
     }
 
     private fun pictureLocks(parent: XmlElement, reject: (XmlElement, String) -> Nothing) {
@@ -107,7 +138,7 @@ internal object WordPictureMetadata {
         }
     }
 
-    private fun noFill(parent: XmlElement, reject: (XmlElement, String) -> Nothing) {
+    private fun noFill(parent: XmlElement, hasNoPictureStyle: Boolean, reject: (XmlElement, String) -> Nothing) {
         val elements = parent.elements()
         val fills = elements.filter { it.isName(A, "noFill") }
         for (node in fills) {
@@ -116,6 +147,11 @@ internal object WordPictureMetadata {
         }
         val lines = elements.filter { it.isName(A, "ln") }
         for (line in lines) {
+            if (hasNoPictureStyle && line.attributes.isEmpty() && empty(line)) {
+                requireNode(line, lines.size == 1, reject)
+                parent.children.remove(line)
+                continue
+            }
             val children = line.elements()
             val fill = children.firstOrNull { it.isName(A, "noFill") } ?: continue
             if (children.any { it.name.namespaceURI != A || it.name.localPart !in invisibleLineElements }) continue

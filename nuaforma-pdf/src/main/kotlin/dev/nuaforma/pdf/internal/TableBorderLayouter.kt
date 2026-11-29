@@ -46,8 +46,20 @@ internal object TableBorderLayouter {
                     rectangle.x + rectangle.width > width + tolerance || rectangle.top + rectangle.height > height + tolerance) {
                     throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Table border geometry exceeds its page")
                 }
-                painting += Triple(rectangle, edge.stroke, if (edge.horizontal) 2 else 0)
-
+                val order = if (edge.horizontal) 2 else 0
+                if (edge.stroke.lineStyle == PdfLineStyle.SOLID) {
+                    painting += Triple(rectangle, edge.stroke, order)
+                } else {
+                    val small = COMPOUND_BORDER_SMALL_GAP
+                    val large = stroke.width - 2 * small
+                    val forward = edge.stroke.lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP
+                    val first = if (forward) large else small
+                    val last = if (forward) small else large
+                    val bands = if (edge.horizontal) listOf(rectangle.copy(height = first),
+                        rectangle.copy(top = rectangle.top + first + small, height = last))
+                    else listOf(rectangle.copy(width = first), rectangle.copy(x = rectangle.x + first + small, width = last))
+                    bands.forEach { painting += Triple(it, edge.stroke, order) }
+                }
             }
             result += painting.sortedWith(compareBy<Triple<PositionedRectangle, PdfEdgeStroke, Int>> { it.third }.thenBy { it.second.priority }.thenBy { it.second.border.width }).map { it.first }
         }

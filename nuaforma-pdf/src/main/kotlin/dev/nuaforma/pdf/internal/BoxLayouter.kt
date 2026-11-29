@@ -55,7 +55,17 @@ internal object BoxLayouter {
         val available = resolved.height - padding.top - padding.bottom
         val excess = used > available + .001f
         if (excess && !resolved.visibleTextOverflow) overflow("Text exceeds frame content height", used, available)
-        val layoutHeight = if (excess) padding.top + used else resolved.height
+        val contentBottom = padding.top + used
+        val visibleWrappedOverflow = resolved.wrap == PdfBoxWrap.TOP_BOTTOM &&
+            resolved.anchor == PdfBoxAnchor.PARAGRAPH && resolved.verticalAlignment == PdfVerticalAlignment.TOP
+        if (excess && resolved.wrap == PdfBoxWrap.TOP_BOTTOM && !visibleWrappedOverflow && contentBottom > resolved.height + .001f)
+            overflow("Text leaves the fixed wrapped frame rectangle", contentBottom, resolved.height)
+        // Keep the frame rectangle (and its text-wrap contour) fixed even when text paints below it.
+        val layoutHeight = when {
+            excess && resolved.wrap == PdfBoxWrap.NONE -> contentBottom
+            excess && visibleWrappedOverflow -> maxOf(contentBottom, resolved.height)
+            else -> resolved.height
+        }
         if (excess && y + layoutHeight > page.height + .001f)
             overflow("Text below the frame exceeds the physical page", layoutHeight, page.height - y)
         val extra = if (excess) 0f else when (resolved.verticalAlignment) {

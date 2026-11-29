@@ -19,7 +19,7 @@ The DOCX adapter translates a qualified GDI EMF subset into request-local PNG pi
 
 Records cover solid/null brushes, basic/extended pens, lines, polygons, Bezier paths, rectangles, ellipses, rounded rectangles, bounded transforms/clipping, saved contexts, RGB source-copy DIBs and explicitly positioned text. Text uses configured physical font bytes and existing permission checks. There is no system-font substitution, Office invocation or external resource loading.
 
-Unknown records, EMF+ comments, GDI escapes, unsupported bitmaps and unqualified modes reject with an image-part diagnostic. Playground cleanup can remove that image and its reference while preserving surrounding band text and notes. Resource-limit/cancellation failures are not removable formatting.
+A single qualified EMF multiformat comment can carry a PDF alternative alongside ordinary GDI records. The conversion draws the classic EMF records and leaves the alternative untouched. Unknown records, EMF+ comments, GDI escapes, unsupported bitmaps and unqualified modes reject with an image-part diagnostic. Playground cleanup can remove that image and its reference while preserving surrounding band text and notes. Resource-limit/cancellation failures are not removable formatting.
 
 Limits include 4 MiB input, 20,000 records, 256 object handles, 32 saved contexts, 32,000 points and 64 clip operations. Raster limits are 4096 pixels per edge and 4,194,304 cumulative pixels per translation, alongside existing request byte limits. Identical image/size combinations share request-local results.
 

@@ -42,6 +42,30 @@ class ParagraphSpacingTest {
         assertEquals(14f, older.last().elements.filterIsInstance<PositionedText>().first().baseline - y.first())
     }
 
+    @Test
+    fun `an explicit break in the preceding paragraph applies the forced start spacing policy`() {
+        val style = PdfTextStyle("regular", 10f)
+        val note = PdfNote("spacing-note", PdfNoteKind.FOOTNOTE, PdfListValue("notes", 0, 1, "1"),
+            listOf(PdfParagraph(listOf(PdfNoteLabel(style), PdfTextRun(" Note", style)),
+                format = PdfParagraphFormat(exactLineHeight = 16f))))
+        val hardBreak = PdfParagraph(listOf(PdfPageBreak(style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 16f))
+        val next = paragraph("After").withSpacing(PdfParagraphSpacing(suppressBeforeAtForcedPageStart = true))
+
+        for (withNote in listOf(false, true)) {
+            val before = paragraph("Before").copy(runs = listOf(PdfTextRun("Before", style)) +
+                if (withNote) listOf(PdfNoteCall("spacing-call", note.id, style)) else emptyList())
+            fun baseline(after: PdfParagraph): Float {
+                val document = PdfDocument(page, listOf(before, hardBreak, after), PdfFlow(),
+                    notes = if (withNote) listOf(note) else emptyList())
+                val laid = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages
+                assertEquals(2, laid.size)
+                return DocumentLayouter.texts(laid.last().elements).single { it.text == "After" }.baseline
+            }
+
+            assertEquals(14f, baseline(next.withSpacing(PdfParagraphSpacing())) - baseline(next), .001f)
+        }
+    }
+
     @Test fun `cell edge gaps are suppressed without changing interior gaps or row fragmentation pieces`() {
         val table = PdfTable(listOf(150f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("One"), paragraph("Two"), paragraph("Three")))))))
         val cell = TableLayouter.measure(table, measure, table.columnWidths.sum()).cells.single()

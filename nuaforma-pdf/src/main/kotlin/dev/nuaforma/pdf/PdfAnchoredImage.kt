@@ -70,9 +70,12 @@ class PdfAnchoredImage private constructor(
     }
 }
 
-/** Fractions removed from each source edge before stretching into the declared physical rectangle. */
+/** Positive fractions trim the source. Bounded negative fractions expose a margin inside the image rectangle. */
 data class PdfImageCrop @JvmOverloads constructor(val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f, val left: Float = 0f) {
     init {
-        require(listOf(top, right, bottom, left).all { it.isFinite() && it in 0f..<1f } && top + bottom < 1f && left + right < 1f) { "Invalid image crop" }
+        require(listOf(top, right, bottom, left).all { it.isFinite() && it in -.25f..<1f } &&
+            maxOf(0f, top) + maxOf(0f, bottom) < 1f && maxOf(0f, left) + maxOf(0f, right) < 1f) {
+            "Invalid image crop"
+        }
     }
 }

@@ -153,12 +153,14 @@ class WordAuxiliaryPartsTest {
             ordinary + "</w:style>").toByteArray()))
         val accepted = qualified(typography).getValue(name)
         assertTrue(accepted.descendants().any { it.name.localPart == "sz" && it.attribute(PdfFixture.W, "val") == "400" })
+        assertDoesNotThrow { qualified(typography.replace("w:ascii=", "w:eastAsia=\"Liberation Sans\" w:ascii=")) }
         for (bad in listOf(
             "<w:rPr/>", typography.replace("<w:rPr>", "<w:rPr w:val=\"1\">"), typography.replace("<w:rPr>", "<w:rPr>text"),
             typography.replace("</w:rPr>", "<w:sz w:val=\"22\"/></w:rPr>"), typography.replace("w:sz", "w:szCs"),
             typography.replace("w:val=\"400\"", "w:val=\"401\""), typography.replace("w:val=\"400\"", "w:val=\"1\""),
             typography.replace("w:val=\"400\"", "w:val=\"bad\""), typography.replace("w:val=\"400\"", "w:other=\"400\""),
             typography.replace("w:hAnsi=\"Liberation Sans\"", "w:hAnsi=\"Another family\""),
+            typography.replace("w:ascii=", "w:eastAsia=\"Another family\" w:ascii="),
             typography.replace("Liberation Sans", "x".repeat(129)), typography.replace("Liberation Sans", " &#x9; "),
             typography.replace("Liberation Sans", "Liberation&#x9;Sans"), typography.replace("w:hAnsi=", "w:other="),
             typography.replace("w:val=\"aAbBcC\"", "w:val=\"auto\""), typography.replace("w:val=\"aAbBcC\"", "w:themeColor=\"accent1\""),
@@ -167,6 +169,41 @@ class WordAuxiliaryPartsTest {
             val error = assertThrows(NativeDocxReadException::class.java) { qualified(bad) }
             assertEquals("word/stylesWithEffects.xml", error.part)
             assertEquals("Active or divergent styles-with-effects formatting is not qualified", error.message)
+        }
+    }
+
+    @Test
+    fun `legacy style copies retain ordinary typography and spacing while differing active effects reject`() {
+        val ordinary = """<w:pPr><w:spacing w:after="140"/></w:pPr><w:rPr><w:rFonts w:ascii="Liberation Sans"
+            w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr>"""
+        val cachedBorder = """<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="4F81BD"
+            w:themeColor="accent1"/></w:pBdr>"""
+        val cachedTheme = """w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:cstheme="majorBidi""""
+        val edited = """<w:pPr><w:spacing w:after="300"/></w:pPr><w:rPr><w:rFonts $cachedTheme
+            w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:color w:val="111111"/></w:rPr>"""
+        val cached = """<w:pPr>$cachedBorder<w:spacing w:after="300"/></w:pPr><w:rPr><w:rFonts $cachedTheme/>
+            <w:color w:val="365F91" w:themeColor="accent1" w:themeShade="BF"/></w:rPr>"""
+        fun fixture(mode: Int, editedCopy: String): MutableMap<String, XmlElement> {
+            val bytes = parts()
+            bytes["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
+                <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/>
+                </w:compat></w:settings>""".toByteArray()
+            for ((part, layouts) in listOf("word/styles.xml" to (ordinary to edited),
+                "word/stylesWithEffects.xml" to ("" to editedCopy))) {
+                val extra = listOf(layouts.first, layouts.second).mapIndexed { index, layout ->
+                    """<w:style w:type="paragraph" w:styleId="Legacy$index"><w:name w:val="Legacy $index"/>$layout</w:style>"""
+                }.joinToString("")
+                bytes[part] = bytes.getValue(part).decodeToString().replace("</w:styles>", "$extra</w:styles>").toByteArray()
+            }
+            return normalize(bytes)
+        }
+        val accepted = fixture(14, cached)
+        assertFalse(accepted.containsKey("word/stylesWithEffects.xml"))
+        assertTrue(accepted.getValue("word/styles.xml").descendants().any { it.attribute(PdfFixture.W, "val") == "111111" })
+        assertThrows(NativeDocxReadException::class.java) { fixture(15, cached) }
+        for (unsafe in listOf(cached.replace("single", "double"), cached.replace("themeShade=\"BF\"", "themeShade=\"invalid\""),
+            cached.replace("</w:rPr>", "<w:shadow/></w:rPr>"))) {
+            assertThrows(NativeDocxReadException::class.java) { fixture(14, unsafe) }
         }
     }
 

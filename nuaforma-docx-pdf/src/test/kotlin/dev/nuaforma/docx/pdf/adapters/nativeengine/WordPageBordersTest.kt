@@ -7,6 +7,7 @@ import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
+import dev.nuaforma.pdf.PdfPageEdge
 import dev.nuaforma.pdf.PdfPageFrameDisplay
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -57,5 +58,21 @@ class WordPageBordersTest {
             frame(sides = edges.replaceFirst("""w:val="single"""", """w:val="double"""")),
             frame(sides = edges.replaceFirst("""w:space="24"""", """w:space="32"""")))
         for (source in cases) assertThrows(NativeDocxReadException::class.java) { WordPageBorders.read(source, page, ::reject) }
+    }
+
+    @Test
+    fun `opposite compound style names can preserve one wide outer stroke on all physical edges`() {
+        val compound = Regex("""<w:(top|right|bottom|left) w:val="single"""").replace(edges) { side ->
+            val name = side.groupValues[1]
+            val style = if (name in setOf("top", "left")) "thinThickMediumGap" else "thickThinMediumGap"
+            """<w:$name w:val="$style""""
+        }
+        val frame = WordPageBorders.read(frame(sides = compound), page, ::reject)
+        assertEquals(PdfPageEdge.entries.toSet(), frame.wideOuterEdges)
+        assertEquals(PdfBorder(.5f, PdfColor(127, 33, 73)), frame.border)
+        val mixedWithSolid = compound.replaceFirst("thickThinMediumGap", "single")
+        assertThrows(NativeDocxReadException::class.java) {
+            WordPageBorders.read(frame(sides = mixedWithSolid), page, ::reject)
+        }
     }
 }

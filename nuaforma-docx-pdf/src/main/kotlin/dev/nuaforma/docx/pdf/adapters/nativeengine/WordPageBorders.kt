@@ -8,9 +8,11 @@ import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
 import dev.nuaforma.pdf.PdfPageFrame
 import dev.nuaforma.pdf.PdfPageFrameDisplay
+import dev.nuaforma.pdf.PdfPageEdge
 
 /** Bounded physical page frames. A uniform stroke preserves the four mitered corners. */
 internal object WordPageBorders {
+    private val styles = setOf("single", "thinThickMediumGap", "thickThinMediumGap")
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
     fun validateSectionSource(section: XmlElement, reject: (XmlElement, String) -> Nothing) {
@@ -22,8 +24,9 @@ internal object WordPageBorders {
     fun read(root: XmlElement, page: PdfPage, reject: (XmlElement, String) -> Nothing): PdfPageFrame {
         val frame = parse(root, reject)
         val (top, right, bottom, left) = frame.offsets
-        if (top + bottom + 2 * frame.border.width >= page.height ||
-            left + right + 2 * frame.border.width >= page.width)
+        val extent = if (frame.wideOuterEdges == null) frame.border.width else 2 * frame.border.width
+        if (top + bottom + 2 * extent >= page.height ||
+            left + right + 2 * extent >= page.width)
             reject(root, "Page frame leaves no interior")
         return frame
     }
@@ -45,9 +48,10 @@ internal object WordPageBorders {
             reject(root, "Page frame requires four distinct sides")
         val edges = sides.map { side ->
             val target = elements.single { it.name.localPart == side }
+            val style = target.attribute(word, "val")
             if (!shape(target, setOf("val", "sz", "space", "color")) || target.elements().isNotEmpty() ||
-                target.attribute(word, "val") != "single")
-                reject(target, "Only a solid page-frame side is qualified")
+                style !in styles)
+                reject(target, "Only solid and qualified medium-gap page-frame sides are supported")
             val size = target.attribute(word, "sz")?.toIntOrNull()?.takeIf { it in 2..32 }
                 ?: reject(target, "Invalid page-frame width")
             val offset = target.attribute(word, "space")?.toIntOrNull()?.takeIf { it in 0..31 }
@@ -55,12 +59,20 @@ internal object WordPageBorders {
             val setting = target.attribute(word, "color") ?: "auto"
             val rgb = if (setting == "auto") 0 else setting.takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) }?.toInt(16)
                 ?: reject(target, "Invalid page-frame color")
-            offset.toFloat() to PdfBorder(size / 8f, PdfColor(rgb shr 16, (rgb shr 8) and 255, rgb and 255))
+            Triple(offset.toFloat(), PdfBorder(size / 8f, PdfColor(rgb shr 16, (rgb shr 8) and 255, rgb and 255)), style)
         }
         val border = edges.first().second
         if (edges.any { it.second != border }) reject(root, "Page-frame stroke must be uniform at the corners")
         val offsets = edges.map { it.first }
-        return PdfPageFrame(PdfMargins(offsets[0], offsets[1], offsets[2], offsets[3]), border, display)
+        val frame = PdfPageFrame(PdfMargins(offsets[0], offsets[1], offsets[2], offsets[3]), border, display)
+        if (edges.all { it.third == "single" }) return frame
+        if (edges.any { it.third == "single" }) reject(root, "Solid and compound sides cannot share a page frame")
+        val wideOuterEdges = PdfPageEdge.entries.filterIndexed { index, _ ->
+            val wideOutsideWhenLeading = edges[index].third == "thinThickMediumGap"
+            val leading = index == 0 || index == 3
+            wideOutsideWhenLeading == leading
+        }.toSet()
+        return frame.withCompoundStroke(wideOuterEdges)
     }
 
     private fun shape(node: XmlElement, attributes: Set<String>): Boolean =

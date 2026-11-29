@@ -20,9 +20,11 @@ class NativePdfFont @JvmOverloads constructor(
     val resourceId: String? = null,
 ) {
     private val content = bytes.copyOf()
+    internal val postScriptNames: Set<String>
     init {
         require(content.size in 1..8_388_608) { "Invalid native PDF font size" }
         val metadata = PdfFontMetadata.read(content)
+        postScriptNames = metadata.postScriptNames
         require(family in metadata.families && face == metadata.face) { "Native PDF font family or face does not match its metadata" }
         require(resourceId == null || resourceId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))) { "Invalid native font resource identifier" }
     }

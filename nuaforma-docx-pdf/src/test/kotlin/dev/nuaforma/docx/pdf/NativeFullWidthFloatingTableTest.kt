@@ -88,13 +88,108 @@ class NativeFullWidthFloatingTableTest {
         rejected(xml.replace("<w:tblOverlap w:val=\"never\"/>", ""), "A full-width text-relative table needs a nonoverlap rule")
         rejected(xml.replace(anchor, margin).replace("w:val=\"never\"", "w:val=\"overlap\""), "Overlapping floating tables are not qualified")
         rejected(xml.replace("w:val=\"never\"", "w:val=\"overlap\""), "Only the qualified nonoverlapping text-relative table position is supported")
-        rejected(xml.replace(anchor, margin.replace("180", "181")), "The text-relative margin anchor has unsupported side clearance")
+        rejected(xml.replace(anchor, margin.replace("180", "181")), "The text-relative horizontal anchor has unsupported positioning or side clearance")
         rejected(xml.replace("w:rightFromText=\"180\"", "w:rightFromText=\"181\""), "Only a qualified text-relative table position is supported")
         rejected(xml.replace("w:vertAnchor=\"text\"", "w:vertAnchor=\"page\""), "Only a qualified text-relative table position is supported")
         rejected(xml.replace(anchor, margin.replace("horzAnchor=\"margin\"", "horzAnchor=\"page\"")), "Unsupported horizontal floating table reference")
     }
 
-    private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean, automatic: Boolean = false): ByteArray {
+    @Test
+    fun `a fixed margin-relative table keeps its physical horizontal offset`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = false))
+        val document = parts.getValue(part).decodeToString()
+
+        fun read(offset: String, extra: String = "", anchor: String? = "margin"): PdfTable {
+            val horizontal = anchor?.let { """w:horzAnchor="$it" """ }.orEmpty()
+            val source = document.replace("w:tblpY=\"1\"", """${horizontal}w:tblpX="$offset" w:tblpY="482" $extra""")
+            val input = PdfFixture.zip(parts + (part to source.toByteArray()))
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+                .blocks.filterIsInstance<PdfTable>().single()
+        }
+
+        val unshifted = read("0")
+        assertEquals(24.05f, unshifted.textRelativeTopOffset)
+        for ((twips, points) in listOf("708" to 35.4f, "2400" to 120f)) {
+            val expected = unshifted.leftIndent + points
+            assertEquals(expected, read(twips).leftIndent, .001f)
+            assertEquals(expected, read(twips, anchor = "text").leftIndent, .001f)
+            assertEquals(expected, read(twips, anchor = null).leftIndent, .001f)
+        }
+        for ((twips, expected) in listOf("-1" to "Invalid floating table left offset",
+            "32768" to "Invalid floating table left offset",
+            "32767" to "Text-relative tables require a fixed left-aligned table inside ordinary body flow")) {
+            assertEquals(expected, assertThrows(NativeDocxReadException::class.java) { read(twips) }.message)
+        }
+        assertThrows(NativeDocxReadException::class.java) { read("40", "w:tblpXSpec=\"center\"") }
+        assertThrows(NativeDocxReadException::class.java) { read("40", anchor = "page") }
+    }
+
+    @Test
+    fun `a near full margin centered table reserves its height in body flow`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 460))
+        val document = parts.getValue(part).decodeToString()
+        val positioned = document.replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="124"""")
+        val pattern = Regex("BEFORE_TABLE|FIRST_CELL|SECOND_CELL|AFTER_TABLE")
+        for (layout in listOf("fixed", "autofit")) {
+            val xml = positioned.replace("w:type=\"fixed\"", "w:type=\"$layout\"")
+            val input = PdfFixture.zip(parts + (part to xml.toByteArray()))
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+            val table = model.blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(6.15f, table.textRelativeTopOffset)
+            assertTrue(table.reserveAnchoredTableSpace)
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, pattern)
+                val before = markers.getValue("BEFORE_TABLE")
+                val first = markers.getValue("FIRST_CELL")
+                val after = markers.getValue("AFTER_TABLE")
+                assertEquals(before.x + 11.5f + table.cellMargins.left, first.x, .2f)
+                assertTrue(after.y >= first.y + 13.9f)
+                assertEquals(before.x, after.x, .01f)
+            }
+        }
+        val unsupported = PdfFixture.unzip(template(support, floating = true, full = false)).toMutableMap()
+        unsupported[part] = unsupported.getValue(part).decodeToString()
+            .replace("w:vertAnchor=", """w:horzAnchor="margin" w:tblpXSpec="center" w:vertAnchor=""").toByteArray()
+        val output = ByteArrayOutputStream()
+        assertThrows(GenerationException::class.java) { support.generate(PdfFixture.zip(unsupported), "standard", output) }
+        assertEquals(0, output.size())
+    }
+
+    @Test
+    fun `margin-centered tables with wider side gaps require blank flow to the next explicit page break`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 1248))
+        val document = parts.getValue(part).decodeToString()
+            .replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="124"""")
+        val breakOnly = """<w:p><w:r><w:br w:type="page"/></w:r></w:p>"""
+        val isolated = document.replace("</w:tbl>", "</w:tbl><w:p/>$breakOnly")
+        fun bytes(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()))
+
+        Loader.loadPDF(support.generate(bytes(isolated), "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(31.2f + 5.4f, markers.getValue("1:FIRST_CELL").x - markers.getValue("1:BEFORE_TABLE").x, .2f)
+            assertEquals(1, markers.getValue("1:FIRST_CELL").page)
+            assertEquals(2, markers.getValue("2:AFTER_TABLE").page)
+        }
+        val nearbyText = isolated.replace("<w:p/>$breakOnly", paragraph("NEARBY_TEXT") + breakOnly)
+        for (unqualified in listOf(document, nearbyText)) {
+            val problem = assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes(unqualified))
+            }
+            assertEquals(part, problem.part)
+            assertEquals("Text-relative tables require a fixed left-aligned table inside ordinary body flow", problem.message)
+        }
+    }
+
+    private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
+        automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
         val part = "word/document.xml"
         val document = parts.getValue(part).decodeToString()
@@ -106,7 +201,7 @@ class NativeFullWidthFloatingTableTest {
         }
 
         val area = metric("pgSz", "w") - metric("pgMar", "left") - metric("pgMar", "right")
-        val width = if (full) area - if (automatic) 20 else 4 else 5200
+        val width = if (full) area - (spareTwips ?: if (automatic) 20 else 4) else 5200
         val left = width / 2
         val right = width - left
         val clearance = if (automatic) 187 else 180

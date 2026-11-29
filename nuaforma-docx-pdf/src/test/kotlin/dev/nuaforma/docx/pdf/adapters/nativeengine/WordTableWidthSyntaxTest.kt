@@ -40,6 +40,33 @@ class WordTableWidthSyntaxTest {
     }
 
     @Test
+    fun `two identical table layout declarations normalize to one`() {
+        for (type in listOf("fixed", "autofit")) {
+            val layout = """<w:tblLayout w:type="$type"/>"""
+            val root = xml.read("""<w:tblPr xmlns:w="$word">$layout$layout</w:tblPr>""".toByteArray())
+            assertTrue(WordTableWidths.normalizeSource(root, ::reject))
+            assertEquals(type, root.elements().single().attribute(word, "type"))
+            assertFalse(WordTableWidths.normalizeSource(root, ::reject))
+        }
+    }
+
+    @Test
+    fun `consistent flat row preferences can redistribute the same total fixed grid width`() {
+        fun row(second: Int, total: Int = 4000, extra: String = ""): XmlElement {
+            val cells = listOf(total - second, second).joinToString("") { width ->
+                """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$extra</w:tcPr><w:p/></w:tc>"""
+            }
+            return xml.read("""<w:tr xmlns:w="$word">$cells</w:tr>""".toByteArray())
+        }
+        val saved = listOf(100f, 100f)
+        val original = row(1400)
+        assertEquals(listOf(130f, 70f), WordTableWidths.commonPhysicalGrid(listOf(original, row(1400)), saved))
+        assertNull(WordTableWidths.commonPhysicalGrid(listOf(original, row(1600)), saved))
+        assertNull(WordTableWidths.commonPhysicalGrid(listOf(row(1400, total = 4100)), saved))
+        assertNull(WordTableWidths.commonPhysicalGrid(listOf(row(1400, extra = """<w:gridSpan w:val="2"/>""")), saved))
+    }
+
+    @Test
     fun `malformed spellings unsupported precision and out of range values reject before normalization`() {
         for ((value, unit) in listOf("-1" to "dxa", "1e3" to "dxa", ".5" to "dxa", "288000.1" to "dxa",
             "1%" to "dxa", "100.000001%" to "pct", "0.01%" to "pct", "5001.0" to "pct", "0.1" to "auto")) {
@@ -47,6 +74,8 @@ class WordTableWidthSyntaxTest {
         }
         for (content in listOf("""<w:tblW w:w="100%" w:type="pct" extra="1"/>""",
             """<w:tblW w:w="100%" w:type="pct"/><w:tblW w:w="5000" w:type="pct"/>""",
+            """<w:tblLayout w:type="fixed"/><w:tblLayout w:type="autofit"/>""",
+            """<w:tblLayout w:type="fixed"/><w:tblLayout w:type="fixed" extra="1"/>""",
             """<w:tblW w:w="100%" w:type="pct">text</w:tblW>""")) {
             val root = xml.read("""<w:tblPr xmlns:w="$word">$content</w:tblPr>""".toByteArray())
             assertThrows(NativeDocxReadException::class.java) { WordTableWidths.normalizeSource(root, ::reject) }

@@ -1,8 +1,12 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -45,6 +49,76 @@ class NativeThemedTableBorderTest {
             """w:themeColor="text1" w:themeTint="Z9"""", """w:themeColor="text1" w:themeTint="99" w:themeShade="BF"""")) {
             support.rejectChanged(source, part, "top") { fixture(it, true, """w:color="DE2222" $invalid""") }
         }
+    }
+
+    @Test
+    fun `a thin inset or outset wins the shared edge against a thicker single line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val document = parts.getValue(part).decodeToString()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("<w:compatSetting[^>]*w:name=\"compatibilityMode\"[^>]*/>"), "")
+            .replace("</w:compat>", "$mode</w:compat>").toByteArray()
+
+        fun paint(left: String, right: String) = Loader.loadPDF(support.generate(
+            PdfFixture.zip(parts + (part to sharedEdge(document, left, right).toByteArray())), "standard",
+        )).use { PDFRenderer(it).renderImageWithDPI(0, 144f) }
+
+        val dominant = """w:val="single" w:sz="4" w:color="225588" """
+        val ordinary = """w:val="single" w:sz="8" w:color="CC4422" """
+        val expected = paint(dominant, dominant)
+        for (style in listOf("inset", "outset")) {
+            val raised = dominant.replace("single", style)
+            for ((left, right) in listOf(raised to ordinary, ordinary to raised)) {
+                assertImagesMatch(expected, paint(left, right)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+    }
+
+
+    @Test
+    fun `saved physical auto widths preserve mixed outer rules and internal grid strokes`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val document = parts.getValue(part).decodeToString()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("""<w:compatSetting[^>]*w:name="compatibilityMode"[^>]*/>"""), "")
+            .replace("</w:compat>", "$mode</w:compat>").toByteArray()
+        val color = """w:color="237D5F""""
+        val fixed = fixture(document, true, color).replace(Regex("<w:(left|right) w:val=.+?/>"), "")
+            .replace("""<w:top w:val="single" w:sz="6"""", """<w:top w:val="single" w:sz="18"""")
+            .replace("""<w:bottom w:val="single" w:sz="6"""", """<w:bottom w:val="single" w:sz="18"""")
+        val automatic = fixed.replace("""<w:tblLayout w:type="fixed"/>""", "")
+        fun zip(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()))
+        fun image(xml: String) = Loader.loadPDF(support.generate(zip(xml), "standard"))
+            .use { PDFRenderer(it).renderImageWithDPI(0, 96f) }
+        assertImagesMatch(image(fixed), image(automatic)) {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        val wrong = automatic.replaceFirst("""<w:tcW w:w="2500"""", """<w:tcW w:w="2490"""")
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(zip(wrong))
+        }
+    }
+
+    private fun sharedEdge(xml: String, left: String, right: String): String {
+        val original = fixture(xml, false, """w:color="000000"""")
+        val leftEdge = """<w:tcBorders><w:right $left/></w:tcBorders>"""
+        val rightEdge = """<w:tcBorders><w:left $right/></w:tcBorders>"""
+        val leftCell = original.substringBefore("</w:tcPr>")
+            .replace(Regex("<w:tcBorders>.*?</w:tcBorders>"), leftEdge)
+        val second = original.substringAfter("</w:tcPr>")
+        return leftCell + "</w:tcPr>" + second.replaceFirst("</w:tcPr>", rightEdge + "</w:tcPr>")
     }
 
     private fun fixture(xml: String, wholeTable: Boolean, color: String): String {

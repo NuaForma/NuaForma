@@ -98,12 +98,17 @@ internal object ReferenceLayouter {
             } }
             listOf(p.copy(runs = runs))
         }
-        val headings = DocumentTransforms.bodyParagraphs(resolved).mapNotNull { p ->
+        val body = DocumentTransforms.bodyParagraphs(resolved)
+
+        fun heading(p: PdfParagraph, level: Int): Heading? {
             val semantic = requireNotNull(p.semantics)
-            if (semantic.role != PdfSemanticRole.HEADING) null else {
-                val title = LogicalStructureBuilder.paragraphText(p, includeNoteCalls = false).orEmpty().replace(Regex("\\s+"), " ").trim()
-                if (title.isEmpty()) null else Heading(p, semantic.id, semantic.level ?: 0, title)
-            }
+            val title = LogicalStructureBuilder.paragraphText(p, includeNoteCalls = false).orEmpty().replace(Regex("\\s+"), " ").trim()
+            return title.takeIf { it.isNotEmpty() }?.let { Heading(p, semantic.id, level, it) }
+        }
+
+        val headings = body.mapNotNull { p ->
+            val semantic = requireNotNull(p.semantics)
+            if (semantic.role == PdfSemanticRole.HEADING) heading(p, semantic.level ?: 0) else null
         }
         val required = fields.filter { it.linked }.mapNotNull { it.target }.toMutableSet()
         resolved.allParagraphs().flatMap { it.runs }.forEach { run ->
@@ -114,11 +119,24 @@ internal object ReferenceLayouter {
             }
             (navigation?.link as? PdfLink.Internal)?.let { required += it.destination }
         }
-        val hasContents = resolved.allParagraphs().any { it.contents != null }
-        if (hasContents) {
-            if (headings.isEmpty()) unsupported("Contents require at least one logical heading")
-            if (headings.any { it.paragraph.format.textDirection != null }) unsupported("Bidi contents are not qualified")
-            if (resolved.allParagraphs().any { it.contents?.linked == true }) required += headings.map { it.id }
+        val contentsEntries = resolved.allParagraphs().filter { it.contents != null }.associate { p ->
+            val contents = requireNotNull(p.contents)
+            val levels = contents.entryLevels
+            val selected = if (levels == null) {
+                if (headings.isEmpty()) unsupported("Contents require at least one logical heading")
+                if (headings.any { it.paragraph.format.textDirection != null }) unsupported("Bidi contents are not qualified")
+                if (contents.linked) required += headings.map { it.id }
+                headings.filter { candidate -> contents.levels.any { it.level == candidate.level } }
+            } else {
+                val matched = body.mapNotNull { candidate ->
+                    levels[requireNotNull(candidate.semantics).id]?.let { heading(candidate, it) }
+                }
+                if (matched.size != levels.size) unsupported("Contents entries require visible body paragraphs")
+                if (matched.any { it.paragraph.format.textDirection != null }) unsupported("Bidi contents are not qualified")
+                if (contents.linked) required += matched.map { it.id }
+                matched
+            }
+            requireNotNull(p.semantics).id to selected
         }
         val byId = headings.associateBy { it.id }
 
@@ -145,7 +163,7 @@ internal object ReferenceLayouter {
             val contents = p.contents
             if (contents == null) listOf(destination(p)) else {
                 val parent = requireNotNull(p.semantics).id
-                val selected = headings.filter { heading -> contents.levels.any { it.level == heading.level } }
+                val selected = contentsEntries.getValue(parent)
                 if (selected.isEmpty()) unsupported("No headings match the contents levels")
                 selected.mapIndexed { index, heading ->
                     val level = contents.levels.single { it.level == heading.level }

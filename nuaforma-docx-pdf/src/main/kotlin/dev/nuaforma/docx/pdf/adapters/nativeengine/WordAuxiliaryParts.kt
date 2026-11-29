@@ -99,10 +99,15 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
         val first = a.associateBy { it.attribute(word, "styleId") }
         val second = b.associateBy { it.attribute(word, "styleId") }
         valid(first.size == a.size && second.size == b.size && null !in first && null !in second && first.keys.containsAll(second.keys), part, effects, "Ambiguous or divergent styles-with-effects definitions")
-        valid(attributes(original) == attributes(effects) && equivalentChildren(original, effects, "style"), part, effects, "Divergent styles-with-effects defaults")
+        valid(attributes(original) == attributes(effects) && equivalentChildren(original, effects, setOf("style")), part, effects, "Divergent styles-with-effects defaults")
+        val oldOfficeLayout = parts["word/settings.xml"]?.descendants()?.filter { node ->
+            node.name == QName(word, "compatSetting") && node.attribute(word, "name") == "compatibilityMode" &&
+                node.attribute(word, "uri") == "http://schemas.microsoft.com/office/word"
+        }?.singleOrNull()?.attribute(word, "val") == "14"
         for ((id, node) in second) {
             val ordinary = requireNotNull(first[id])
-            valid(equivalent(ordinary, node) || ordinaryRunTypography(ordinary, node),
+            valid(equivalent(ordinary, node) || ordinaryRunTypography(ordinary, node) ||
+                oldOfficeLayout && ordinaryLegacyTypographyAndBorders(ordinary, node),
                 part, node, "Active or divergent styles-with-effects formatting is not qualified")
         }
         val extra = first.keys - second.keys
@@ -162,7 +167,12 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
         val original = ordinary.elements().singleOrNull { it.name == name } ?: return false
         if (effects.elements().any { it.name == name } || ordinary.attribute(word, "type") != "paragraph" ||
             original.attributes.isNotEmpty() || !whitespace(original) ||
-            attributes(ordinary) != attributes(effects) || !equivalentChildren(ordinary, effects, "rPr")) return false
+            attributes(ordinary) != attributes(effects) || !equivalentChildren(ordinary, effects, setOf("rPr"))) return false
+        return explicitRunTypography(original)
+    }
+
+    private fun explicitRunTypography(original: XmlElement): Boolean {
+        if (!plainBag(original)) return false
         val properties = original.elements()
         if (properties.isEmpty() || properties.map { it.name }.distinct().size != properties.size) return false
         return properties.all { property ->
@@ -170,7 +180,8 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
                 when (property.name.localPart) {
                     "rFonts" -> {
                         val ascii = property.attribute(word, "ascii")
-                        property.attributes.keys == setOf(QName(word, "ascii"), QName(word, "hAnsi")) &&
+                        property.attributes.keys.all { it.namespaceURI == word && it.localPart in setOf("ascii", "hAnsi", "eastAsia") } &&
+                            property.attribute(word, "eastAsia") in setOf(null, ascii) &&
                             !ascii.isNullOrBlank() && ascii.length <= 128 && ascii.none(Char::isISOControl) &&
                             property.attribute(word, "hAnsi") == ascii
                     }
@@ -182,6 +193,78 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
                 }
         }
     }
+
+    /** Word uses these ordinary paragraph edits over its saved Office 2010 style copy. */
+    private fun ordinaryLegacyTypographyAndBorders(ordinary: XmlElement, effects: XmlElement): Boolean {
+        val excluded = setOf("pPr", "rPr")
+        if (ordinary.attribute(word, "type") != "paragraph" || attributes(ordinary) != attributes(effects) ||
+            !equivalentChildren(ordinary, effects, excluded)) return false
+        fun bag(node: XmlElement, name: String) =
+            node.elements().filter { it.name == QName(word, name) }
+        val all = excluded.flatMap { listOf(bag(ordinary, it), bag(effects, it)) }
+        if (all.any { it.size > 1 || it.any { record -> !plainBag(record) } }) return false
+        val firstParagraph = bag(ordinary, "pPr").singleOrNull()
+        val savedParagraph = bag(effects, "pPr").singleOrNull()
+        val firstRun = bag(ordinary, "rPr").singleOrNull()
+        val savedRun = bag(effects, "rPr").singleOrNull()
+        return legacyParagraphEdits(firstParagraph, savedParagraph) && legacyRunEdits(firstRun, savedRun)
+    }
+
+    private fun plainBag(node: XmlElement) = node.attributes.isEmpty() && whitespace(node) &&
+        node.elements().map { it.name }.distinct().size == node.elements().size
+
+    private fun legacyParagraphEdits(ordinary: XmlElement?, saved: XmlElement?): Boolean {
+        if (ordinary == null) return saved == null
+        if (saved == null) {
+            val spacing = ordinary.elements().singleOrNull() ?: return false
+            return spacing.name == QName(word, "spacing") && leaf(spacing) &&
+                spacing.attributes.keys == setOf(QName(word, "after")) && spacing.attribute(word, "after")?.toIntOrNull() in 0..31_680
+        }
+        if (equivalent(ordinary, saved)) return true
+        val border = saved.elements().singleOrNull { it.name == QName(word, "pBdr") } ?: return false
+        val bottom = border.elements().singleOrNull()?.takeIf { it.name == QName(word, "bottom") } ?: return false
+        return ordinary.elements().none { it.name == border.name } && plainBag(border) &&
+            equivalentChildren(ordinary, saved, setOf("pBdr")) && leaf(bottom) &&
+            bottom.attributes.keys == setOf("val", "sz", "space", "color", "themeColor").mapTo(mutableSetOf()) { QName(word, it) } &&
+            bottom.attribute(word, "val") == "single" && bottom.attribute(word, "sz")?.toIntOrNull() in 2..96 &&
+            bottom.attribute(word, "space")?.toIntOrNull() in 0..31 && rgb(bottom.attribute(word, "color")) &&
+            themeColor(bottom.attribute(word, "themeColor"))
+    }
+
+    private fun legacyRunEdits(ordinary: XmlElement?, saved: XmlElement?): Boolean {
+        if (ordinary == null) return saved == null
+        if (saved == null) return explicitRunTypography(ordinary)
+        val allowedDifferences = setOf("rFonts", "color")
+        if (!equivalentChildren(ordinary, saved, allowedDifferences)) return false
+        for (name in allowedDifferences) {
+            val a = ordinary.elements().singleOrNull { it.name == QName(word, name) }
+            val b = saved.elements().singleOrNull { it.name == QName(word, name) }
+            if (a == null || b == null) {
+                if (a != null || b != null) return false
+                continue
+            }
+            if (equivalent(a, b)) continue
+            if (!leaf(a) || !leaf(b)) return false
+            if (name == "rFonts") {
+                val ascii = a.attribute(word, "ascii")
+                val direct = setOf(QName(word, "ascii"), QName(word, "hAnsi"))
+                if (ascii.isNullOrBlank() || ascii.length > 128 || ascii.any(Char::isISOControl) ||
+                    a.attribute(word, "hAnsi") != ascii || a.attributes - direct != b.attributes ||
+                    b.attributes.keys != setOf("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme").mapTo(mutableSetOf()) { QName(word, it) } ||
+                    b.attributes.values.any { it !in setOf("majorHAnsi", "majorEastAsia", "majorBidi", "minorHAnsi", "minorEastAsia", "minorBidi") }) return false
+            } else {
+                if (a.attributes.keys != setOf(QName(word, "val")) || !rgb(a.attribute(word, "val")) ||
+                    b.attributes.keys.any { it.namespaceURI != word || it.localPart !in setOf("val", "themeColor", "themeShade") } ||
+                    !rgb(b.attribute(word, "val")) || !themeColor(b.attribute(word, "themeColor")) ||
+                    b.attribute(word, "themeShade")?.matches(Regex("[0-9a-fA-F]{2}")) == false) return false
+            }
+        }
+        return true
+    }
+
+    private fun leaf(node: XmlElement) = node.elements().isEmpty() && whitespace(node)
+    private fun rgb(value: String?) = value?.matches(Regex("[0-9a-fA-F]{6}")) == true
+    private fun themeColor(value: String?) = value != null && value != "none" && WordThemeColors.supportsBorderRole(value)
 
     companion object {
         const val INTELLIGENCE_PART = "word/intelligence2.xml"
@@ -220,9 +303,9 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
         return result
     }
 
-    private fun equivalentChildren(a: XmlElement, b: XmlElement, exclude: String? = null): Boolean {
+    private fun equivalentChildren(a: XmlElement, b: XmlElement, exclude: Set<String> = emptySet()): Boolean {
         fun children(node: XmlElement) = node.children.filterNot {
-            it is XmlComment || it is XmlText && it.text.isBlank() || it is XmlElement && it.name == QName(word, exclude.orEmpty())
+            it is XmlComment || it is XmlText && it.text.isBlank() || it is XmlElement && it.name.namespaceURI == word && it.name.localPart in exclude
         }
 
         fun ordered(node: XmlElement): List<XmlNode> {

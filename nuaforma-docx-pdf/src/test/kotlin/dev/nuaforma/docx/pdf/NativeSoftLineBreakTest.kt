@@ -110,6 +110,40 @@ class NativeSoftLineBreakTest {
     }
 
     @Test
+    fun `ordinary table cells ignore saved page and column breaks but retain soft lines`() {
+        val support = NativeWordFeatureSupport(temporary)
+        for (paper in listOf("a4", "letter")) {
+            val parts = PdfFixture.unzip(support.bytes("/soft-line-breaks/table-bands/$paper/source.docx"))
+            val document = parts.getValue("word/document.xml").decodeToString()
+            val firstCell = document.indexOf("<w:tc>")
+            val firstParagraph = document.indexOf("<w:p>", firstCell)
+            val last = document.indexOf("</w:p>", firstParagraph) + "</w:p>".length
+            assertTrue(firstCell >= 0 && firstParagraph > firstCell && last > firstParagraph)
+
+            fun render(control: String): PDDocument {
+                val replacement = """<w:p><w:r><w:t>ONE</w:t>$control<w:t xml:space="preserve"> TWO</w:t></w:r></w:p>"""
+                val body = document.replaceRange(firstParagraph, last, replacement)
+                return Loader.loadPDF(support.generate(PdfFixture.zip(parts + ("word/document.xml" to body.toByteArray())), "standard"))
+            }
+
+            render("").use { without ->
+                val expected = PDFRenderer(without).renderImageWithDPI(0, 96f)
+                for (kind in listOf("page", "column")) render("""<w:br w:type="$kind"/>""").use { actual ->
+                    assertEquals(without.numberOfPages, actual.numberOfPages)
+                    assertEquals(text(without), text(actual))
+                    sameImage(expected, PDFRenderer(actual).renderImageWithDPI(0, 96f))
+                }
+                render("<w:br/>").use { soft ->
+                    val ordinary = support.positions(without, Regex("ONE|TWO"))
+                    val split = support.positions(soft, Regex("ONE|TWO"))
+                    assertEquals(ordinary.getValue("ONE").y, ordinary.getValue("TWO").y)
+                    assertTrue(split.getValue("ONE").y < split.getValue("TWO").y)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `malformed original controls and active clear page or column policies reject before output`() {
         val support = NativeWordFeatureSupport(temporary)
         for (bad in listOf("<w:br w:type=\"invalid\"/>", "<w:br w:clear=\"invalid\"/>", "<w:br type=\"page\"/>",

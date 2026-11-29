@@ -135,13 +135,64 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
-    fun `page restarts and active notes in multiple sections remain explicit source failures`() {
+    fun `continuous footnotes follow their section and preserve destinations and numbering`() {
+        val provider = provider()
+        for (letter in listOf(false, true)) {
+            val parts = PdfFixture.unzip(source(letter, true)).toMutableMap()
+            val width = if (letter) 12240 else 11906
+            val height = if (letter) 15840 else 16838
+            fun section(w: Int, h: Int, landscape: Boolean) =
+                """<w:sectPr><w:pgSz w:w="$w" w:h="$h"${if (landscape) " w:orient=\"landscape\"" else ""}/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
+            for ((first, second) in listOf(true to true, true to false, false to true)) {
+                fun paragraph(text: String, note: Int?) = """<w:p><w:r><w:t>$text</w:t></w:r>${note?.let {
+                    """<w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="$it"/></w:r>"""
+                } ?: ""}</w:p>"""
+                val boundary = """<w:p><w:pPr>${section(width, height, false)}</w:pPr></w:p>"""
+                val body = paragraph("FIRST_BODY", 1.takeIf { first }) + boundary +
+                    paragraph("SECOND_BODY", 2.takeIf { second }) + section(height, width, true)
+                parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$body</w:body></w:document>""".toByteArray()
+                val input = PdfFixture.zip(parts)
+                val profiles = if (first && second) listOf("standard", "pdfa-3b") else listOf("standard")
+                for (profile in profiles) Loader.loadPDF(pdf(provider, input, profile)).use { document ->
+                    assertEquals(2, document.numberOfPages)
+                    val names = document.documentCatalog.names?.dests?.names.orEmpty()
+                    for ((index, exists) in listOf(first, second).withIndex()) {
+                        val page = document.getPage(index)
+                        assertEquals((if (index == 0) width else height) / 20f, page.mediaBox.width, .1f)
+                        assertEquals((if (index == 0) height else width) / 20f, page.mediaBox.height, .1f)
+                        val text = PDFTextStripper().apply { startPage = index + 1; endPage = index + 1 }.getText(document)
+                        assertTrue(text.contains(if (index == 0) "FIRST_BODY" else "SECOND_BODY"))
+                        assertEquals(exists, text.contains("NOTE0${index + 1}"))
+                        assertFalse(text.contains("NOTE0${2 - index}"))
+                        assertEquals(if (exists) 2 else 0, page.annotations.size)
+                        for (suffix in listOf("", "-call")) {
+                            val destination = names["source-footnote${index + 1}$suffix"]
+                            if (exists) assertSame(page.cosObject, destination?.page?.cosObject)
+                            else assertNull(destination)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `active footnote restarts and section-specific policies remain explicit source failures`() {
         val original = PdfFixture.unzip(source(false, true)).toMutableMap()
         val xml = original.getValue("word/document.xml").decodeToString()
+        val settings = original.getValue("word/settings.xml").decodeToString()
         val section = """<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
-        for ((document, message) in listOf(xml.replace("w:val=\"continuous\"", "w:val=\"eachPage\"") to "restarts",
-            xml.replaceFirst("</w:pPr>", "$section</w:pPr>") to "one paginated section")) {
+        val sectionLocal = xml.replaceFirst("</w:pPr>", "$section</w:pPr>")
+        val global = sectionLocal.replace(Regex("<w:footnotePr>.*?</w:footnotePr>"), "")
+        val restarting = settings.replace("</w:settings>", """<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr></w:settings>""")
+        val cases = listOf(
+            Triple(xml.replace("continuous", "eachPage"), settings, "restarts"),
+            Triple(sectionLocal, settings, "document-wide footnote policy"),
+            Triple(global, restarting, "continuous numbering")
+        )
+        for ((document, policy, message) in cases) {
             original["word/document.xml"] = document.toByteArray()
+            original["word/settings.xml"] = policy.toByteArray()
             val failure = assertThrows(IllegalArgumentException::class.java) {
                 NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(original))
             }

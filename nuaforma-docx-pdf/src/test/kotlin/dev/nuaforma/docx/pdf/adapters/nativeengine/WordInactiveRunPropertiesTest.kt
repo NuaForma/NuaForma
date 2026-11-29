@@ -44,11 +44,19 @@ class WordInactiveRunPropertiesTest {
     @Test
     fun `zero positioning does not affect numbering text but other shifts are preserved`() {
         for (value in listOf("0", "+000", "-0")) {
-            val input = root("""<w:position w:val="$value"/><w:w w:val="100"/>""")
+            val properties = """<w:position w:val="$value"/><w:w w:val="100"/>"""
+            val input = xml.read("""
+                <w:numbering xmlns:w="$word"><w:abstractNum><w:lvl><w:rPr>$properties</w:rPr></w:lvl></w:abstractNum></w:numbering>
+            """.trimIndent().toByteArray())
             assertTrue(WordInactiveRunProperties.normalizeSource(input, ::reject))
-            assertEquals(listOf("w"), input.elements().map { it.name.localPart })
+            val run = input.descendants().single { it.name.localPart == "rPr" }
+            assertEquals(listOf("w"), run.elements().map { it.name.localPart })
+
+            val reset = root(properties)
+            assertFalse(WordInactiveRunProperties.normalizeSource(reset, ::reject))
+            assertEquals(0f, WordInactiveRunProperties.baselinePosition(reset.elements().first(), ::reject))
         }
-        val none = root("""<w:em w:val="none"/><w:position w:val="0"/>""")
+        val none = root("""<w:em w:val="none"/>""")
         assertTrue(WordInactiveRunProperties.normalizeSource(none, ::reject))
         assertTrue(none.elements().isEmpty())
         val visible = root("""<w:em w:val="dot"/>""")
@@ -58,6 +66,24 @@ class WordInactiveRunPropertiesTest {
         assertFalse(WordInactiveRunProperties.normalizeSource(active, ::reject))
         assertEquals("-2", active.elements().single().attribute(word, "val"))
         assertThrows(NativeDocxReadException::class.java) { WordInactiveRunProperties.normalizeSource(root("<w:position/>"), ::reject) }
+    }
+
+    @Test
+    fun `coincident black numbering shadows preserve only the visible black label ink`() {
+        val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        val ink = """<w:color w:val="000000"/>"""
+        val shadow = """<e:shadow e:blurRad="0" e:dist="0" e:dir="0" e:sx="0" e:sy="0" e:kx="0" e:ky="0" e:algn="none"><e:srgbClr e:val="000000"/></e:shadow>"""
+        fun numbering(contents: String) = xml.read(
+            """<w:numbering xmlns:w="$word" xmlns:e="$word14"><w:abstractNum><w:lvl><w:rPr>$contents</w:rPr></w:lvl></w:abstractNum></w:numbering>""".toByteArray())
+        val accepted = numbering(ink + shadow)
+        assertTrue(WordInactiveRunProperties.normalizeSource(accepted, ::reject))
+        assertFalse(WordInactiveRunProperties.normalizeSource(accepted, ::reject))
+        assertEquals(listOf("color"), accepted.descendants().first { it.name.localPart == "rPr" }.elements().map { it.name.localPart })
+        val rejected = listOf(ink + shadow.replace("e:dist=\"0\"", "e:dist=\"1\""),
+            ink + shadow.replace("000000", "FF0000"), ink.replace("000000", "FF0000") + shadow,
+            shadow, ink + shadow + shadow, ink + shadow.replace("e:ky=", "ky="),
+            ink + shadow.replace("<e:srgbClr e:val=\"000000\"/>", """<e:srgbClr e:val="000000"><e:alpha e:val="99999"/></e:srgbClr>"""))
+        for (source in rejected) assertFalse(WordInactiveRunProperties.normalizeSource(numbering(source), ::reject), source)
     }
 
     @Test

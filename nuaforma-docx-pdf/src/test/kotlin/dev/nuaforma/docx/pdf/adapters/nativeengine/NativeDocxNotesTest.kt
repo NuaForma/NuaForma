@@ -142,4 +142,30 @@ class NativeDocxNotesTest {
             assertThrows(IllegalArgumentException::class.java) { notes(invalid, policy) }
         }
     }
+
+    @Test
+    fun `an ordinary blank automatic notice is measured only when its policy is referenced`() {
+        val regular = """<w:footnote w:id="2"><w:p/></w:footnote>"""
+        val blank = """<w:footnote w:id="-19" w:type="continuationNotice"><w:p><w:pPr>
+            <w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p></w:footnote>"""
+        val marker = PdfParagraph(listOf(PdfNoteLabel(style), PdfTextRun(" one", style)))
+        val notice = PdfParagraph(listOf(PdfTextRun(" ", style)))
+        for (referenced in listOf(true, false)) {
+            val policy = if (referenced) properties("""<w:footnote w:id="-19"/>""") else NativeDocxNotes.defaults().getValue(PdfNoteKind.FOOTNOTE)
+            val source = notes(blank + regular, policy)
+            source.call(PdfNoteKind.FOOTNOTE, "2", style, null)
+            val result = source.readDefinitions { node, _ ->
+                listOf(if (node.attribute(namespace, "type") == "continuationNotice") notice else marker)
+            }.single()
+            if (referenced) assertSame(notice, result.blankContinuationNotice) else assertNull(result.blankContinuationNotice)
+        }
+        assertThrows(IllegalArgumentException::class.java) { notes(blank.replace("after=\"0\"", "after=\"60\"") + regular) }
+
+        val endnotePolicy = properties("""<w:endnote w:id="-19"/>""", PdfNoteKind.ENDNOTE)
+        val endBlank = blank.replace("w:footnote", "w:endnote")
+        fun endnotes(xml: String) = NativeDocxNotes(mapOf(PdfNoteKind.ENDNOTE to this.xml("<w:endnotes xmlns:w=\"$namespace\">$xml</w:endnotes>")),
+            mapOf(PdfNoteKind.ENDNOTE to endnotePolicy), ::fail)
+        assertNotNull(endnotes(endBlank))
+        assertThrows(IllegalArgumentException::class.java) { endnotes(endBlank + regular.replace("w:footnote", "w:endnote")) }
+    }
 }

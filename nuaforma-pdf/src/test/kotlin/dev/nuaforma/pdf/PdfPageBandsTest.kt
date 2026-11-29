@@ -2,6 +2,7 @@ package dev.nuaforma.pdf
 
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -47,6 +48,37 @@ class PdfPageBandsTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `overlapping header boxes paint in explicit layer and stacking order`() {
+        val blue = PdfColor(49, 92, 140)
+        val coral = PdfColor(204, 99, 88)
+        val foreground = PdfDrawingLayer.FOREGROUND
+        val background = PdfDrawingLayer.BACKGROUND
+        val first = PdfTextBox(36f, 10f, 105f, 23f, listOf(p("Blue")), PdfBoxAnchor.PAGE, fill = blue)
+            .withDrawingOrder(PdfDrawingOrder(foreground, 20))
+        val second = PdfTextBox(68f, 11f, 105f, 23f, listOf(p("Coral")), PdfBoxAnchor.PAGE, fill = coral)
+        val paper = PdfPage(240f, 180f, PdfMargins(40f, 20f, 30f, 20f))
+
+        fun render(order: PdfDrawingOrder) = PdfEngine().render(
+            PdfDocument(paper, listOf(p("Body")), PdfFlow(header = PdfPageBand(0f, 36f, listOf(first, second.withDrawingOrder(order))))),
+            FoundationLetter.fonts(),
+        )
+
+        for ((order, color) in listOf(
+            PdfDrawingOrder(foreground, 21) to coral,
+            PdfDrawingOrder(foreground, 19) to blue,
+            PdfDrawingOrder(background, 21) to blue,
+        )) {
+            Loader.loadPDF(render(order)).use { pdf ->
+                val painted = PDFRenderer(pdf).renderImageWithDPI(0, 72f).getRGB(114, 24)
+                val expected = color.red shl 16 or (color.green shl 8) or color.blue
+                assertEquals(expected, painted and 0xFFFFFF)
+            }
+        }
+        val ambiguous = assertThrows(PdfRenderException::class.java) { render(PdfDrawingOrder(foreground, 20)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, ambiguous.code)
     }
 
     @Test fun `variant resources participate in global budgets and selected bands validate fonts`() {

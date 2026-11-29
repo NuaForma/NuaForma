@@ -102,6 +102,48 @@ The A4 and Letter controls place the same rows on the same pages near a
 page boundary. General floating tables that require side wrapping retain
 a source diagnostic.
 
+A centered table that reserves space in ordinary body flow can continue
+onto the next page. When its first row moves to a fresh page, the table
+keeps its starting offset. Once rows have already printed, continuation
+rows start at the normal top of the body area. The wider centered profile
+requires blank paragraphs followed by an explicit page break, so there is
+no visible text to wrap beside the table.
+
+## Optional hyphens in automatic cells
+
+An optional hyphen contributes to the minimum width only when its break is
+taken. The unbroken width excludes the mark. The renderer measures the
+visible hyphen in its own text style and keeps the existing handling of mixed
+scripts, positioned objects and tabs.
+
+## Protected widths that extend into the margin
+
+A modern left-aligned body table can reuse its saved grid when a negative
+indent and matching physical cell widths place its outer edge in the right
+margin. The table and protected horizontal spans must agree with that grid.
+The measured content and strokes must fit inside the physical page.
+
+For a flat body table with multiple inline tabs or an explicit tab stop,
+the same geometry can use fixed column widths when the saved grid agrees
+with the point widths on the table and in each row. The tabs are then
+positioned during normal line layout inside each cell. Both outside edges
+must fit on the physical sheet.
+
+## Rounded fixed column widths
+
+Complete fixed tables can retain their saved grid when each physical cell
+preference exceeds its grid column by at most one twip and the declared table
+width is within the sum of the column rounding. This also qualifies centered
+legacy tables with one common stroke on the top, bottom and inner horizontal
+edges and explicitly suppressed vertical edges. Merged, omitted and nested
+cells still require their own qualified grid rules.
+
+Two identical, valid explicit layout settings can be treated as one setting.
+Conflicting layout settings remain ambiguous and are reported at their source.
+For a fixed body table with automatic overall width, complete rows that all
+declare the same physical cell widths can redistribute the saved column widths.
+Their total must agree with the saved grid.
+
 ## Empty table properties in conditional styles
 
 A qualified conditional table region can contain an empty table-property block.

@@ -5,12 +5,15 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfLineStroke
+import dev.nuaforma.pdf.PdfLineStyle
 
 /** Bounded ordinary table borders, with original-XML validation before DOCX binding. */
 internal object WordTableBorders {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val edges = setOf("top", "left", "bottom", "right", "insideH", "insideV")
     private val originalEdges = edges + setOf("start", "end", "tl2br", "tr2bl")
+    private val solid = setOf("single", "outset", "inset")
     private val originalAttributes = setOf("val", "sz", "color", "space", "themeColor", "themeTint", "themeShade", "shadow", "frame")
 
     /** Require all four explicit absent edges on each unmerged cell. */
@@ -28,6 +31,28 @@ internal object WordTableBorders {
                 props != null && props.elements().none { it.name.namespaceURI == word && it.name.localPart in mergeProperties } &&
                     edges.size == sides.size && edges.map { it.name.localPart }.toSet() == sides &&
                     edges.all { it.name.namespaceURI == word && it.attribute(word, "val") in absent }
+            }
+        }
+    }
+
+    /** A complete explicit cell grid takes precedence over an otherwise uniform table outline. */
+    fun allCellsOverrideOutline(rows: List<XmlElement>, grid: List<XmlElement>, context: GenerationContext): Boolean {
+        val sides = setOf("top", "right", "bottom", "left")
+        return rows.isNotEmpty() && rows.all { row ->
+            context.checkActive()
+            val rowProperties = row.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "trPr" }
+            val cells = row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
+            val omissions = rowProperties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter") }
+            !omissions && cells.size == grid.size && cells.zip(grid).all { (cell, column) ->
+                val properties = cell.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "tcPr" }
+                val declarations = properties?.elements().orEmpty().filter { it.name.namespaceURI == word }
+                val width = declarations.singleOrNull { it.name.localPart == "tcW" }
+                val borders = declarations.singleOrNull { it.name.localPart == "tcBorders" }?.elements().orEmpty()
+                width?.attribute(word, "type") == "dxa" && width.attribute(word, "w") == column.attribute(word, "w") &&
+                    declarations.none { it.name.localPart in setOf("gridSpan", "vMerge") } &&
+                    cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
+                    borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&
+                    borders.all { it.name.namespaceURI == word && it.attribute(word, "val") in solid }
             }
         }
     }
@@ -76,7 +101,7 @@ internal object WordTableBorders {
                 reject(node, "Invalid original table border measurement")
         }
         node.attribute(word, "color")?.let { if (it != "auto" && !it.matches(Regex("[0-9A-Fa-f]{6}"))) reject(node, "Invalid table border color") }
-        if (node.attribute(word, "val") == "single") node.attribute(word, "themeColor")?.let {
+        if (node.attribute(word, "val") in solid) node.attribute(word, "themeColor")?.let {
             if (!WordThemeColors.supportsBorderRole(it)) reject(node, "Unsupported original table border theme color")
         }
         for (name in listOf("themeTint", "themeShade")) node.attribute(word, name)?.let {
@@ -87,6 +112,35 @@ internal object WordTableBorders {
         }
     }
 
+    fun borderNumber(node: XmlElement?): Int = when (node?.attribute(word, "val")) {
+        "thinThickSmallGap" -> 11
+        "thickThinSmallGap" -> 12
+        "outset" -> 26
+        "inset" -> 27
+        else -> 1
+    }
+
+    fun compoundStyle(node: XmlElement): PdfLineStyle? = when (node.attribute(word, "val")) {
+        "thinThickSmallGap" -> PdfLineStyle.THIN_THICK_SMALL_GAP
+        "thickThinSmallGap" -> PdfLineStyle.THICK_THIN_SMALL_GAP
+        else -> null
+    }
+
+    fun compoundCell(node: XmlElement, style: PdfLineStyle, reject: (XmlElement, String) -> Nothing): PdfBorder {
+        if (node.name.namespaceURI != word || node.name.localPart !in setOf("top", "right", "bottom", "left") ||
+            node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+            node.attributes.keys.any { it.namespaceURI != word || it.localPart !in setOf("val", "sz", "color", "space") } ||
+            node.attribute(word, "space") !in setOf(null, "0")) reject(node, "Unsupported compound cell border structure")
+        val raw = node.attribute(word, "sz")
+        val size = raw?.toIntOrNull()?.takeIf { it in 6..32 && raw.matches(Regex("[0-9]{1,10}")) }
+            ?: reject(node, "Invalid compound cell border width")
+        val color = node.attribute(word, "color") ?: reject(node, "Missing compound cell border color")
+        val rgb = if (color == "auto") 0 else color.takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) }?.toInt(16)
+            ?: reject(node, "Invalid compound cell border color")
+        val paint = PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255)
+        return PdfBorder(PdfLineStroke(size / 8f, paint, style).extent, paint)
+    }
+
     fun read(node: XmlElement, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfBorder? {
         if (node.name.namespaceURI != word || node.name.localPart !in edges || node.elements().isNotEmpty() ||
             node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
@@ -94,7 +148,7 @@ internal object WordTableBorders {
             reject(node, "Unsupported ordinary table border structure")
         if (node.attribute(word, "space") !in setOf(null, "0")) reject(node, "Only zero table border spacing is qualified")
         val kind = node.attribute(word, "val")
-        if (kind !in setOf("single", "none", "nil")) reject(node, "Only ordinary solid or absent table borders are qualified")
+        if (kind !in solid + setOf("none", "nil")) reject(node, "Only ordinary solid or absent table borders are qualified")
         val raw = node.attribute(word, "sz")
         val size = raw?.toIntOrNull()
         if (raw != null && (size == null || size !in 0..48 || !raw.matches(Regex("[0-9]{1,10}")))) reject(node, "Invalid table border width")
@@ -104,11 +158,11 @@ internal object WordTableBorders {
         val tint = node.attribute(word, "themeTint")
         val shade = node.attribute(word, "themeShade")
         if (tint != null || shade != null) {
-            if (kind != "single" || role == null || role == "none" || tint != null && shade != null ||
+            if (kind !in solid || role == null || role == "none" || tint != null && shade != null ||
                 (tint ?: shade)?.matches(Regex("[0-9A-Fa-f]{2}")) != true)
                 reject(node, "A table border tint or shade requires one qualified theme transform")
         }
-        if (kind != "single") {
+        if (kind !in solid) {
             if (role != null) reject(node, "A themed border requires a solid line")
             return null
         }

@@ -52,8 +52,8 @@ class WordRightIndentAdjustmentTest {
     }
 
     @Test
-    fun `active grids remain rejected even with disabled adjustment and page bands`() {
-        for (type in listOf("lines", "linesAndChars", "snapToChars")) for (flag in listOf("<w:adjustRightInd/>", "<w:adjustRightInd w:val=\"false\"/>")) {
+    fun `character grids remain rejected even with disabled adjustment and page bands`() {
+        for (type in listOf("linesAndChars", "snapToChars")) for (flag in listOf("<w:adjustRightInd/>", "<w:adjustRightInd w:val=\"false\"/>")) {
                 val grid = "<w:docGrid w:type=\"$type\" w:linePitch=\"360\"/>"
                 assertThrows(NativeDocxReadException::class.java) { read(flag, grid, footer = true) }
                 assertThrows(NativeDocxReadException::class.java) { read(flag, grid, paragraphSection = true) }

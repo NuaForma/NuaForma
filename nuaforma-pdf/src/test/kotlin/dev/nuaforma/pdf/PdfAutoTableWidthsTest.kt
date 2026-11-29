@@ -43,6 +43,20 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
+    fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
+        val source = table(listOf(cell("\u00ADsection\u00ADbreak\u00ADworks\u00AD", PdfPreferredWidth.points(54f)),
+            cell("DONE", PdfPreferredWidth.points(44f))))
+        val measured = TableLayouter.measure(source, measurer, 98f)
+        val lines = measured.cells.first().pieces.map { piece ->
+            DocumentLayouter.texts(piece.elements).joinToString("") { it.text }
+        }
+        assertEquals(listOf("section-", "break-", "works"), lines)
+        val intrinsic = PageLayouter.intrinsicWidths(paragraph("section\u00ADbreak\u00ADworks"), measurer)
+        assertEquals(40f, intrinsic.minimum)
+        assertEquals(85f, intrinsic.maximum)
+    }
+
+    @Test
     fun `protected physical preferences yield only after other cells reach their minimum`() {
         val first = cell("FIRST", PdfPreferredWidth.points(180f)).withProtectedPreferredWidth(true)
         val second = cell("SECOND", PdfPreferredWidth.points(160f))
@@ -60,10 +74,39 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
-    fun `width protection requires one cell and a positive physical preference`() {
+    fun `width protection accepts horizontal spans with a positive physical preference`() {
+        val merged = cell("A", PdfPreferredWidth.points(60f), span = 2).withProtectedPreferredWidth(true)
+        val neighbor = cell("B", PdfPreferredWidth.points(80f))
+        val room = table(listOf(merged, neighbor), PdfPreferredWidth.points(140f))
+        val widths = TableWidthResolver.resolve(room, measurer, 200f).columnWidths
+        assertEquals(60f, widths.take(2).sum(), .01f)
+        assertEquals(80f, widths.last(), .01f)
+        val tooTight = table(listOf(merged, neighbor), PdfPreferredWidth.points(50f))
+        val conflict = assertThrows(PdfRenderException::class.java) { TableWidthResolver.resolve(tooTight, measurer, 200f) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, conflict.code)
+        assertEquals("Competing column widths exceed the preferred size of a protected merged cell table", conflict.message)
         for (invalid in listOf(cell("A"), cell("A", PdfPreferredWidth.percent(50f)),
-            cell("A", PdfPreferredWidth.points(0f)), cell("A", PdfPreferredWidth.points(60f), span = 2))) {
+            cell("A", PdfPreferredWidth.points(0f)),
+            PdfTableCell(listOf(paragraph("A")), rowSpan = 2, preferredWidth = PdfPreferredWidth.points(60f)))) {
             assertThrows(IllegalArgumentException::class.java) { invalid.withProtectedPreferredWidth(true) }
+        }
+    }
+
+    @Test
+    fun `protected overlapping preferences may reuse a matching grid that extends into the margin`() {
+        fun protectedCell(text: String, width: Float, columns: Int = 1) =
+            cell(text, PdfPreferredWidth.points(width), columns).withProtectedPreferredWidth(true)
+
+        val columns = listOf(80f, 50f, 40f)
+        val merged = PdfTableRow(listOf(protectedCell("A", 80f), protectedCell("Wide", 90f, 2)))
+        fun source(secondWidth: Float) = PdfTable(columns, listOf(merged,
+            PdfTableRow(listOf(protectedCell("B", 80f), protectedCell("C", secondWidth), protectedCell("D", 40f)))),
+            leftIndent = -10f, widthPolicy = PdfTableWidthPolicy.AUTO_FIT, preferredWidth = PdfPreferredWidth.points(170f))
+
+        assertEquals(columns, TableWidthResolver.resolve(source(50f).withRightOverflow(20f), measurer, 140f).columnWidths)
+        for (rejected in listOf(source(50f), source(54f).withRightOverflow(20f))) {
+            val problem = assertThrows(PdfRenderException::class.java) { TableWidthResolver.resolve(rejected, measurer, 140f) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, problem.code)
         }
     }
 

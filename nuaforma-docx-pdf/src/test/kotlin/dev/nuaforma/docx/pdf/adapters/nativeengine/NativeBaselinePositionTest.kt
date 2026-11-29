@@ -1,0 +1,62 @@
+package dev.nuaforma.docx.pdf.adapters.nativeengine
+
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
+import dev.nuaforma.pdf.PdfPageBreak
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTextRun
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class NativeBaselinePositionTest {
+
+    @Test
+    fun `baseline positioning retains nominal size and an explicit zero resets the inherited shift`() {
+        val paragraph = read(
+            """
+            <w:r><w:t>Inherited</w:t></w:r>
+            <w:r><w:rPr><w:position w:val="0"/></w:rPr><w:t>Reset</w:t></w:r>
+            <w:r><w:rPr><w:position w:val="-6"/></w:rPr><w:t>Lowered</w:t></w:r>
+            """.trimIndent(),
+            defaultPosition = 6,
+        )
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("Inherited", "Reset", "Lowered"), runs.map { it.text })
+        assertEquals(listOf(3f, 0f, -3f), runs.map { it.style.baselineShift })
+        assertEquals(1, runs.map { it.style.size }.distinct().size)
+    }
+
+    @Test
+    fun `active baseline positioning with unsupported run content or superscript is rejected`() {
+        val superscript = """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>Raised</w:t></w:r>"""
+        val tab = "<w:r><w:tab/></w:r>"
+        assertThrows(NativeDocxReadException::class.java) { read(superscript, defaultPosition = 6) }
+        assertThrows(NativeDocxReadException::class.java) { read(tab, defaultPosition = 6) }
+    }
+
+    @Test
+    fun `overflow punctuation does not prevent a paragraph containing only a page break`() {
+        val settings = """
+            <w:pPr><w:overflowPunct/></w:pPr>
+        """.trimIndent()
+        val paragraph = read("""<w:r><w:br w:type="page"/></w:r>""", paragraphProperties = settings)
+        assertEquals(1, paragraph.runs.filterIsInstance<PdfPageBreak>().size)
+    }
+
+    private fun read(runs: String, defaultPosition: Int = 0, paragraphProperties: String = ""): PdfParagraph {
+        val parts = PdfFixture.parts()
+        val styles = "word/styles.xml"
+        if (defaultPosition != 0) {
+            parts[styles] = parts.getValue(styles).decodeToString()
+                .replaceFirst("</w:rPr>", """<w:position w:val="$defaultPosition"/></w:rPr>""").toByteArray()
+        }
+        val document = "word/document.xml"
+        val source = parts.getValue(document).decodeToString()
+        val before = source.substringBefore("<w:body>")
+        val section = source.substringAfter("<w:sectPr")
+        parts[document] = "$before<w:body><w:p>$paragraphProperties$runs</w:p><w:sectPr$section".toByteArray()
+        return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+    }
+}

@@ -254,6 +254,8 @@ internal class WordThemeColors(
                     it.localPart !in setOf("val", "color", "fill", "themeFill", "themeFillTint", "themeFillShade") } ||
                 node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Invalid cell theme fill structure")
+            // Word paints a plain explicit cell fill even when the clear pattern is omitted.
+            if (!table && node.attributes.size == 1 && node.attribute(W, "fill")?.matches(Regex("[0-9A-Fa-f]{6}")) == true) return
             val foreground = node.attribute(W, "color")
             if (!table && node.attribute(W, "val") == "solid") {
                 val cache = node.attribute(W, "fill")

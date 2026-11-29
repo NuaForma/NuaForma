@@ -34,7 +34,7 @@ Unreleased source #268–#271 resolves qualified cell margins and inactive run p
 
 Unreleased source #259/#265/#266/#267 admits qualified Word width spellings, theme cell fills and run character spacing, and distinguishes omitted from explicit table indents. See [width spelling and placement](../docs/preferred-table-widths.md), [theme fills](../docs/theme-cell-fills.md) and [character spacing](../docs/character-spacing.md).
 
-Source #264 accepts qualified direct minimum row heights, including omitted-rule Word declarations. See [source mapping, pagination and Word comparisons](../docs/minimum-table-row-heights.md). Exact clipping heights remain unsupported.
+Source #264 accepts qualified direct minimum row heights, including omitted-rule Word declarations. See [source mapping, pagination and Word comparisons](../docs/minimum-table-row-heights.md). An exact height is supported for a plain empty body row that can stay intact.
 
 Source #262 accepts qualified image compression-state hints while preserving source attributes, image bytes and existing drawing bounds. See [the source checks and Word controls](../docs/image-compression-states.md).
 
@@ -90,9 +90,9 @@ The native profile is deliberately bounded to the qualified shared layout featur
 
 Explicit hyperlinks and matched bookmark ranges support inert HTTP/HTTPS/mailto actions, internal named targets and flat user-bookmark outlines. Wrapped links and links inside qualified tables retain their text style, including single underlining. Missing/duplicate targets and unsafe URI schemes reject; conversion never opens or downloads a link. See the [navigation profile](../tools/pdf-evaluation/own-engine/NAVIGATION.md) for source and layout restrictions.
 
-The [contents/reference profile](../tools/pdf-evaluation/own-engine/REFERENCES.md) adds bounded decimal SEQ counters, REF/PAGEREF text/page references, body page totals and a heading-based clickable TOC. Simple and complete complex Word fields are translated into symbolic neutral-model values; saved field results supply formatting only. Generated contents retain explicit TOC paragraph styles and logical heading/caption/reference roles. Cross-paragraph text ranges, general field expressions, custom TOC selectors and general content controls remain unqualified. Preparation for future PDF/A level A does not change the available output profiles.
+The [contents/reference profile](../tools/pdf-evaluation/own-engine/REFERENCES.md) adds bounded decimal SEQ counters, REF/PAGEREF text/page references, body page totals and a heading-based clickable TOC. Simple and complete complex Word fields are translated into symbolic neutral-model values; saved field results supply formatting only. Generated contents retain explicit TOC paragraph styles and logical heading/caption/reference roles. A TOC can select explicitly named Word paragraph styles. Cross-paragraph text ranges, general field expressions and unrestricted content controls remain unqualified. Preparation for future PDF/A level A does not change the available output profiles.
 
-The [footnote/endnote profile](../tools/pdf-evaluation/own-engine/NOTES.md) maps source note parts, continuous numbering and superscript markers into the shared model. Footnotes reserve page-bottom space and may continue; endnotes follow the main text. The qualified profile uses one paginated section, supported paragraph text and ordinary separator geometry. Source #231 accepts `eachSect` within that one section; custom marks, each-page or multi-section note-number restarts, wrapped objects and splitting table rows with notes remain unqualified. The independent Word record explicitly identifies a one-line continuation-boundary difference; no universal Word-pagination claim is made.
+The [footnote/endnote profile](../tools/pdf-evaluation/own-engine/NOTES.md) maps source note parts, continuous numbering and superscript markers into the shared model. Footnotes reserve page-bottom space and may continue; endnotes follow the main text. Footnotes follow their owning paginated section and use one document-wide numbering policy, supported paragraph text and ordinary separator geometry. Endnotes require one paginated section. Source #231 accepts `eachSect` within a single section. Custom marks, each-page or multi-section note-number restarts, section-specific footnote policies, wrapped objects and splitting table rows with notes remain unqualified. A simple table row that fits on the page together with its footnote can stay whole even if Word permits the row to split. The independent Word record explicitly identifies a one-line continuation-boundary difference; no universal Word-pagination claim is made.
 
 Word authoring metadata is interpreted separately from print properties. Known editor identifiers, style-list metadata and inactive script fallback metadata may be ignored; unsupported effective settings, remote resource loading, revisions, multiple columns, unqualified fields/anchoring and other visible constructs reject explicitly. Production-adapter source budgets include 8 MiB compressed/expanded DOCX, 4 MiB per part, 256 ZIP entries, 32 pages and the shared model's bounded content limits; stricter caller limits still apply. The entry ceiling increase is unreleased source work under #297; all byte limits remain unchanged.
 
@@ -104,7 +104,14 @@ Requested text watermarks use the existing `TextWatermark` options in standard P
 
 ## Embedded configuration
 
-`DocxPdfProvider(NativePdfConfiguration(...))` provides explicit embedded composition; `NativeDocxPdfProvider` exposes the same native implementation for direct use. `NativePdfFont` validates font identity and holds an immutable byte snapshot. Supply an independent `PdfProcessValidator` with the reviewed Java 17 distribution. The configuration bounds concurrent conversions with immediate admission failure rather than an unbounded queue. Each call checks the hosting cancellation/deadline and limits PDF output before publishing bytes to the caller.
+`DocxPdfProvider(NativePdfConfiguration(...))` provides explicit embedded composition; `NativeDocxPdfProvider` exposes the same native implementation for direct use. `NativePdfFont` validates font identity and holds an immutable byte snapshot. An exact PostScript spelling, such as the Arial MT name that Word saves for Arial, can select a uniquely registered face of the same family. Supply an independent `PdfProcessValidator` with the reviewed Java 17 distribution. The configuration bounds concurrent conversions with immediate admission failure rather than an unbounded queue. Each call checks the hosting cancellation/deadline and limits PDF output before publishing bytes to the caller.
+
+The optional PDF output setting `wordFontAlternates: true` allows a DOCX to use
+the alternate family explicitly saved in its Word font table when the primary
+family is unavailable. The alternate must already be configured or supplied
+with the request. A registered primary retains precedence and normal face and
+embedding checks apply. Development logging reports the two family names and
+the selected face. The default is `false`. [Word's alternate font behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/6e8d1c56-bd7c-49fd-bf54-6fba80806032)
 
 The default registered provider captures trusted JVM properties and deployment-font snapshots at construction. The container sets `nuaforma.pdf.validator.java`, `nuaforma.pdf.validator.directory` and `nuaforma.pdf.validator.launcher`; `nuaforma.pdf.parallelism` retains its bounded operator setting. Libraries do not read environment variables. `nuaforma.pdf.pdfaValidation` retains the existing strict `true`/`false`, default-on policy. The obsolete renderer launcher does not select another backend.
 
@@ -148,9 +155,11 @@ The DOCX stage already validates and detaches passive attached-template referenc
 
 The same source fix qualifies known editing-only settings: document editing protection, style-pane filtering, system-font save preferences, subdocument statistics and chart-change tracking. Source #227 accepts validated identifier-only header shape defaults alongside otherwise supported VML objects; visible defaults remain unqualified. See the [editor/web-setting profile](../docs/word-editor-settings.md). Print properties such as default tab intervals, decimal separators and note settings continue through the existing reader. Protection metadata does not encrypt a document or grant PDF permissions; see [Microsoft's editing-restriction definition](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.documentprotection).
 
-Section `docGrid` declarations with an absent or `default` type are inactive and may be excluded after structural validation. Active line/character grids, duplicate declarations and malformed pitches reject explicitly; see [the grid modes](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.docgridvalues). This does not add East Asian grid layout support.
+Section `docGrid` declarations with an absent or `default` type are inactive. The `lines` mode can align ordinary single-spaced body paragraphs to a vertical pitch. `snapToGrid` follows the effective paragraph style, exact line heights retain their own spacing, and tables follow `adjustLineHeightInTable`. Character grids and malformed declarations reject explicitly. See [document grids](../docs/word-editor-settings.md#vertical-document-line-grids).
 
 A nonnegative printer paper `pgSz/@code` is accepted as printer-selection metadata; explicit page width, height and orientation still determine PDF geometry. This does not require a printer or alter the requested physical page size.
+
+Negative Word top and bottom margins fix the corresponding body edge at their absolute distance from the page edge. The header or footer retains its original offset and can overlap the body. A fixed bottom margin combined with notes remains outside the current profile.
 
 A header/footer without printed content may be omitted when its saved distance leaves no usable band inside the margin. This applies only to plain blank paragraphs without borders, line decorations, anchored images, lists, fields, destinations or outline roles. Visible content and decorated whitespace still require valid band geometry; they are never dropped to make conversion succeed. Bands with valid geometry retain their existing behavior.
 
@@ -172,7 +181,7 @@ Source #235 qualifies inherited/direct `w:jc=both`, numbering cleanup bookkeepin
 
 Unreleased #236 qualifies valid `autoSpaceDE`/`autoSpaceDN` switches for unaffected text and explicitly disabled settings, with field-aware guards for active East Asian spacing. See [qualification, references and limits](../docs/word-automatic-text-spacing.md). The shared PDF API and font policy are unchanged.
 
-Valid `adjustRightInd` paragraph switches are qualified within the existing absent/default-grid profile; active document grids remain unsupported. Source/cleanup bytes and right-indent geometry are retained. See [automatic right-indent adjustment](../docs/word-right-indent-adjustment.md).
+Valid `adjustRightInd` paragraph switches are qualified for absent, default and vertical-only grids. Source/cleanup bytes and right-indent geometry are retained. See [automatic right-indent adjustment](../docs/word-right-indent-adjustment.md).
 
 Paragraph text baselines, bounded automatic alignment, omitted Latin run-language inheritance and validated alternate style display names are qualified in source. Source/cleanup bytes remain intact; see [paragraph metadata](../docs/word-paragraph-metadata.md) for script boundaries, references and regressions.
 
@@ -218,7 +227,15 @@ Unrotated DrawingML text boxes can use Word shape autofit. Wrapped text adjusts 
 
 A narrow profile admits direction properties on ordinary nonprinting header tabs and paragraph marks when the ordinary and complex-script faces and sizes match. The check runs after template evaluation. Visible text still follows the native script and direction checks.
 
-A qualified page-relative text box can align to the left, center or right and to the top, center or bottom of the physical page. Alignment uses the finished frame size. A stroke on an expressly aligned page edge follows the physical page crop.
+A foreground frame measured from the physical page can use solid strokes or the two Word medium-gap compound styles with a common color and nominal width.
+
+A qualified page-relative text box can align to the left, center or right and to the top, center or bottom of the physical page. A fixed unrotated DrawingML text box can omit its horizontal text direction, zero text rotation, or top alignment. Alignment uses the finished frame size. A stroke on an expressly aligned page edge follows the physical page crop.
+
+Saved chapter settings on `pgNumType` preserve decimal numbering when the requested level has no possible heading in the source. A possible heading at that level or numbering style links still require chapter-prefix support and produce a diagnostic.
+
+An unbound inline combo box in the main story prints its saved text and run styles, including a displayed placeholder. The list entries and last selection remain authoring metadata. Controls with data bindings or nontext runs remain outside this profile.
+
+An unbound inline Word checkbox with a saved ballot box or ballot box with X (`U+2610` or `U+2612`) preserves its cached glyph, size and color. The saved run uses its high-ANSI face or its explicit East Asian font hint. The selected face must be supplied during conversion. Controls with other symbols, bindings or cell-level placement remain outside this profile.
 
 Embedded Office SVG pictures may use an internal SVG part with static filled paths and a distinct embedded raster fallback. The renderer uses the SVG for qualified inputs with the existing picture placement. External references, scripts, complex styling and effects remain outside this profile.
 
@@ -280,11 +297,15 @@ The preference to save a document preview image leaves PDF output unchanged.
 
 Page-fixed unwrapped pictures can keep an external link whose clickable rectangle follows the picture.
 
-Qualified horizontal borders of equal width can retain regional colors across cells and horizontal merges.
+Qualified horizontal borders of equal width can retain regional colors across cells and horizontal merges. In qualified ordinary body tables, competing borders of one color can retain the physical side edges of cells merged across up to four rows.
 
-A bounded final EMF object deletion can immediately precede a valid end record when only that deletion falls outside the recorded count.
+A bounded final EMF object deletion can immediately precede a valid end record when only that deletion falls outside the recorded count. Near the right edge of a sufficiently wide unscaled RGB source-copy bitmap, up to two uncovered columns can be clipped without changing the source scale or bitmap limits.
 
-Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop.
+Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop. Bounded signed crop values can expose part of the original image rectangle without changing its layout size.
+
+An empty DrawingML picture stretch uses the full destination rectangle, like an explicit empty `fillRect`. Missing or repeated stretch elements and inset fill rectangles remain outside the qualified picture profile.
+
+A picture whose stored transform qualifies for aspect fitting retains its source crop. The fitted size stays within the original inline allocation.
 
 A terminal cell preference within the qualified downward rounding tolerance retains the saved fixed-table grid.
 
@@ -300,7 +321,7 @@ A fixed left-aligned page-band table in current Word layout mode can extend into
 
 Qualified names can contain an ordinary colon or curly apostrophe. A closed same-paragraph bookmark can retain zero-valued column metadata.
 
-An isolated qualified two-column automatic table can fall back to its saved grid when its styled contents need word wrapping.
+An isolated qualified two-column automatic table can fall back to its saved grid when its styled contents need word wrapping. Automatic cell widths can measure one undecorated default tab between two ordinary text fields using the final field text.
 
 A plain white source background without children retains the default physical page appearance.
 
@@ -311,6 +332,14 @@ The checked setting for tracking future moved text does not alter the existing p
 Existing hyperlink relationship diagnostics report their source part and relationship position without displaying the destination value.
 
 Dedicated fixed horizontal inline text frames can retain their visible rectangle and body-line metrics.
+
+The saved `spcFirstLastPara` switch is accepted in qualified fixed unrotated Word text boxes. Word's inline and anchored textbox exports preserve the same paragraph spacing for both switch values.
+
+Lists in qualified body DrawingML textboxes share a sequence in source order, independent of list counters in the main story.
+
+Default unbound rich-text wrappers preserve stored paragraphs in the main story, cells and textboxes. A validated italic end marker applies to the control's editing metadata.
+
+The horizontal body-text profile includes Han, hiragana and katakana in ordinary left-aligned, single-spaced paragraphs with MS Gothic from 8 to 20 points. It uses character-oriented wrapping across saved runs and the Word line metrics for this face. This profile covers both natural and qualified vertical-grid spacing. Legacy single-byte and double-byte width balancing is inactive in space-free text without fields or symbol runs. Other East Asian typography settings and complex scripts follow their own qualification. Bounded legacy textbox inset preferences in page-band settings are inactive when neither page band contains VML objects.
 
 Square-wrapped ordinary pictures retain Word's foreground layering and saved drawing order.
 
@@ -333,6 +362,19 @@ An unresolved ordinary Word hyperlink keeps its visible text. Existing names res
 An in-bounds stop can move the field to a continuation line. A right-aligned outside stop can use the physical margin of ordinary body text.
 
 Ordinary header and footer paragraphs can keep a qualified right tab at the page-margin boundary.
+A leading default tab can contribute to the alignment of ordinary centered or right-aligned text, including in headers and footers.
+Qualified one-row header and footer tables retain their top rule and empty spacer cells. A bare note label in a page band is rendered as a literal one, as Word displays it.
+
+A standalone inline picture in a header or footer paragraph can retain one terminal soft line break, including in supported page-band table cells. Adjacent text still requires a separate paragraph.
+
+Legacy footer PAGE frames can preserve a center- or right-aligned number, or both, on the line anchored by a following empty paragraph. Their tab positions use the page margins, independent of the empty paragraph’s right indentation.
+
+An ordinary paragraph may use Word’s saved list tab as a left tab without displaying a number.
+
+A qualified unstyled picture with an empty outline has the same appearance as a picture without the outline. Visible outlines and unqualified effects still identify their source location.
+
+Legacy Word compatibility switches for East Asian width balancing, backslash display, and justified soft returns are accepted when they cannot affect the qualified document. For ordinary Latin text, a saved zero complex-script font size in a style leaves the visible font unchanged. Passive smart tag identities can annotate ordinary runs, including nested annotations, while preserving the text and its formatting.
+A qualified one-row page-band table may keep its saved text positions when its right edge extends slightly beyond the paper. Horizontal rules and cell fills are cropped at the physical edge.
 
 An unpainted last left tab retains its font metrics when the requested blank advance extends past the line.
 
@@ -360,7 +402,7 @@ A bookmark after a standalone Word page break keeps its destination on the sourc
 
 A right-aligned line with explicit center and right tab stops preserves the tab fields and follows Word's right-edge alignment.
 
-A fixed, flat modern Word table can retain independent border strokes and measured cell clearances, including when a saved grid supplies omitted cell widths.
+A fixed, flat modern Word table can retain independent border strokes and measured cell clearances, including when a saved grid supplies omitted cell widths. When every cell in a complete fixed or automatically sized grid declares all four visible edges and its saved physical width, those edges replace a uniform table outline. Qualified inset and outset borders paint as solid strokes with their Word precedence when adjacent cells declare different borders. Ordinary rows with matching visible edges can keep those edges across pages even when another row uses a different border. A single repeated header can join those rows when its bottom edge matches their top edge.
 
 A whole fixed row may continue on the next page when the adjoining strokes match the table's outside border.
 
@@ -376,6 +418,8 @@ Empty trailing fields after a nondecorated right tab also keep the blank continu
 
 A Word Watermarks gallery wrapper can retain its ordinary saved header drawing, including an empty closing marker. The drawing itself still follows the native profile.
 
+Built-in page-number galleries can carry qualified language, font and color metadata on the closing editing marker. The visible page field retains the formatting of its own runs. A validated pair of hidden gallery bookmarks can be omitted when the package has no fields or internal links that could use it.
+
 A saved table of contents keeps its document styles when Word stores separate font properties for insertion and the control end mark.
 
 Modern body tables with complete explicit margins in every cell retain their spacing and borders when the table does not declare default cell margins.
@@ -389,24 +433,34 @@ Word paragraph shading retains the explicit solid color or measured percentage b
 Word run shading uses its own measured solid or percentage color while retaining paragraph backgrounds and text styling.
 
 An empty footnote or endnote continuation notice with explicit zero paragraph spacing leaves note pagination intact.
+A referenced blank footnote continuation notice with ordinary automatic line spacing reserves its measured height below the printed notes.
 
 A valid bookmark ending before a cell's first paragraph keeps its original text boundary without adding a paragraph.
+
+A Word list marked to restart after section breaks restarts in the main story at the next section. A manual page break and separate text-box lists keep their respective numbering sequences.
 
 Validated internal PNG definitions for unused Word picture bullets leave printed numbering unchanged. Visible picture bullets remain outside the qualified profile.
 
 Modern fixed and automatic flat tables can retain distinct border colors when the strokes share one width.
 
 An isolated nonoverlapping table with a qualified text-relative anchor can keep ordinary full-width flow with a 100% automatic width.
+A near-full-width table centered between the margins can reserve space in the body when its horizontal grid and text-relative anchor are qualified.
+The same placement can coexist with footnotes outside the table when the table and the reserved notes fit on its anchor page.
 
 An explicit inline cell paragraph can cancel a saved floating style frame and its overlapping behavior while preserving the cell's text.
 
 Fixed square-wrapped body frames that cover the text column retain their qualified bottom effect extent and the following text clearance.
+
+For a qualified top-aligned fixed square-wrapped frame, text may use the bottom inset while it remains inside the original frame rectangle. The surrounding text retains the original wrap clearance.
 
 Solid native table strokes can be up to six points. Modern flat tables with one border color retain mixed stroke widths, including with automatic layout.
 
 A qualified full-width two-row merge preserves the blank continuation line and thicker hidden top-rule clearance without painting a divider.
 
 Automatic and percentage cell widths preserve a qualified unbroken line when Word disables wrapping for that cell.
+An ordinary one-column automatic table can widen and wrap repeated periods and ellipses used as form fillers. Cells with protected widths or disabled wrapping keep their declared behavior.
+In a qualified flat table, keep-with-next on the first paragraph of the leading cell keeps the row with its successor. A group larger than one page starts on a fresh page and can continue across subsequent pages.
+A heading can stay with a split first table row when its cells share a line grid. Differing grids work when the entire first row fits with the heading on the current page.
 
 A hidden, undecorated empty cell marker contributes neither its final line nor its paragraph spacing.
 
@@ -418,7 +472,7 @@ Thick single underlines apply Word-verified line metrics within the measured 8�
 
 Development diagnostics name the conversion stage and its specific measured byte or part budget. The production response remains redacted.
 
-A qualified inline or fixed unwrapped body picture preserves its declared viewport while fitting its stored aspect ratio.
+A qualified inline or fixed unwrapped body picture preserves its declared viewport while fitting its stored aspect ratio. A supported inline EMF can use the same fitted geometry. A leading inline picture can share an ordinary left-aligned body paragraph with text, using its reserved width and baseline when the text wraps. Recognized drawing creation identifiers do not affect the render. A horizontal non-wrapping line can retain Word's unused vertical-distance markers and inactive saved fill. An ordinary body line can preserve Word's layout-in-cell setting outside a table.
 
 A full-width solid background in the first header paragraph clips to the paper and preserves the positions of the frame, logo and body text.
 
@@ -426,8 +480,35 @@ Unwrapped body pictures align to the top, center or bottom of a physical page us
 
 Ordinary Basic Latin text keeps its ASCII typeface when Word saves a fallback hint for a different script.
 
+An empty plain right tab within one twip of the text edge is consumed once. A subsequent default tab can place a short field in the free right margin when the whole field fits the physical page.
+
+A fixed top-aligned inline text frame can show overflowing text inside the physical page while retaining its declared body line height. A preceding heading can stay with a dedicated inline frame, and an explicit page break before the frame still takes precedence.
+
+An isolated fixed body table anchored vertically to text can keep an explicit horizontal offset from the left margin when its width fits the text area. Visible text alongside the floating table still requires wrapping support.
+
+An ordinary modern automatic body table can protect a merged cell’s physical preference when the column minimums fit the preferred table width. Unresolved competing widths produce a measured layout rejection. A paragraph set to stay with the next block can stay with the first printable fragment of a single-cell body row.
+
+Explicit script theme roles in regular and high-ANSI run slots can select a script face according to the saved `themeFontLang` setting. This covers qualified Arabic, Hebrew and East Asian theme choices for otherwise ordinary text. Complex shaping and font permissions retain their existing rules.
+With explicit default fonts for every script and no theme font assignments, a validated theme language leaves the selected faces unchanged.
+
+Ordinary paginated body text can use a bounded negative right paragraph indent when the printed glyphs remain inside the physical page. For an ordinary exact-height body line, `suppressBottomSpacing` may remove trailing space at a page boundary if the measured text fits. Word’s first-line suppression is accepted when no exact or minimum body line heights are active and there are no notes. For a single-column body, the section may explicitly use one footnote column or the default.
+
 An eligible left-aligned picture on its own body line can extend into the free right page margin. Layout failures report the applicable measured width.
 
-A validated shadow occlusion flag leaves an unshadowed raster unchanged. Actual shadow effects and unknown extension payloads remain subject to profile checks.
+A validated shadow occlusion flag leaves an unshadowed raster unchanged. A single pair of differently cased identifiers for the same inactive flag is also qualified. Actual shadow effects and unknown extension payloads remain subject to profile checks.
+
+Page-fixed background pictures with explicit page offsets can extend beyond the physical page. The painted picture is clipped at the page edge while retaining its scale and source crop. Completely off-page pictures remain unsupported.
+
+Ordinary dotted run underlines follow the font's underline thickness, use a 1.44-point dot and gap, and retain the requested underline color across formatted text.
 
 A kept heading reserves the start of its next ordinary paragraph even when that paragraph owns a fixed unwrapped page picture.
+
+A fixed ordinary body table can omit edge grid columns while retaining a bottom rule on the cells that remain. Conditional column styling still uses the saved grid and must be unaffected by the omission.
+
+For a qualified fixed body table with a physical preferred width, ordinary cells can take their widths from the saved grid when they have no explicit preference. Sub-point differences caused by Word truncating fractional grid columns retain the saved position of the column boundaries.
+
+Qualified unwrapped paragraph-relative pictures in headers and footers may extend past a paper edge. They retain their position and scale while their visible portions are clipped. An equivalent body picture may bleed through the top edge of its page when its whole width fits.
+
+An explicit Word symbol run can preserve a qualified private-use glyph from the supplied symbol font and the run’s existing styling. Missing fonts or glyphs remain explicit conversion errors.
+
+For ordinary regular text, a supplied Cambria Math face can provide the rounded-square glyph U+25A2 when the requested face lacks it. The surrounding text keeps its original face and the symbol remains searchable text in the PDF.

@@ -10,30 +10,33 @@ import javax.xml.namespace.QName
 internal object WordTableWidths {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
-    fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
+    private fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing): Boolean {
+        var changed = false
         for (parent in root.descendants()) if (parent.name.namespaceURI == word && parent.name.localPart in setOf("tblPr", "tcPr")) {
             for (name in listOf("tblW", "tcW", "tblLayout", "noWrap", "hideMark")) {
                 val matches = parent.elements().filter { it.name.namespaceURI == word && it.name.localPart == name }
-                if (matches.size > 1) reject(matches[1], "Duplicate table width property")
+                if (matches.size < 2) continue
+                if (parent.name.localPart == "tblPr" && name == "tblLayout" && matches.size == 2 &&
+                    layoutType(matches[0], reject) == layoutType(matches[1], reject)) {
+                    parent.children.remove(matches[1])
+                    changed = true
+                } else reject(matches[1], "Duplicate table width property")
             }
         }
         for (node in root.descendants()) if (node.name.localPart in setOf("tblW", "tcW", "tblLayout", "noWrap", "hideMark")) {
             if (node.name.namespaceURI != word) reject(node, "Unsupported table width namespace")
             when (node.name.localPart) {
-                "tblLayout" -> {
-                    validate(node, setOf("type"), reject)
-                    if (node.attribute(word, "type") !in setOf("fixed", "autofit")) reject(node, "Unsupported table layout")
-                }
+                "tblLayout" -> layoutType(node, reject)
                 "noWrap", "hideMark" -> cellToggle(node, reject)
                 else -> preferred(node, reject)
             }
         }
+        return changed
     }
 
     /** Canonicalize validated numbers and cell toggles before DOCX binding. */
     fun normalizeSource(root: XmlElement, reject: (XmlElement, String) -> Nothing): Boolean {
-        validateSource(root, reject)
-        var changed = false
+        var changed = validateSource(root, reject)
         for (node in root.descendants()) {
             if (node.name.namespaceURI != word) continue
             val (attribute, canonical) = when (node.name.localPart) {
@@ -50,6 +53,14 @@ internal object WordTableWidths {
         return changed
     }
 
+    private fun layoutType(node: XmlElement, reject: (XmlElement, String) -> Nothing): String {
+        validate(node, setOf("type"), reject)
+        return when (val type = node.attribute(word, "type")) {
+            "fixed", "autofit" -> type
+            else -> reject(node, "Unsupported table layout")
+        }
+    }
+
     fun preferred(node: XmlElement, reject: (XmlElement, String) -> Nothing): PdfPreferredWidth? {
         validate(node, setOf("w", "type"), reject)
         val width = measurement(node, reject)
@@ -58,6 +69,137 @@ internal object WordTableWidths {
             "dxa" -> PdfPreferredWidth.points(width / 20f)
             "pct" -> PdfPreferredWidth.percent(width / 50f)
             else -> reject(node, "Unsupported preferred width unit")
+        }
+    }
+
+    /** Check that complete fixed rows retain the same grid to within one rounded twip per cell. */
+    fun matchesRoundedPhysicalGrid(rows: List<XmlElement>, widths: List<Float>): Boolean = rows.isNotEmpty() && rows.all { row ->
+        val physical = physicalRowWidths(row, widths.size) ?: return@all false
+        physical.withIndex().all { (index, width) -> width / 20f - widths[index] in -0.001f..0.051f }
+    }
+
+    fun matchesExactPhysicalGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
+        rows.isNotEmpty() && rows.all { row ->
+            val physical = physicalRowWidths(row, widths.size) ?: return@all false
+            physical.withIndex().all { (index, width) -> width / 20f == widths[index] }
+        }
+
+    /** Equal explicit rows can replace a saved distribution while retaining the same total grid width. */
+    fun commonPhysicalGrid(rows: List<XmlElement>, savedWidths: List<Float>): List<Float>? {
+        val first = rows.firstOrNull()?.let { physicalRowWidths(it, savedWidths.size) } ?: return null
+        if (kotlin.math.abs(first.sum() / 20f - savedWidths.sum()) >= .01f ||
+            rows.drop(1).any { physicalRowWidths(it, savedWidths.size) != first }) return null
+        return first.map { it / 20f }
+    }
+
+    /** The saved grid can corroborate Word's proportional scaling of complete column preferences. */
+    fun matchesProportionalPhysicalGrid(rows: List<XmlElement>, widths: List<Float>, table: Float): Boolean {
+        if (rows.size < 4 || kotlin.math.abs(widths.sum() - table) >= .01f ||
+            !completeSpanningRow(rows.first(), widths.size, table) || !completeSpanningRow(rows.last(), widths.size, table))
+            return false
+
+        val maxima = IntArray(widths.size)
+        for (row in rows.subList(1, rows.lastIndex)) {
+            val preferences = physicalRowWidths(row, widths.size) ?: return false
+            for ((index, width) in preferences.withIndex()) {
+                maxima[index] = maxOf(maxima[index], width)
+            }
+        }
+        val total = maxima.sum()
+        if (total / 20f <= table) return false
+        var savedEdge = 0f
+        var preferenceEdge = 0
+        for ((index, width) in widths.withIndex()) {
+            savedEdge += width
+            preferenceEdge += maxima[index]
+            val scaledEdge = table * preferenceEdge / total
+            // Up to three twips for rounding of individual columns and their shared boundaries.
+            if (kotlin.math.abs(savedEdge - scaledEdge) > 3f / 20f + .001f) return false
+        }
+        return true
+    }
+
+    private fun completeSpanningRow(row: XmlElement, columns: Int, width: Float): Boolean {
+        val properties = row.child("trPr")
+        if (properties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter") })
+            return false
+        val cell = row.elements().singleOrNull { it.name == QName(word, "tc") } ?: return false
+        val format = cell.child("tcPr") ?: return false
+        val preference = format.child("tcW") ?: return false
+        if (format.child("gridSpan")?.attribute(word, "val")?.toIntOrNull() != columns || format.child("vMerge") != null ||
+            cell.elements().any { it.name.namespaceURI != word || it.name.localPart !in setOf("tcPr", "p") } ||
+            preference.attribute(word, "type") != "dxa") return false
+        return preference.attribute(word, "w")?.toIntOrNull()?.div(20f) == width
+    }
+
+    fun matchesSavedAutomaticGrid(rows: List<XmlElement>, widths: List<Float>, withOmission: Boolean): Boolean {
+        if (rows.size < 2 || widths.size < 2) return false
+        return rows.withIndex().all { (index, row) ->
+            val properties = row.child("trPr")
+            if (properties?.child("gridBefore") != null || properties?.child("wBefore") != null) return@all false
+            val omit = properties?.child("gridAfter")
+            val omittedWidth = properties?.child("wAfter")
+            val trailing = if (index != 0 || !withOmission) {
+                if (omit != null || omittedWidth != null) return@all false
+                0
+            } else {
+                val count = omit?.attribute(word, "val")?.toIntOrNull() ?: return@all false
+                if (count != 1 || omittedWidth?.attribute(word, "type") != "dxa" ||
+                    omittedWidth.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.last()) return@all false
+                count
+            }
+            matchesSpanningRow(row, widths, trailing, shorterFullSpan = !withOmission && index == rows.lastIndex)
+        }
+    }
+
+    fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
+        rows.isNotEmpty() && rows.all { row ->
+            row.child("trPr")?.elements().orEmpty().none {
+                it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter")
+            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false, allowCellBorders = false)
+        }
+
+    private fun matchesSpanningRow(
+        row: XmlElement,
+        widths: List<Float>,
+        trailing: Int,
+        shorterFullSpan: Boolean,
+        allowCellBorders: Boolean = true,
+    ): Boolean {
+        var start = 0
+        for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
+            val properties = cell.child("tcPr") ?: return false
+            if (properties.child("vMerge") != null || properties.child("noWrap") != null ||
+                !allowCellBorders && properties.child("tcBorders") != null ||
+                cell.elements().any { it.name.namespaceURI != word || it.name.localPart !in setOf("tcPr", "p") }) return false
+            val span = properties.child("gridSpan")?.let {
+                it.attribute(word, "val")?.toIntOrNull()?.takeIf { value -> value in 1..widths.size } ?: return false
+            } ?: 1
+            val end = start + span
+            if (end > widths.size - trailing) return false
+            val preference = properties.child("tcW") ?: return false
+            val points = preference.attribute(word, "w")?.toIntOrNull()?.div(20f) ?: return false
+            if (preference.attribute(word, "type") != "dxa") return false
+            val gridWidth = widths.subList(start, end).sum()
+            if (shorterFullSpan) {
+                if (span != widths.size || points >= gridWidth - .001f) return false
+            } else if (kotlin.math.abs(points - gridWidth) >= .01f) return false
+            start = end
+        }
+        return start == widths.size - trailing
+    }
+
+    private fun physicalRowWidths(row: XmlElement, columns: Int): List<Int>? {
+        val rowProperties = row.child("trPr")
+        if (rowProperties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter") }) return null
+        val cells = row.elements().filter { it.name == QName(word, "tc") }
+        if (cells.size != columns) return null
+        return cells.map { cell ->
+            val properties = cell.child("tcPr") ?: return null
+            val width = properties.child("tcW") ?: return null
+            if (width.attribute(word, "type") != "dxa" || properties.child("gridSpan") != null || properties.child("vMerge") != null ||
+                cell.elements().any { it.name.namespaceURI != word || it.name.localPart !in setOf("tcPr", "p") }) return null
+            width.attribute(word, "w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
         }
     }
 
@@ -101,5 +243,7 @@ internal object WordTableWidths {
         if (node.attributes.keys.any { it.namespaceURI != word || it.localPart !in attributes } || node.elements().isNotEmpty() ||
             node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node, "Unsupported table width structure")
     }
+
+    private fun XmlElement.child(name: String): XmlElement? = elements().singleOrNull { it.name == QName(word, name) }
 
 }

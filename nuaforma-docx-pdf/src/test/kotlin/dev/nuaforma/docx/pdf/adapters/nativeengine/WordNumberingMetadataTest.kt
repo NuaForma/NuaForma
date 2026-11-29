@@ -32,6 +32,49 @@ class WordNumberingMetadataTest {
     }
 
     @Test
+    fun `section restarts reset the main list while manual breaks and frame lists retain continuity`() {
+        val definition = """<w:abstractNum w:abstractNumId="0" w15:restartNumberingAfterBreak="1">
+            <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+            </w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>"""
+        val frameNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+        val numbering = """<w:numPr><w:numId w:val="7"/></w:numPr>"""
+        val item = "<w:p><w:pPr>$numbering</w:pPr></w:p>"
+        val frame = "<w:p><wps:wsp><w:txbxContent>$item$item</w:txbxContent></wps:wsp></w:p>"
+        val boundary = "<w:p><w:pPr>$numbering<w:sectPr/></w:pPr></w:p>"
+        val pageBreak = """<w:p><w:r><w:br w:type="page"/></w:r></w:p>"""
+        val xml = """<w:body xmlns:w="$word" xmlns:wps="$frameNamespace">
+            $item$pageBreak$item$frame$boundary$item$frame$item<w:sectPr/></w:body>"""
+        val body = ConversionXml(context).read(xml.toByteArray())
+        val actual = NativeDocxNumbering(normalize(definition), body) { emptyList() }
+        val main = body.elements().mapNotNull { actual.entry(it)?.value?.ordinal }
+        val frames = body.descendants().filter { it.name.localPart == "txbxContent" }
+            .flatMap { it.elements() }.mapNotNull { actual.entry(it)?.value?.ordinal }.toList()
+        assertEquals(listOf(1, 2, 3, 1, 2), main)
+        assertEquals(listOf(1, 2, 3, 4), frames)
+    }
+
+    @Test
+    fun `a declared inactive ideographic list does not reject another list in the document`() {
+        val source = """<w:abstractNum w:abstractNumId="0">
+            <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+            </w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>"""
+        val extra = source.replace("""w:abstractNumId="0"""", """w:abstractNumId="1"""")
+            .replace("""w:numId="7"""", """w:numId="8"""").replace("""w:abstractNumId w:val="0"""", """w:abstractNumId w:val="1"""")
+            .replace("decimal", "ideographDigital")
+
+        fun read(id: Int): String {
+            val body = ConversionXml(context).read("""<w:body xmlns:w="$word"><w:p><w:pPr><w:numPr>
+                <w:numId w:val="$id"/></w:numPr></w:pPr></w:p></w:body>""".toByteArray())
+            val numbered = NativeDocxNumbering(normalize(source + extra), body) { emptyList() }
+            return requireNotNull(numbered.entry(body.elements().single())).value.text
+        }
+
+        assertEquals("1.", read(7))
+        val error = assertThrows(IllegalArgumentException::class.java) { read(8) }
+        assertEquals("Unsupported numbering format", error.message)
+    }
+
+    @Test
     fun `cleanup bookkeeping never prunes actual numbering definitions or changes counters`() {
         for (value in listOf("0", "4", "2147483647", "+42")) {
             val root = normalize("<w:abstractNum w:abstractNumId=\"4\"/><w:numIdMacAtCleanup w:val=\"$value\"/>")
@@ -46,7 +89,7 @@ class WordNumberingMetadataTest {
         }
     }
 
-    @Test fun `malformed gallery identifiers and effective section restarts remain explicit errors`() {
+    @Test fun `malformed gallery identifiers and invalid section restart declarations remain explicit errors`() {
         for (content in listOf("<w:lvl w:tplc=\"bad\"/>", "<w:lvl w:tentative=\"invalid\"/>",
             "<w:num w16cid:durableId=\"0\"/>", "<w:num w16cid:durableId=\"2147483647\"/>", "<w:num w16cid:durableId=\"ABCDEF01\"/>",
             "<w:abstractNum w15:restartNumberingAfterBreak=\"1\"/>")) {

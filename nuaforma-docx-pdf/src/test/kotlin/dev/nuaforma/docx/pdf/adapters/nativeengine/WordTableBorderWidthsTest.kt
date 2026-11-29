@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfLineStyle
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -26,4 +27,24 @@ class WordTableBorderWidthsTest {
         assertThrows(IllegalArgumentException::class.java) { read(49) }
         assertThrows(IllegalArgumentException::class.java) { PdfBorder(6.125f, color) }
     }
+    @Test
+    fun `small gap cell borders preserve their full occupied width and declared order`() {
+        fun edge(style: String, size: Int, side: String = "left") = source.read(
+            """<w:$side xmlns:w="$word" w:val="$style" w:sz="$size" w:color="03A783"/>""".toByteArray())
+        val thinThick = edge("thinThickSmallGap", 24)
+        val thickThin = edge("thickThinSmallGap", 12)
+        assertEquals(PdfLineStyle.THIN_THICK_SMALL_GAP, WordTableBorders.compoundStyle(thinThick))
+        assertEquals(PdfLineStyle.THICK_THIN_SMALL_GAP, WordTableBorders.compoundStyle(thickThin))
+        assertEquals(11, WordTableBorders.borderNumber(thinThick))
+        assertEquals(12, WordTableBorders.borderNumber(thickThin))
+        val color = PdfColor(3, 167, 131)
+        assertEquals(PdfBorder(4.5f, color), WordTableBorders.compoundCell(thinThick, PdfLineStyle.THIN_THICK_SMALL_GAP, reject))
+        assertEquals(PdfBorder(3f, color), WordTableBorders.compoundCell(thickThin, PdfLineStyle.THICK_THIN_SMALL_GAP, reject))
+        for (unsupported in listOf(edge("thinThickSmallGap", 33), edge("thinThickSmallGap", 24, "insideV"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WordTableBorders.compoundCell(unsupported, PdfLineStyle.THIN_THICK_SMALL_GAP, reject)
+            }
+        }
+    }
+
 }

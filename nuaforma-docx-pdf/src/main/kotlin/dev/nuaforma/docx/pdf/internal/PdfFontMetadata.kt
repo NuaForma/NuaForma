@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
 /** Bounded SFNT metadata only; native outline parsing belongs to the shared PDF engine. */
-internal class PdfFontMetadata(val families: Set<String>, val face: String, val permissions: Int, val version: Int) {
+internal class PdfFontMetadata(val families: Set<String>, val face: String, val permissions: Int, val version: Int,
+    val postScriptNames: Set<String>) {
 
     fun requirePrintEmbedding() {
         val usage = permissions and 15
@@ -54,8 +55,9 @@ internal class PdfFontMetadata(val families: Set<String>, val face: String, val 
             val selection = short(os2 + 62)
             val face = when { selection and 33 == 33 -> "boldItalic"; selection and 32 != 0 -> "bold"; selection and 1 != 0 -> "italic"; else -> "regular" }
             val (name, size) = tables["name"] ?: invalid(RejectionReason.FONT_NEEDS_A_NAME_TABLE)
-            val families = OpenTypeFontNames.families(bytes.copyOfRange(name, name + size))
-            return PdfFontMetadata(families, face, permissions, version)
+            val names = bytes.copyOfRange(name, name + size)
+            return PdfFontMetadata(OpenTypeFontNames.families(names), face, permissions, version,
+                if (face == "regular") OpenTypeFontNames.postScriptNames(names) else emptySet())
         }
 
         private fun invalid(reason: RejectionReason): Nothing = PdfFailure.fail(DiagnosticCodes.INVALID_REQUEST, reason)

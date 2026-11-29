@@ -7,6 +7,8 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 internal object WordRowHeights {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
+    data class Height(val points: Float, val exact: Boolean)
+
     fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
         for (parent in root.descendants()) {
             val heights = parent.elements().filter { it.name.localPart == "trHeight" }
@@ -27,15 +29,19 @@ internal object WordRowHeights {
         return raw.toInt().also { if (it > 288_000) reject(node, "Row height exceeds the layout limit") }
     }
 
-    fun read(node: XmlElement, reject: (XmlElement, String) -> Nothing): Float? {
+    fun read(node: XmlElement, reject: (XmlElement, String) -> Nothing): Height? {
         val value = measurement(node, reject)
         return when (node.attribute(word, "hRule")) {
-            null, "atLeast" -> value.takeIf { it > 0 }?.div(20f)
+            null, "atLeast" -> value.takeIf { it > 0 }?.let { Height(it / 20f, exact = false) }
             "auto" -> {
                 if (value != 0) reject(node, "Automatic row height requires zero measurement")
                 null
             }
-            else -> reject(node, "Exact row heights are outside the qualified profile")
+            "exact" -> {
+                if (value == 0 || value > 31_680) reject(node, "Exact row height is outside the qualified Word range")
+                Height(value / 20f, exact = true)
+            }
+            else -> reject(node, "Invalid row height rule")
         }
     }
 

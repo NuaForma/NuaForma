@@ -50,7 +50,27 @@ data class PdfContentsLevel @JvmOverloads constructor(val level: Int, val style:
 }
 
 /** A marker paragraph expands to these styled logical heading references before pagination. */
-class PdfContents @JvmOverloads constructor(levels: List<PdfContentsLevel>, val linked: Boolean = true, val leader: PdfTabLeader = PdfTabLeader.DOT) {
+class PdfContents private constructor(
+    levels: List<PdfContentsLevel>, val linked: Boolean, val leader: PdfTabLeader, entryLevels: Map<String, Int>?,
+) {
+    @JvmOverloads
+    constructor(levels: List<PdfContentsLevel>, linked: Boolean = true, leader: PdfTabLeader = PdfTabLeader.DOT) :
+        this(levels, linked, leader, null)
+
     val levels: List<PdfContentsLevel> = Collections.unmodifiableList(ArrayList(levels))
-    init { require(this.levels.size in 1..9 && this.levels.map { it.level }.distinct().size == this.levels.size) { "Invalid contents level selection" } }
+
+    /** Optional body-paragraph semantic IDs with their entry levels. Null selects outline headings. */
+    val entryLevels: Map<String, Int>? = entryLevels?.let { Collections.unmodifiableMap(LinkedHashMap(it)) }
+
+    init {
+        val available = this.levels.map { it.level }.toSet()
+        require(this.levels.size in 1..9 && available.size == this.levels.size) { "Invalid contents level selection" }
+        this.entryLevels?.forEach { (id, level) ->
+            requireSemanticId(id)
+            require(level in available) { "Missing style for contents entry" }
+        }
+    }
+
+    /** Use these paragraphs in document order with the levels assigned for this contents table. */
+    fun withEntryLevels(entries: Map<String, Int>): PdfContents = PdfContents(levels, linked, leader, entries)
 }

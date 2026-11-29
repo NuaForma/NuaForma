@@ -7,7 +7,8 @@ internal object ParagraphKeeps {
     data class Group(val minimum: Float, val lastIndex: Int)
 
     fun measure(blocks: List<PdfBlock>, start: Int, paragraph: (Int) -> FlowLayouter.MeasuredParagraph,
-                measurer: TextMeasurer, width: Float): Group? {
+                measurer: TextMeasurer, width: Float, allowSplitTableStart: Boolean = false,
+                availableOnCurrentPage: Float? = null, bodyPage: PdfPage? = null): Group? {
         var full = 0f
         var minimum = 0f
         var previousAfter = 0f
@@ -16,7 +17,8 @@ internal object ParagraphKeeps {
             PageLayouter.checkCancellation()
             when (val block = blocks[index]) {
                 is PdfParagraph -> {
-                    if (index > start && (block.format.pageBreakBefore || block.hasHandledLeadingPageBreak()))
+                    if (index > start && (block.format.pageBreakBefore || block.hasHandledLeadingPageBreak() ||
+                            block.runs.singleOrNull() is PdfPageBreak))
                         return if (index > start + 1) Group(minimum, index - 1) else null
                     val measured = paragraph(index)
                     if (measured.breakAfter.isNotEmpty())
@@ -39,18 +41,62 @@ internal object ParagraphKeeps {
                 is PdfImage -> return Group(full + block.height, index)
                 is PdfTable -> {
                     val measured = TableLayouter.measure(block, measurer, width)
+                    if (block.reserveAnchoredTableSpace)
+                        return Group(full + requireNotNull(block.textRelativeTopOffset) + measured.height, index)
                     val first = block.repeatedHeaderRows
-                    if (block.rows[first].allowSplit || block.rows[first].cells.any { it.rowSpan > 1 }) unsupported()
-                    val height = measured.offsets[first + 1] + measured.closing
+                    val row = block.rows[first]
+                    val groupEnd = measured.keepGroupEnds[first]
+                    if (groupEnd > first) return Group(full + measured.rowsHeight(first, groupEnd) + measured.closing, index)
+                    if (row.cells.any { it.rowSpan > 1 }) unsupported("Keep-with-next at a vertically merged first row is not qualified")
+                    val height = if (row.allowSplit) {
+                        if (!allowSplitTableStart) {
+                            val whole = measured.offsets[first + 1] + measured.closing
+                            val ordinary = first == 0 && measured.cells.none { cell ->
+                                cell.placement.cell.rowSpan > 1 || cell.placement.cell.blocks.any { it !is PdfParagraph }
+                            }
+                            if (!ordinary || availableOnCurrentPage == null || full + whole > availableOnCurrentPage + .001f)
+                                unsupported("Keep-with-next at splitting table rows with notes is not qualified")
+                            return Group(full + whole, index)
+                        }
+                        if (first != 0) unsupported("Keep-with-next at a repeating table header is not qualified")
+                        if (measured.cells.any { it.placement.cell.rowSpan > 1 })
+                            unsupported("Keep-with-next at a splitting table with vertical merges is not qualified")
+                        if (measured.customBorders && !measured.consistentBorders)
+                            unsupported("Keep-with-next at a splitting row with conflicting table borders is not qualified")
+                        TableLayouter.firstFragmentHeight(measured, first) ?: run {
+                            val whole = measured.heights[first] + measured.closing
+                            if (availableOnCurrentPage == null || full + whole > availableOnCurrentPage + .001f)
+                                unsupported("Keep-with-next requires matching line grids when the first row needs to split")
+                            whole
+                        }
+                    } else measured.offsets[first + 1] + measured.closing
                     return Group(full + height, index)
                 }
-                is PdfTextBox -> unsupported()
+                is PdfTextBox -> {
+                    if (bodyPage == null) unsupported()
+                    // The paragraph owns these drawings. They do not start a separate flow block.
+                    if (block.anchorParagraphId != null) {
+                        index++
+                        continue
+                    }
+                    if (block.wrap == PdfBoxWrap.TOP_BOTTOM && block.anchor == PdfBoxAnchor.PARAGRAPH) {
+                        // Word can move a full-width wrapped frame to the next page without moving the preceding heading.
+                        return if (index > start + 1) Group(minimum, index - 1) else null
+                    }
+                    val inline = block.inlineParagraph ?: unsupported()
+                    if (inline.format.pageBreakBefore)
+                        return if (index > start + 1) Group(minimum, index - 1) else null
+                    val before = ParagraphSpacing.before(inline, previousAfter, false)
+                    val line = InlineTextFrameLayout.measure(block, inline, bodyPage, measurer)
+                    return Group(full + before + line.height, index)
+                }
             }
             index++
         }
         return null
     }
-    private fun unsupported(): Nothing = throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Unsupported keep-with-next target")
+    private fun unsupported(message: String = "Unsupported keep-with-next target"): Nothing =
+        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
 }
 
 

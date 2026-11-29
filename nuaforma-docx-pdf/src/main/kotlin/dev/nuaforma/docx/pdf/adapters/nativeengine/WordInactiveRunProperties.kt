@@ -4,10 +4,13 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import javax.xml.namespace.QName
 
-/** Source-shape guards for horizontal scale and double strike and inactive baseline or emphasis settings. */
+/** Source-shape guards for run scaling, baseline shifts, double strike and emphasis. */
 internal object WordInactiveRunProperties {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private const val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val names = setOf("dstrike", "w", "position", "em")
+    private val zeroShadowParameters = setOf("blurRad", "dist", "dir", "sx", "sy", "kx", "ky")
+        .associate { QName(word14, it) to "0" } + (QName(word14, "algn") to "none")
 
     fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
         for (properties in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "rPr" }) {
@@ -22,10 +25,11 @@ internal object WordInactiveRunProperties {
     /** JAXB boolean binding does not preserve Word's on/off aliases without canonicalization. */
     fun normalizeSource(root: XmlElement, reject: (XmlElement, String) -> Nothing): Boolean {
         validateSource(root, reject)
-        var changed = false
+        var changed = removeCoincidentNumberShadows(root)
         for (properties in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "rPr" }) {
             val baseline = properties.elements().singleOrNull { it.name.localPart == "position" }
-            if (baseline != null && baseline.attribute(word, "val")?.toIntOrNull() == 0) {
+            if (root.name == QName(word, "numbering") && baseline != null &&
+                baseline.attribute(word, "val")?.toIntOrNull() == 0) {
                 properties.children.remove(baseline)
                 changed = true
             }
@@ -41,6 +45,25 @@ internal object WordInactiveRunProperties {
                     changed = true
                 }
             }
+        }
+        return changed
+    }
+
+    private fun removeCoincidentNumberShadows(root: XmlElement): Boolean {
+        if (root.name != QName(word, "numbering")) return false
+        var changed = false
+        for (level in root.descendants().filter { it.name == QName(word, "lvl") }) {
+            val properties = level.elements().singleOrNull { it.name == QName(word, "rPr") } ?: continue
+            val ink = properties.elements().singleOrNull { it.name == QName(word, "color") } ?: continue
+            val shadow = properties.elements().singleOrNull { it.name == QName(word14, "shadow") } ?: continue
+            if (ink.attributes != mapOf(QName(word, "val") to "000000") || ink.elements().isNotEmpty() ||
+                ink.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+                shadow.attributes != zeroShadowParameters || shadow.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
+            val color = shadow.elements().singleOrNull() ?: continue
+            if (color.name != QName(word14, "srgbClr") || color.attributes != mapOf(QName(word14, "val") to "000000") ||
+                color.elements().isNotEmpty() || color.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
+            properties.children.remove(shadow)
+            changed = true
         }
         return changed
     }
@@ -89,6 +112,14 @@ internal object WordInactiveRunProperties {
             (color != null && color != "auto" && !color.matches(Regex("[0-9A-Fa-f]{6}"))) ||
             listOf("frame", "shadow").any { node.attribute(word, it) !in setOf(null, "0", "1", "false", "true") })
             reject(node, "Invalid invisible run border attributes")
+    }
+
+    fun baselinePosition(node: XmlElement, reject: (XmlElement, String) -> Nothing): Float {
+        validateShape(node, reject)
+        val value = node.attribute(word, "val")?.toIntOrNull()
+        if (node.name.localPart != "position" || value !in -400..400)
+            reject(node, "Word baseline position must be within 200 points")
+        return requireNotNull(value) / 2f
     }
 
     fun horizontalScale(node: XmlElement, reject: (XmlElement, String) -> Nothing): Float {

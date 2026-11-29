@@ -11,7 +11,9 @@ internal object NoteResolver {
             if (document.allParagraphs().any { p -> p.runs.any { it is PdfNoteLabel } }) unsupported("A note label requires a definition")
             return document
         }
-        if (document.pageSequences.size != 1 || document.flow == null) unsupported("Notes require one paginated page sequence")
+        if (document.pageSequences.any { it.flow == null }) unsupported("Notes require paginated page sequences")
+        if (document.pageSequences.size > 1 && document.notes.any { it.kind == PdfNoteKind.ENDNOTE })
+            unsupported("Endnotes require one paginated page sequence")
         val byId = document.notes.associateBy { it.id }
         if (calls.map { it.noteId }.toSet() != byId.keys || calls.map { it.noteId }.distinct().size != calls.size) unsupported("Notes require one owning call per definition")
         val owners = calls.associateBy { it.noteId }
@@ -42,6 +44,15 @@ internal object NoteResolver {
             PdfReferenceTarget(note.labelTarget, listOf(PdfTextRun(note.number.text, marker.style)))
         }
         return PdfDocument(resolved.pageSequences, resolved.maxPages, resolved.referenceTargets + targets, resolved.notes)
+    }
+
+    fun forPageSequence(document: PdfDocument, sequence: PdfPageSequence): List<PdfNote> {
+        if (document.notes.isEmpty() || document.pageSequences.size == 1) return document.notes
+        val owned = sequence.blocks.asSequence().flatMap { it.nestedParagraphs() }.flatMap { it.runs.asSequence() }
+            .filterIsInstance<PdfTextRun>().mapNotNull { run ->
+                run.semantics?.takeIf { it.role == PdfSemanticRole.NOTE_REFERENCE }?.target
+            }.toSet()
+        return document.notes.filter { it.id in owned }
     }
 
     fun callIds(elements: List<PositionedElement>): Set<String> = DocumentLayouter.texts(elements)

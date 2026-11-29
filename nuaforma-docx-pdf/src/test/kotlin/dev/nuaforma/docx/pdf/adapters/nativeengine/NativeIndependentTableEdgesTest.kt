@@ -4,12 +4,14 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
+import dev.nuaforma.pdf.PdfTableAlignment
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NativeIndependentTableEdgesTest {
-    private fun read(width: Int? = null, mode: Int = 15): PdfTable {
+    private fun readTable(table: String, mode: Int): PdfTable {
         val parts = PdfFixture.parts()
         val settings = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/>
@@ -22,19 +24,30 @@ class NativeIndependentTableEdgesTest {
         val link = """<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"""
         parts[relationships] = parts.getValue(relationships).decodeToString()
             .replace("</Relationships>", "$link</Relationships>").toByteArray()
-        val tcW = width?.let { """<w:tcW w:type="dxa" w:w="$it"/>""" }.orEmpty()
-        val cell = "<w:tc><w:tcPr>$tcW</w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"
-        val row = "<w:tr>$cell$cell</w:tr>"
-        val table = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-            <w:tblBorders><w:top w:val="single" w:sz="8" w:color="225588"/>
-            <w:left w:val="single" w:sz="16" w:color="882255"/><w:bottom w:val="single" w:sz="10" w:color="449922"/>
-            <w:right w:val="single" w:sz="6" w:color="BB2299"/><w:insideH w:val="single" w:sz="4" w:color="0066DD"/>
-            <w:insideV w:val="single" w:sz="2" w:color="DD6600"/></w:tblBorders>
-            </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>$row$row</w:tbl>"""
         val path = "word/document.xml"
         val paragraph = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r></w:p>"
         parts[path] = parts.getValue(path).decodeToString().replace(paragraph, table).toByteArray()
         return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks.single() as PdfTable
+    }
+
+    private fun read(width: Int? = null, mode: Int = 15, horizontalRules: Boolean = false): PdfTable {
+        val tcW = width?.let { """<w:tcW w:type="dxa" w:w="$it"/>""" }.orEmpty()
+        val cell = "<w:tc><w:tcPr>$tcW</w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"
+        val row = "<w:tr>$cell$cell</w:tr>"
+        val coloredEdges = """<w:tblBorders><w:top w:val="single" w:sz="8" w:color="225588"/>
+            <w:left w:val="single" w:sz="16" w:color="882255"/><w:bottom w:val="single" w:sz="10" w:color="449922"/>
+            <w:right w:val="single" w:sz="6" w:color="BB2299"/><w:insideH w:val="single" w:sz="4" w:color="0066DD"/>
+            <w:insideV w:val="single" w:sz="2" w:color="DD6600"/></w:tblBorders>"""
+        val savedRules = """<w:jc w:val="center"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="2288AA"/>
+            <w:left w:val="nil"/><w:bottom w:val="single" w:sz="4" w:color="2288AA"/><w:right w:val="nil"/>
+            <w:insideH w:val="single" w:sz="4" w:color="2288AA"/><w:insideV w:val="nil"/></w:tblBorders>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"""
+        val total = if (horizontalRules) 4001 else 4000
+        val borders = if (horizontalRules) savedRules else coloredEdges
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="$total" w:type="dxa"/><w:tblLayout w:type="fixed"/>$borders
+            </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>$row$row</w:tbl>"""
+        return readTable(table, mode)
     }
 
     @Test
@@ -60,5 +73,50 @@ class NativeIndependentTableEdgesTest {
         assertEquals("Table edges with independent visibility require a flat modern body table or a single qualified page-band rule", legacy.message)
         val mismatch = assertThrows(NativeDocxReadException::class.java) { read(width = 1900) }
         assertEquals("Inconsistent cell width", mismatch.message)
+    }
+
+    @Test
+    fun `a complete rounded legacy grid retains its centered horizontal rules`() {
+        val table = read(width = 2001, mode = 14, horizontalRules = true)
+        assertEquals(listOf(100f, 100f), table.columnWidths)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        val first = requireNotNull(table.rows[0].cells[0].borders)
+        val next = requireNotNull(table.rows[1].cells[0].borders)
+        assertEquals(PdfColor(34, 136, 170), first.top?.border?.color)
+        assertEquals(first.bottom, next.top)
+        assertEquals(first.top, next.bottom)
+        assertNull(first.left)
+        assertNull(first.right)
+        val failure = assertThrows(NativeDocxReadException::class.java) {
+            read(width = 2002, mode = 14, horizontalRules = true)
+        }
+        assertEquals("Table width differs from grid", failure.message)
+    }
+
+    @Test
+    fun `a fixed Word 2010 table retains its distinct outlines across saved horizontal spans`() {
+        val borders = (listOf("top", "left", "bottom", "right") + listOf("insideH", "insideV"))
+            .joinToString("") { side ->
+                val color = if (side.startsWith("inside")) "BFBFBF" else "000000"
+                """<w:$side w:val="single" w:sz="4" w:color="$color"/>"""
+            }
+        fun cell(width: Int, span: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$span</w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val indent = """<w:tblInd w:type="dxa" w:w="108"/>"""
+        val table = """
+            <w:tbl><w:tblPr><w:tblW w:type="auto" w:w="0"/>$indent<w:tblBorders>$borders</w:tblBorders>
+                <w:tblLayout w:type="fixed"/></w:tblPr>
+              <w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1200"/></w:tblGrid>
+              <w:tr>${cell(1800)}${cell(1200)}</w:tr>
+              <w:tr>${cell(3000, """<w:gridSpan w:val="2"/>""")}</w:tr>
+            </w:tbl>
+        """.trimIndent()
+        val model = readTable(table, 14)
+        assertEquals(5.4f, model.cellMargins.left)
+        assertEquals(0f, model.leftIndent)
+        assertEquals(PdfColor(191, 191, 191), model.rows.first().cells.first().borders?.right?.border?.color)
+        assertEquals(PdfColor(0, 0, 0), model.rows.last().cells.single().borders?.right?.border?.color)
+        assertThrows(NativeDocxReadException::class.java) { readTable(table.replace(indent, ""), 14) }
     }
 }

@@ -26,11 +26,15 @@ class PdfTabSettings private constructor(stops: List<PdfTabStop>, val defaultInt
 
     val stops: List<PdfTabStop> = Collections.unmodifiableList(stops.sortedBy { it.position })
     init {
-        require(stops.size <= 32 && stops.map { it.position }.toSet().size == stops.size) { "Invalid tab stop count or duplicates" }
+        require(stops.size <= MAX_STOPS && stops.map { it.position }.toSet().size == stops.size) { "Invalid tab stop count or duplicates" }
         require(defaultInterval.isFinite() && defaultInterval in 1f..14_400f && decimalSeparator in setOf(".", ",")) { "Invalid tab defaults" }
         require(groupingSeparator == null || groupingSeparator.codePointCount(0, groupingSeparator.length) == 1 &&
             groupingSeparator != decimalSeparator && !Character.isDigit(groupingSeparator.codePointAt(0)) &&
             !Character.isISOControl(groupingSeparator.codePointAt(0))) { "Invalid numeric grouping separator" }
+    }
+
+    companion object {
+        const val MAX_STOPS = 32
     }
 }
 /** A typed layout control, never a space inserted into the source text. */

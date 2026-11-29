@@ -42,7 +42,7 @@ internal object TableWidthResolver {
                         format.firstLineIndent != 0f || format.tabs != null || format.textDirection == PdfTextDirection.RIGHT_TO_LEFT) unsupported()
                     val value = paragraph.runs.joinToString("") { when (it) { is PdfTextRun -> it.text; is PdfLineBreak -> "\n"; else -> unsupported() } }
                     if (value.split('\n').any { it != it.trim() || it.any { character -> character.isISOControl() } }) unsupported()
-                    val width = PageLayouter.unwrappedTextWidth(paragraph.runs, measurer)
+                    val width = PageLayouter.unwrappedTextWidth(paragraph, measurer)
                     if (!width.isFinite() || width < 0f) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Invalid natural table width")
                     widths[column] = maxOf(widths[column], width)
                     content = maxOf(content, width)

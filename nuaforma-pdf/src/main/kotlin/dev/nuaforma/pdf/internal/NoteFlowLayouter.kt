@@ -15,6 +15,7 @@ internal object NoteFlowLayouter {
         var top = page.margins.top
         var after = 0f
         var bodyItems = 0
+        var explicitlyStartedPage: Int? = null
         var closed = false
         var endnotes: PdfNoteSeparator? = null
         val measured = java.util.IdentityHashMap<PdfParagraph, FlowLayouter.MeasuredParagraph>()
@@ -46,11 +47,12 @@ internal object NoteFlowLayouter {
             }
         }
 
-        fun nextPage() {
+        fun nextPage(explicitBreak: Boolean = false) {
             closePage()
             if (pages.size >= minOf(requireNotNull(document.flow).maxPages, budget)) limit()
             pages += mutableListOf<PositionedElement>()
             top = page.margins.top; after = 0f; bodyItems = 0; closed = false
+            explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
             endnotes?.let { FootnoteFlow.separator(it, true, page, top, pages.last()); top += it.height }
         }
 
@@ -87,15 +89,18 @@ internal object NoteFlowLayouter {
                     if (block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         unsupported("Bookmark destinations at page breaks with notes are not qualified")
                     if (block.anchoredImages.any { it.wrap != PdfImageWrap.NONE }) unsupported("Image wrapping with notes is not qualified")
-                    if (block.format.pageBreakBefore && bodyItems > 0) nextPage()
+                    if (block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)
                     if (p.breakAfter.isNotEmpty() && (block.format.keepWithNext || block.format.keepLines))
                         unsupported("Inline page breaks with paragraph keep rules are not qualified")
                     if (endnotes != null && p.breakAfter.isNotEmpty()) unsupported("Explicit page breaks inside notes are not qualified")
-                    var before = ParagraphSpacing.before(block, after, bodyItems == 0, block.format.pageBreakBefore)
+                    val forcedStart = block.format.pageBreakBefore || explicitlyStartedPage == pages.lastIndex
+                    var before = ParagraphSpacing.before(block, after, bodyItems == 0, forcedStart)
                     if (block.format.keepWithNext && blockIndex >= protectedThrough) {
                         val groupBlocks = if (blockIndex < document.blocks.size) document.blocks else bodyBlocks
-                        val group = ParagraphKeeps.measure(groupBlocks, blockIndex, { paragraph(groupBlocks[it] as PdfParagraph) }, measurer, width)
+                        val group = ParagraphKeeps.measure(groupBlocks, blockIndex,
+                            { paragraph(groupBlocks[it] as PdfParagraph) }, measurer, width,
+                            availableOnCurrentPage = notes.bodyBottom - top - before)
                         if (group != null) {
                             val calls = linkedSetOf<String>()
                             for (index in blockIndex..group.lastIndex) when (val member = bodyBlocks[index]) {
@@ -143,7 +148,7 @@ internal object NoteFlowLayouter {
                         if (consumed == 0) pages.last() += PageBandObjects.place(block.anchoredImages.map { it to top }, emptyList(), 0f, page, measurer, foreground = true)
                         repeat(count) { FlowLayouter.placeLine(p.lines[consumed], page.margins.left, top, pages.last()); top += p.heights[consumed++]; bodyItems++ }
                         onPage += count
-                        if (consumed - 1 in p.breakAfter) nextPage()
+                        if (consumed - 1 in p.breakAfter) nextPage(explicitBreak = true)
                     }
                     top += block.spaceAfter; after = block.spaceAfter
                 }
@@ -153,6 +158,7 @@ internal object NoteFlowLayouter {
                     pages.last() += PositionedImage(block, page.margins.left, top); top += block.height; bodyItems++; after = 0f
                 }
                 is PdfTextBox -> {
+                    if (block.anchorParagraphId != null) unsupported("Owned text frames with notes are not qualified")
                     if (block.wrap != PdfBoxWrap.NONE) unsupported("Wrapped frames with notes are not qualified")
                     val placed = BoxLayouter.layout(block, page, top, measurer)
                     if (block.rotation != 0f && document.notes.any { it.kind == PdfNoteKind.FOOTNOTE } &&
@@ -161,12 +167,36 @@ internal object NoteFlowLayouter {
                     pages.last() += placed
                 }
                 is PdfTable -> {
-                    if (block.textRelativeTopOffset != null) unsupported("Floating tables with notes are not qualified")
+                    val offset = block.textRelativeTopOffset
+                    if (offset != null && !block.reserveAnchoredTableSpace) unsupported("Floating tables with notes are not qualified")
                     val table = TableLayouter.measure(block, measurer, width)
                     TableLayouter.checkWidth(table.table, width, page.margins.left, page.width - page.margins.left)
                     val left = page.margins.left + table.table.leftIndent
                     val complex = block.rows.any { row -> row.cells.any { it.rowSpan > 1 || it.blocks.any { value -> value is PdfTable } } }
-                    if (complex) {
+                    if (offset != null) {
+                        val start = top + offset
+                        val height = table.height
+                        val elements = mutableListOf<PositionedElement>()
+                        TableLayouter.slice(table, 0f, table.contentEnd, left, start, elements)
+                        if (NoteResolver.callIds(elements).isNotEmpty())
+                            unsupported("Owning note calls inside floating tables are not qualified")
+                        val overlaps = pages.last().any { placed ->
+                            val vertical = when (placed) {
+                                is PositionedBox -> placed.top to (placed.top + maxOf(placed.box.height, placed.contentHeight))
+                                is PositionedImage -> if (placed.foreground) placed.top to (placed.top + placed.image.height) else null
+                                else -> null
+                            }
+                            vertical != null && vertical.first < start + height && vertical.second > start
+                        }
+                        if (overlaps) unsupported("Overlapping floating body objects are not qualified")
+                        if (!notes.accept(start + height, emptySet()))
+                            throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                                "Floating table exceeds its anchor page; required=$height pt; available=${notes.bodyBottom - start} pt")
+                        pages.last().addAll(elements)
+                        top = start + height
+                        bodyItems++
+                        after = 0f
+                    } else if (complex) {
                         if (block.rows.any { it.allowSplit }) unsupported("Splitting complex table rows with notes is not qualified")
                         val elements = mutableListOf<PositionedElement>()
                         val height = table.offsets.last() + table.closing
@@ -179,31 +209,84 @@ internal object NoteFlowLayouter {
                         TableLayouter.slice(table, 0f, headerHeight, left, 0f, header)
                         if (NoteResolver.callIds(header).isNotEmpty()) unsupported("Owning calls in repeated table headers are not qualified")
                         var needHeader = true
-                        for (index in block.repeatedHeaderRows until block.rows.size) {
-                            val row = mutableListOf<PositionedElement>()
-                            TableLayouter.slice(table, table.offsets[index], table.offsets[index + 1], left, 0f, row,
-                                closeStart = index > block.repeatedHeaderRows, closeEnd = index < block.rows.lastIndex)
-                            val height = table.heights[index]
-                            val calls = NoteResolver.callIds(row)
+
+                        fun printHeader() {
+                            if (!needHeader) return
+                            pages.last().addAll(header.map { FlowLayouter.translate(it, 0f, top) })
+                            top += headerHeight
+                            needHeader = false
+                        }
+
+                        fun printSplitRow(row: Int) {
+                            val end = table.rowCells(row).maxOf { it.contentHeight }
+                            var consumed = 0f
+                            while (consumed < end - .001f) {
+                                control.checkActive()
+                                val headerSpace = if (needHeader) headerHeight else 0f
+                                val capacity = notes.bodyBottom - top - headerSpace - table.frameAt(row) - table.closing
+                                val cut = TableLayouter.cut(table, row, consumed, consumed + maxOf(0f, capacity))
+                                if (cut > consumed + .001f) {
+                                    val fragment = mutableListOf<PositionedElement>()
+                                    val height = TableLayouter.fragment(table, row, consumed, cut, left, top + headerSpace, fragment)
+                                    if (notes.accept(top + headerSpace + height + table.closing, emptySet())) {
+                                        printHeader()
+                                        pages.last().addAll(fragment)
+                                        top += height
+                                        bodyItems++
+                                        consumed = cut
+                                    }
+                                }
+                                if (consumed < end - .001f) {
+                                    if (bodyItems == 0 && !notes.hasPending) overflow()
+                                    nextPage()
+                                    needHeader = true
+                                }
+                            }
+                        }
+
+                        var index = block.repeatedHeaderRows
+                        var unprotectedThrough = -1
+                        while (index < block.rows.size) {
+                            control.checkActive()
+                            var last = if (index <= unprotectedThrough) index else table.keepGroupEnds[index]
+                            if (last > index && headerHeight + table.rowsHeight(index, last) + table.closing > physicalBottom - page.margins.top + .001f) {
+                                if (bodyItems > 0) { nextPage(); needHeader = true }
+                                // The group is larger than the physical page. Start fresh and paginate its rows.
+                                unprotectedThrough = last
+                                last = index
+                            }
+                            val rows = mutableListOf<PositionedElement>()
+                            TableLayouter.slice(table, table.offsets[index], table.offsets[last + 1], left, 0f, rows,
+                                closeStart = index > block.repeatedHeaderRows, closeEnd = last < block.rows.lastIndex)
+                            val height = table.rowsHeight(index, last)
+                            val calls = NoteResolver.callIds(rows)
                             val sourceRow = block.rows[index]
-                            if (sourceRow.allowSplit && calls.isNotEmpty())
-                                unsupported("Splittable table rows owning notes are not qualified")
+                            // A row with its call and note can be placed whole even when Word permits it to split.
+                            var split = false
                             while (!notes.accept(top + height + table.closing + if (needHeader) headerHeight else 0f, calls)) {
                                 val minimumOwnsHeight = sourceRow.minimumHeight?.let { it >= height - .001f } == true
-                                if (sourceRow.allowSplit && !minimumOwnsHeight) {
+                                if (last == index && sourceRow.allowSplit && !minimumOwnsHeight) {
                                     val headerSpace = if (needHeader) headerHeight else 0f
                                     val available = notes.bodyBottom - top - headerSpace - table.frameAt(index) - table.closing
-                                    if (available > .001f && TableLayouter.cut(table, index, 0f, available) > .001f)
-                                        unsupported("Splitting a table row across pages with notes is not qualified")
+                                    if (available > .001f && TableLayouter.canStartRow(table, index, available)) {
+                                        if (calls.isNotEmpty() || !TableLayouter.canFragmentRow(table, index))
+                                            unsupported("Splitting a table row across pages with notes is not qualified")
+                                        // These fragments contain no note calls. Existing reservations still bound each page.
+                                        printSplitRow(index)
+                                        split = true
+                                        break
+                                    }
                                 }
                                 if (bodyItems == 0 && !notes.hasPending) overflow()
                                 nextPage(); needHeader = true
                             }
-                            if (needHeader) {
-                                pages.last().addAll(header.map { FlowLayouter.translate(it, 0f, top) }); top += headerHeight
-                                needHeader = false
+                            if (!split) {
+                                printHeader()
+                                pages.last().addAll(rows.map { FlowLayouter.translate(it, 0f, top) })
+                                top += height
+                                bodyItems++
                             }
-                            pages.last().addAll(row.map { FlowLayouter.translate(it, 0f, top) }); top += height; bodyItems++
+                            index = last + 1
                         }
                         top += table.closing; after = 0f
                     }
@@ -227,7 +310,8 @@ internal object NoteFlowLayouter {
     private fun tablePrefix(table: PdfTable, measurer: TextMeasurer, width: Float): List<PositionedElement> {
         val measured = TableLayouter.measure(table, measurer, width)
         val target = mutableListOf<PositionedElement>()
-        TableLayouter.slice(measured, 0f, measured.offsets[table.repeatedHeaderRows + 1], 0f, 0f, target)
+        val last = if (table.reserveAnchoredTableSpace) table.rows.lastIndex else measured.keepGroupEnds[table.repeatedHeaderRows]
+        TableLayouter.slice(measured, 0f, measured.offsets[last + 1], 0f, 0f, target)
         return target
     }
 

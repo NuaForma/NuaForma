@@ -22,11 +22,42 @@ class NativeNumberingCompatibilityTest {
     private fun body(text: String) = xml("""<w:body xmlns:w="$word">$text</w:body>""")
 
     @Test
-    fun `table list items keep source order and frames still reject`() {
+    fun `unbound inherited levels keep ordinary body paragraphs unnumbered`() {
+        val document = body("<w:p><w:r><w:t>Ordinary</w:t></w:r></w:p>")
+        val paragraph = document.elements().single()
+        val style = xml("""<w:style xmlns:w="$word" w:styleId="Hint"><w:pPr><w:numPr>
+            <w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>""")
+        val plain = NativeDocxNumbering(root(), document) { listOf(style) }
+        assertNull(plain.entry(paragraph))
+        assertTrue(plain.hasInheritedLevelHint(paragraph))
+        val copy = body("<w:p/>").elements().single()
+        plain.alias(paragraph, copy)
+        assertTrue(plain.hasInheritedLevelHint(copy))
+
+        val linked = NativeDocxNumbering(root(first = level(0, extra = """<w:pStyle w:val="Hint"/>""")), document) { listOf(style) }
+        assertFalse(linked.hasInheritedLevelHint(paragraph))
+        val direct = body("""<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:p>""")
+        assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(), direct) { listOf(style) } }
+    }
+
+    @Test
+    fun `table list items keep source order and unsupported legacy frames still reject`() {
         val document = body(paragraph() + "<w:tbl><w:tr><w:tc>${paragraph()}</w:tc><w:tc>${paragraph()}</w:tc></w:tr></w:tbl>" + paragraph())
         val numbering = NativeDocxNumbering(root(), document) { emptyList() }
         assertEquals(listOf("1.", "2.", "3.", "4."), document.descendants().filter { it.name.localPart == "p" }.map { numbering.entry(it)!!.value.text }.toList())
         assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(), body("<w:txbxContent>${paragraph()}</w:txbxContent>")) { emptyList() } }
+    }
+
+    @Test
+    fun `drawing text boxes continue one list independently of the main story`() {
+        fun frame() = """<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+             <wps:txbx><w:txbxContent>${paragraph()}${paragraph()}</w:txbxContent></wps:txbx></wps:wsp>"""
+        val document = body(paragraph() + frame() + paragraph() + frame() + paragraph())
+        val definition = root(override = """<w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride>""")
+        val numbering = NativeDocxNumbering(definition, document) { emptyList() }
+        val labels = document.descendants().filter { it.name.localPart == "p" }
+            .map { requireNotNull(numbering.entry(it)).value.text }.toList()
+        assertEquals(listOf("5.", "5.", "6.", "6.", "7.", "8.", "7."), labels)
     }
 
     @Test

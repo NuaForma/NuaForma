@@ -5,6 +5,10 @@ import dev.nuaforma.contracts.GenerationLogging
 import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.*
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.pdfparser.PDFStreamParser
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -50,6 +54,27 @@ class NativeTextFramePlacementTest {
             inline.replace("<a:noAutofit/>", "<a:spAutoFit/>") to "Inline text frames require fixed unrotated body geometry",
         )
         for ((shape, reason) in cases) rejected(body.replace(inline, shape), reason)
+    }
+
+    @Test
+    fun `an ordinary text frame follows its owner when that paragraph starts on a new page`() {
+        val attached = floating.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+        val payload = document.replace(floating, attached)
+            .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_ANCHOR</w:t></w:r></w:p>")
+            .replaceFirst("<w:p><w:pPr>", "<w:p><w:pPr><w:pageBreakBefore/>")
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + (part to payload.toByteArray())))
+        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+        val owner = model.blocks.filterIsInstance<PdfParagraph>().single { it.semantics?.id == frame.anchorParagraphId }
+        assertTrue(owner.format.pageBreakBefore)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            assertTrue(PDFTextStripper().apply { endPage = 1 }.getText(pdf).contains("BEFORE_ANCHOR"))
+            fun rectangles(page: Int) = PDFStreamParser(pdf.getPage(page)).parse().count { it is Operator && it.name == "re" }
+            assertEquals(0, rectangles(0))
+            assertTrue(rectangles(1) > 0)
+        }
     }
 
     @Test

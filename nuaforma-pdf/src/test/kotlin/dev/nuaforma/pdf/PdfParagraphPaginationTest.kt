@@ -98,11 +98,48 @@ class PdfParagraphPaginationTest {
         }.code)
     }
 
-    @Test fun `keeps reject fragmented and vertically spanning first rows and frame targets`() {
-        val split = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Split")))), allowSplit = true)))
+    @Test fun `a kept heading follows the start of a one-cell row across the page boundary`() {
+        val style = PdfTextStyle("regular", 10f)
+        val runs = (1..4).flatMap { line -> listOf(PdfTextRun("CELL_0$line", style), PdfLineBreak(style)) }.dropLast(1)
+        val cell = PdfParagraph(runs, 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f, widowControl = false))
+        val table = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(cell))), allowSplit = true)))
+        val over = pages(fillers(5) + p("Heading", next = true) + table)
+        assertEquals(2, over.size)
+        assertFalse(over[0].contains("Heading"))
+        assertTrue(over[1].contains("Heading") && over[1].contains("CELL_01") && over[1].contains("CELL_04"))
+        val shared = pages(fillers(3) + p("Heading", next = true) + table)
+        assertEquals(2, shared.size)
+        assertTrue(shared[0].contains("Heading") && shared[0].contains("CELL_01"))
+        assertFalse(shared[0].contains("CELL_04"))
+        assertTrue(shared[1].contains("CELL_04"))
+    }
+
+    @Test fun `a kept heading uses the common line grid or a whole first row that fits`() {
+        fun table(rightHeight: Float): PdfTable {
+            val left = PdfTableCell(listOf(p("L1"), p("L2"), p("L3")))
+            val right = PdfTableCell(listOf(p("R1"), p("R2"), p("R3")).map {
+                it.copy(format = it.format.copy(exactLineHeight = rightHeight))
+            })
+            return PdfTable(listOf(45f, 45f), listOf(PdfTableRow(listOf(left, right), allowSplit = true)))
+        }
+        val heading = p("Heading", next = true)
+        val split = pages(fillers(3) + heading + table(14f))
+        assertEquals(2, split.size)
+        assertTrue(listOf("Heading", "L1", "R1").all { split[0].contains(it) })
+        assertTrue(listOf("L3", "R3").all { split[1].contains(it) })
+        val whole = pages(listOf(heading, table(12f))).single()
+        assertTrue(listOf("Heading", "L1", "R1", "L3", "R3").all { whole.contains(it) })
+        val error = assertThrows(PdfRenderException::class.java) {
+            pages(fillers(3) + heading + table(12f))
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        assertEquals("Keep-with-next requires matching line grids when the first row needs to split", error.message)
+    }
+
+    @Test fun `keeps reject vertically spanning first rows and frames`() {
         val merged = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 2))), PdfTableRow(emptyList())))
         val frame = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")), anchor = PdfBoxAnchor.PAGE)
-        for (target in listOf(split, merged, frame)) {
+        for (target in listOf(merged, frame)) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(PdfDocument(page, listOf(p("Heading", next = true), target), PdfFlow()), fonts)
             }.code)
@@ -127,11 +164,48 @@ class PdfParagraphPaginationTest {
         val band = PdfPageBand(0f, 20f, listOf(p("Band", before = true)))
         val wrapped = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")), anchor = PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.TOP_BOTTOM)
         for ((blocks, flow) in listOf(listOf(box) to PdfFlow(), listOf(p("Body")) to PdfFlow(header = band),
-            listOf(wrapped, p(tokens(3), widow = true)) to PdfFlow())) {
+            listOf(wrapped, p(tokens(5), widow = true)) to PdfFlow())) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(PdfDocument(page, blocks, flow), fonts)
             }.code)
         }
+    }
+
+    @Test fun `tables and explicit page breaks can follow a cleared wrapped frame`() {
+        val frame = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")), anchor = PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.TOP_BOTTOM)
+        val table = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Table text")))))))
+        val text = pages(listOf(frame, p("After the frame"), table)).single()
+        assertTrue("Frame" in text && "After the frame" in text && "Table text" in text)
+        assertEquals("A table next to an active wrapped frame is not qualified", assertThrows(PdfRenderException::class.java) {
+            pages(listOf(frame, table))
+        }.message)
+
+        val style = PdfTextStyle("regular", 10f)
+        val breakAfter = PdfParagraph(listOf(PdfTextRun("Before break", style), PdfPageBreak(style),
+            PdfTextRun("After break", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val broken = pages(listOf(frame, p("After the frame"), breakAfter))
+        assertEquals(2, broken.size)
+        assertTrue("Before break" in broken.first() && "After break" in broken.last())
+        assertEquals("Inline page breaks with wrapped frames are not qualified", assertThrows(PdfRenderException::class.java) {
+            pages(listOf(frame, breakAfter))
+        }.message)
+    }
+
+    @Test fun `rounding at the bottom fits while a genuinely larger line fails`() {
+        val tight = PdfPage(140f, 64f, PdfMargins(32f, 20f, 21.062016f, 20f))
+        fun document(height: Float) = PdfDocument(tight, listOf(
+            PdfParagraph(listOf(PdfTextRun("Last line", PdfTextStyle("regular", 6f))), 0f, 0f,
+                PdfParagraphFormat(exactLineHeight = height))
+        ))
+        Loader.loadPDF(PdfEngine().render(document(10.937988f), fonts)).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals("Last line", PDFTextStripper().getText(pdf).trim())
+        }
+        val failure = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(document(10.95f), fonts)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        assertTrue(failure.message.orEmpty().startsWith("Line box exceeds remaining area height;"))
     }
 
     @Test fun `single line widow control preserves text below a wrapped frame`() {
