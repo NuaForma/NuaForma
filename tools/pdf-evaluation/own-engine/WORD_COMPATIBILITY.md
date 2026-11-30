@@ -70,3 +70,10 @@ model. The document's normal bookmarks and content retain their own rules.
 Unknown state, extension or workflow content remains unsupported. A
 four-page Word control was pixel-identical with the editor part removed.
 [Microsoft's Word Editor observation state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-ointxml/c811a731-c259-4712-ad74-3df0f25ca913)
+
+
+The Word setting that resaves displayed placeholder text is inert when none
+of the retained controls displays a placeholder. The adapter validates the
+boolean setting and guards displayed placeholders separately. A four-page
+Word control was pixel-identical with that setting removed.
+[OOXML placeholder resave setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.formsdesign?view=openxml-3.0.1)

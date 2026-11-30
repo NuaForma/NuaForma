@@ -19,7 +19,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
         "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
-        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture")
+        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
 
@@ -220,8 +220,11 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 settings.children.remove(child)
             } else if (child.name.namespaceURI == word && child.name.localPart in editorToggles + drawingMeasures) {
                 valid(editorNames.add(child.name.localPart))
-                if (child.name.localPart in editorToggles) toggle(child, word) { throw failure(part, child) }
-                else {
+                if (child.name.localPart in editorToggles) {
+                    toggle(child, word) { throw failure(part, child) }
+                    if (child.name.localPart == "formsDesign" && boolean(child.attribute(word, "val")) { throw failure(part, child) })
+                        valid(!containsWordNode { it.name.localPart == "showingPlcHdr" })
+                } else {
                     leaf(child, setOf("val")) { throw failure(part, child) }
                     val value = child.attribute(word, "val")
                     valid(value != null && value.matches(Regex("[0-9]{1,10}")) && value.toLongOrNull() in 0L..2_147_483_647L)

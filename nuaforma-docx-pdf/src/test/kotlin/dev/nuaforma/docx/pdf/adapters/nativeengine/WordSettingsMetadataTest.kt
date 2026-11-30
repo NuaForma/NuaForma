@@ -52,6 +52,17 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `placeholder resave preference is inert when no saved placeholder is displayed`() {
+        val control = """<w:sdt><w:sdtPr><w:placeholder><w:docPart w:val="Example"/></w:placeholder></w:sdtPr></w:sdt>"""
+        assertTrue(normalize("<w:formsDesign/>", control).elements().isEmpty())
+        val displayed = control.replace("</w:sdtPr>", "<w:showingPlcHdr/></w:sdtPr>")
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:formsDesign/>", displayed) }
+        assertTrue(normalize("""<w:formsDesign w:val="false"/>""", displayed).elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:formsDesign/><w:formsDesign/>") }
+        assertThrows(NativeDocxReadException::class.java) { normalize("""<w:formsDesign w:val="invalid"/>""") }
+    }
+
+    @Test
     fun `font saving preferences do not override output font policy and reject malformed toggles`() {
         for (name in listOf("embedTrueTypeFonts", "saveSubsetFonts")) {
             for (value in listOf("", " w:val=\"1\"", " w:val=\"0\"", " w:val=\"true\"", " w:val=\"false\"", " w:val=\"on\"", " w:val=\"off\""))
