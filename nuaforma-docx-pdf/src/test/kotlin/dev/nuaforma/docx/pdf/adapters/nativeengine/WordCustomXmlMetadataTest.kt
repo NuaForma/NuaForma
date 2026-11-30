@@ -31,6 +31,42 @@ class WordCustomXmlMetadataTest {
     }
 
     @Test
+    fun `rooted custom XML relationships require one exact internal package target`() {
+        val part = "word/_rels/document.xml.rels"
+        val input = parts()
+        val relative = "../customXml/item1.xml"
+        val rooted = "/customXml/item1.xml"
+        val xml = input.getValue(part).decodeToString()
+        val source = xml.replace("Target=\"$relative\"", "Target=\"$rooted\"")
+        assertNotEquals(xml, source)
+        input[part] = source.toByteArray()
+        val sidecar = "customXml/_rels/item1.xml.rels"
+        val properties = "customXml/itemProps1.xml"
+        val originalSidecar = input.getValue(sidecar).decodeToString()
+        val rootedSidecar = originalSidecar.replace("Target=\"itemProps1.xml\"", "Target=\"/$properties\"")
+        assertNotEquals(originalSidecar, rootedSidecar)
+        input[sidecar] = rootedSidecar.toByteArray()
+        val result = normalize(input)
+        assertFalse(result.containsKey("customXml/item1.xml"))
+        assertFalse(result.containsKey(properties))
+        assertTrue(result.getValue(part).elements().none { it.attribute("", "Target") == rooted })
+        for (invalid in listOf(
+            source.replace("Target=\"$rooted\"", "Target=\"$rooted\" TargetMode=\"External\""),
+            source.replace(rooted, "//customXml/item1.xml"),
+            source.replace(rooted, "/customXML/item1.xml"),
+            source.replace("</Relationships>", """<Relationship Id="duplicate" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="$relative"/></Relationships>"""),
+        )) {
+            input[part] = invalid.toByteArray()
+            assertThrows(NativeDocxReadException::class.java) { normalize(input) }
+        }
+        input[part] = source.toByteArray()
+        for (invalid in listOf("//$properties", "/customXML/itemProps1.xml", "/customXml/../$properties")) {
+            input[sidecar] = rootedSidecar.replace("/$properties", invalid).toByteArray()
+            assertThrows(NativeDocxReadException::class.java) { normalize(input) }
+        }
+    }
+
+    @Test
     fun `incomplete foreign ambiguous and active custom metadata remain rejected`() {
         for ((name, transform) in listOf<Pair<String, (String) -> String>>(
             "word/_rels/document.xml.rels" to { it.replace("Id=\"custom1\"", "Id=\"custom1\" TargetMode=\"External\"") },
@@ -71,9 +107,14 @@ class WordCustomXmlMetadataTest {
         val after = before.replace("http://schemas.microsoft.com/office/2006/metadata/contentType", "http://schemas.openxmlformats.org/officeDocument/2006/bibliography")
         assertNotEquals(before, after)
         input[name] = after.toByteArray()
-        val result = normalize(input)
-        assertTrue(result.containsKey("customXml/item1.xml"))
-        assertThrows(NativeDocxReadException::class.java) { WordBibliographyMetadata(GenerationContext()).removeFromPrintModel(result) }
+        val sidecar = "customXml/_rels/item1.xml.rels"
+        val originalSidecar = input.getValue(sidecar).decodeToString()
+        for (path in listOf("itemProps1.xml", "/customXml/itemProps1.xml")) {
+            input[sidecar] = originalSidecar.replace("itemProps1.xml", path).toByteArray()
+            val result = normalize(input)
+            assertTrue(result.containsKey("customXml/item1.xml"))
+            assertThrows(NativeDocxReadException::class.java) { WordBibliographyMetadata(GenerationContext()).removeFromPrintModel(result) }
+        }
     }
 
     @Test

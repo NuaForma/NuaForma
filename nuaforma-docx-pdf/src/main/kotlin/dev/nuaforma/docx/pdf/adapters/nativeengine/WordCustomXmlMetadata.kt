@@ -14,6 +14,7 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
     private val contentTypes = "http://schemas.openxmlformats.org/package/2006/content-types"
     private val bibliography = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"
     private val dataName = Regex("(?i:customXml)/item[1-9][0-9]?\\.xml")
+    private val propertyName = Regex("itemProps[1-9][0-9]?\\.xml")
 
     /** Validate the untouched graph before the owning serializer can discard malformed relationships. */
     fun validateSource(bytes: Map<String, ByteArray>) {
@@ -54,10 +55,11 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
         val links = mutableSetOf<XmlElement>()
         for ((part, root) in selected) {
             context.checkActive()
-            val references = main.elements().filter { it.attribute("", "Target") == "../$part" }
+            val targets = setOf("../$part", "/$part")
+            val references = main.elements().filter { it.attribute("", "Target") in targets }
             valid(references.size == 1, part, root)
             val link = references.single()
-            relationship(link, "customXml", "../$part", mainPart, ::valid)
+            relationship(link, "customXml", targets, mainPart, ::valid)
             links += link
             removed += part
             data(parts, part, root, ::valid)
@@ -73,8 +75,7 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
         if (root.name.namespaceURI == bibliography) return true
         val folder = part.substringBeforeLast('/')
         val link = parts["$folder/_rels/${part.substringAfterLast('/')}.rels"]?.elements()?.singleOrNull() ?: return false
-        val target = link.attribute("", "Target") ?: return false
-        if (!target.matches(Regex("itemProps[1-9][0-9]?\\.xml"))) return false
+        val target = propertyBasename(folder, link) ?: return false
         val properties = parts["$folder/$target"] ?: return false
         return properties.descendants().any { node ->
             context.checkActive()
@@ -102,15 +103,19 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
         valid(removed.add(relPart) && tree.name.namespaceURI == relations && tree.name.localPart == "Relationships" &&
             tree.attributes.isEmpty() && whitespace(tree) && tree.elements().size == 1, relPart, tree)
         val propertyLink = tree.elements().single()
-        val target = propertyLink.attribute("", "Target").orEmpty()
-        valid(target.matches(Regex("itemProps[1-9][0-9]?\\.xml")), relPart, propertyLink)
-        relationship(propertyLink, "customXmlProps", target, relPart, valid)
+        val name = propertyBasename(folder, propertyLink)
+        valid(name != null, relPart, propertyLink)
+        val target = requireNotNull(name)
+        relationship(propertyLink, "customXmlProps", setOf(target, "/$folder/$target"), relPart, valid)
         val propsPart = "$folder/$target"
         val props = parts[propsPart] ?: throw failure(propsPart, propertyLink, "Missing custom XML datastore properties")
         valid(removed.add(propsPart), propsPart, props)
         requireType(parts, propsPart, "application/vnd.openxmlformats-officedocument.customXmlProperties+xml", props, valid)
         properties(props, propsPart, valid)
     }
+
+    private fun propertyBasename(folder: String, link: XmlElement): String? =
+        link.attribute("", "Target")?.removePrefix("/$folder/")?.takeIf(propertyName::matches)
 
     private fun noncanonicalRemainder(parts: Map<String, XmlElement>, removed: Set<String>,
         failure: (String, XmlElement, String) -> NativeDocxReadException) {
@@ -133,12 +138,12 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
         valid(entries.size == 1 && entries.single().attribute("", "ContentType") == expected, name, entries.firstOrNull() ?: types)
     }
 
-    private fun relationship(node: XmlElement, type: String, target: String, part: String,
+    private fun relationship(node: XmlElement, type: String, targets: Set<String>, part: String,
         valid: (Boolean, String, XmlElement) -> Unit) {
         valid(node.name.namespaceURI == relations && node.name.localPart == "Relationship" && node.elements().isEmpty() && whitespace(node) &&
             node.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart in setOf("Id", "Type", "Target", "TargetMode") } &&
             !node.attribute("", "Id").isNullOrBlank() && node.attribute("", "Type") == "$office/$type" &&
-            node.attribute("", "Target") == target && node.attribute("", "TargetMode") in setOf(null, "Internal"), part, node)
+            node.attribute("", "Target") in targets && node.attribute("", "TargetMode") in setOf(null, "Internal"), part, node)
     }
 
     private fun properties(root: XmlElement, part: String, valid: (Boolean, String, XmlElement) -> Unit) {
