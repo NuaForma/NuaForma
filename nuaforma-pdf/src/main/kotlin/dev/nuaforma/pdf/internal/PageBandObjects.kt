@@ -81,7 +81,7 @@ internal object PageBandObjects {
                 cell.printableBlocks.all { it is PdfParagraph && it.background == null && it.lines.isEmpty() &&
                     it.borders == null && it.endDestinations.isEmpty() &&
                     it.runs.all { run -> when (run) {
-                        is PdfTextRun -> run.navigation == null && run.style.background == null
+                        is PdfTextRun -> run.navigation?.link == null && run.style.background == null
                         is PdfTab -> run.navigation == null
                         is PdfLineBreak, is PdfPageField -> true
                         else -> false
@@ -99,6 +99,12 @@ internal object PageBandObjects {
                     ?.let { element.copy(width = it) }
                 is PositionedTableBorder -> if (element.horizontal) minOf(element.length, width - element.x)
                     .takeIf { it > .001f }?.let { element.copy(length = it) } else element
+                is PositionedText -> {
+                    if (element.navigation?.destinations?.isNotEmpty() == true && (element.x < 0f || element.x >= width))
+                        throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                            "Page-band bookmark falls outside the physical page; required=${element.x} pt; available=$width pt")
+                    element
+                }
                 else -> element
             }
         }

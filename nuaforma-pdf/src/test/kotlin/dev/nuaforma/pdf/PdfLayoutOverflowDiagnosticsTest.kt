@@ -150,24 +150,33 @@ class PdfLayoutOverflowDiagnosticsTest {
         val largePage = PdfPage(160f, 200f, PdfMargins(40f, 10f, 20f, 10f))
         val sky = PdfColor(130, 190, 230)
         val top = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
-        val rightText = paragraph("end", PdfParagraphFormat(exactLineHeight = 10f, alignment = PdfAlignment.RIGHT))
-        fun table(rightWidth: Float, side: PdfEdgeStroke? = null): PdfTable {
+        fun table(
+            rightWidth: Float, side: PdfEdgeStroke? = null, caption: String = "end", navigation: PdfTextNavigation? = null,
+        ): PdfTable {
             val left = PdfTableCell(listOf(paragraph("start")), borders = PdfCellBorders(top = top))
+            val rightText = paragraph(caption, PdfParagraphFormat(exactLineHeight = 10f, alignment = PdfAlignment.RIGHT))
+                .copy(runs = listOf(PdfTextRun(caption, style, navigation)))
             val right = PdfTableCell(listOf(rightText), background = sky, borders = PdfCellBorders(top = top, right = side))
             return PdfTable(listOf(60f, rightWidth), listOf(PdfTableRow(listOf(left, right))),
                 cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null, leftIndent = -9.5f).withRightOverflow(60f)
         }
         fun band(grid: PdfTable) = FlowLayouter.bandContent(PdfPageBand(0f, 40f, listOf(grid)), largePage,
             number = 1, totalPages = 1, sequencePages = 1, measurer = measurer).first
-        val elements = band(table(110f))
+        val anchor = PdfTextNavigation(destinations = listOf(PdfDestination("headerNote")))
+        val elements = band(table(110f, navigation = anchor))
         val text = elements.filterIsInstance<PositionedText>().single { it.text == "end" }
         assertEquals(140.5f, text.x, .002f)
+        assertEquals(anchor, text.navigation)
         val shade = elements.filterIsInstance<PositionedRectangle>().single { it.fill == sky }
         assertEquals(160f, shade.x + shade.width, .002f)
         val rules = TableBorderLayouter.rectangles(elements, largePage.width, largePage.height)
         assertEquals(160f, rules.maxOf { it.x + it.width }, .002f)
 
-        for (unsupported in listOf(table(130f), table(110f, top))) {
+        failure("Page-band bookmark falls outside the physical page", 160.5f, 160f) {
+            band(table(110f, caption = "x", navigation = anchor))
+        }
+        val link = PdfTextNavigation(PdfLink.External("https://example.invalid/header"))
+        for (unsupported in listOf(table(130f), table(110f, top), table(110f, navigation = link))) {
             val error = assertThrows(PdfRenderException::class.java) { band(unsupported) }
             assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
         }
