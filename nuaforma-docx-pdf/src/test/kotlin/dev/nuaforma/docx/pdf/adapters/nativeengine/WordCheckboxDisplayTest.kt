@@ -73,6 +73,46 @@ class WordCheckboxDisplayTest {
         }
     }
 
+    @Test
+    fun `saved checkbox validation keeps malformed state and font settings intact`() {
+        val source = checkboxCell()
+        val mutations = listOf(
+            "<w14:checkbox>" to """<w14:checkbox unexpected="1">""",
+            "<w14:checkbox>" to "<w14:checkbox>text",
+            "<w14:checkbox>" to "<w14:checkbox><w14:checked/>",
+            """<w14:checked w14:val="0"/>""" to """<w14:checked w14:val="maybe"/>""",
+            """<w14:checked w14:val="0"/>""" to """<w14:checked val="0"/>""",
+            """<w14:checked w14:val="0"/>""" to """<w14:checked w14:val="0">extra</w14:checked>""",
+            """w14:val="2610"""" to """w14:val="invalid"""",
+            """w14:val="2612"""" to """w14:val="2713"""",
+            """w14:font="MS Gothic"""" to """w14:font=" """",
+            """w14:font="MS Gothic"""" to """w14:font="MS&#x9;Gothic"""",
+            """w14:font="MS Gothic"""" to """w14:font="${"a".repeat(129)}"""",
+            """w14:font="MS Gothic"""" to """font="MS Gothic"""",
+            """w14:font="MS Gothic"""" to """w14:font="MS Gothic" w14:other="yes"""",
+            "<w:t>☐</w:t>" to "<w:t>☐☐</w:t>",
+            """w:hint="eastAsia"""" to """w:hint="eastAsia" other="1"""",
+            """w:hint="eastAsia"""" to """w:hint="cs"""",
+            """w:eastAsia="MS Gothic"""" to "",
+            """w:ascii="Segoe UI Symbol"""" to "",
+            """w:ascii="Segoe UI Symbol"""" to """w:ascii="Segoe&#x9;UI Symbol"""",
+            """w:hint="eastAsia"/>""" to """w:hint="eastAsia"><w:unknown/></w:rFonts>""",
+            """w:hint="eastAsia"/>""" to """w:hint="eastAsia">text</w:rFonts>""",
+            """w14:paraId="37159A01"""" to """w14:paraId="bad"""",
+            """w14:paraId="37159A01"""" to """w14:extra="37159A01"""",
+            """w:rsidR="37159A01"""" to """w:unexpected="37159A01"""",
+            """w:rsidR="37159A01"""" to """unexpected="37159A01"""",
+        )
+        for ((before, after) in mutations) {
+            val invalid = source.replaceFirst(before, after)
+            assertFalse(source == invalid, before)
+            val context = GenerationContext()
+            val input = ConversionXml(context).read(invalid.toByteArray())
+            assertFalse(WordInlineContentControls.normalizeSource(input, context), before)
+            assertTrue(input.descendants().any { it.name.localPart == "sdt" })
+        }
+    }
+
     private fun checkboxCell(): String = checkbox(hint = "eastAsia", glyph = "\u2610")
         .replace("<w:p><w:sdt>", "<w:tbl><w:tr><w:sdt>")
         .replace("<w:sdtPr>", """<w:sdtPr><w:rPr><w:bCs/><w:szCs w:val="24"/></w:rPr>""")

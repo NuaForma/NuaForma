@@ -59,4 +59,64 @@ class WordThemeScriptFontsTest {
         assertEquals(setOf("bidi"), WordThemeScriptFonts.languages(invalid, ::fail).keys)
         assertThrows(IllegalStateException::class.java) { WordThemeScriptFonts.languages(invalid, true, ::fail) }
     }
+
+    @Test
+    fun `missing and mismatched locales do not select a script or override explicit defaults`() {
+        val family = parse("""<a:minorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface="Explicit"/>
+            <a:ea typeface=""/><a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/>
+            <a:font script="Jpan" typeface="Japanese"/><a:font script="Hang" typeface="Korean"/></a:minorFont>""")
+        for ((bidi, eastAsia, expected) in listOf(
+            Triple("ja-JP", "en-Latn-US", "Latin"),
+            Triple("ko-KR", "zh-MO", "Traditional"),
+            Triple("zh-Hans", "zh-SG", "Simplified"),
+            Triple("en-Latn-US", "ja-JP", "Japanese"),
+            Triple("en-US", "ko-KR", "Korean"),
+            Triple("en-US", "zh", null),
+            Triple("en-US", "ar-SA", null),
+            Triple("en-US", "he-IL", null),
+            Triple("en-US", "en-Cyrl", null),
+            Triple("fr-FR", "fr-FR", null),
+        )) {
+            val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="$bidi" w:eastAsia="$eastAsia"/></w:settings>""")
+            val target = mutableMapOf<String, String>()
+            WordThemeScriptFonts.addRoles(family, "minor", "Latin", WordThemeScriptFonts.languages(settings, ::fail), target, ::fail)
+            assertEquals(expected?.let { mapOf("minorEastAsia" to it) }.orEmpty(), target, "$bidi / $eastAsia")
+        }
+        assertTrue(WordThemeScriptFonts.languages(null, ::fail).isEmpty())
+        val emptySettings = parse("""<w:settings xmlns:w="$word"><w:other/></w:settings>""")
+        assertTrue(WordThemeScriptFonts.languages(emptySettings, ::fail).isEmpty())
+    }
+
+    @Test
+    fun `malformed settings and typefaces fail at the exact script declaration`() {
+        for ((content, detail) in listOf(
+            "<w:themeFontLang/><w:themeFontLang/>" to "Duplicate theme font language settings",
+            "<w:themeFontLang>visible</w:themeFontLang>" to "Invalid theme font language settings",
+            "<w:themeFontLang><w:other/></w:themeFontLang>" to "Invalid theme font language settings",
+            "<w:themeFontLang invalid=\"1\"/>" to "Invalid theme font language settings",
+            "<w:themeFontLang w:other=\"en-US\"/>" to "Invalid theme font language settings",
+        )) {
+            val settings = parse("""<w:settings xmlns:w="$word">$content</w:settings>""")
+            val error = assertThrows(IllegalStateException::class.java) { WordThemeScriptFonts.languages(settings, ::fail) }
+            assertEquals("themeFontLang: $detail", error.message)
+        }
+        val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="ar-SA"/></w:settings>""")
+        val languages = WordThemeScriptFonts.languages(settings, ::fail)
+        for (font in listOf(
+            """<a:font script="Arab"/>""",
+            """<a:font script="Arab" typeface=" "/>""",
+            """<a:font script="Arab" typeface="${"x".repeat(129)}"/>""",
+            """<a:font script="Arab" typeface="Invalid&#x9;face"/>""",
+            """<a:font script="Arab" typeface="Valid" a:foreign="1"/>""",
+            """<a:font script="Arab" typeface="Valid" foreign="1"/>""",
+            """<a:font script="Arab" typeface="Valid">Text</a:font>""",
+            """<a:font script="Arab" typeface="Valid"><a:other/></a:font>""",
+        )) {
+            val family = parse("""<a:minorFont xmlns:a="$drawing">$font</a:minorFont>""")
+            val error = assertThrows(IllegalStateException::class.java) {
+                WordThemeScriptFonts.addRoles(family, "minor", "Latin", languages, mutableMapOf(), ::fail)
+            }
+            assertEquals("font: Invalid script theme font", error.message)
+        }
+    }
 }

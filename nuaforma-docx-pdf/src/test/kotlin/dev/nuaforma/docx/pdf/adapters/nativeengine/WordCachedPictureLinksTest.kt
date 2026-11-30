@@ -40,6 +40,15 @@ class WordCachedPictureLinksTest {
             Triple(source.replace("</w:body>", "<w:hyperlink r:id=\"rLinked\"/></w:body>"), graph, setOf(imagePart)),
             Triple(source, graph.replace("Id=\"rOther\"", "Id=\"rLinked\""), setOf(imagePart)),
             Triple(source, graph.replace("media/chart.png", "../media/chart.png"), setOf(imagePart)),
+            Triple(source, graph.replace("""Id="rLinked"""", """Id="rLinked" unexpected="1""""), setOf(imagePart)),
+            Triple(source, graph.replace("""Id="rLinked"""", """Id="rLinked" xmlns:r="$rels" r:unexpected="1""""), setOf(imagePart)),
+            Triple(source, graph.replace("""Id="rLinked" Type="$rels/image"""", """Id="rLinked" Type="$rels/hyperlink""""), setOf(imagePart)),
+            Triple(source, graph.replace("""Target="cid:chart@example.invalid"/>""", """Target="cid:chart@example.invalid"><Unexpected/></Relationship>"""), setOf(imagePart)),
+            Triple(source, graph.replace("""Target="cid:chart@example.invalid"/>""", """Target="cid:chart@example.invalid">Unexpected</Relationship>"""), setOf(imagePart)),
+            Triple(source, graph.replace("""Id="rEmbedded"""", """Id="rEmbedded" TargetMode="External""""), setOf(imagePart)),
+            Triple(source, graph.replace("""Target="media/chart.png"""", ""), setOf(imagePart)),
+            Triple(source, graph.replace("cid:chart@example.invalid", "cid: missing@invalid"), setOf(imagePart)),
+            Triple(source.replace("<a:graphicData>", "<a:graphicData ignored=\"1\">").replace("<pic:pic>", "<pic:pic><pic:blipFill/>"), graph, setOf(imagePart)),
         )
         for ((doc, relationships, parts) in fixtures) {
             val parsed = xml.read(doc.toByteArray())

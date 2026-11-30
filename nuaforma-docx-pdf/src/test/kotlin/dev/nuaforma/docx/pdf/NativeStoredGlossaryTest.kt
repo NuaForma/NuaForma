@@ -1,10 +1,16 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.CleanupPackage
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordGlossaryPlaceholders
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -35,6 +41,114 @@ class NativeStoredGlossaryTest {
             assertEquals(0, target.size())
             assertEquals(part, error.diagnostics.single().part)
         }
+    }
+
+    @Test
+    fun `invalid package relationships and catalog entries leave all saved prompts untouched`() {
+        val types = "[Content_Types].xml"
+        val storyLinks = "word/_rels/document.xml.rels"
+        val catalogLinks = "${prefix}_rels/document.xml.rels"
+        val catalog = "${prefix}document.xml"
+        val overrides = """PartName="/${prefix}document.xml""""
+        val id = """Id="rIdGlossary""""
+        val cases = listOf(
+            change(types, overrides, """PartName="/${prefix}style.xml""""),
+            change(types, "</Types>", """<Override $overrides ContentType="application/xml"/></Types>"""),
+            change(types, "document.glossary+xml", "document+xml"),
+            change(types, overrides, """unexpected="1" $overrides"""),
+            change(storyLinks, id, """Id="   """"),
+            change(storyLinks, id, """Id="rIdGlossary" TargetMode="External""""),
+            change(storyLinks, id, """foreign="yes" $id"""),
+            change(storyLinks, "</Relationships>", """<Relationship $id Type="urn:test:other" Target="other.xml"/></Relationships>"""),
+            change(storyLinks, "</Relationships>", """<Relationship Id="alias" Type="urn:test:other" Target="./glossary/document.xml"/></Relationships>"""),
+            change(catalogLinks, """Id="rId2"""", """Id="rId1""""),
+            change(catalogLinks, """Target="styles.xml"""", """Target="./styles.xml""""),
+            change(catalogLinks, "<Relationships ", "<Relationships unexpected=\"1\" "),
+            change(catalogLinks, "</Relationships>", "Unexpected</Relationships>"),
+            change("${prefix}settings.xml", "<w:settings", "<w:unknown"),
+            change("${prefix}settings.xml", "/>", "><w:attachedTemplate/></w:settings>"),
+            change("${prefix}styles.xml", "/>", """><w:style xmlns:r="$office" r:id="test"/></w:styles>"""),
+            change(catalog, "glossaryDocument", "unexpected"),
+            change(catalog, "<w:docParts>", "<w:docParts><w:unexpected/>"),
+            change(catalog, """<w:docPart>""", """<w:docPart unexpected="1">"""),
+            change(catalog, """w:val="SamplePrompt"""", """w:val=" """"),
+            change(catalog, """w:val="SamplePrompt"""", """w:val="${"x".repeat(1025)}""""),
+            change(catalog, "<w:docPartBody>", "<w:docPartBody><w:tbl/>"),
+            change(catalog, "<w:docPartBody>", "<w:docPartBody>Unexpected"),
+            change(catalog, "<w:r>", "<w:r><w:fldChar/>"),
+            change(catalog, "<w:r>", """<w:r><other:marker xmlns:other="urn:test"/>"""),
+            change(catalog, "<w:r>", """<w:r xmlns:r="$office" r:id="test">"""),
+            change(catalog, "</w:docParts>", """<w:docPart><w:docPartPr><w:name w:val="SamplePrompt"/></w:docPartPr><w:docPartBody><w:p/></w:docPartBody></w:docPart></w:docParts>"""),
+        )
+        for (mutate in cases + listOf<(MutableMap<String, ByteArray>) -> Unit>({ it.remove("${prefix}settings.xml") }, { it.remove(storyLinks) })) {
+            val archive = archive(mutate)
+            assertFalse(WordGlossaryPlaceholders.normalize(archive, GenerationContext()))
+            assertTrue(archive.changes.isEmpty())
+            assertTrue(archive.parts.containsKey(catalog))
+        }
+    }
+
+    @Test
+    fun `glossary replacement requires valid passive controls and an exact visible cache`() {
+        val story = "word/document.xml"
+        val name = """<w:docPart w:val="SamplePrompt"/>"""
+        val date = Regex("<w:date>.*?</w:date>")
+        val controls = listOf(
+            "<w:sdt>" to "<w:sdt unexpected=\"1\">",
+            "<w:sdtPr>" to "<w:sdtPr>Unexpected",
+            "<w:placeholder>" to "<w:placeholder><w:unknown/>",
+            """<w:id w:val="42"/>""" to "",
+            """w:val="42"""" to """w:val="unassigned"""",
+            name to "",
+            name to name.replace("SamplePrompt", "MissingPrompt"),
+            "<w:showingPlcHdr/>" to "",
+        )
+        val cases = controls.map { (before, after) -> change(story, before, after) } + listOf(
+            change(story, "<w:showingPlcHdr/>", """<w:showingPlcHdr w:val="false"/>"""),
+            change(story, "<w:showingPlcHdr/>", """<w:showingPlcHdr unexpected="true"/>"""),
+            change(story, "<w:showingPlcHdr/>", "<w:showingPlcHdr>Text</w:showingPlcHdr>"),
+            change(story, "<w:sdtEndPr/>", "<w:sdtEndPr><w:rPr><w:object/></w:rPr></w:sdtEndPr>"),
+            change(story, "<w:sdtEndPr/>", """<w:sdtEndPr unexpected="1"/>"""),
+            change(story, "<w:date>", "<w:date><w:dateFormat w:val=\"yyyy\"/>"),
+            change(story, "<w:date>", "<w:date><w:unknown/>"),
+            change(story, "<w:date>", "<w:date>Unexpected"),
+            change(story, "<w:date>", """<w:date unexpected="1">"""),
+            change(story, "<w:date>", "<w:text/><w:date>"),
+            change(story, "<w:sdtContent>", """<w:sdtContent unexpected="1">"""),
+            change(story, "<w:sdtContent>", "<w:sdtContent>Unexpected"),
+            change(story, "<w:sdtContent>", "<w:sdtContent><w:p/>"),
+            change(story, "</w:sdtContent>", "<w:r><w:fldChar/></w:r></w:sdtContent>"),
+            change(story, "</w:sdtContent>", """<w:r xmlns:r="$office" r:id="associated"/></w:sdtContent>"""),
+            change(story, "<w:body>", """<w:body xmlns:r="$office" r:id="rIdGlossary">"""),
+            change(story, "<w:p>", "<w:unknown>").let { edit ->
+                { parts: MutableMap<String, ByteArray> -> edit(parts); change(story, "</w:p>", "</w:unknown>")(parts) }
+            },
+        )
+        for (mutate in cases) {
+            val archive = archive(mutate)
+            assertFalse(WordGlossaryPlaceholders.normalize(archive, GenerationContext()))
+            assertTrue(archive.changes.isEmpty())
+        }
+        val prompt = archive { parts ->
+            val original = parts.getValue(story).decodeToString()
+            parts[story] = original.replace(date, """<w:text w:multiLine="off"/>""").toByteArray()
+        }
+        assertTrue(WordGlossaryPlaceholders.normalize(prompt, GenerationContext()))
+        assertTrue(prompt.root(story)!!.descendants().none { it.name.localPart == "sdt" })
+        assertFalse(prompt.parts.containsKey("${prefix}document.xml"))
+    }
+
+    private fun archive(mutate: (MutableMap<String, ByteArray>) -> Unit): CleanupPackage {
+        val parts = PdfFixture.unzip(template()).toMutableMap()
+        mutate(parts)
+        return CleanupPackage(PdfFixture.zip(parts), GenerationContext())
+    }
+
+    private fun change(part: String, before: String, after: String): (MutableMap<String, ByteArray>) -> Unit = { parts ->
+        val original = parts.getValue(part).decodeToString()
+        val changed = original.replace(before, after)
+        assertNotEquals(original, changed, "$part did not contain $before")
+        parts[part] = changed.toByteArray()
     }
 
     private fun template(visible: String = "Choose an appointment", bound: Boolean = false, external: Boolean = false): ByteArray {

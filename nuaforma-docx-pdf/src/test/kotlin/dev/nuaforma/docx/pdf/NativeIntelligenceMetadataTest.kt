@@ -1,6 +1,8 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordEditorState
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -58,6 +60,41 @@ class NativeIntelligenceMetadataTest {
         assertTrue(report.changes.any { it.part == "word/intelligence2.xml" && it.action == TemplateCleanupAction.REMOVE_PART })
         assertFalse(PdfFixture.unzip(cleaned.toByteArray()).containsKey("word/intelligence2.xml"))
         assertTrue(support.generate(cleaned.toByteArray(), "standard").isNotEmpty())
+    }
+
+    @Test
+    fun `saved review decisions validate attributes containers and state values`() {
+        val context = GenerationContext()
+        val xml = ConversionXml(context)
+        fun validate(source: String) = WordEditorState.validate(xml.read(source.toByteArray()), context) { node, detail ->
+            error("${node.name.localPart}: $detail")
+        }
+        val invalidation = """ai:invalidationBookmarkName="""""
+        validate(observations.replace("Rejected", "Reviewed").replace(invalidation, """ai:invalidationBookmarkName="_Int_other""""))
+        val cases = listOf(
+            Triple("<ai:intelligence ", """<ai:intelligence unexpected="1" """, "intelligence"),
+            Triple("<ai:observations>", """<ai:observations unexpected="1">""", "observations"),
+            Triple("<ai:observations>", "<ai:observations>unexpected", "observations"),
+            Triple("<ai:onDemandWorkflows/>", "<ai:observations/>", "observations"),
+            Triple("<ai:bookmark ", """<ai:bookmark unexpected="1" """, "bookmark"),
+            Triple(invalidation, """ai:invalidationBookmarkName="invalid"""", "bookmark"),
+            Triple("ZXhhbXBsZQ", "!", "bookmark"),
+            Triple("style1", "invalid style", "bookmark"),
+            Triple("<ai:state ", """<ai:state unexpected="1" """, "bookmark"),
+            Triple("""ai:type="style"""", """ai:type="other"""", "bookmark"),
+            Triple("""ai:value="Rejected"/>""", """ai:value="Rejected">unexpected</ai:state>""", "bookmark"),
+            Triple("<ai:extLst>", """<ai:extLst unexpected="1">""", "intelligenceSettings"),
+            Triple("<ext:ext ", """<ext:ext unexpected="1" """, "intelligenceSettings"),
+            Triple("<ai:goals ", """<ai:goals unexpected="1" """, "intelligenceSettings"),
+            Triple("""ai:version="1"""", """ai:version="2"""", "intelligenceSettings"),
+            Triple("""ai:formality="1"""", """ai:formality="2"""", "intelligenceSettings"),
+        )
+        for ((before, after, element) in cases) {
+            val changed = observations.replace(before, after)
+            assertNotEquals(observations, changed, before)
+            val failure = assertThrows(IllegalStateException::class.java) { validate(changed) }
+            assertTrue(failure.message.orEmpty().startsWith("$element:"), failure.message)
+        }
     }
 
     private fun source(metadata: String?): ByteArray {

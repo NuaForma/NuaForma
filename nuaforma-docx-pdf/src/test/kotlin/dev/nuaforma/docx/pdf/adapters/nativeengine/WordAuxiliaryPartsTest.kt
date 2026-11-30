@@ -201,8 +201,32 @@ class WordAuxiliaryPartsTest {
         assertFalse(accepted.containsKey("word/stylesWithEffects.xml"))
         assertTrue(accepted.getValue("word/styles.xml").descendants().any { it.attribute(PdfFixture.W, "val") == "111111" })
         assertThrows(NativeDocxReadException::class.java) { fixture(15, cached) }
-        for (unsafe in listOf(cached.replace("single", "double"), cached.replace("themeShade=\"BF\"", "themeShade=\"invalid\""),
-            cached.replace("</w:rPr>", "<w:shadow/></w:rPr>"))) {
+        for (unsafe in listOf(
+            cached.replace("single", "double"),
+            cached.replace("w:sz=\"8\"", "w:sz=\"97\""),
+            cached.replace("w:space=\"4\"", "w:space=\"32\""),
+            cached.replace("w:color=\"4F81BD\"", "w:color=\"auto\""),
+            cached.replaceFirst("w:themeColor=\"accent1\"", "w:themeColor=\"none\""),
+            cached.replaceFirst("w:themeColor=\"accent1\"", "w:themeColor=\"unknown\""),
+            cached.replaceFirst("<w:bottom ", "<w:top "),
+            cached.replace("<w:pBdr>", """<w:pBdr w:val="1">"""),
+            cached.replace("<w:pBdr>", "<w:pBdr>changed"),
+            cached.replace("</w:pBdr>", "<w:left/></w:pBdr>"),
+            cached.replace("w:space=\"4\"", "w:space=\"4\" w:other=\"1\""),
+            cached.replace("<w:spacing w:after=\"300\"/>", "<w:spacing w:after=\"301\"/>"),
+            cached.replace("themeShade=\"BF\"", "themeShade=\"invalid\""),
+            cached.replace("w:val=\"365F91\"", "w:val=\"auto\""),
+            cached.replace("w:val=\"365F91\"", "w:val=\"365F91\" w:themeTint=\"FF\""),
+            cached.replace("w:val=\"365F91\"", "w:val=\"365F91\" unexpected=\"1\""),
+            cached.replace("w:themeColor=\"accent1\" w:themeShade", "w:themeColor=\"none\" w:themeShade"),
+            cached.replace("w:hAnsiTheme=\"majorHAnsi\"", "w:hAnsiTheme=\"minorHAnsi\""),
+            cached.replace("w:cstheme=\"majorBidi\"", "w:cs=\"Saved family\""),
+            cached.replace("</w:rPr>", "<w:shadow/></w:rPr>"),
+            cached.replace("<w:rPr>", "<w:rPr>extra"),
+            cached.replace("<w:rPr>", """<w:rPr w:val="1">"""),
+            cached.replace("</w:rPr>", "<w:color/></w:rPr>"),
+        )) {
+            assertNotEquals(cached, unsafe)
             assertThrows(NativeDocxReadException::class.java) { fixture(14, unsafe) }
         }
     }
