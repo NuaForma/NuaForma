@@ -167,6 +167,7 @@ internal object NoteFlowLayouter {
                     pages.last() += placed
                 }
                 is PdfTable -> {
+                    if (block.requiresWholeNestedRow()) unsupported("Splittable rows with nested tables and notes are not qualified")
                     val offset = block.textRelativeTopOffset
                     if (offset != null && !block.reserveAnchoredTableSpace) unsupported("Floating tables with notes are not qualified")
                     val table = TableLayouter.measure(block, measurer, width)

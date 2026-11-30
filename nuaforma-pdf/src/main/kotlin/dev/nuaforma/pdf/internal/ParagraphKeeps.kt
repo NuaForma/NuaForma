@@ -43,6 +43,7 @@ internal object ParagraphKeeps {
                     val measured = TableLayouter.measure(block, measurer, width)
                     if (block.reserveAnchoredTableSpace)
                         return Group(full + requireNotNull(block.textRelativeTopOffset) + measured.height, index)
+                    if (block.requiresWholeNestedRow()) return Group(full + measured.height, index)
                     val first = block.repeatedHeaderRows
                     val row = block.rows[first]
                     val groupEnd = measured.keepGroupEnds[first]

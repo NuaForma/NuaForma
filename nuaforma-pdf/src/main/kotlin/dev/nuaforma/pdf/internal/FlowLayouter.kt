@@ -325,6 +325,10 @@ internal object FlowLayouter {
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "A table next to an active wrapped frame is not qualified")
                     val measured = TableLayouter.measure(block, measurer, width)
                     TableLayouter.checkWidth(measured.table, width, page.margins.left, page.width - page.margins.left)
+                    val wholeNestedRow = block.requiresWholeNestedRow()
+                    if (wholeNestedRow && !fits(measured.height))
+                        fail(PdfFailureCode.CONTENT_OVERFLOW,
+                            "Nested table row needs whole placement; required=${measured.height} pt; available=${bottom - top} pt")
                     val offset = block.textRelativeTopOffset
                     var initialAnchorOffset = 0f
                     if (offset != null) {
@@ -366,7 +370,7 @@ internal object FlowLayouter {
                     val first = measured.heights[index]
                     val firstRow = block.rows[index]
                     val minimumOwnsFirstHeight = firstRow.minimumHeight?.let { it >= first - .001f } == true
-                    val firstSplittable = firstRow.allowSplit && !minimumOwnsFirstHeight &&
+                    val firstSplittable = !wholeNestedRow && firstRow.allowSplit && !minimumOwnsFirstHeight &&
                         measured.cells.none { it.placement.cell.rowSpan > 1 } &&
                         TableLayouter.canFragmentRow(measured, index)
                     val firstFits = if (firstSplittable) {

@@ -17,6 +17,11 @@ and free of text decorations. When the paragraph cannot fit in the remaining
 space, the existing row fragmentation logic keeps all its lines on the next page.
 A4 and Letter controls confirm Word's page assignments with the policy on and off.
 
+A fixed one-row body table with one fixed nested table can retain its content
+when the entire row fits at its measured position. A row that would need to be
+split reports how much room it needs and how much remains. Existing rules for
+notes, repeated bands and more complex nesting still apply.
+
 ## Independent fixtures
 
 Sixteen maintained exact-source Word exports cover A4 and Letter, natural wrapping, one or five available line slots, ordinary flags, and effective keep-next rejection cases. Eight wrapped Word variant/control comparisons covering sixteen pages have identical pixels at 144 dpi. Four initial native controls covering eight pages match complete Word text, page assignments, paper dimensions and embedded fonts; the largest measured anchor difference is 0.21 points. Initial native pages were visually reviewed. No existing protected golden file was replaced.

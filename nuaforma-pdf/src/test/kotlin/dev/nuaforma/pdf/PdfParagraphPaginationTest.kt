@@ -188,6 +188,21 @@ class PdfParagraphPaginationTest {
         assertEquals("Paragraph pagination rules inside table cells are not qualified", partialSpan.message)
     }
 
+    @Test fun `a fixed one-row nested table is kept whole only while it fits in place`() {
+        val nested = PdfTable(listOf(55f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Nested")))))))
+        fun table(allowSplit: Boolean) = PdfTable(listOf(95f), listOf(PdfTableRow(
+            listOf(PdfTableCell(listOf(p("Before"), nested, p("After")))), allowSplit = allowSplit,
+        )))
+        val permitted = pages(listOf(table(true))).single()
+        assertTrue(listOf("Before", "Nested", "After").all { it in permitted })
+        assertEquals(pages(listOf(table(false))), listOf(permitted))
+
+        val failure = assertThrows(PdfRenderException::class.java) { pages(fillers(5) + table(true)) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        assertTrue(failure.message.orEmpty().startsWith("Nested table row needs whole placement; required="))
+        assertTrue(failure.message.orEmpty().endsWith("available=14.0 pt"))
+    }
+
     @Test fun `keeps reject first rows that span more than four rows and frames`() {
         val merged = PdfTable(listOf(90f),
             listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 5)))) + List(4) { PdfTableRow(emptyList()) })

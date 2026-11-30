@@ -2413,9 +2413,15 @@ internal class NativeDocxReader(
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row
             }
             val firstSplittableRow = rows.indexOfFirst { it.allowSplit }
-            if (firstSplittableRow >= 0 && rows.any { row -> row.cells.any { cell -> cell.blocks.any { it is PdfTable } } }) {
-                source.current = rowNodes[firstSplittableRow]
-                reject("Nested tables require every row of the parent table to stay together")
+            if (firstSplittableRow >= 0) {
+                val nested = rows.asSequence().flatMap { it.cells.asSequence() }.flatMap { it.blocks.asSequence() }
+                    .filterIsInstance<PdfTable>().take(2).toList()
+                if (nested.isNotEmpty()) {
+                    source.current = rowNodes[firstSplittableRow]
+                    check(!fields && depth == 0 && position == null && !automaticLayout && rows.size == 1 &&
+                        headerFlags.none { it } && nested.singleOrNull()?.widthPolicy == PdfTableWidthPolicy.FIXED,
+                        "Nested tables require every row of the parent table to stay together")
+                }
             }
             var mergedMonoEdges = false
             if (customBorders) {
