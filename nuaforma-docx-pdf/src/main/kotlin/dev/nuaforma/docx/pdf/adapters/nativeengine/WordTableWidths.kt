@@ -185,6 +185,26 @@ internal object WordTableWidths {
         return omitted
     }
 
+    fun matchesSavedLeadingOmission(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 2 || widths.size != 2 || widths.first() !in .05f..2f) return false
+        return rows.withIndex().all { (index, row) ->
+            if (row.elements().count { it.name == QName(word, "tc") } != 1) return@all false
+            val properties = row.child("trPr")
+            if (properties?.child("gridAfter") != null || properties?.child("wAfter") != null) return@all false
+            val omission = properties?.child("gridBefore")
+            val omittedWidth = properties?.child("wBefore")
+            val leading = if (index == 0) {
+                if (omission?.attribute(word, "val") != "1" || omittedWidth?.attribute(word, "type") != "dxa" ||
+                    omittedWidth.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.first()) return@all false
+                1
+            } else {
+                if (omission != null || omittedWidth != null) return@all false
+                0
+            }
+            matchesSpanningRow(row, widths, 0, shorterFullSpan = false, leading = leading)
+        }
+    }
+
     fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
         rows.isNotEmpty() && rows.all { row ->
             row.child("trPr")?.elements().orEmpty().none {
@@ -198,8 +218,9 @@ internal object WordTableWidths {
         trailing: Int,
         shorterFullSpan: Boolean,
         allowCellBorders: Boolean = true,
+        leading: Int = 0,
     ): Boolean {
-        var start = 0
+        var start = leading
         for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
             val properties = cell.child("tcPr") ?: return false
             if (properties.child("vMerge") != null || properties.child("noWrap") != null ||

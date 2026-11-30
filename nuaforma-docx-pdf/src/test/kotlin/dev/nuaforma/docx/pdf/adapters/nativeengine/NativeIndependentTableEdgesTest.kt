@@ -166,6 +166,36 @@ class NativeIndependentTableEdgesTest {
         }
     }
 
+    @Test
+    fun `automatic grids retain a narrow leading omission when all following cells span the exact grid`() {
+        fun fixture(omitted: Int = 10, firstWidth: Int = 3990, followingWidth: Int = 4000, resumedOmission: Boolean = false): String {
+            val margin = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="90" w:type="dxa"/>""" }
+            fun row(width: Int, isOmitted: Boolean) = "<w:tr>" +
+                (if (isOmitted) """<w:trPr><w:gridBefore w:val="1"/><w:wBefore w:w="$omitted" w:type="dxa"/></w:trPr>""" else "") +
+                """<w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>""" +
+                (if (isOmitted) "" else """<w:gridSpan w:val="2"/>""") +
+                "<w:tcBorders>" + simpleBorder("top") + "</w:tcBorders></w:tcPr>" +
+                "<w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc></w:tr>"
+            val first = row(firstWidth, true)
+            val following = row(followingWidth, false)
+            return """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/>
+                <w:tblCellMar>$margin</w:tblCellMar></w:tblPr><w:tblGrid>
+                <w:gridCol w:w="10"/><w:gridCol w:w="3990"/></w:tblGrid>
+                $first$following${if (resumedOmission) first else following}</w:tbl>"""
+        }
+
+        val table = readTable(fixture(), 15)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(listOf(.5f, 199.5f), table.columnWidths)
+        assertEquals(listOf(1, 0, 0), table.rows.map { it.omittedLeadingColumns })
+        assertEquals(listOf(1, 2, 2), table.rows.map { it.cells.single().columnSpan })
+        assertEquals(.5f, table.rows.first().cells.single().borders?.top?.border?.width)
+        for (negative in listOf(fixture(omitted = 20), fixture(firstWidth = 3970),
+            fixture(followingWidth = 3980), fixture(resumedOmission = true))) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(negative, 15) }
+        }
+    }
+
     private fun verticalMerge(sparse: Boolean, lastBottom: String = simpleBorder("bottom"),
                               continuationWidth: Int = 2200, continuationText: String = ""): String {
         val outline = listOf("top", "bottom", "left", "right", "insideV") + if (sparse) emptyList() else listOf("insideH")

@@ -225,3 +225,11 @@ rows omit one narrow trailing column. The adapter uses that grid only when the
 overall and spanning cell widths agree with it and every omitted width matches
 the saved column. A4 and US Letter Word controls agree with explicitly fixed
 tables, including ordinary wrapping inside a cell.
+
+
+The adapter also keeps the saved physical grid of a two-column automatic table
+when its first row omits a narrow leading column and the remaining rows each
+span both columns. The saved table width, first cell width, spanning cell
+widths and omitted width must agree with the grid. The leading omission
+remains visible and retains the eligible cell rules. Word controls on A4
+and US Letter produce identical output with the same grid explicitly fixed.
