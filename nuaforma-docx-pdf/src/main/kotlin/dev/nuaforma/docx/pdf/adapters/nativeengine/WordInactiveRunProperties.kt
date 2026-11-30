@@ -17,6 +17,17 @@ internal object WordInactiveRunProperties {
             if (root.name == QName(word, "numbering")) {
                 val fills = properties.elements().filter { it.name == QName(word14, "textFill") }
                 if (fills.size > 1) reject(fills[1], "Duplicate original Word numbering text fill")
+                val effects = properties.elements().filter { it.name.localPart == "effect" }
+                if (effects.size > 1) reject(effects[1], "Duplicate original Word numbering effect")
+                for (effect in effects) {
+                    val value = effect.attribute(word, "val")
+                    if (effect.name != QName(word, "effect") || effect.attributes.keys != setOf(QName(word, "val")) ||
+                        value.isNullOrBlank() || effect.elements().isNotEmpty() ||
+                        effect.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) {
+                        reject(effect, "Invalid original Word numbering effect")
+                    }
+                    if (value != "none") reject(effect, "Active Word numbering effects are not qualified")
+                }
             }
             for (name in names) {
                 val nodes = properties.elements().filter { it.name.localPart == name }
@@ -36,6 +47,13 @@ internal object WordInactiveRunProperties {
                 baseline.attribute(word, "val")?.toIntOrNull() == 0) {
                 properties.children.remove(baseline)
                 changed = true
+            }
+            if (root.name == QName(word, "numbering")) {
+                val effect = properties.elements().singleOrNull { it.name == QName(word, "effect") }
+                if (effect != null) {
+                    properties.children.remove(effect)
+                    changed = true
+                }
             }
             val emphasis = properties.elements().singleOrNull { it.name.localPart == "em" }
             if (emphasis != null && emphasis.attribute(word, "val") == "none") {

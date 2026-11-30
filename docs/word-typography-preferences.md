@@ -198,3 +198,6 @@ ordinary hanging list without an explicit stop uses its paragraph indent for
 the first line if the measured marker ends before that indent. Otherwise it
 advances to the default tab grid. A4 and US Letter Word exports cover left
 and centered markers. Other tab intervals keep their existing rules.
+
+An explicit Word numbering text effect of none keeps ordinary marker paint.
+Malformed or active text effects retain their source diagnostic.

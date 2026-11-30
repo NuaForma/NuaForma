@@ -155,4 +155,25 @@ class WordInactiveRunPropertiesTest {
             }.message)
         }
     }
+
+    @Test
+    fun `an explicit numbering effect of none is inert and malformed or active effects still fail`() {
+        fun numbering(contents: String) = xml.read("""
+            <w:numbering xmlns:w="$word" xmlns:x="urn:other"><w:abstractNum><w:lvl><w:rPr>$contents</w:rPr></w:lvl></w:abstractNum></w:numbering>
+        """.trimIndent().toByteArray())
+        val none = """<w:effect w:val="none"/>"""
+        val input = numbering(none)
+        assertTrue(WordInactiveRunProperties.normalizeSource(input, ::reject))
+        assertFalse(WordInactiveRunProperties.normalizeSource(input, ::reject))
+        assertTrue(input.descendants().none { it.name.localPart == "effect" })
+
+        for (invalid in listOf(none + none, "<w:effect/>", none.replace("w:effect", "x:effect"),
+            none.replace("/>", " unrelated=\"1\"/>"), none.replace("/>", ">text</w:effect>"),
+            none.replace("none", "shimmer"))) {
+            assertThrows(NativeDocxReadException::class.java) {
+                WordInactiveRunProperties.normalizeSource(numbering(invalid), ::reject)
+            }
+        }
+    }
+
 }
