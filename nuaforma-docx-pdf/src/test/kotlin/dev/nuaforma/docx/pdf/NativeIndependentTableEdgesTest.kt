@@ -93,6 +93,44 @@ class NativeIndependentTableEdgesTest {
         }
     }
 
+    @Test
+    fun `empty cells retain inherited margins when visible bordered cells declare their margins`() {
+        val support = NativeWordFeatureSupport(temporary)
+        for (paper in listOf("a4", "letter")) {
+            val original = PdfFixture.unzip(support.bytes("/theme-colors/$paper/source.docx"))
+            val settings = "word/settings.xml"
+            val base = original.getValue(part).decodeToString()
+            val borders = tableBorders(borderNames.toSet())
+            fun margins(name: String, horizontal: Int) = "<w:$name>" +
+                listOf("top", "left", "bottom", "right").joinToString("") { side ->
+                    val width = if (side in setOf("left", "right")) horizontal else 0
+                    """<w:$side w:w="$width" w:type="dxa"/>"""
+                } + "</w:$name>"
+            val inherited = listOf("top", "left", "bottom", "right").joinToString("") { """<w:$it w:val="none"/>""" }
+            fun render(explicitTableMargins: Boolean, blank: Boolean = true): ByteArray {
+                val tableMargins = if (explicitTableMargins) margins("tblCellMar", 10) else ""
+                val left = """<w:tc><w:tcPr><w:tcW w:w="2500" w:type="dxa"/><w:tcBorders>$inherited</w:tcBorders></w:tcPr>""" +
+                    (if (blank) "<w:p/>" else "<w:p><w:r><w:t>VISIBLE</w:t></w:r></w:p>") + "</w:tc>"
+                val right = cell("PADDED_TEXT").replace("</w:tcPr>", margins("tcMar", 120) + "</w:tcPr>")
+                val grid = """<w:tblGrid><w:gridCol w:w="2500"/><w:gridCol w:w="2500"/></w:tblGrid>"""
+                val rows = "<w:tr>$left$right</w:tr>".repeat(2)
+                val table = """<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="5000"/>$borders$tableMargins</w:tblPr>$grid$rows</w:tbl>"""
+                val document = base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" + base.substringAfter("<w:sectPr>")
+                val modern = original.getValue(settings).decodeToString().replace("""w:val="14"/>""", """w:val="15"/>""")
+                return support.generate(PdfFixture.zip(original + (settings to modern.toByteArray()) + (part to document.toByteArray())),
+                    "standard")
+            }
+            fun image(bytes: ByteArray) = Loader.loadPDF(bytes).use { PDFRenderer(it).renderImageWithDPI(0, 96f) }
+            assertImagesMatch(image(render(true)), image(render(false))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+            val error = assertThrows(GenerationException::class.java) { render(false, blank = false) }
+            assertTrue(error.diagnostics.single().sourceContext?.explanation.orEmpty().contains("Explicit cell margins"))
+        }
+    }
+
     private fun fixture(xml: String, styled: Boolean): String {
         val style = if (styled) """<w:tblStyle w:val="SparseEdges"/>""" else ""
         val borders = if (styled) """<w:tblBorders><w:left w:val="none"/><w:right w:val="none"/></w:tblBorders>"""

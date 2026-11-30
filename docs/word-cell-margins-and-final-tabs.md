@@ -47,3 +47,11 @@ Page-band tables repeat as a whole. Their paragraphs retain text and vertical sp
 ## Cell end markers
 
 Qualified Word `w:hideMark` lets a row size to its printable content, without the final cell marker's font metrics. In a plain trailing empty paragraph there is no printed line. Earlier paragraphs, cell margins, borders and explicit minimum row heights still take up space. A disabled toggle retains the ordinary marker behavior. This qualification covers top-level cells with ordinary text and plain empty trailing paragraphs. Complex end marks, decorated or spaced empty trailing paragraphs, nested and vertically merged cells remain explicit source rejections. The shared model can express the plain trailing paragraph omission through `PdfTableCell.withOmittedTrailingEmptyParagraph(enabled)`.
+
+
+## Empty cells with inherited padding
+
+In a modern left-aligned body table with exact saved column widths and a uniform
+border, a truly empty cell can inherit its padding when the visible cells declare
+all four margins. The empty cell keeps the table's border. Visible cells without
+complete margins retain the existing diagnostic in this case.

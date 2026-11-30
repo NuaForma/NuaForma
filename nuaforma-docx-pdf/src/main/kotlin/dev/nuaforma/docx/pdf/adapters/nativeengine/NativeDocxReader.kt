@@ -2334,8 +2334,27 @@ internal class NativeDocxReader(
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
                 !compoundTable && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
                 source.current = properties
-                val completeBodyMargins = modernTableAlignment && !fields && depth == 0 && position == null && completeDirectMargins
-                check(completeBodyMargins || fixedNestedMargins, "Explicit cell margins required for tables with cell borders")
+                val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
+                val completeBodyMargins = bodyMargins && completeDirectMargins
+                val emptyCellsUseDefaultMargins = !completeBodyMargins && bodyMargins && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                    border != null && tableWidth?.value("type") == "dxa" &&
+                    kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) < .01f &&
+                    WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths) &&
+                    rowNodes.zip(specs).all { (row, resolved) ->
+                        row.elements().filter { it.name.localPart == "tc" }.zip(resolved.first).all { (raw, cell) ->
+                            val margins = raw.one("tcPr")?.one("tcMar")
+                            val explicit = margins?.elements()?.let { edges ->
+                                edges.map { it.name.localPart }.toSet() == marginSides && edges.all { it.value("type") == "dxa" }
+                            } == true
+                            val paragraph = cell.blocks.singleOrNull() as? PdfParagraph
+                            explicit || margins == null && raw.one("p")?.elements()?.isEmpty() == true &&
+                                cell.background == null && cell.borders == fallbackBorders && paragraph?.background == null &&
+                                paragraph?.runs?.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null &&
+                                    it.style.background == null && !it.style.underline && !it.style.strikethrough } == true
+                        }
+                    }
+                check(completeBodyMargins || fixedNestedMargins || emptyCellsUseDefaultMargins,
+                    "Explicit cell margins required for tables with cell borders")
             }
             // Word moves these rows as units. The PDF engine does not fragment vertical merges.
             val hasVerticalMerges = specs.any { (cells, _) -> cells.any { it.rows > 1 } }
