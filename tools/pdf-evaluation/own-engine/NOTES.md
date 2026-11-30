@@ -48,3 +48,10 @@ The reader additionally qualifies separator paragraphs with `line="240" lineRule
 Tests cover three symbol cycles, both note kinds, start/length bounds, independent style selection, exact/automatic pixel parity, malformed inputs, A4/Letter output profiles, cleanup retention and long-note text preservation. Actual Word export evidence is kept locally; original corpus documents and existing golden files are unchanged. Public models, dependencies, transport, runtime and Playground UI are unchanged. The Playground automatically uses the same qualified reader for conversion and cleanup.
 
 Two exact-source A4/Letter HTTP controls with twelve Chicago footnotes over two pages were exported through Microsoft Word and reviewed page by page. All four page pairs retain identical normalized text; maximum measured line-baseline difference is 0.14 points and word-start difference is 0.24 points. Ordinary stroke/glyph rasterization differences remain visible in overlays. Three independent Word-only exact/automatic separator controls (ordinary text, larger default type and repeated symbols) have zero changed pixels at 144 DPI. These controls do not replace the existing long-note pagination limitation.
+
+## Empty separator paragraphs in unused notes parts
+
+A Word footnote or endnote part with only separator and continuation
+policies may retain up to eight empty paragraphs after a qualified rule.
+A missing or malformed rule still reports a source diagnostic. Parts
+with actual note definitions retain the existing spacing rules.

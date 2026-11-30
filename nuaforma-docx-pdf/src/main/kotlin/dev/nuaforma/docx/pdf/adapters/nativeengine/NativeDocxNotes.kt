@@ -27,9 +27,10 @@ internal class NativeDocxNotes(
             val ids = mutableSetOf<String>()
             val specialIds = mutableSetOf<String>()
             val policies = mutableSetOf<String>()
-            val hasOnlyEndnotePolicies = kind == PdfNoteKind.ENDNOTE && root.elements().all {
+            val hasOnlyPolicies = root.elements().all {
                 it.attribute(W, "type") in setOf("separator", "continuationSeparator", "continuationNotice")
             }
+            val hasOnlyEndnotePolicies = kind == PdfNoteKind.ENDNOTE && hasOnlyPolicies
             for (node in root.elements()) {
                 focus(node)
                 if (node.name.namespaceURI != W || node.name.localPart != name || node.attributes.keys.any { it.namespaceURI != W || it.localPart !in setOf("id", "type") }) fail("Invalid note definition")
@@ -44,8 +45,14 @@ internal class NativeDocxNotes(
                     "separator", "continuationSeparator" -> {
                         specialIds += raw
                         if (!policies.add(type)) fail("Duplicate note separator")
-                        if (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail))
-                            validateSeparator(node, type, fail, allowTrailingBlank = type == "continuationSeparator" || hasOnlyEndnotePolicies)
+                        if (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail)) {
+                            val trailingBlankLimit = when {
+                                hasOnlyPolicies -> 8
+                                type == "continuationSeparator" -> 1
+                                else -> 0
+                            }
+                            validateSeparator(node, type, fail, trailingBlankLimit)
+                        }
                         separators[kind] = PdfNoteSeparator()
                     }
                     "continuationNotice" -> {
@@ -234,18 +241,18 @@ internal class NativeDocxNotes(
             return true
         }
 
-        private fun validateSeparator(node: XmlElement, type: String, fail: (String) -> Nothing, allowTrailingBlank: Boolean) {
+        private fun validateSeparator(node: XmlElement, type: String, fail: (String) -> Nothing, trailingBlankLimit: Int) {
             val reference = node.name.localPart + "Ref"
             val allowed = setOf(node.name.localPart, "p", "pPr", "spacing", "r", "rPr", "rStyle", "sz", type, reference)
             if (node.descendants().any { it.name.namespaceURI != W || it.name.localPart !in allowed || it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotBlank() } })
                 fail("Unsupported note separator contents")
             if (node.descendants().count { it.name.localPart == type } != 1) fail("Missing or duplicate note separator control")
             val paragraphs = node.elements()
-            // Word can save one empty paragraph after the continuation rule without changing the printed rule.
-            val trailingBlank = allowTrailingBlank && paragraphs.size == 2 &&
-                plainPolicyElement(paragraphs[1], "p") && paragraphs[1].elements().isEmpty()
-            if ((!trailingBlank && paragraphs.size != 1) || paragraphs.firstOrNull()?.name?.localPart != "p")
+            // A policy-only story cannot print its saved spacer paragraphs.
+            if (paragraphs.size !in 1..(1 + trailingBlankLimit) || paragraphs.first().name.localPart != "p" ||
+                paragraphs.drop(1).any { !plainPolicyElement(it, "p") || it.elements().isNotEmpty() }) {
                 fail("Unsupported note separator paragraphs")
+            }
             val paragraph = paragraphs.first()
             val properties = paragraph.elements().filter { it.name.localPart == "pPr" }
             val runs = paragraph.elements().filter { it.name.localPart == "r" }

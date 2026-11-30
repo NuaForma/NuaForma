@@ -73,6 +73,32 @@ class NativeDocxNotesTest {
         }
     }
 
+    @Test
+    fun `only policy-only note stories may retain multiple empty separator paragraphs`() {
+        for (kind in PdfNoteKind.entries) {
+            val name = NativeDocxNotes.kindName(kind)
+            val policy = NativeDocxNotes.defaults().getValue(kind)
+            fun separator(type: String, id: Int, trailing: String) =
+                """<w:$name w:type="$type" w:id="$id"><w:p><w:r><w:$type/></w:r></w:p>$trailing</w:$name>"""
+            fun read(text: String) = NativeDocxNotes(
+                mapOf(kind to xml("""<w:${name}s xmlns:w="$namespace">$text</w:${name}s>""")),
+                mapOf(kind to policy),
+                ::fail,
+            )
+            val empty = "<w:p/>"
+            val separator = separator("separator", -1, empty.repeat(2))
+            val continuation = separator("continuationSeparator", 0, empty.repeat(4))
+            val inactive = read(separator + continuation)
+            assertTrue(inactive.readDefinitions { _, _ -> error("A policy-only story cannot render notes") }.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) {
+                read(separator + continuation + """<w:$name w:id="1"><w:p/></w:$name>""")
+            }
+            for (invalid in listOf(empty.repeat(9), "<w:p><w:pPr/></w:p>", """<w:p unexpected="1"/>""")) {
+                assertThrows(IllegalArgumentException::class.java) { read(separator("separator", -1, invalid)) }
+            }
+        }
+    }
+
     @Test fun `invalid policies and changed separator geometry are rejected rather than silently normalized`() {
         for (property in listOf("<w:numFmt w:val=\"unknown\"/>", "<w:numStart w:val=\"0\"/>",
             "<w:numRestart w:val=\"eachPage\"/>", "<w:pos w:val=\"beneathText\"/>",
