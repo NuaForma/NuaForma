@@ -1,6 +1,6 @@
 # Soft line breaks
 
-Selected 0.5.0-alpha.4 adds `PdfLineBreak(style)` to the existing shared PDF artifact. A control starts another physical line inside the same paragraph: it does not restart numbering, introduce paragraph spacing or create another heading. Leading, consecutive and trailing controls retain their empty lines. DOCX maps ordinary `w:br` with omitted/default `textWrapping` and `none` policies, plus attribute-free `w:cr`. Column breaks and floating-object clear policies remain explicit source rejections. Current unreleased source separately adds [inline page boundaries](scaling-and-page-breaks.md).
+Selected 0.5.0-alpha.4 adds `PdfLineBreak(style)` to the existing shared PDF artifact. A control starts another physical line inside the same paragraph: it does not restart numbering, introduce paragraph spacing or create another heading. Leading, consecutive and trailing controls retain their empty lines. DOCX maps ordinary `w:br` with omitted/default `textWrapping` and `none` policies, plus attribute-free `w:cr`. Floating-object clear policies and column flow remain outside the supported layout. Ordinary body table cells ignore saved inline page and column break markers, as observed in Word. Current unreleased source separately adds [inline page boundaries](scaling-and-page-breaks.md).
 
 The source adapter validates original control attributes, namespaces and contents before Word binding, and the native reader checks them again. Invalid enum values cannot disappear into defaults during serialization. Qualified cleanup retains supported controls and original template bytes without evaluating expressions.
 
@@ -22,6 +22,8 @@ Nonempty automatic lines use their visible content's font metrics. Empty forced 
 Controls participate in the existing text/run/page budgets and have an additional document-wide limit of 2,000. They are not newline glyphs and do not require encoding a control character in the supplied font. Tabs stop their alignment payload at a forced line end. Automatic/natural table measurement uses the widest explicit line. Text references containing controls remain explicitly unqualified rather than silently flattening the range.
 
 ## Qualification
+
+The Word compatibility setting [`doNotExpandShiftReturn`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotexpandshiftreturn?view=openxml-3.0.1) keeps the natural spacing of lines ending in a soft break. It applies to `w:br` and `w:cr` in justified paragraphs. Automatic wrapping keeps justifying intermediate lines, and a page break keeps its own layout.
 
 Synthetic controls cover A4/Letter body text, exact/automatic spacing, mixed font sizes, empty lines, alignment, hanging indents, tabs, numbered lists, table cells, measured headers/footers and pagination. Representative requests cover standard PDF and PDF/A-1b/2b/3b. The maintained sources, genuine Word exports and native 96-DPI golden images live under `nuaforma-docx-pdf/src/test/resources/soft-line-breaks`.
 

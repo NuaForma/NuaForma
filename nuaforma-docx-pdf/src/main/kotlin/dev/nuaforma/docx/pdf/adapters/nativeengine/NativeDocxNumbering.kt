@@ -3,24 +3,47 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.*
+import java.util.Collections
 import java.util.IdentityHashMap
 
 /** Source order owns counters; unused validated definitions do not require render qualification. */
-internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private val focus: (XmlElement) -> Unit = {}, styles: (XmlElement) -> List<XmlElement>) {
+internal class NativeDocxNumbering(
+    root: XmlElement?,
+    body: XmlElement,
+    private val focus: (XmlElement) -> Unit = {},
+    private val isNumberingStyle: (String) -> Boolean = { false },
+    styles: (XmlElement) -> List<XmlElement>,
+) {
     data class Entry(val level: XmlElement, val value: PdfListValue, val alignment: PdfAlignment, val suffix: PdfListSuffix)
-    private data class Instance(val levels: List<XmlElement>, val abstractId: String, val starts: Map<Int, Int>)
+    private data class AbstractList(val levels: List<XmlElement>, val restartAfterSection: Boolean, val styleLink: XmlElement?)
+    private data class Instance(
+        val levels: List<XmlElement>, val abstractId: String, val starts: Map<Int, Int>,
+        val restartAfterSection: Boolean, val styleLink: XmlElement?,
+    )
+    private data class Story(val frame: Boolean, val section: Int? = null)
     private val entries = IdentityHashMap<XmlElement, Entry>()
+    private val inheritedLevelHints = Collections.newSetFromMap(IdentityHashMap<XmlElement, Boolean>())
 
     fun entry(p: XmlElement) = entries[p]
 
-    fun alias(source: XmlElement, copy: XmlElement) { entries[source]?.let { entries[copy] = it } }
+    fun hasInheritedLevelHint(paragraph: XmlElement): Boolean = paragraph in inheritedLevelHints
+
+    fun alias(source: XmlElement, copy: XmlElement) {
+        entries[source]?.let { entries[copy] = it }
+        if (source in inheritedLevelHints) inheritedLevelHints += copy
+    }
 
     init {
         val instances = if (root == null) emptyMap() else parse(root)
-        val selected = mutableListOf<Pair<XmlElement, PdfListStep>>()
-        val startedOverrides = mutableSetOf<Pair<String, Int>>()
+        val levelStyles = instances.values.flatMap { instance -> instance.levels.mapNotNull { it.one("pStyle")?.value("val") } }.toSet()
+        val selected = linkedMapOf<Story, MutableList<Pair<XmlElement, PdfListStep>>>()
+        val startedOverrides = mutableSetOf<Triple<Story, String, Int>>()
+        var selectedCount = 0
         val frames = body.descendants().filter { it.name.namespaceURI == W && it.name.localPart == "txbxContent" }.flatMap { it.descendants() }.toSet()
-        for (p in body.descendants().filter { it.name.namespaceURI == W && it.name.localPart == "p" }) {
+        val drawingFrames = if (frames.isEmpty()) emptySet() else body.descendants()
+            .filter { it.name.namespaceURI == WPS && it.name.localPart == "wsp" }
+            .flatMap { it.descendants() }.filter { it in frames }.toSet()
+        for ((p, section) in paragraphsInSections(body)) {
             focus(p)
             val chain = styles(p)
             var id: String? = null
@@ -34,32 +57,60 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
             id = direct?.first ?: id
             focus(p)
             if (id == "0") continue
-            if (id == null) { require(direct?.second == null) { "List level without an instance" }; continue }
-            require(p !in frames) { "Numbering in text frames is outside the qualified source profile" }
+            if (id == null) {
+                require(direct?.second == null) { "List level without an instance" }
+                // A level saved on an otherwise unbound paragraph style does not start a list.
+                if (inheritedLevel != null && p !in frames && chain.none { it.value("styleId") in levelStyles })
+                    inheritedLevelHints += p
+                continue
+            }
+            val inFrame = p in frames
+            require(!inFrame || p in drawingFrames) { "Numbering in legacy text frames is outside the qualified source profile" }
             val instance = requireNotNull(instances[id]) { "Unknown numbering instance" }
+            instance.styleLink?.let { link ->
+                focus(link)
+                throw IllegalArgumentException("Active numbering style links are outside the qualified profile")
+            }
             val level = direct?.second ?: inheritedLevel ?: 0
             require(level in instance.levels.indices) { "Unknown numbering level" }
-            require(selected.size < 2_000) { "Source list step budget exceeded" }
-            val restart = level in instance.starts && startedOverrides.add(id to level)
-            selected += p to PdfListStep(id, level, restart)
+            require(selectedCount++ < 2_000) { "Source list step budget exceeded" }
+            val storyKey = Story(inFrame, section.takeIf { !inFrame && instance.restartAfterSection })
+            val restart = level in instance.starts && startedOverrides.add(Triple(storyKey, id, level))
+            selected.getOrPut(storyKey) { mutableListOf() } += p to PdfListStep(id, level, restart)
         }
-        val definitions = selected.map { it.second.instanceId }.distinct().map { id ->
-            val instance = instances.getValue(id)
-            PdfListDefinition(id, instance.levels.mapIndexed { index, level -> rule(level, instance.starts[index]) }, "sequence_${instance.abstractId}")
+        // Drawing text boxes retain an independent numbering story. Only marked lists get a new counter per section.
+        for (story in selected.values) {
+            val definitions = story.map { it.second.instanceId }.distinct().map { id ->
+                val instance = instances.getValue(id)
+                PdfListDefinition(id, instance.levels.mapIndexed { index, level -> rule(level, instance.starts[index]) }, "sequence_${instance.abstractId}")
+            }
+            val values = resolve(definitions, story, root ?: body)
+            story.zip(values).forEach { (pair, value) ->
+                val level = instances.getValue(pair.second.instanceId).levels[pair.second.level]
+                focus(level)
+                val alignment = when (level.one("lvlJc")?.value("val") ?: "left") {
+                    "left" -> PdfAlignment.LEFT; "center" -> PdfAlignment.CENTER; "right" -> PdfAlignment.RIGHT
+                    else -> throw IllegalArgumentException("Unsupported numbering alignment")
+                }
+                val suffix = when (level.one("suff")?.value("val") ?: "tab") {
+                    "tab" -> PdfListSuffix.TAB; "space" -> PdfListSuffix.SPACE; "nothing" -> PdfListSuffix.NOTHING
+                    else -> throw IllegalArgumentException("Unsupported numbering suffix")
+                }
+                entries[pair.first] = Entry(level, value, alignment, suffix)
+            }
         }
-        val values = resolve(definitions, selected, root ?: body)
-        selected.zip(values).forEach { (pair, value) ->
-            val level = instances.getValue(pair.second.instanceId).levels[pair.second.level]
-            focus(level)
-            val alignment = when (level.one("lvlJc")?.value("val") ?: "left") {
-                "left" -> PdfAlignment.LEFT; "center" -> PdfAlignment.CENTER; "right" -> PdfAlignment.RIGHT
-                else -> throw IllegalArgumentException("Unsupported numbering alignment")
+    }
+
+    private fun endsSection(block: XmlElement): Boolean = block.name.namespaceURI == W && block.name.localPart == "p" &&
+        block.one("pPr")?.one("sectPr") != null
+
+    private fun paragraphsInSections(body: XmlElement): Sequence<Pair<XmlElement, Int>> = sequence {
+        var section = 0
+        for (block in body.elements()) {
+            for (paragraph in block.descendants().filter { it.name.namespaceURI == W && it.name.localPart == "p" }) {
+                yield(paragraph to section)
             }
-            val suffix = when (level.one("suff")?.value("val") ?: "tab") {
-                "tab" -> PdfListSuffix.TAB; "space" -> PdfListSuffix.SPACE; "nothing" -> PdfListSuffix.NOTHING
-                else -> throw IllegalArgumentException("Unsupported numbering suffix")
-            }
-            entries[pair.first] = Entry(level, value, alignment, suffix)
+            if (endsSection(block)) section++
         }
     }
 
@@ -87,19 +138,35 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
         focus(root)
         require(root.name.namespaceURI == W && root.name.localPart == "numbering") { "Invalid numbering root" }
         children(root, setOf("abstractNum", "num")); attrs(root, emptySet())
-        val abstracts = linkedMapOf<String, List<XmlElement>>()
+        val abstracts = linkedMapOf<String, AbstractList>()
         val nums = root.elements().filter { it.name.localPart == "num" }
         require(nums.size <= 128) { "Numbering instance budget exceeded" }
         for (abstract in root.elements().filter { it.name.localPart == "abstractNum" }) {
-            attrs(abstract, setOf("abstractNumId")); children(abstract, setOf("nsid", "tmpl", "multiLevelType", "lvl"))
+            attrs(abstract, setOf("abstractNumId"), allowSectionRestart = true)
+            children(abstract, setOf("nsid", "tmpl", "multiLevelType", "lvl", "numStyleLink"))
+            val restart = when (abstract.attribute(WORD_2012, "restartNumberingAfterBreak")) {
+                null, "0", "false", "off" -> false
+                "1", "true", "on" -> true
+                else -> throw IllegalArgumentException("Invalid section numbering restart")
+            }
             require(abstracts.size < 128) { "Abstract numbering budget exceeded" }
             for (meta in abstract.elements().filter { it.name.localPart != "lvl" }) { attrs(meta, setOf("val")); require(meta.elements().isEmpty()) }
             abstract.one("multiLevelType")?.let { require(it.value("val") in setOf("singleLevel", "multilevel", "hybridMultilevel")) }
             val levels = abstract.elements().filter { it.name.localPart == "lvl" }.sortedBy { integer(it.value("ilvl")) }
-            require(levels.size in 1..9 && levels.withIndex().all { (index, level) -> integer(level.value("ilvl")) == index }) { "Noncontiguous numbering levels" }
+            val styleLink = abstract.one("numStyleLink")
+            if (styleLink != null) {
+                focus(styleLink)
+                val name = styleLink.value("val")
+                require(name != null && name.isNotBlank() && name.length <= 253 && isNumberingStyle(name)) { "Unknown numbering style link" }
+                require(levels.isEmpty()) { "Numbering style links with explicit levels are outside the qualified profile" }
+            } else {
+                require(levels.size in 1..9 && levels.withIndex().all { (index, level) -> integer(level.value("ilvl")) == index }) {
+                    "Noncontiguous numbering levels"
+                }
+            }
             levels.forEach(::validateLevel)
             focus(abstract)
-            require(abstracts.put(id(abstract.value("abstractNumId")), levels) == null) { "Duplicate abstract numbering" }
+            require(abstracts.put(id(abstract.value("abstractNumId")), AbstractList(levels, restart, styleLink)) == null) { "Duplicate abstract numbering" }
         }
         val result = linkedMapOf<String, Instance>()
         for (num in nums) {
@@ -107,7 +174,8 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
             val identifier = id(num.value("numId")); require(identifier != "0") { "Reserved numbering instance" }
             val reference = requireNotNull(num.one("abstractNumId")); attrs(reference, setOf("val"))
             val abstractId = id(reference.value("val"))
-            val levels = requireNotNull(abstracts[abstractId]) { "Unknown abstract numbering" }.toMutableList()
+            val definition = requireNotNull(abstracts[abstractId]) { "Unknown abstract numbering" }
+            val levels = definition.levels.toMutableList()
             val starts = mutableMapOf<Int, Int>()
             val seen = mutableSetOf<Int>()
             for (override in num.elements().filter { it.name.localPart == "lvlOverride" }) {
@@ -121,7 +189,7 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
                 override.one("startOverride")?.let { attrs(it, setOf("val")); children(it, emptySet()); starts[index] = integer(it.value("val")) }
             }
             focus(num)
-            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap())) == null) { "Duplicate numbering instance" }
+            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap(), definition.restartAfterSection, definition.styleLink)) == null) { "Duplicate numbering instance" }
         }
         return result
     }
@@ -130,7 +198,9 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
         attrs(level, setOf("ilvl")); children(level, setOf("start", "numFmt", "lvlText", "lvlRestart", "isLgl", "pStyle", "suff", "lvlJc", "pPr", "rPr", "legacy", "lvlPicBulletId"))
         for (leaf in level.elements().filter { it.name.localPart !in setOf("pPr", "rPr", "legacy") }) { attrs(leaf, setOf("val")); children(leaf, emptySet()) }
         focus(level)
-        require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman", "bullet")) { "Unsupported numbering format" }
+        // Word may retain ordinal or ideographic gallery definitions unused by visible paragraphs.
+        require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
+                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal")) { "Unsupported numbering format" }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }
@@ -184,9 +254,12 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
 
     private fun id(value: String?) = integer(value).toString()
 
-    private fun attrs(node: XmlElement, allowed: Set<String>) {
+    private fun attrs(node: XmlElement, allowed: Set<String>, allowSectionRestart: Boolean = false) {
         focus(node)
-        require(node.attributes.keys.all { it.namespaceURI == W && it.localPart in allowed }) { "Unsupported numbering attribute" }
+        require(node.attributes.keys.all {
+            it.namespaceURI == W && it.localPart in allowed ||
+                allowSectionRestart && it.namespaceURI == WORD_2012 && it.localPart == "restartNumberingAfterBreak"
+        }) { "Unsupported numbering attribute" }
     }
 
     private fun children(node: XmlElement, allowed: Set<String>) {
@@ -210,6 +283,10 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
 
     private fun XmlElement.value(name: String) = attribute(W, name)
 
-    private companion object { const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main" }
+    private companion object {
+        const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        const val WORD_2012 = "http://schemas.microsoft.com/office/word/2012/wordml"
+        const val WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+    }
 
 }

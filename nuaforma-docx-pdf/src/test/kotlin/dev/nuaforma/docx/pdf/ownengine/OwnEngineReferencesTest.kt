@@ -75,7 +75,7 @@ class OwnEngineReferencesTest {
             "REF _Number \\h" to "REF _Absent \\h",
             "PAGEREF _Caption \\h" to "PAGEREF _Absent \\h",
             "PAGEREF _Caption \\h" to "PAGEREF _Caption \\p",
-            "TOC \\o &quot;1-2&quot; \\h \\z \\u" to "TOC \\t &quot;Normal,1&quot;",
+            "TOC \\o &quot;1-2&quot; \\h \\z \\u" to "TOC \\t &quot;Normal,10&quot;",
             "<w:bookmarkEnd w:id=\"2\"/>" to "",
             "SEQ Figures \\s 1" to "REF _Number \\h",
         )) {

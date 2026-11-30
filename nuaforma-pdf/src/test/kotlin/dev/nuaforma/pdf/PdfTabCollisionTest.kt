@@ -82,6 +82,25 @@ class PdfTabCollisionTest {
     }
 
     @Test
+    fun `a previously consumed right-edge stop lets the next plain tab keep a small field inside the page`() {
+        fun layout(rightStop: Float, value: String, outlined: Boolean = false): List<PositionedText> {
+            val tabs = PdfTabSettings(listOf(PdfTabStop(107f, PdfTabAlignment.CENTER), PdfTabStop(rightStop, PdfTabAlignment.RIGHT)))
+            val paragraph = PdfParagraph(listOf(PdfTab(style.copy(underline = outlined)), PdfTab(style),
+                PdfTab(style), PdfTextRun(value, style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f, tabs = tabs))
+            return ReferenceLayouter.layout(PdfDocument(page, listOf(paragraph), PdfFlow()), measurer, PdfRenderControl())
+                .pages.single().elements.filterIsInstance<PositionedText>()
+        }
+
+        for (stop in listOf(214f, 214.05f)) {
+            assertEquals(272f, layout(stop, "I").single { it.text == "I" }.x, .001f)
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW,
+                assertThrows(PdfRenderException::class.java) { layout(stop, "a".repeat(10)) }.code)
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW,
+                assertThrows(PdfRenderException::class.java) { layout(stop, "I", outlined = true) }.code)
+        }
+    }
+
+    @Test
     fun `zero collision keeps ordinary field alignment instead of adding an artificial space`() {
         val positions = layout("ABCD", "ABCD", listOf(PdfTabStop(48f, PdfTabAlignment.RIGHT)))
         assertEquals(listOf(56f, 80f), positions.filter { it.text == "ABCD" }.map { it.x })

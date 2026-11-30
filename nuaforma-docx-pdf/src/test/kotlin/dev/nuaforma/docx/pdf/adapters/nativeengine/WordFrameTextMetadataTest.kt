@@ -1,8 +1,10 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfTextBox
 import dev.nuaforma.pdf.PdfTextBoxAutoFit
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -28,12 +30,46 @@ class WordFrameTextMetadataTest {
         WordFrameTextMetadata.validate(read(body).elements().single(), unrotated, ::reject)
 
     @Test
+    fun `fixed frames accept recognized single column policy with an unwarped preset`() {
+        val noAutofit = "<a:noAutofit/>"
+        val settings = """numCol="1" spcCol="0" rtlCol="0" fromWordArt="0" forceAA="0" compatLnSpc="1"
+            horzOverflow="overflow" vertOverflow="overflow" spcFirstLastPara="0""""
+        fun fixed(source: String, unrotated: Boolean = true) =
+            WordFrameTextMetadata.validateFixed(read(source).elements().single(), unrotated, ::reject)
+
+        fixed(body(attributes = settings, children = warp + noAutofit))
+        for (spacing in listOf("1", "true", "0", "false")) {
+            fixed(body(attributes = "spcFirstLastPara=\"$spacing\"", children = noAutofit))
+        }
+        fixed(body(children = noAutofit), unrotated = false)
+        assertThrows(IllegalArgumentException::class.java) {
+            fixed(body(attributes = settings, children = warp + noAutofit), unrotated = false)
+        }
+        for (attribute in listOf("""numCol="2"""", """spcCol="66"""", """other:rtlCol="0"""",
+            """horzOverflow="clip"""", """fromWordArt="1"""", """compatLnSpc="bad"""", """spcFirstLastPara="bad""""))
+            assertThrows(IllegalArgumentException::class.java) { fixed(body(attributes = attribute, children = noAutofit)) }
+        for (preset in listOf(warp.replace("textNoShape", "textWave1"), warp + warp,
+            warp.replace("<a:avLst/>", "<other:avLst/>"), """<a:noAutofit val="0"/>"""))
+            assertThrows(IllegalArgumentException::class.java) { fixed(body(children = preset + noAutofit)) }
+    }
+
+    @Test
     fun `a horizontal frame preserves its qualified autofit mode and optional unwarped preset`() {
         assertEquals(PdfTextBoxAutoFit.HEIGHT, validate(body()))
         assertEquals(PdfTextBoxAutoFit.WIDTH_AND_HEIGHT, validate(body("none", """upright="1" anchorCtr="0"
             numCol="1" vertOverflow="overflow" compatLnSpc="true"""", warp + fit)))
         assertNull(validate(body(children = "")))
         assertNull(validate(body(attributes = """upright="false"""", children = ""), unrotated = false))
+        assertThrows(IllegalArgumentException::class.java) { validate(body(attributes = """spcFirstLastPara="1"""")) }
+    }
+
+    @Test
+    fun `omitted autofit geometry uses horizontal text and square wrapping defaults`() {
+        val omitted = "<wps:bodyPr>$fit</wps:bodyPr>"
+        assertEquals(validate(body()), validate(omitted))
+        assertEquals(PdfTextBoxAutoFit.WIDTH_AND_HEIGHT, validate("""<wps:bodyPr wrap="none">$fit</wps:bodyPr>"""))
+        assertEquals("bodyPr: Shape autofit requires unrotated horizontal text",
+            assertThrows(IllegalArgumentException::class.java) { validate(omitted, unrotated = false) }.message)
     }
 
     @Test
@@ -103,5 +139,28 @@ class WordFrameTextMetadataTest {
             shape(body(), """<a:xfrm rot="21600001"/>""") to "xfrm: Invalid original frame xfrm/@rot",
             shape(body(), """<a:xfrm rot="-60000"/>""") to "bodyPr: Shape autofit requires unrotated horizontal text",
         )) assertEquals(reason, assertThrows(IllegalArgumentException::class.java) { source(element) }.message)
+    }
+
+    @Test
+    fun `an unrotated fixed shape inherits horizontal top aligned text when geometry attributes are absent`() {
+        val parts = PdfFixture.unzip(requireNotNull(javaClass.getResourceAsStream("/floating-drawings/control/a4/source.docx"))
+            .use { it.readBytes() })
+        val document = "word/document.xml"
+        val original = parts.getValue(document).decodeToString()
+        val node = requireNotNull(Regex("""<(?:[A-Za-z0-9]+:)?bodyPr\b[^>]*>""").find(original)).value
+        fun read(value: String): PdfTextBox {
+            val bytes = PdfFixture.zip(parts + (document to original.replaceFirst(node, value).toByteArray()))
+            return NativeDocxReader(context) { _, _, _ -> "font" }.read(bytes, inspectImages = true)
+                .blocks.filterIsInstance<PdfTextBox>().single()
+        }
+
+        val explicit = read(node)
+        val omitted = node.replace(Regex("""\s(?:rot="0"|vert="horz"|anchor="t")"""), "")
+        assertNotEquals(node, omitted)
+        val implicit = read(omitted)
+        assertEquals(explicit.rotation, implicit.rotation)
+        assertEquals(explicit.verticalAlignment, implicit.verticalAlignment)
+        assertEquals(explicit.padding, implicit.padding)
+        assertThrows(NativeDocxReadException::class.java) { read(node.replace("""vert="horz"""", """vert="vert270"""")) }
     }
 }

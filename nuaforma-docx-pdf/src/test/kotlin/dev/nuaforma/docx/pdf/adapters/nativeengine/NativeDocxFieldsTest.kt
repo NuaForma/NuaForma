@@ -21,6 +21,37 @@ class NativeDocxFieldsTest {
 
     private fun instruction(code: String) = "<w:r><w:instrText>$code</w:instrText></w:r>"
 
+    @Test
+    fun `closing contents marker preserves its section paragraph only after the cache ends`() {
+        val code = instruction("TOC \\o &quot;1-2&quot; \\h")
+        val start = control("begin") + code + control("separate")
+        val boundary = """<w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr>"""
+        val cache = "<w:r><w:t>OUTDATED CONTENTS</w:t></w:r>"
+        val end = control("end")
+        val following = "<w:p><w:r><w:t>NEXT SECTION</w:t></w:r></w:p>"
+        assertEquals(normalize("<w:p>$start$cache$end</w:p><w:p>$boundary</w:p>$following"),
+            normalize("<w:p>$start$cache</w:p><w:p>$boundary$end</w:p>$following"))
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:p>$start</w:p><w:p>$boundary$cache</w:p><w:p>$end</w:p>$following")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:p>$start</w:p><w:p>$boundary$cache$end</w:p>$following")
+        }
+    }
+
+    @Test
+    fun `contents select explicit Word styles using either list separator`() {
+        val names = mapOf("custom title" to 1, "details" to 0)
+        assertEquals(names, parse("""TOC \t "Custom Title,2,Details,1" \h""").contentsStyles)
+        val mixed = parse("""TOC \o "1-3" \t "CUSTOM TITLE;2;Details;1" \h""")
+        assertEquals(names, mixed.contentsStyles)
+        assertTrue(mixed.contentsOutline)
+        for (argument in listOf("A,2,B;1", "A,2,B", "A,0", "A,10", "A,1,a,2", "A,1,", ",2"))
+            assertThrows(IllegalArgumentException::class.java) { parse("""TOC \t "$argument"""") }
+        assertThrows(IllegalArgumentException::class.java) { parse("""TOC \t A,2""") }
+        assertThrows(IllegalArgumentException::class.java) { parse("""TOC \t "A,2" \u""") }
+    }
+
     @Test fun `field grammar keeps only explicit decimal and linked reference policies`() {
         val sequence = parse("seq Figures \\r 4 \\* ARABIC \\* MERGEFORMAT")
         assertEquals(4, sequence.restart)
@@ -72,6 +103,28 @@ class NativeDocxFieldsTest {
         assertThrows(IllegalArgumentException::class.java) { normalize(content.replace(form, "")) }
         assertThrows(IllegalArgumentException::class.java) { normalize(content.replace("w:fldCharType=\"begin\"", "w:fldCharType=\"separate\"")) }
         assertThrows(IllegalArgumentException::class.java) { normalize(content.replace("<w:rPr><w:b/></w:rPr>", "<w:rPr><w:b/></w:rPr><w:rPr/>")) }
+    }
+
+    @Test
+    fun `embedded form bookmark retains the current text range`() {
+        val start = """<w:bookmarkStart w:id="9" w:name="FormName"/>"""
+        val end = """<w:bookmarkEnd w:id="9"/>"""
+        val opening = """<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="FormName"/><w:textInput/></w:ffData></w:fldChar></w:r>"""
+        val content = instruction("FORMTEXT") + control("separate") + "<w:r><w:t>Current text</w:t></w:r>" + control("end")
+
+        fun qualify(body: String): String {
+            val context = GenerationContext()
+            val xml = ConversionXml(context)
+            val root = xml.read("""<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>$body</w:p></w:body>""".toByteArray())
+            NativeDocxFields.normalizeFormBookmarks(root, context, {}, {}, ::fail)
+            NativeDocxFields.normalize(root, ::fail)
+            return xml.write(root).decodeToString()
+        }
+
+        assertEquals(qualify(start + opening + content + end), qualify(opening + start + content + end))
+        assertThrows(IllegalArgumentException::class.java) { qualify(opening + start + content + end.replace("9", "8")) }
+        assertThrows(IllegalArgumentException::class.java) { qualify(opening + start + content + end + end) }
+        assertThrows(IllegalArgumentException::class.java) { qualify(opening + start.replace("FormName", "Other") + content + end) }
     }
 
     @Test fun `malformed unknown excessive and contradictory field instructions reject`() {

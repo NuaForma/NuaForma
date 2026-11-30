@@ -46,6 +46,9 @@ internal class NativeDocxSource(private val context: GenerationContext) {
             "pBdr" -> "Paragraph borders are not supported by the native DOCX profile"
             "sdt" -> "This Word content control is not supported by the native DOCX profile"
             "ins", "del", "moveFrom", "moveTo" -> "Tracked changes are not supported by the native DOCX profile"
+            "scene3d", "props3d" -> if ((entry?.part ?: fallbackPart) == "word/numbering.xml" &&
+                node.name.namespaceURI == "http://schemas.microsoft.com/office/word/2010/wordml")
+                "Word list numbering uses an unsupported 3D text effect" else message
             else -> message
         } else message
         return NativeDocxReadException(explanation, entry?.part ?: fallbackPart,

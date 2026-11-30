@@ -17,3 +17,21 @@ Source definitions are not inserted, reordered or removed. Playground template c
 ## Qualification
 
 The combined source candidate passed provider tests, real HTTP and Playground checks and the normal full build (1,759 tests). Fifty-four synthetic exact-source Word pairs cover explicit/default-name precedence, absent Normal styles, reordered definitions, renamed IDs, case/whitespace, disabled default flags and table style inheritance on A4 and Letter. Modern body controls are included; an independently observed modern-table width rounding difference remains outside this change. Fourteen initial native control images were reviewed; no existing golden was replaced. Provider tests retain exact native pixels, independent Word text/marker geometry, paper dimensions, embedded fonts and archival-profile checks.
+
+
+## Omitted built-in base definitions
+
+A paragraph style can name an omitted built-in Normal parent. A character style
+can likewise name an omitted DefaultParagraphFont parent. With document font
+defaults present and no competing default style, the reader starts from the
+existing document defaults and then applies the child style. Other missing
+parents still produce a source diagnostic.
+
+
+## Implicit font family in themed documents
+
+When the document supplies both paragraph and run defaults but omits the family
+from its run defaults, the reader requests Times New Roman, as in the measured
+Word export. An embedded theme still resolves explicit references to its fonts.
+Run and style font declarations keep their precedence. The requested face must
+pass the same availability, glyph coverage and embedding checks as other fonts.

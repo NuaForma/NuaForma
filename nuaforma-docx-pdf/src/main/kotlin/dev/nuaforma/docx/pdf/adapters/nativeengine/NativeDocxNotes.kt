@@ -17,6 +17,7 @@ internal class NativeDocxNotes(
     private val used = linkedMapOf<String, Used>()
     private val counts = mutableMapOf<PdfNoteKind, Int>()
     private val separators = mutableMapOf<PdfNoteKind, PdfNoteSeparator>()
+    private var blankFootnoteNotice: XmlElement? = null
 
     init {
         for ((kind, root) in roots) {
@@ -26,9 +27,10 @@ internal class NativeDocxNotes(
             val ids = mutableSetOf<String>()
             val specialIds = mutableSetOf<String>()
             val policies = mutableSetOf<String>()
-            val hasOnlyEndnotePolicies = kind == PdfNoteKind.ENDNOTE && root.elements().all {
+            val hasOnlyPolicies = root.elements().all {
                 it.attribute(W, "type") in setOf("separator", "continuationSeparator", "continuationNotice")
             }
+            val hasOnlyEndnotePolicies = kind == PdfNoteKind.ENDNOTE && hasOnlyPolicies
             for (node in root.elements()) {
                 focus(node)
                 if (node.name.namespaceURI != W || node.name.localPart != name || node.attributes.keys.any { it.namespaceURI != W || it.localPart !in setOf("id", "type") }) fail("Invalid note definition")
@@ -43,13 +45,24 @@ internal class NativeDocxNotes(
                     "separator", "continuationSeparator" -> {
                         specialIds += raw
                         if (!policies.add(type)) fail("Duplicate note separator")
-                        if (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail))
-                            validateSeparator(node, type, fail)
+                        if (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail)) {
+                            val trailingBlankLimit = when {
+                                hasOnlyPolicies -> 8
+                                type == "continuationSeparator" -> 1
+                                else -> 0
+                            }
+                            validateSeparator(node, type, fail, trailingBlankLimit)
+                        }
                         separators[kind] = PdfNoteSeparator()
                     }
                     "continuationNotice" -> {
                         specialIds += raw
-                        if (!isSpacelessContinuationNotice(node) &&
+                        val automaticBlank = (kind == PdfNoteKind.FOOTNOTE || hasOnlyEndnotePolicies) && isAutomaticBlankContinuationNotice(node)
+                        if (automaticBlank && kind == PdfNoteKind.FOOTNOTE && raw in numbering.getValue(kind).specialIds) {
+                            if (blankFootnoteNotice != null) fail("Duplicate blank footnote continuation notice")
+                            blankFootnoteNotice = node
+                        }
+                        if (!automaticBlank && !isSpacelessContinuationNotice(node) &&
                             (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail)) &&
                             node.descendants().any { it.name.namespaceURI != W || it.name.localPart !in setOf(name, "p", "pPr", "r", "rPr", "t") ||
                                 it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotBlank() } }) fail("Visible note continuation notices are not qualified")
@@ -79,8 +92,14 @@ internal class NativeDocxNotes(
         return PdfNoteCall("$id-call", id, style, navigation)
     }
 
-    fun readDefinitions(read: (XmlElement, PdfNoteKind) -> List<PdfParagraph>): List<PdfNote> = used.values.map {
-        PdfNote(it.definition.id, it.definition.kind, it.value, read(it.definition.node, it.definition.kind), separators[it.definition.kind] ?: PdfNoteSeparator())
+    fun readDefinitions(read: (XmlElement, PdfNoteKind) -> List<PdfParagraph>): List<PdfNote> {
+        val notice = blankFootnoteNotice?.takeIf { used.values.any { it.definition.kind == PdfNoteKind.FOOTNOTE } }
+            ?.let { read(it, PdfNoteKind.FOOTNOTE).single() }
+        return used.values.map {
+            val note = PdfNote(it.definition.id, it.definition.kind, it.value, read(it.definition.node, it.definition.kind),
+                separators[it.definition.kind] ?: PdfNoteSeparator())
+            if (note.kind == PdfNoteKind.FOOTNOTE) note.withBlankContinuationNotice(notice) else note
+        }
     }
 
     companion object {
@@ -175,12 +194,27 @@ internal class NativeDocxNotes(
             element.name.localPart == name && element.attributes.isEmpty() &&
             element.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
 
+        private fun emptyNoticeSpacing(node: XmlElement): XmlElement? {
+            val paragraph = node.elements().singleOrNull()?.takeIf { plainPolicyElement(it, "p") } ?: return null
+            val properties = paragraph.elements().singleOrNull()?.takeIf { plainPolicyElement(it, "pPr") } ?: return null
+            return properties.elements().singleOrNull()?.takeIf {
+                it.name.namespaceURI == W && it.name.localPart == "spacing" && it.children.isEmpty()
+            }
+        }
+
         private fun isSpacelessContinuationNotice(node: XmlElement): Boolean {
-            val paragraph = node.elements().singleOrNull()?.takeIf { plainPolicyElement(it, "p") } ?: return false
-            val properties = paragraph.elements().singleOrNull()?.takeIf { plainPolicyElement(it, "pPr") } ?: return false
-            val spacing = properties.elements().singleOrNull() ?: return false
-            return spacing.name.namespaceURI == W && spacing.name.localPart == "spacing" && spacing.children.isEmpty() &&
-                spacing.attributes.size == 2 && spacing.attribute(W, "before") == "0" && spacing.attribute(W, "after") == "0"
+            val spacing = emptyNoticeSpacing(node) ?: return false
+            return spacing.attributes.size == 2 && spacing.attribute(W, "before") == "0" && spacing.attribute(W, "after") == "0"
+        }
+
+        private fun isAutomaticBlankContinuationNotice(node: XmlElement): Boolean {
+            val spacing = emptyNoticeSpacing(node) ?: return false
+            return spacing.attribute(W, "line") == "240" && spacing.attribute(W, "lineRule") == "auto" &&
+                spacing.attributes.all { (key, value) -> key.namespaceURI == W && when (key.localPart) {
+                    "line", "lineRule" -> true
+                    "before", "after" -> value == "0"
+                    else -> false
+                } }
         }
 
         // Blank endnote policies never participate in layout when the package declares no numbered endnotes.
@@ -207,14 +241,19 @@ internal class NativeDocxNotes(
             return true
         }
 
-        private fun validateSeparator(node: XmlElement, type: String, fail: (String) -> Nothing) {
+        private fun validateSeparator(node: XmlElement, type: String, fail: (String) -> Nothing, trailingBlankLimit: Int) {
             val reference = node.name.localPart + "Ref"
             val allowed = setOf(node.name.localPart, "p", "pPr", "spacing", "r", "rPr", "rStyle", "sz", type, reference)
             if (node.descendants().any { it.name.namespaceURI != W || it.name.localPart !in allowed || it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotBlank() } })
                 fail("Unsupported note separator contents")
             if (node.descendants().count { it.name.localPart == type } != 1) fail("Missing or duplicate note separator control")
-            if (node.elements().size != 1 || node.elements().single().name.localPart != "p") fail("Unsupported note separator paragraphs")
-            val paragraph = node.elements().single()
+            val paragraphs = node.elements()
+            // A policy-only story cannot print its saved spacer paragraphs.
+            if (paragraphs.size !in 1..(1 + trailingBlankLimit) || paragraphs.first().name.localPart != "p" ||
+                paragraphs.drop(1).any { !plainPolicyElement(it, "p") || it.elements().isNotEmpty() }) {
+                fail("Unsupported note separator paragraphs")
+            }
+            val paragraph = paragraphs.first()
             val properties = paragraph.elements().filter { it.name.localPart == "pPr" }
             val runs = paragraph.elements().filter { it.name.localPart == "r" }
             if (properties.size > 1 || properties.any { it.elements().size > 1 || it.elements().any { child -> child.name.localPart != "spacing" || child.elements().isNotEmpty() } } ||

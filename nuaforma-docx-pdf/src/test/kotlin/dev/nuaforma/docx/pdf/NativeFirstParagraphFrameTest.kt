@@ -46,13 +46,9 @@ class NativeFirstParagraphFrameTest {
     }
 
     @Test
-    fun `later paragraph and character anchors still identify the unsupported coordinate`() {
+    fun `character-relative frame anchors identify the unsupported coordinate`() {
         val support = NativeWordFeatureSupport(temporary)
         val source = "/floating-drawings/control/a4/source.docx"
-        support.rejectChanged(source, part, "positionV") {
-            it.replace(pageY, offset("V", "paragraph", 30f))
-                .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE</w:t></w:r></w:p>")
-        }
         support.rejectChanged(source, part, "positionH") {
             it.replace(pageX, offset("H", "character", 30f))
         }

@@ -52,6 +52,17 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `placeholder resave preference is inert when no saved placeholder is displayed`() {
+        val control = """<w:sdt><w:sdtPr><w:placeholder><w:docPart w:val="Example"/></w:placeholder></w:sdtPr></w:sdt>"""
+        assertTrue(normalize("<w:formsDesign/>", control).elements().isEmpty())
+        val displayed = control.replace("</w:sdtPr>", "<w:showingPlcHdr/></w:sdtPr>")
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:formsDesign/>", displayed) }
+        assertTrue(normalize("""<w:formsDesign w:val="false"/>""", displayed).elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:formsDesign/><w:formsDesign/>") }
+        assertThrows(NativeDocxReadException::class.java) { normalize("""<w:formsDesign w:val="invalid"/>""") }
+    }
+
+    @Test
     fun `font saving preferences do not override output font policy and reject malformed toggles`() {
         for (name in listOf("embedTrueTypeFonts", "saveSubsetFonts")) {
             for (value in listOf("", " w:val=\"1\"", " w:val=\"0\"", " w:val=\"true\"", " w:val=\"false\"", " w:val=\"on\"", " w:val=\"off\""))
@@ -103,6 +114,24 @@ class WordSettingsMetadataTest {
         }
         assertTrue(normalize("<w15:unknown/>").elements().isNotEmpty())
         assertTrue(normalize("<w:compat><w15:unknown/></w:compat>").elements().single().elements().isNotEmpty())
+    }
+
+    @Test
+    fun `width balancing is inert for western text and cannot silently change East Asian spacing`() {
+        val western = """<w:p><w:r><w:t>Mixed ordinary text 123, left and right.</w:t></w:r></w:p>"""
+        val wide = listOf("Text　Text", "Text Ａ", "Text 가나다", "Text 漢字")
+        val toggle = "<w:balanceSingleByteDoubleByteWidth/>"
+        assertTrue(normalize("<w:compat>$toggle</w:compat>", western).elements().single().elements().isEmpty())
+        for (text in wide) {
+            val content = "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"
+            val off = """<w:balanceSingleByteDoubleByteWidth w:val="off"/>"""
+            assertTrue(normalize("<w:compat>$off</w:compat>", content).elements().single().elements().isEmpty())
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$toggle</w:compat>", content) }
+        }
+        for (bad in listOf(toggle + toggle, """<w:balanceSingleByteDoubleByteWidth w:val="unknown"/>""",
+            "<w:balanceSingleByteDoubleByteWidth><w:p/></w:balanceSingleByteDoubleByteWidth>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$bad</w:compat>", western) }
+        }
     }
 
     @Test fun `table precedence and identifier-only header defaults survive while visible defaults still reject`() {
@@ -161,6 +190,23 @@ class WordSettingsMetadataTest {
         assertThrows(NativeDocxReadException::class.java) { normalize("<w:hdrShapeDefaults/><w:hdrShapeDefaults/>") }
     }
 
+    @Test
+    fun `header stroke menu is passive and malformed color menus still reject`() {
+        val menu = """<o:colormenu v:ext="edit" strokecolor="red"/>"""
+
+        fun defaults(content: String) = """<w:hdrShapeDefaults xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml">
+            <o:shapedefaults v:ext="edit" spidmax="16385">$content</o:shapedefaults></w:hdrShapeDefaults>"""
+
+        for (value in listOf(menu, menu.replace("red", "#00ff00"))) {
+            assertTrue(normalize(defaults(value)).elements().isEmpty())
+        }
+        for (value in listOf(menu + menu, menu.replace("red", "#00gg00"), menu.replace("o:colormenu", "v:colormenu"),
+            menu.replace("strokecolor", "fillcolor"), menu.replace("""strokecolor="red"""", ""), menu.replace("edit", "unknown"),
+            menu.replace("/>", "><o:stroke/></o:colormenu>"), menu.replace("/>", ">text</o:colormenu>"))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(defaults(value)) }
+        }
+    }
+
     @Test fun `inactive section grids are removed without requiring a settings part while active grids reject`() {
 
         fun document(grid: String) = xml("""<w:document xmlns:w="$word"><w:body><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>$grid</w:sectPr></w:body></w:document>""")
@@ -178,6 +224,54 @@ class WordSettingsMetadataTest {
             "<w:docGrid w:linePitch=\"invalid\"/>", "<w:docGrid unexpected=\"1\"/>", "<w:docGrid/><w:docGrid/>")) {
             val error = assertThrows(NativeDocxReadException::class.java) { apply(document(grid)) }
             assertEquals("word/document.xml", error.part)
+        }
+    }
+
+
+    @Test
+    fun `legacy switches remain qualified when the visible trigger is absent`() {
+        val ordinary = "<w:p><w:r><w:t>Plain example</w:t></w:r></w:p>"
+        val cases = mapOf(
+            "doNotLeaveBackslashAlone" to listOf("<w:r><w:t>Path\\File</w:t></w:r>", "<w:r><w:instrText>PAGE</w:instrText></w:r>"),
+        )
+        for ((property, active) in cases) {
+            val enabled = "<w:compat><w:$property/></w:compat>"
+            val disabled = """<w:compat><w:$property w:val="0"/></w:compat>"""
+            assertTrue(normalize(enabled, ordinary).elements().single().elements().isEmpty())
+            for (run in active) {
+                val paragraph = "<w:p>$run</w:p>"
+                assertThrows(NativeDocxReadException::class.java) { normalize(enabled, paragraph) }
+                assertTrue(normalize(disabled, paragraph).elements().single().elements().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `soft-break justification maps a unique validated compatibility switch`() {
+        fun formatting(switch: String): WordSettingsMetadata.Formatting {
+            val settings = xml("""<w:settings xmlns:w="$word"><w:compat>$switch</w:compat></w:settings>""")
+            return WordSettingsMetadata(context).normalize(mapOf("word/settings.xml" to settings)) { part, _ ->
+                NativeDocxReadException("Unsupported Word document settings", part)
+            }
+        }
+        val enabled = "<w:doNotExpandShiftReturn/>"
+        assertTrue(formatting("").justifySoftLineBreaks)
+        assertFalse(formatting(enabled).justifySoftLineBreaks)
+        assertTrue(formatting("""<w:doNotExpandShiftReturn w:val="0"/>""").justifySoftLineBreaks)
+        for (invalid in listOf(enabled + enabled, """<w:doNotExpandShiftReturn w:val="invalid"/>""",
+            "<w:doNotExpandShiftReturn><w:p/></w:doNotExpandShiftReturn>")) {
+            assertThrows(NativeDocxReadException::class.java) { formatting(invalid) }
+        }
+    }
+
+    @Test
+    fun `supplementary smart tag names are accepted only as passive identities`() {
+        val type = """<w:smartTagType w:namespaceuri="urn:qualified" w:name="locality"/>"""
+        assertTrue(normalize(type).elements().isEmpty())
+        for (bad in listOf(type + type, type.replace("urn:qualified", "relative"),
+            type.replace("w:name", "name"), type.replace("/>", """ w:url="https://example.test/"/>"""),
+            type.replace("/>", "><w:p/></w:smartTagType>"))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(bad) }
         }
     }
 

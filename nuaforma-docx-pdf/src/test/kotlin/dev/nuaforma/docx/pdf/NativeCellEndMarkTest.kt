@@ -1,9 +1,16 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 
 class NativeCellEndMarkTest {
@@ -49,6 +56,91 @@ class NativeCellEndMarkTest {
             "<w:hideMark/><w:hideMark/>", "<w:hideMark>text</w:hideMark>")) {
             support.rejectChanged(source, part, "hideMark") { fixture(it, invalid, 24, false, null, false) }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `an omitted cell mark preserves simple numbering and visible footnote references`(paper: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        for (withNote in listOf(true, false)) {
+            val fixture = if (withNote) "note-separator-formatting/control" else "word-numbering-style/inherited-without-effects"
+            fun render(hidden: Boolean) = Loader.loadPDF(support.generate(
+                cellWithReference(support.bytes("/$fixture/$paper/source.docx"), withNote, hidden), "standard"))
+            render(false).use { control ->
+                render(true).use { actual ->
+                    assertEquals(1, actual.numberOfPages)
+                    val text = PDFTextStripper().getText(actual)
+                    assertEquals(PDFTextStripper().getText(control), text)
+                    assertTrue(text.contains("AFTER_CELL"))
+                    assertTrue(text.contains("CELL_CONTENT"))
+                    assertImagesMatch(PDFRenderer(control).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `coincident black numbering shadow keeps PDF pixels and other shadows are diagnosed`() {
+        val support = NativeWordFeatureSupport(temporary)
+        for (paper in listOf("a4", "letter")) {
+            val source = cellWithReference(support.bytes("/word-numbering-style/inherited-without-effects/$paper/source.docx"), false, true)
+            val parts = PdfFixture.unzip(source).toMutableMap()
+            val name = "word/numbering.xml"
+            val numbering = parts.getValue(name).decodeToString()
+            val ink = """<w:color w:val="000000"/>"""
+            val effect = """<e:shadow xmlns:e="http://schemas.microsoft.com/office/word/2010/wordml" e:blurRad="0" e:dist="0" e:dir="0" e:sx="0" e:sy="0" e:kx="0" e:ky="0" e:algn="none"><e:srgbClr e:val="000000"/></e:shadow>"""
+            fun withEffect(mark: String): ByteArray {
+                val level = requireNotNull(Regex("""<w:lvl w:ilvl="0"[^>]*>.*?</w:lvl>""", RegexOption.DOT_MATCHES_ALL).find(numbering)).value
+                val replacement = if ("</w:rPr>" !in level) level.replace("</w:lvl>", "<w:rPr>$ink$mark</w:rPr></w:lvl>")
+                    else level.replace(Regex("""<w:color\b[^>]*/>"""), "").replace("</w:rPr>", "$ink$mark</w:rPr>")
+                parts[name] = numbering.replaceFirst(level, replacement).toByteArray()
+                return PdfFixture.zip(parts)
+            }
+            Loader.loadPDF(support.generate(withEffect(""), "standard")).use { expected ->
+                Loader.loadPDF(support.generate(withEffect(effect), "standard")).use { actual ->
+                    assertEquals(expected.numberOfPages, actual.numberOfPages)
+                    for (page in 0 until expected.numberOfPages) assertImagesMatch(
+                        PDFRenderer(expected).renderImageWithDPI(page, 96f), PDFRenderer(actual).renderImageWithDPI(page, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+            for (active in listOf(effect.replace("000000", "DD0000"), effect.replace("e:dist=\"0\"", "e:dist=\"100\""))) {
+                val output = ByteArrayOutputStream()
+                val error = assertThrows(GenerationException::class.java) {
+                    support.generate(withEffect(active), "standard", output)
+                }
+                assertEquals(name, error.diagnostics.single().part)
+                assertEquals(0, output.size())
+            }
+        }
+    }
+
+    private fun cellWithReference(source: ByteArray, withNote: Boolean, hidden: Boolean): ByteArray {
+        val parts = PdfFixture.unzip(source).toMutableMap()
+        val xml = parts.getValue(part).decodeToString()
+        val list = if (withNote) "" else """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"""
+        val note = if (withNote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>""" else ""
+        val flag = if (hidden) "<w:hideMark/>" else ""
+        val tableStart = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"""
+        val mark = if (hidden) 72 else 22
+        fun cell(text: String, markSize: Int, suffix: String = "", toggle: String = "") = row(
+            paragraph(text, markSize).replace("<w:pPr>", "<w:pPr>$list").replace("</w:p>", "$suffix</w:p>"), toggle, null)
+        val tail = "<w:sectPr" + xml.substringAfter("<w:sectPr")
+        val section = if (withNote && hidden) tail.replace("</w:sectPr>", """<w15:footnoteColumns xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" w:val="1"/></w:sectPr>""") else tail
+        val leading = if (withNote) "" else cell("LIST_FIRST", 22)
+        parts[part] = (xml.substringBefore("<w:body>") + "<w:body>" + tableStart + leading +
+            cell("CELL_CONTENT", mark, note, flag) + cell("AFTER_CELL", 22) + "</w:tbl>" + section).toByteArray()
+        return PdfFixture.zip(parts)
     }
 
     private fun distance(markers: Map<String, NativeWordFeatureSupport.Position>) =

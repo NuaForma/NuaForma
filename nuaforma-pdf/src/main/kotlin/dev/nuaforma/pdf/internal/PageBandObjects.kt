@@ -17,21 +17,19 @@ internal object PageBandObjects {
             PageLayouter.checkCancellation()
             if (image.wrap != PdfImageWrap.NONE) unsupported("Wrapped floating images in page bands are not qualified")
             val top = image.top + if (image.anchor == PdfBoxAnchor.PARAGRAPH) origin + paragraphTop else 0f
-            if (image.left < 0 || image.left + image.image.width > page.width + .001f || top < -.001f || top + image.image.height > page.height + .001f) overflow()
-            result += PositionedImage(image.image, image.left, top, foreground = foreground, pageY = true, drawingOrder = image.drawingOrder, link = image.link)
+            val outside = image.left < 0f || image.left + image.image.width > page.width + .001f ||
+                top < -.001f || top + image.image.height > page.height + .001f
+            val picture = if (outside) {
+                if (image.anchor != PdfBoxAnchor.PARAGRAPH || image.link != null || image.drawingOrder == null) overflow()
+                clipAnchoredPicture(image, image.left, top, page, foreground, pageY = true) ?: overflow()
+            } else PositionedImage(image.image, image.left, top, foreground = foreground, pageY = true,
+                drawingOrder = image.drawingOrder, link = image.link)
+            result += picture
         }
         for ((anchor, baseLeft, baseTop) in cellPictures) {
             PageLayouter.checkCancellation()
-            val image = anchor.image
-            val left = baseLeft + anchor.left
-            val top = origin + baseTop + anchor.top
-            val cropLeft = (-left).coerceAtLeast(0f)
-            val cropTop = (-top).coerceAtLeast(0f)
-            val cropRight = (left + image.width - page.width).coerceAtLeast(0f)
-            val cropBottom = (top + image.height - page.height).coerceAtLeast(0f)
-            if (image.width - cropLeft - cropRight < 1f || image.height - cropTop - cropBottom < 1f) overflow()
-            val visible = image.withPhysicalCrop(cropLeft, cropTop, cropRight, cropBottom)
-            result += PositionedImage(visible, left + cropLeft, top + cropTop, pageY = true, drawingOrder = anchor.drawingOrder)
+            result += (clipAnchoredPicture(anchor, baseLeft + anchor.left, origin + baseTop + anchor.top, page,
+                foreground = false, pageY = true) ?: overflow())
         }
         val backdrop = if (header) boxes.singleOrNull { (box, paragraphTop) ->
             paragraphTop == 0f && isHeaderBackdrop(box, origin, page)
@@ -53,11 +51,63 @@ internal object PageBandObjects {
             if (cover != null && (result[index] === cover || result[other] === cover) ||
                 (result[index] as? PositionedBox)?.headerBackdrop == true ||
                 (result[other] as? PositionedBox)?.headerBackdrop == true) continue
-            if (a[0] < b[2] - .001f && a[2] > b[0] + .001f && a[1] < b[3] - .001f && a[3] > b[1] + .001f)
+            if (a[0] < b[2] - .001f && a[2] > b[0] + .001f && a[1] < b[3] - .001f && a[3] > b[1] + .001f &&
+                !(header && explicitHeaderStack(result[index], result[other])))
                 unsupported("Overlapping floating page-band objects are not qualified")
         }
         return if (cover == null) result else result.map { (it as PositionedImage).copy(headerUnderlay = true) }
     }
+
+    private fun explicitHeaderStack(first: PositionedElement, second: PositionedElement): Boolean {
+        fun order(element: PositionedElement) = when (element) {
+            is PositionedImage -> element.drawingOrder.takeIf { element.link == null }
+            is PositionedBox -> element.box.drawingOrder
+            else -> null
+        }
+        val a = order(first) ?: return false
+        val b = order(second) ?: return false
+        return a.layer != b.layer || a.stackingOrder != b.stackingOrder
+    }
+
+    /** A saved full-page-width, horizontal-rule table may print beyond the paper, as Word does. */
+    fun extendsToPhysicalRight(source: PdfTable, measured: PdfTable, left: Float, pageWidth: Float): Boolean {
+        val extension = left + measured.columnWidths.sum() - pageWidth
+        if (extension <= .01f || extension > 24f || left !in 0f..2f || source.leftIndent >= 0f ||
+            source.widthPolicy != PdfTableWidthPolicy.FIXED || source.alignment != PdfTableAlignment.LEFT ||
+            source.rightOverflow <= 0f || source.rows.size != 1 || source.border != null) return false
+        return source.rows.single().cells.all { cell ->
+            cell.columnSpan == 1 && cell.rowSpan == 1 &&
+                cell.borders?.let { it.left == null && it.right == null } != false &&
+                cell.printableBlocks.all { it is PdfParagraph && it.background == null && it.lines.isEmpty() &&
+                    it.borders == null && it.endDestinations.isEmpty() &&
+                    it.runs.all { run -> when (run) {
+                        is PdfTextRun -> run.navigation?.link == null && run.style.background == null
+                        is PdfTab -> run.navigation == null
+                        is PdfLineBreak, is PdfPageField -> true
+                        else -> false
+                    } }
+                }
+        }
+    }
+
+    // Preserve the table grid and text alignment. The page crop handles text, while the
+    // border renderer receives only visible portions of the rules and background fills.
+    fun clipHorizontalTablePaint(elements: List<PositionedElement>, width: Float): List<PositionedElement> =
+        elements.mapNotNull { element ->
+            when (element) {
+                is PositionedRectangle -> minOf(element.width, width - element.x).takeIf { it > .001f }
+                    ?.let { element.copy(width = it) }
+                is PositionedTableBorder -> if (element.horizontal) minOf(element.length, width - element.x)
+                    .takeIf { it > .001f }?.let { element.copy(length = it) } else element
+                is PositionedText -> {
+                    if (element.navigation?.destinations?.isNotEmpty() == true && (element.x < 0f || element.x >= width))
+                        throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                            "Page-band bookmark falls outside the physical page; required=${element.x} pt; available=$width pt")
+                    element
+                }
+                else -> element
+            }
+        }
 
     fun occupied(band: PdfPageBand, footer: Boolean, page: PdfPage, content: Pair<List<PositionedElement>, Float>): Float {
         var required = band.offset + content.second

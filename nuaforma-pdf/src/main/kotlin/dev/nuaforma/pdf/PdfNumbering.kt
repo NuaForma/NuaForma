@@ -36,6 +36,8 @@ data class PdfListValue(val instanceId: String, val level: Int, val ordinal: Int
 /**
  * Resolved label with semantic identity, separate from body text and its continuation indent.
  * A highlight can extend across the suffix up to the start of the body text.
+ * With [useIndentAsImplicitTab], a tab suffix without an explicit stop can use the paragraph
+ * continuation indent when that position is beyond the marker; otherwise it uses the default grid.
  */
 data class PdfListLabel @JvmOverloads constructor(
     val value: PdfListValue, val style: PdfTextStyle,
@@ -43,6 +45,7 @@ data class PdfListLabel @JvmOverloads constructor(
     val tabStop: Float? = null,
     val defaultTabInterval: Float = 36f,
     val highlightSuffix: Boolean = false,
+    val useIndentAsImplicitTab: Boolean = false,
 ) {
     init {
         require(tabStop == null || tabStop.isFinite() && tabStop in 0f..14_400f) { "Invalid list tab stop" }

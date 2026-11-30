@@ -12,7 +12,7 @@ The measured row is at least this tall and may grow for its contents, spans or n
 
 The reader accepts original `w:trHeight` measurements with `w:hRule="atLeast"`, or with the rule omitted. The omitted-rule behavior is qualified against actual Word exports. Word's minimum is a content-area measurement: the adapter adds resolved cell top/bottom padding and the applicable top border advance to obtain the shared physical floor. A zero minimum has no effect. Explicit `auto` is qualified only with zero measurement.
 
-Exact heights, malformed measurements, nonzero explicit `auto`, duplicate declarations, unknown attributes and namespace lookalikes remain explicit failures. Measurements are bounded before and after adding the frame. This increment supports direct row declarations; it does not qualify additional inherited table-style row-height rules or clipping.
+A direct `exact` height is qualified for a flat body row with plain empty cells. The row stays together and its physical height includes the greatest bottom cell padding. In eight A4 and Letter comparisons, the row height agreed with Word within 0.04 points. Exact heights that would clip content, inherited table-style height rules, malformed measurements and nonzero explicit `auto` remain outside the qualified subset.
 
 ## Regression coverage
 

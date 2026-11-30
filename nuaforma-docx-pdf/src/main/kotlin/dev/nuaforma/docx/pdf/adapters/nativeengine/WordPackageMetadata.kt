@@ -32,7 +32,8 @@ internal class WordPackageMetadata(private val context: GenerationContext) {
         val link = links.single()
         valid(link.name.namespaceURI == relations && link.name.localPart == "Relationship" && link.elements().isEmpty() && whitespace(link) &&
             link.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart in setOf("Id", "Type", "Target", "TargetMode") } &&
-            link.attribute("", "Target") == propertiesPart && link.attribute("", "TargetMode") in setOf(null, "Internal"), "_rels/.rels")
+            link.attribute("", "Target") in setOf(propertiesPart, "/$propertiesPart") &&
+            link.attribute("", "TargetMode") in setOf(null, "Internal"), "_rels/.rels")
         validateProperties(properties ?: fail(propertiesPart))
         val contentTypes = parts["[Content_Types].xml"] ?: fail("[Content_Types].xml")
         val overrides = contentTypes.elements().filter { it.attribute("", "PartName") == "/$propertiesPart" }

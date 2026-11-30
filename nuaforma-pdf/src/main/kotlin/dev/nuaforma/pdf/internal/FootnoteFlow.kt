@@ -15,6 +15,13 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
     private val width = page.width - page.margins.left - page.margins.right
     private val bottom = page.height - page.margins.bottom
     private val definitions = document.notes.filter { it.kind == PdfNoteKind.FOOTNOTE }.associate { it.id to measure(it) }
+    private val noticeClearance = definitions.values.map { it.note.blankContinuationNotice }.distinct()
+        .map { notice -> notice?.let { FlowLayouter.paragraph(it, width, measurer).height() + it.spaceBefore + it.spaceAfter } ?: 0f }
+        .distinct().let { heights ->
+            if (heights.size > 1 || heights.any { !it.isFinite() || it !in 0f..200f })
+                unsupported("Footnotes require one bounded continuation notice height")
+            heights.singleOrNull() ?: 0f
+        }
     private val calls = document.allParagraphs().flatMap { it.runs }.filterIsInstance<PdfTextRun>()
         .filter { it.semantics?.role == PdfSemanticRole.NOTE_REFERENCE && it.semantics.target in definitions }
         .associate { requireNotNull(it.semantics).id to requireNotNull(it.semantics.target) }
@@ -81,7 +88,7 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
     private fun choose(all: List<Pending>, end: Float, required: Set<String>): Plan? {
         if (all.isEmpty()) return if (end <= bottom + .001f) Plan(all, emptyList(), emptyList(), 0f, false, required) else null
         val policy = all.first().measured.note.separator
-        val capacity = bottom - end - policy.height
+        val capacity = bottom - end - policy.height - noticeClearance
         if (capacity <= 0f) return null
         var height = 0f
         val slices = mutableListOf<Slice>()
@@ -101,7 +108,7 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
             if (used < lines.size) { remaining += Pending(entry.measured, used); exhausted = true }
         }
         if (slices.isEmpty() || !slices.map { it.pending.measured.note.id }.toSet().containsAll(required)) return null
-        return Plan(all, slices, remaining, height + policy.height, all.first().offset > 0, required)
+        return Plan(all, slices, remaining, height + policy.height + noticeClearance, all.first().offset > 0, required)
     }
 
     /** Paint the committed page once, then transfer only unconsumed logical lines to the next page. */

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NativeExternalHyperlinkFragmentTest {
-    private fun read(address: String, fragment: String): PdfTextRun {
+    private fun read(address: String, fragment: String, targetFrame: String = ""): PdfTextRun {
         val parts = PdfFixture.parts()
         val relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val relPart = "word/_rels/document.xml.rels"
@@ -18,7 +18,7 @@ class NativeExternalHyperlinkFragmentTest {
         parts[relPart] = parts.getValue(relPart).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray()
         val documentPart = "word/document.xml"
         val run = "<w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r>"
-        val markup = """<w:hyperlink xmlns:r="$relationships" r:id="weblink" w:anchor="$fragment">$run</w:hyperlink>"""
+        val markup = """<w:hyperlink xmlns:r="$relationships" r:id="weblink" w:anchor="$fragment"$targetFrame>$run</w:hyperlink>"""
         parts[documentPart] = parts.getValue(documentPart).decodeToString().replace(run, markup).toByteArray()
         val document = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
         return (document.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>().single()
@@ -46,4 +46,23 @@ class NativeExternalHyperlinkFragmentTest {
             assertThrows(NativeDocxReadException::class.java) { read(base, fragment) }
         }
     }
+
+    @Test
+    fun `standard web target frames retain the same link and do not change scheme rules`() {
+        val address = "https://example.test/report"
+        for (frame in listOf("_blank", "_self")) {
+            val declaration = """ w:tgtFrame="$frame""""
+            val linked = read(address, "chapter", declaration)
+            assertEquals(PdfLink.External("$address#chapter"), linked.navigation?.link)
+            assertThrows(NativeDocxReadException::class.java) { read("mailto:example@example.test", "chapter", declaration) }
+            assertThrows(NativeDocxReadException::class.java) { read("file:///local", "chapter", declaration) }
+        }
+        for (frame in listOf("", "custom", "_blank&#xA;", "_blank".repeat(60))) {
+            val error = assertThrows(NativeDocxReadException::class.java) {
+                read(address, "chapter", """ w:tgtFrame="$frame"""")
+            }
+            assertEquals("Unsupported hyperlink target frame", error.message)
+        }
+    }
+
 }

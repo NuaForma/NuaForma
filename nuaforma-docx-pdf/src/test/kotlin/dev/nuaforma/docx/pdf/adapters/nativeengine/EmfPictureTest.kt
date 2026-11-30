@@ -16,6 +16,64 @@ class EmfPictureTest {
         EmfPicture(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT)), null).decode(source, 100f, 50f, inspect)
 
     @Test
+    fun `an embedded PDF alternative leaves the classic EMF artwork unchanged`() {
+        val logo = EmfFixture.logo()
+        val payload = "%PDF-1.4\nSynthetic opaque PDF alternative".toByteArray()
+        val data = 44 + payload.size
+        val size = 12 + (data + 3) / 4 * 4
+        val comment = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            listOf(70, size, data, 0x43494447, 0x40000004, 0, 0, 200, 100, 1, 0x50444620, 1,
+                payload.size, 44).forEach(::putInt)
+            put(payload)
+        }.array()
+        assertArrayEquals(decode(logo), decode(prepend(logo, comment)))
+        assertNull(decode(prepend(logo, comment), true))
+
+        val invalid = listOf(
+            prepend(logo, comment, comment),
+            prepend(logo, EmfFixture.record(13, 0, 0), comment),
+            EmfFixture.file(comment),
+        ) + listOf(12 to 0x2b464d45, 36 to 2, 40 to 0x46535045, 48 to payload.size + 1,
+            52 to 40, 56 to 0).map { (offset, value) ->
+            val changed = comment.copyOf()
+            ByteBuffer.wrap(changed).order(ByteOrder.LITTLE_ENDIAN).putInt(offset, value)
+            prepend(logo, changed)
+        }
+        for (file in invalid) for (inspect in listOf(false, true))
+            assertThrows(EmfFailure::class.java) { decode(file, inspect) }
+    }
+
+    @Test
+    fun `default brush origin and resetting a simple clip keep the expected drawing`() {
+        val logo = EmfFixture.logo()
+        val expected = requireNotNull(decode(logo))
+        val origin = EmfFixture.record(13, 0, 0)
+        val clip = EmfFixture.record(30, 0, 0, 100, 100)
+        val reset = EmfFixture.record(75, 0, 5)
+        assertArrayEquals(expected, decode(prepend(logo, origin)))
+        assertFalse(expected.contentEquals(requireNotNull(decode(prepend(logo, clip)))))
+        assertArrayEquals(expected, decode(prepend(logo, clip, reset)))
+        for (file in listOf(
+            prepend(logo, EmfFixture.record(13, 2, 1)),
+            prepend(logo, EmfFixture.record(13, 0)),
+            prepend(logo, EmfFixture.record(75, 0, 1)),
+            prepend(logo, EmfFixture.record(75, 4, 5, 0)),
+            prepend(logo, clip, EmfFixture.record(28), reset),
+        )) for (inspect in listOf(false, true))
+            assertThrows(EmfFailure::class.java) { decode(file, inspect) }
+    }
+
+    private fun prepend(source: ByteArray, vararg newRecords: ByteArray): ByteArray {
+        val header = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN)
+        val length = header.getInt(4)
+        val count = header.getInt(52)
+        return (source.copyOf(length) + newRecords.fold(byteArrayOf()) { bytes, record -> bytes + record } +
+            source.copyOfRange(length, source.size)).also { result ->
+            ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN).putInt(48, result.size).putInt(52, count + newRecords.size)
+        }
+    }
+
+    @Test
     fun `classic descriptions are not OpenGL fields and all supported fixed header layouts render identically`() {
         val base = EmfFixture.logo()
         val expected = requireNotNull(decode(base))
@@ -204,6 +262,35 @@ class EmfPictureTest {
         assertArrayEquals(expected, decode(overhang))
         assertNull(decode(overhang, true))
         for (invalid in listOf(source(3, 3), source(2, 3), source(2, 2, sourceHeight = 2), source(2, 2, sourceX = 1))) {
+            assertThrows(EmfFailure::class.java) { decode(invalid) }
+            assertThrows(EmfFailure::class.java) { decode(invalid, true) }
+        }
+    }
+
+    @Test
+    fun `two uncovered columns in a wide unscaled bitmap are clipped without changing pixels`() {
+        val width = 200
+        val rowBytes = width * 4
+        val pixels = ByteArray(rowBytes)
+        for (column in 0 until width) {
+            pixels[column * 4 + 1] = 100
+            pixels[column * 4 + if (column < width / 2) 0 else 2] = 120
+        }
+
+        fun bitmap(sourceWidth: Int, destinationWidth: Int): ByteArray {
+            val original = EmfFixture.bitmap().copyOf(120 + rowBytes)
+            ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(4, original.size).putInt(40, sourceWidth)
+                .putInt(60, rowBytes).putInt(72, destinationWidth)
+                .putInt(76, 1).putInt(84, width).putShort(94, 32)
+                .position(120).put(pixels)
+            return EmfFixture.file(original)
+        }
+
+        val expected = requireNotNull(decode(bitmap(width, width)))
+        assertArrayEquals(expected, decode(bitmap(width + 2, width + 2)))
+        assertNull(decode(bitmap(width + 2, width + 2), true))
+        for (invalid in listOf(bitmap(width + 3, width + 3), bitmap(width + 2, width + 10))) {
             assertThrows(EmfFailure::class.java) { decode(invalid) }
             assertThrows(EmfFailure::class.java) { decode(invalid, true) }
         }

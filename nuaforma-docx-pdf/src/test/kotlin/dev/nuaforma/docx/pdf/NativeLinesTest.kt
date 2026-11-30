@@ -78,6 +78,27 @@ class NativeLinesTest {
         }
     }
 
+    @Test
+    fun `inactive Word attributes preserve the horizontal line and reject an unpaired distance`() {
+        fun changed(distances: String): ByteArray = mutate { xml ->
+            val original = requireNotNull(Regex("""<wp:anchor\b.*?</wp:anchor>""", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val qualified = original.value.replace("""distT="0" distB="0"""", distances)
+                .replace("""layoutInCell="1"""", """layoutInCell="0"""")
+                .replace("</wps:spPr>", """<a:noFill/><a:extLst><a:ext uri="{909E8E84-426E-40DD-AFC4-6F175D3DCCD1}">
+                    <a14:hiddenFill xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
+                    <a:noFill/></a14:hiddenFill></a:ext></a:extLst></wps:spPr>""")
+            xml.replaceRange(original.range, qualified)
+        }
+
+        val expected = read().blocks.filterIsInstance<PdfParagraph>().flatMap { it.lines }
+        val revised = read(changed("""distT="4294967295" distB="4294967295""""))
+        assertEquals(expected, revised.blocks.filterIsInstance<PdfParagraph>().flatMap { it.lines })
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            read(changed("""distT="4294967295" distB="0""""))
+        }
+        assertEquals("Invalid original drawing order or distance", error.message)
+    }
+
     @Test fun `drawn lines inside cells retain their local origin`() {
         val line = """<w:r><w:pict><v:line id="cellLine" style="position:absolute;mso-position-horizontal-relative:text;mso-position-vertical-relative:text" from="220pt,8pt" to="260pt,8pt" strokeweight="1pt" strokecolor="#008B90"/></w:pict></w:r>"""
         val input = mutate {
@@ -125,7 +146,7 @@ class NativeLinesTest {
             { it.replaceFirst("<a:off x=\"0\" y=\"0\"/>", "<a:off x=\"12700\" y=\"0\"/>") },
             { it.replaceFirst("effectExtent l=\"0\"", "effectExtent l=\"-10\"") },
             { it.replaceFirst("cmpd=\"sng\"", "cmpd=\"thickThin\"") },
-            { it.replaceFirst("layoutInCell=\"1\"", "layoutInCell=\"0\"") },
+            { it.replaceFirst("layoutInCell=\"1\"", "layoutInCell=\"invalid\"") },
             { it.replaceFirst("simplePos=\"0\"", "simplePos=\"1\"") },
             { it.replaceFirst("behindDoc=\"1\"", "behindDoc=\"invalid\"") },
         )

@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NativeBookmarkLinkTest {
-    private fun read(anchor: String, runs: String): List<PdfTextRun> {
+    private fun read(anchor: String, runs: String, target: String = "ActualTarget"): List<PdfTextRun> {
         val parts = PdfFixture.parts()
         val original = "<w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r>"
-        val bookmark = """<w:bookmarkStart w:id="1" w:name="ActualTarget"/><w:r><w:t>Target</w:t></w:r><w:bookmarkEnd w:id="1"/>"""
+        val bookmark = """<w:bookmarkStart w:id="1" w:name="$target"/><w:r><w:t>Target</w:t></w:r><w:bookmarkEnd w:id="1"/>"""
         val link = """<w:hyperlink w:anchor="$anchor">$runs</w:hyperlink>"""
         val path = "word/document.xml"
         val source = parts.getValue(path).decodeToString()
@@ -37,6 +37,20 @@ class NativeBookmarkLinkTest {
     fun caseInsensitiveExistingBookmarkUsesTheOriginalDestinationName() {
         val label = read("actualtarget", "<w:r><w:t>Link label</w:t></w:r>").last()
         assertEquals(PdfLink.Internal("ActualTarget"), label.navigation?.link)
+    }
+
+    @Test
+    fun exclamationPointInBookmarkUsesTheOriginalDestinationName() {
+        val label = read("target!1", "<w:r><w:t>Link label</w:t></w:r>", "Target!1").last()
+        assertEquals(PdfLink.Internal("Target!1"), label.navigation?.link)
+    }
+
+    @Test
+    fun malformedBookmarkReportsTheBookmarkElement() {
+        val failure = assertThrows(NativeDocxReadException::class.java) {
+            read("target?1", "<w:r><w:t>Link label</w:t></w:r>", "Target?1")
+        }
+        assertEquals("Invalid bookmark destination name", failure.message)
     }
 
     @Test

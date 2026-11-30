@@ -138,6 +138,10 @@ Nonstandard spaces, decomposed characters and unsupported combinations
 with positioning, text decorations, right-to-left layout or shaping retain
 explicit source diagnostics.
 
+## Saved black paint on list labels
+
+An explicit solid black Word text fill, a zero-width outline with no fill, and a coincident zero-distance black shadow can be represented by ordinary black label text. The PDF adapter validates the original shape before binding and retains its diagnostic when the outline, shadow or fill would change the visible paint.
+
 ## Hanging list markers left of the text area
 
 A left-aligned marker with a tab suffix can extend left of the text area when
@@ -180,3 +184,25 @@ advance. The line spans the full gap when a tab has leader dots or sits at
 the end of the line. Ordinary trailing spaces still follow their own
 compatibility setting. The underline follows the tab position after
 template replacement.
+
+## Hanging list markers in table cells
+
+A centered or right-aligned list marker in an ordinary body table cell may
+extend into the left padding when its measured advance and ink clear the
+border and the start of the text. The first line begins at the paragraph's
+continuation indent. A4 and US Letter Word exports cover both alignments.
+The layout checks still reject markers that exceed the available padding.
+
+In a modern body table cell with the half-inch default tab interval, an
+ordinary hanging list without an explicit stop uses its paragraph indent for
+the first line if the measured marker ends before that indent. Otherwise it
+advances to the default tab grid. A4 and US Letter Word exports cover left
+and centered markers. Other tab intervals keep their existing rules.
+
+An explicit Word numbering text effect of none keeps ordinary marker paint.
+Malformed or active text effects retain their source diagnostic.
+
+Word list markers may carry saved defaults for an inactive glow, transparent
+reflection, ordinary digit forms and unused OpenType alternates. For the
+qualified structures the PDF keeps ordinary marker geometry. Visible effects
+and 3D scene properties retain their source diagnostics.

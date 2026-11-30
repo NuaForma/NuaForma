@@ -3,6 +3,7 @@ package dev.nuaforma.pdf
 import dev.nuaforma.pdf.internal.*
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSNumber
 import org.apache.pdfbox.pdfparser.PDFStreamParser
 import org.apache.pdfbox.text.PDFTextStripper
@@ -31,16 +32,16 @@ class PdfCellBorderTest {
     @Test fun `shared edges collapse by priority width and stable order within their table only`() {
         val group=Any()
         fun edge(start:Float,length:Float,color:PdfColor,width:Float,priority:Long=0,owner:Any=group)=PositionedTableBorder(start,20f,length,true,PdfEdgeStroke(PdfBorder(width,color),priority),owner)
-        val result=TableBorderLayouter.rectangles(listOf(edge(10f,100f,red,1f,1),edge(60f,100f,blue,2f,2)),200f,100f)
+        val result=TableBorderLayouter.paintElements(listOf(edge(10f,100f,red,1f,1),edge(60f,100f,blue,2f,2)),200f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(2,result.size);assertEquals(red,result[0].fill);assertEquals(50f,result[0].width)
         assertEquals(blue,result[1].fill);assertEquals(60f,result[1].x);assertEquals(100f,result[1].width)
-        val wider=TableBorderLayouter.rectangles(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,2f)),200f,100f)
+        val wider=TableBorderLayouter.paintElements(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,2f)),200f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(blue,wider.single().fill)
-        val priority=TableBorderLayouter.rectangles(listOf(edge(10f,100f,red,4f,1),edge(10f,100f,blue,1f,2)),200f,100f)
+        val priority=TableBorderLayouter.paintElements(listOf(edge(10f,100f,red,4f,1),edge(10f,100f,blue,1f,2)),200f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(blue,priority.single().fill)
-        val first=TableBorderLayouter.rectangles(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,1f)),200f,100f)
+        val first=TableBorderLayouter.paintElements(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,1f)),200f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(red,first.single().fill)
-        val separate=TableBorderLayouter.rectangles(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,2f,owner=Any())),200f,100f)
+        val separate=TableBorderLayouter.paintElements(listOf(edge(10f,100f,red,1f),edge(10f,100f,blue,2f,owner=Any())),200f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(2,separate.size)
     }
 
@@ -48,9 +49,9 @@ class PdfCellBorderTest {
         val stroke=PdfEdgeStroke(PdfBorder(4f,red));val group=Any()
         val normal=PositionedTableBorder(20f,20f,30f,true,stroke,group)
         for(bad in listOf(normal.copy(length=Float.NaN),normal.copy(length=0f),normal.copy(x=-10f),normal.copy(horizontal=false,x=0f))) {
-            assertEquals(PdfFailureCode.CONTENT_OVERFLOW,assertThrows(PdfRenderException::class.java) {TableBorderLayouter.rectangles(listOf(bad),100f,100f)}.code)
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW,assertThrows(PdfRenderException::class.java) {TableBorderLayouter.paintElements(listOf(bad),100f,100f)}.code)
         }
-        assertEquals(PdfFailureCode.RESOURCE_LIMIT,assertThrows(PdfRenderException::class.java) {TableBorderLayouter.rectangles(List(20_001) {normal},100f,100f)}.code)
+        assertEquals(PdfFailureCode.RESOURCE_LIMIT,assertThrows(PdfRenderException::class.java) {TableBorderLayouter.paintElements(List(20_001) {normal},100f,100f)}.code)
         assertThrows(IllegalArgumentException::class.java) {PdfEdgeStroke(PdfBorder(1f,red),-1)}
         val headerTable=PdfTable(listOf(180f),rows(300,all(PdfEdgeStroke(PdfBorder(1f,red)))))
         val large=PdfPage(1000f,10000f,PdfMargins(7200f,20f,20f,20f))
@@ -63,10 +64,51 @@ class PdfCellBorderTest {
         val group=Any()
         val horizontal=PositionedTableBorder(10f,20f,100f,true,PdfEdgeStroke(PdfBorder(1f,red),1),group)
         val vertical=PositionedTableBorder(60f,10f,50f,false,PdfEdgeStroke(PdfBorder(4f,blue),100),group)
-        val result=TableBorderLayouter.rectangles(listOf(horizontal,vertical),140f,100f)
+        val result=TableBorderLayouter.paintElements(listOf(horizontal,vertical),140f,100f).filterIsInstance<PositionedRectangle>()
         assertEquals(red,result.last {60f>=it.x && 60f<it.x+it.width && 20.5f>=it.top && 20.5f<it.top+it.height}.fill)
         val ending=PositionedTableBorder(110f,10f,10f,false,PdfEdgeStroke(PdfBorder(1f,blue)),group)
-        assertEquals(100.5f,TableBorderLayouter.rectangles(listOf(horizontal,ending),140f,100f).last().width)
+        assertEquals(100.5f,TableBorderLayouter.paintElements(listOf(horizontal,ending),140f,100f).filterIsInstance<PositionedRectangle>().last().width)
+    }
+
+    @Test
+    fun `dashed cell edges retain their phase at each cell and use bounded vector strokes`() {
+        val edge = PdfEdgeStroke(PdfBorder(.48f, red)).withLineStyle(PdfLineStyle.DASHED)
+        val group = Any()
+        val first = PositionedTableBorder(20f, 22f, 60f, true, edge, group)
+        val second = first.copy(x = 80f)
+        val segments = TableBorderLayouter.paintElements(listOf(first, second), 170f, 100f)
+            .filterIsInstance<PositionedStroke>()
+        assertEquals(listOf(20f to 80f, 80f to 140f), segments.map { it.x to it.endX })
+
+        val table = PdfTable(listOf(80f), rows(1, all(edge)))
+        val bytes = PdfEngine().render(PdfDocument(page, listOf(table), PdfFlow()), FoundationLetter.fonts())
+        Loader.loadPDF(bytes).use { pdf ->
+            val stream = tokens(pdf)
+            val patterns = stream.mapIndexedNotNull { index, value ->
+                if (value is Operator && value.name == "d") stream[index - 2] as COSArray else null
+            }.filter { it.size() > 0 }
+            assertEquals(4, patterns.size)
+            for (pattern in patterns) {
+                assertEquals(2, pattern.size())
+                assertEquals(1.44f, (pattern.getObject(0) as COSNumber).floatValue(), .001f)
+                assertEquals(.48f, (pattern.getObject(1) as COSNumber).floatValue(), .001f)
+            }
+        }
+    }
+
+    @Test
+    fun `double edges occupy equal bands separated by one band of clearance`() {
+        val stroke = PdfEdgeStroke(PdfBorder(1.44f, blue)).withLineStyle(PdfLineStyle.DOUBLE)
+        for (horizontal in listOf(true, false)) {
+            val edge = PositionedTableBorder(20f, 22f, 60f, horizontal, stroke, Any())
+            val bands = TableBorderLayouter.paintElements(listOf(edge), 100f, 100f).filterIsInstance<PositionedRectangle>()
+            assertEquals(2, bands.size)
+            val (first, last) = bands
+            assertEquals(.48f, if (horizontal) first.height else first.width, .001f)
+            assertEquals(.48f, if (horizontal) last.height else last.width, .001f)
+            val offset = if (horizontal) last.top - first.top else last.x - first.x
+            assertEquals(.96f, offset, .001f)
+        }
     }
 
     @Test fun `raw row top insets and final bottom reserve determine actual PDF text positions`() {

@@ -2,7 +2,11 @@ package dev.nuaforma.docx.adapters.imageio
 
 import dev.nuaforma.contracts.*
 import dev.nuaforma.docx.internal.DocxFailure
+import java.awt.color.ColorSpace
+import java.awt.color.ICC_ColorSpace
+import java.awt.color.ICC_Profile
 import java.awt.image.BufferedImage
+import java.awt.image.ColorConvertOp
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -16,11 +20,15 @@ import javax.imageio.stream.MemoryCacheImageOutputStream
 internal object ImageDecoder {
     class Decoded(val bytes: ByteArray, val width: Int, val height: Int)
 
-    fun decode(bytes: ByteArray, context: ContentPipeContext, reserve: (Int, Int) -> Unit): Decoded {
+    fun decode(bytes: ByteArray, context: ContentPipeContext, reserve: (Int, Int) -> Unit): Decoded =
+        decode(bytes, context, false, reserve)
+
+    fun decode(bytes: ByteArray, context: ContentPipeContext, cmykForPrint: Boolean, reserve: (Int, Int) -> Unit): Decoded {
         try {
             val format = if (bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(PNG)) "png"
                 else if (bytes.size >= 4 && bytes[0] == (-1).toByte() && bytes[1] == 0xd8.toByte()) "jpeg" else invalid()
-            if (format == "png") validatePng(bytes, context) else validateJpeg(bytes, context)
+            if (cmykForPrint && format != "jpeg") invalid()
+            if (format == "png") validatePng(bytes, context) else validateJpeg(bytes, context, cmykForPrint)
             val reader = ImageIO.getImageReadersByFormatName(format).asSequence().firstOrNull {
                 it.javaClass.module.name == "java.desktop"
             } ?: invalid()
@@ -45,11 +53,14 @@ internal object ImageDecoder {
                         val normalized = BufferedImage(width, height,
                             if (image.colorModel.hasAlpha()) BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB)
                         try {
-                            val row = IntArray(width)
-                            for (y in 0 until height) {
-                                context.checkActive()
-                                image.getRGB(0, y, width, 1, row, 0, width)
-                                normalized.setRGB(0, y, width, 1, row, 0, width)
+                            if (cmykForPrint) copyPrintColors(image, normalized, context)
+                            else {
+                                val row = IntArray(width)
+                                for (y in 0 until height) {
+                                    context.checkActive()
+                                    image.getRGB(0, y, width, 1, row, 0, width)
+                                    normalized.setRGB(0, y, width, 1, row, 0, width)
+                                }
                             }
                             val writer = ImageIO.getImageWritersByFormatName("png").asSequence().firstOrNull {
                                 it.javaClass.module.name == "java.desktop"
@@ -85,6 +96,20 @@ internal object ImageDecoder {
         catch (_: Exception) { context.checkActive(); invalid() }
     }
 
+    private fun copyPrintColors(image: BufferedImage, target: BufferedImage, context: ContentPipeContext) {
+        if (image.colorModel.colorSpace.type != ColorSpace.TYPE_CMYK || image.raster.numBands != 4) invalid()
+        val sourceProfile = checkNotNull(ImageDecoder::class.java.getResourceAsStream("/dev/nuaforma/docx/color/CGATS001Compat-v2-micro.icc"))
+            .use { ICC_ColorSpace(ICC_Profile.getInstance(it)) }
+        val convert = ColorConvertOp(sourceProfile, ColorSpace.getInstance(ColorSpace.CS_sRGB), null)
+        val width = image.width
+        for (y in 0 until image.height) {
+            context.checkActive()
+            val sourceRow = image.raster.createChild(0, y, width, 1, 0, 0, null)
+            val targetRow = target.raster.createWritableChild(0, y, width, 1, 0, 0, null)
+            convert.filter(sourceRow, targetRow)
+        }
+    }
+
     private fun validatePng(bytes: ByteArray, context: ContentPipeContext) {
         var offset = 8; var header = false; var data = false
         while (offset <= bytes.size - 12) {
@@ -107,7 +132,7 @@ internal object ImageDecoder {
         invalid()
     }
 
-    private fun validateJpeg(bytes: ByteArray, context: ContentPipeContext) {
+    private fun validateJpeg(bytes: ByteArray, context: ContentPipeContext, cmykForPrint: Boolean) {
         var offset = 2; var frame = false; var scan = false
         while (offset < bytes.size) {
             context.checkActive()
@@ -119,6 +144,8 @@ internal object ImageDecoder {
             if (marker in 0xd0..0xd8 || marker == 0 || offset > bytes.size - 2) invalid()
             val length = (bytes[offset].toInt().and(255) shl 8) + bytes[offset + 1].toInt().and(255)
             if (length < 2 || length > bytes.size - offset) invalid()
+            if (cmykForPrint && marker == 0xe2 && length >= 14 &&
+                String(bytes, offset + 2, 12, Charsets.US_ASCII) == "ICC_PROFILE\u0000") invalid()
             if (marker in setOf(0xc0, 0xc1, 0xc2)) { if (frame) invalid(); frame = true }
             else if (marker in 0xc0..0xcf && marker !in setOf(0xc4, 0xc8, 0xcc)) invalid()
             offset += length

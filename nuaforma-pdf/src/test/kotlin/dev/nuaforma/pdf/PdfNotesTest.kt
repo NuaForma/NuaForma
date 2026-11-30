@@ -55,6 +55,25 @@ class PdfNotesTest {
         assertTrue(foot.paragraphs.first().runs.first() is PdfNoteLabel)
     }
 
+    @Test fun `a measured blank continuation notice reserves space below footnotes`() {
+        val original = note("notice", PdfNoteKind.FOOTNOTE)
+        val blank = p(listOf(PdfTextRun(" ", style)), height = 12f, after = 3f)
+        val body = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("call", original.id, marker)))
+        fun footBaseline(foot: PdfNote): Float {
+            val document = PdfDocument(page, listOf(body), PdfFlow(), notes = listOf(foot))
+            val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.single()
+            return DocumentLayouter.texts(layout.elements).single {
+                it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true
+            }.baseline
+        }
+        val withNotice = original.withBlankContinuationNotice(blank)
+        assertSame(blank, withNotice.blankContinuationNotice)
+        assertNull(original.blankContinuationNotice)
+        assertEquals(15f, footBaseline(original) - footBaseline(withNotice), .001f)
+        assertThrows(IllegalArgumentException::class.java) { original.withBlankContinuationNotice(text("visible")) }
+        assertThrows(IllegalArgumentException::class.java) { note("end", PdfNoteKind.ENDNOTE).withBlankContinuationNotice(blank) }
+    }
+
     @Test fun `long footnotes continue without duplicated labels dropped lines or extra blank pages`() {
         val foot = note("long", PdfNoteKind.FOOTNOTE, extra = 34)
         val small = PdfPage(320f, 180f, page.margins)
@@ -92,6 +111,49 @@ class PdfNotesTest {
         assertThrows(IllegalArgumentException::class.java) {
             PdfNote("nested", PdfNoteKind.FOOTNOTE, foot.number, listOf(p(listOf(PdfNoteLabel(marker), call))))
         }
+    }
+
+    @Test fun `a reserved floating table stays between its body neighbors and above their footnote`() {
+        val foot = note("float", PdfNoteKind.FOOTNOTE)
+        val call = PdfNoteCall("float-call", foot.id, marker)
+        fun table(content: PdfParagraph, reserves: Boolean) =
+            PdfTable(listOf(270f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(content))))), leftIndent = 5f)
+                .withTextRelativeTopOffset(6f, reserves)
+        val body = p(listOf(PdfTextRun("BEFORE", style), call))
+        val following = text("AFTER")
+        val document = PdfDocument(page, listOf(body, table(text("TABLE"), true), following), PdfFlow(), notes = listOf(foot))
+        val placed = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.single()
+        val words = DocumentLayouter.texts(placed.elements).toList()
+        val before = words.single { it.text == "BEFORE" }
+        val cell = words.single { it.text == "TABLE" }
+        val after = words.single { it.text == "AFTER" }
+        val note = words.single { it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true }
+        assertTrue(before.baseline < cell.baseline && cell.baseline < after.baseline && after.baseline < note.baseline)
+        assertEquals(31f, cell.x, .002f)
+
+        val unreserved = PdfDocument(page, listOf(body, table(text("TABLE"), false)), PdfFlow(), notes = listOf(foot))
+        val ownCall = PdfDocument(page, listOf(text("BEFORE"), table(body, true)), PdfFlow(), notes = listOf(foot))
+        for ((invalid, cause) in listOf(unreserved to "Floating tables with notes are not qualified",
+            ownCall to "Owning note calls inside floating tables are not qualified")) {
+            val error = assertThrows(PdfRenderException::class.java) { ReferenceLayouter.layout(invalid, measure, PdfRenderControl()) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+            assertEquals(cause, error.message)
+        }
+    }
+
+    @Test fun `a kept heading can reserve a whole split-enabled first row alongside its footnote`() {
+        val foot = note("keep", PdfNoteKind.FOOTNOTE)
+        val caption = PdfParagraph(listOf(PdfTextRun("CAPTION", style)),
+            format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val firstCell = p(listOf(PdfTextRun("ROW", style), PdfNoteCall("keep-call", foot.id, marker)))
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(firstCell))), allowSplit = true)
+        val table = PdfTable(listOf(200f), listOf(row))
+        val document = PdfDocument(page, listOf(caption, table, text("AFTER")), PdfFlow(), notes = listOf(foot))
+        val placed = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.single()
+        val words = DocumentLayouter.texts(placed.elements).toList()
+        fun baseline(value: String) = words.single { it.text == value }.baseline
+        assertTrue(baseline("CAPTION") < baseline("ROW") && baseline("ROW") < baseline("AFTER"))
+        assertTrue(words.any { it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true })
     }
 
     @Test fun `concurrent note plans and source numbers stay private to each render`() {
@@ -144,17 +206,73 @@ class PdfNotesTest {
     }
 
     @Test
-    fun aRowThatCouldSplitAroundAFootnoteDoesNotSilentlyMoveToAnotherPage() {
+    fun aRowThatCouldSplitAroundAFootnoteStartsOnTheCurrentPage() {
         val foot = note("split-table-note", PdfNoteKind.FOOTNOTE)
         val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("split-row-call", foot.id, marker)))
-        val row = PdfTableRow(listOf(PdfTableCell((1..4).map { text("Row section $it") })), allowSplit = true)
+        val row = PdfTableRow(listOf(PdfTableCell((1..4).map { text("Section-$it") })), allowSplit = true)
         val document = PdfDocument(PdfPage(320f, 135f, page.margins),
             listOf(owner, PdfTable(listOf(280f), listOf(row))), PdfFlow(), notes = listOf(foot))
-        val failure = assertThrows(PdfRenderException::class.java) {
-            ReferenceLayouter.layout(document, measure, PdfRenderControl())
-        }
-        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
-        assertEquals("Splitting a table row across pages with notes is not qualified", failure.message)
+        val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+        assertEquals(2, layout.pages.size)
+        val first = DocumentLayouter.texts(layout.pages.first().elements).toList()
+        val last = DocumentLayouter.texts(layout.pages.last().elements).toList()
+        assertTrue(first.any { it.text == "Section-1" })
+        assertTrue(first.any { item -> item.navigation?.destinations?.any { it.name == foot.id } == true })
+        assertTrue(last.any { it.text == "Section-4" })
+    }
+
+    @Test
+    fun anUnsplitTableRowCanOwnItsFootnoteWhenBothFit() {
+        val foot = note("note-in-row", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("same-row-note", foot.id, marker)))
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(owner))), allowSplit = true)
+        val document = PdfDocument(page, listOf(PdfTable(listOf(280f), listOf(row)), text("End")),
+            PdfFlow(), notes = listOf(foot))
+        val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+        val painted = DocumentLayouter.texts(layout.pages.single().elements).toList()
+        assertTrue(painted.any { it.text == "Owner" })
+        assertTrue(painted.any { it.text == "End" })
+        assertEquals(1, painted.count { it.span?.id == "same-row-note" })
+        assertTrue(painted.any { item -> item.navigation?.destinations?.any { it.name == foot.id } == true })
+    }
+
+    @Test
+    fun noteLookaheadCanMeasureRowGeometryWithIndependentBorderStrokes() {
+        val thin = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val broad = PdfEdgeStroke(PdfBorder(1f, PdfColor(0, 0, 0)))
+        val edges = PdfCellBorders(thin, broad, thin, broad)
+        val table = PdfTable(listOf(280f), listOf(PdfTableRow(
+            listOf(PdfTableCell(listOf(text("First line"), text("Second line")), borders = edges)), allowSplit = true)))
+        val measured = TableLayouter.measure(table, measure, 280f)
+        assertFalse(TableLayouter.canStartRow(measured, 0, 6f))
+        assertTrue(TableLayouter.canStartRow(measured, 0, 19f))
+        val error = assertThrows(PdfRenderException::class.java) { TableLayouter.cut(measured, 0, 0f, 19f) }
+        assertEquals("Conflicting borders in fragmented rows are not qualified", error.message)
+    }
+
+    @Test
+    fun `table headings repeat on row continuations while existing footnotes stay on their owner page`() {
+        val foot = note("reserved", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("reserved-call", foot.id, marker)))
+        val row = PdfTableRow(listOf(PdfTableCell((1..6).map { text("Row-$it") })), allowSplit = true)
+        val outline = PdfBorder(.5f, PdfColor(3, 167, 131))
+        val standardEdge = PdfEdgeStroke(outline)
+        val headerSide = PdfEdgeStroke(PdfBorder(.5f, PdfColor(255, 255, 255)))
+        val headerEdges = PdfCellBorders(standardEdge, headerSide, standardEdge, standardEdge)
+        val header = PdfTableRow(listOf(PdfTableCell(listOf(text("Heading")), borders = headerEdges)))
+        val table = PdfTable(listOf(280f), listOf(header, row), border = outline, repeatedHeaderRows = 1)
+        val document = PdfDocument(PdfPage(320f, 168f, page.margins), listOf(owner, table), PdfFlow(), notes = listOf(foot))
+        val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+
+        assertEquals(2, layout.pages.size)
+        val first = DocumentLayouter.texts(layout.pages.first().elements).toList()
+        val second = DocumentLayouter.texts(layout.pages.last().elements).toList()
+        assertTrue(first.any { it.text == "Heading" })
+        assertTrue(second.any { it.text == "Heading" })
+        assertTrue(first.any { it.text == "Row-1" })
+        assertTrue(second.any { it.text == "Row-6" })
+        assertTrue(first.any { item -> item.navigation?.destinations?.any { it.name == foot.id } == true })
+        assertEquals((1..6).map { "Row-$it" }, (first + second).map { it.text }.filter { it.startsWith("Row-") })
     }
 
     @Test fun `paragraph keeps move their note with the heading and long endnotes finish after the body`() {
@@ -190,12 +308,15 @@ class PdfNotesTest {
         assertEquals(PdfFailureCode.RESOURCE_LIMIT, assertThrows(PdfRenderException::class.java) {
             ReferenceLayouter.layout(PdfDocument(PdfPage(320f, 100f, page.margins), listOf(owner), PdfFlow(maxPages = 1), notes = listOf(foot)), measure, PdfRenderControl())
         }.code)
-        for (table in listOf(
-            PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner))), allowSplit = true))),
-            PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)))), PdfTableRow(listOf(PdfTableCell(listOf(text("Data")))))), repeatedHeaderRows = 1),
-        )) assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
-            ReferenceLayouter.layout(PdfDocument(page, listOf(table), PdfFlow(), notes = listOf(foot)), measure, PdfRenderControl())
-        }.code)
+        val split = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner) +
+            (1..8).map { text("Long row $it") })), allowSplit = true)))
+        val repeated = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)))),
+            PdfTableRow(listOf(PdfTableCell(listOf(text("Data")))))), repeatedHeaderRows = 1)
+        for ((paper, table) in listOf(PdfPage(320f, 135f, page.margins) to split, page to repeated)) {
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+                ReferenceLayouter.layout(PdfDocument(paper, listOf(table), PdfFlow(), notes = listOf(foot)), measure, PdfRenderControl())
+            }.code)
+        }
         val cancelled = PdfRenderControl(checkpoint = Runnable { throw PdfRenderException(PdfFailureCode.CANCELLED, "Test cancellation") })
         assertEquals(PdfFailureCode.CANCELLED, assertThrows(PdfRenderException::class.java) {
             ReferenceLayouter.layout(PdfDocument(page, listOf(owner), PdfFlow(), notes = listOf(foot)), measure, cancelled)

@@ -25,3 +25,15 @@ The real provider is checked in standard PDF and PDF/A-1b, 2b and 3b, including 
 `WordLayoutOracle` explicitly processes PDF color operators. A separate regression supplies two known PDF text colors and checks their recovered marker colors, so future comparisons cannot accidentally treat all text as default black.
 
 Rebuild synthetic sources with `python tools/pdf-evaluation/own-engine/build_theme_color_fixture.py --base nuaforma-docx-pdf/src/test/resources --output build/theme-color-sources`. Export independently through the documented Word font workflow before authoring a new reference. Run `./gradlew :nuaforma-docx-pdf:test --tests 'dev.nuaforma.docx.pdf.NativeWordThemeColorTest'` and the full normal build. Tests never regenerate goldens.
+
+
+## Saved foreground metadata on clear cell shading
+
+Word can save a foreground theme role and tint or shade on a clear cell pattern.
+A clear pattern paints the background alone. The reader validates the saved
+foreground metadata and uses the existing background theme resolution, including
+its tint or shade. This applies to direct cells and conditional table styles.
+A4 and Letter control exports retained identical pages with and without the
+foreground metadata.
+
+[WordprocessingML shading](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.shading?view=openxml-3.0.1)

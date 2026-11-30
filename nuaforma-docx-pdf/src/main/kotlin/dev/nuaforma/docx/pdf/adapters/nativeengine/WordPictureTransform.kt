@@ -10,7 +10,10 @@ internal object WordPictureTransform {
         val boxHeight = dimension(outerHeight) ?: return null
         val sourceWidth = dimension(innerWidth) ?: return null
         val sourceHeight = dimension(innerHeight) ?: return null
-        if (sourceWidth / boxWidth !in .9..1.1 || sourceHeight / boxHeight !in .9..1.1) return null
+        val horizontalScale = sourceWidth / boxWidth
+        val verticalScale = sourceHeight / boxHeight
+        if (kotlin.math.abs(horizontalScale - verticalScale) > .00005 &&
+            (horizontalScale !in .9..1.1 || verticalScale !in .9..1.1)) return null
         val scale = minOf(boxWidth / sourceWidth, boxHeight / sourceHeight)
         val width = minOf(boxWidth, sourceWidth * scale)
         val height = minOf(boxHeight, sourceHeight * scale)

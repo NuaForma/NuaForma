@@ -119,6 +119,17 @@ class WordThemeColorsTest {
     private fun fill(properties: String) = root("""<w:shd xmlns:w="$word" xmlns:x="urn:unknown" w:val="clear" w:color="auto" $properties/>""")
 
     @Test
+    fun `a cell fill without a pattern is equivalent to an explicit clear background`() {
+        val colors = colors()
+        val implicit = root("""<w:shd xmlns:w="$word" w:fill="263747"/>""")
+        assertEquals(colors.cellFill(fill("w:fill=\"263747\"")), colors.cellFill(implicit))
+        for (properties in listOf("w:fill=\"auto\"", "w:fill=\"1234\"", "w:fill=\"263747\" w:color=\"auto\"")) {
+            val incomplete = root("""<w:shd xmlns:w="$word" $properties/>""")
+            assertThrows(NativeDocxReadException::class.java) { colors.cellFill(incomplete) }
+        }
+    }
+
+    @Test
     fun `cell fills prefer the actual theme and Word none removes the fill instead of using its cache`() {
         val selected = theme(palette.entries.joinToString("") { (name, value) ->
             "<a:$name><a:srgbClr val=\"${if (name == "dk2") "1F497D" else value}\"/></a:$name>"
@@ -132,6 +143,28 @@ class WordThemeColorsTest {
         assertEquals(rgb("336699"), colors.resolve(color("w:val=\"336699\" w:themeColor=\"none\"")))
         assertEquals(rgb("123456"), colors.cellFill(fill("w:fill=\"123456\"")))
         assertNull(colors.cellFill(fill("w:fill=\"auto\"")))
+    }
+
+    @Test
+    fun `clear conditional cell fills ignore validated saved foreground themes`() {
+        val background = """w:val="clear" w:fill="FFFFFF" w:themeFill="accent1" w:themeFillTint="88""""
+        val saved = """w:color="FF0000" w:themeColor="accent2" w:themeTint="A2""""
+        fun cell(attributes: String) = root("""<w:shd xmlns:w="$word" $attributes/>""")
+        val colors = colors()
+        assertEquals(colors.cellFill(cell("""$background w:color="auto"""")), colors.cellFill(cell("$background $saved")))
+        val reject: (dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement, String) -> Nothing = { _, message ->
+            throw NativeDocxReadException(message, "word/styles.xml")
+        }
+        val conditional = root("""<w:styles xmlns:w="$word"><w:style w:type="table"><w:tblStylePr w:type="band1Vert">""" +
+            """<w:tcPr><w:shd $background $saved/></w:tcPr></w:tblStylePr></w:style></w:styles>""")
+        val original = xml.write(conditional)
+        WordThemeColors.validateSource(conditional, reject)
+        assertArrayEquals(original, xml.write(conditional))
+        for (attributes in listOf("$background ${saved.replace("accent2", "unknown")}",
+            "$background ${saved.replace("A2", "GG")}", "${background.replace("clear", "pct20")} $saved")) {
+            assertThrows(NativeDocxReadException::class.java) { colors.cellFill(cell(attributes)) }
+        }
+        assertThrows(NativeDocxReadException::class.java) { WordThemeColors.validateTableShading(cell("$background $saved"), reject) }
     }
 
     @Test

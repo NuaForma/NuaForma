@@ -4,6 +4,9 @@ import dev.nuaforma.contracts.*
 import dev.nuaforma.docx.DeploymentFonts
 import dev.nuaforma.docx.OpenTypeFontNames
 import dev.nuaforma.docx.pdf.internal.PdfFontMetadata
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -82,5 +85,86 @@ class NativeFontFamilyIdentityTest {
             NativePdfFont(declaration.family, declaration.face, bytes)
         }
         assertEquals(2, NativePdfConfiguration(fonts).fonts.size)
+    }
+
+    @Test
+    fun `an exact PostScript spelling selects the same registered font in PDF rendering`() {
+        val support = NativeWordFeatureSupport(temporary)
+        Loader.loadPDF(support.generate(template("Liberation Sans"), "standard")).use { direct ->
+            Loader.loadPDF(support.generate(template("LiberationSans"), "standard")).use { alias ->
+                assertEquals(1, alias.numberOfPages)
+                assertImagesMatch(PDFRenderer(direct).renderImageWithDPI(0, 96f), PDFRenderer(alias).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val missing = assertThrows(GenerationException::class.java) {
+            support.generate(template("Liberation Serif Unrelated"), "standard")
+        }
+        assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE, missing.diagnostics.single().rejectionReason)
+    }
+
+    @Test
+    fun `explicit Word alternate selection uses available faces and reports the chosen family in development`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val events = mutableListOf<GenerationLogEvent>()
+        val requested = "Synthetic Missing Family"
+        val source = template(requested, "Liberation Sans")
+        fun output(input: ByteArray, enabled: Any?, mode: LoggingMode = LoggingMode.DEVELOPMENT): ByteArray {
+            val destination = java.io.ByteArrayOutputStream()
+            val logging = GenerationLogging(mode, sink = GenerationLogSink { events += it })
+            val options = mapOf("profile" to "standard", "wordFontAlternates" to enabled)
+            support.provider.generate(GenerationRequest(input.inputStream(), GenerationRequirements(
+                FormatRequest(DocumentFormat.DOCX), FormatRequest(DocumentFormat.PDF, options))), destination, GenerationContext(logging))
+            return destination.toByteArray()
+        }
+
+        assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE,
+            assertThrows(GenerationException::class.java) { output(source, false) }.diagnostics.single().rejectionReason)
+        assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE,
+            assertThrows(GenerationException::class.java) { support.generate(source, "standard") }.diagnostics.single().rejectionReason)
+        assertThrows(GenerationException::class.java) { output(source, "true") }
+        Loader.loadPDF(output(source, true)).use { chosen ->
+            Loader.loadPDF(support.generate(template("Liberation Sans"), "standard")).use { direct ->
+                assertImagesMatch(PDFRenderer(direct).renderImageWithDPI(0, 96f), PDFRenderer(chosen).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        assertTrue(events.any { it.code == "NATIVE_PDF_DECLARED_FONT_ALTERNATE" &&
+            it.text.contains(requested) && it.text.contains("Liberation Sans") && it.text.contains("bold") })
+        events.clear()
+        output(source, true, LoggingMode.PRODUCTION)
+        assertTrue(events.any { it.code == "NATIVE_PDF_DECLARED_FONT_ALTERNATE_USED" })
+        assertTrue(events.none { it.text.contains(requested) || it.text.contains("Liberation Sans") })
+        events.clear()
+        output(template("Liberation Sans", "Unregistered Alternate"), true)
+        assertTrue(events.none { it.code == "NATIVE_PDF_DECLARED_FONT_ALTERNATE_USED" })
+        assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE,
+            assertThrows(GenerationException::class.java) { output(template(requested, "Unregistered Alternate"), true) }
+                .diagnostics.single().rejectionReason)
+    }
+
+    private fun template(name: String, alternate: String? = null): ByteArray {
+        val parts = PdfFixture.parts()
+        val styles = "word/styles.xml"
+        val document = "word/document.xml"
+        parts[styles] = parts.getValue(styles).decodeToString().replace("DejaVu Sans", name).toByteArray()
+        parts[document] = parts.getValue(document).decodeToString().replace("Hello {name}", "Font identity proof").toByteArray()
+        if (alternate != null) {
+            val type = """<Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>"""
+            val link = """<Relationship Id="fonts" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>"""
+            val types = "[Content_Types].xml"
+            val relations = "word/_rels/document.xml.rels"
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray()
+            parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray()
+            parts["word/fontTable.xml"] = """<w:fonts xmlns:w="${PdfFixture.W}"><w:font w:name="$name">
+                <w:altName w:val="$alternate"/></w:font></w:fonts>""".toByteArray()
+        }
+        return PdfFixture.zip(parts)
     }
 }

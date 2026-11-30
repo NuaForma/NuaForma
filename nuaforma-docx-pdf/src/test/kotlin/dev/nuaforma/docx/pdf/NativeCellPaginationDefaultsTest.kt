@@ -1,6 +1,7 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import org.apache.pdfbox.Loader
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -43,14 +44,32 @@ class NativeCellPaginationDefaultsTest {
     }
 
     @Test
-    fun `effective keep-next and page breaks remain unsupported rather than silently ignored`() {
+    fun `kept cell paragraphs match the existing Word page assignments and positions`() {
         val support = NativeWordFeatureSupport(temporary)
+        val markers = Regex("T[0-7]_abc")
         for (paper in listOf("a4", "letter")) for (remaining in listOf(30, 110)) {
-            val source = support.bytes("/cell-pagination-defaults/keep-next-$remaining/$paper/source.docx")
-            val output = ByteArrayOutputStream()
-            assertThrows(GenerationException::class.java) { support.generate(source, "standard", output) }
-            assertEquals(0, output.size())
+            val fixture = "/cell-pagination-defaults/keep-next-$remaining/$paper/"
+            Loader.loadPDF(support.bytes(fixture + "word-reference.pdf")).use { reference ->
+                Loader.loadPDF(support.generate(support.bytes(fixture + "source.docx"), "standard")).use { actual ->
+                    assertEquals(reference.numberOfPages, actual.numberOfPages)
+                    val expected = support.positions(reference, markers)
+                    val observed = support.positions(actual, markers)
+                    assertEquals(8, expected.size)
+                    assertEquals(expected.keys, observed.keys)
+                    for ((label, before) in expected) {
+                        val after = observed.getValue(label)
+                        assertEquals(before.page, after.page, label)
+                        assertEquals(before.x, after.x, .21f, label)
+                        assertEquals(before.y, after.y, .21f, label)
+                    }
+                }
+            }
         }
+    }
+
+    @Test
+    fun `active page breaks before a body table cell paragraph still reject atomically`() {
+        val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes("/cell-pagination-defaults/plain-30/a4/source.docx")).toMutableMap()
         val document = parts.getValue("word/document.xml").decodeToString()
         val insertion = document.indexOf("<w:pPr>", document.indexOf("</w:tcPr>")) + "<w:pPr>".length

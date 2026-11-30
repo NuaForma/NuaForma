@@ -36,6 +36,27 @@ class PdfWordGeometryTest {
     }
 
     @Test
+    fun `a left aligned overflow frame is usable only while its glyphs fit the physical page`() {
+        val page = PdfPage(240f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        val engine = PdfEngine()
+        val plain = p("RIGHT EDGE")
+        val adjusted = plain.copy(format = plain.format.copy(rightIndent = -32f))
+        fun render(value: PdfParagraph) = engine.render(PdfDocument(page, listOf(value), PdfFlow()), FoundationLetter.fonts())
+
+        Loader.loadPDF(render(plain)).use { control -> Loader.loadPDF(render(adjusted)).use { expanded ->
+            assertEquals(1, expanded.numberOfPages)
+            assertEquals(PDFTextStripper().getText(control), PDFTextStripper().getText(expanded))
+        } }
+
+        val tooLong = p("W".repeat(24)).copy(format = adjusted.format)
+        val shifted = adjusted.copy(format = adjusted.format.copy(alignment = PdfAlignment.RIGHT))
+        for (invalid in listOf(tooLong, shifted)) {
+            val failure = assertThrows(PdfRenderException::class.java) { render(invalid) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        }
+    }
+
+    @Test
     fun `growing page bands retain footnotes and keep them above the footer`() {
         val page = PdfPage(280f, 260f, PdfMargins(12f, 24f, 12f, 24f))
         val marker = style.copy(size = 6f, baselineShift = 3f)

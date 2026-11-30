@@ -55,4 +55,32 @@ class PdfPageFrameTest {
             original.withPageFrame(PdfPageFrame(PdfMargins(0f, 300f, 0f, 312f), frame.border))
         }
     }
+
+    @Test
+    fun `compound frames keep immutable edge ordering and use the full band width`() {
+        val requested = mutableSetOf(PdfPageEdge.TOP, PdfPageEdge.RIGHT)
+        val frame = PdfPageFrame(offsets, PdfBorder(3f, color), PdfPageFrameDisplay.FIRST).withCompoundStroke(requested)
+        requested.clear()
+        assertEquals(setOf(PdfPageEdge.TOP, PdfPageEdge.RIGHT), frame.wideOuterEdges)
+        assertEquals(frame, frame.copy())
+        assertNotEquals(frame, frame.withCompoundStroke(null))
+
+        val doc = PdfDocument(listOf(sequence("Alpha", "Bravo").withPageFrame(frame)))
+        Loader.loadPDF(PdfEngine().render(doc, FoundationLetter.fonts())).use { pdf ->
+            val painted = PDFStreamParser(pdf.getPage(0)).parse()
+            val rectangles = painted.mapIndexedNotNull { index, operation ->
+                if (operation is Operator && operation.name == "re")
+                    (index - 4 until index).map { (painted[it] as COSNumber).floatValue() }
+                else null
+            }
+            assertEquals(12, rectangles.size)
+            assertEquals(listOf(18f, 765f, 588f, 3f), rectangles.first())
+            assertEquals(listOf(19.5f, 763.5f, 583.5f, 1.5f), rectangles[4])
+            assertTrue(PDFStreamParser(pdf.getPage(1)).parse().none { it is Operator && it.name == "re" })
+        }
+
+        val nearEdge = frame.copy(offsets = PdfMargins(0f, 302f, 0f, 302f))
+        sequence("Alpha", "Bravo").withPageFrame(nearEdge.withCompoundStroke(null))
+        assertThrows(IllegalArgumentException::class.java) { sequence("Alpha", "Bravo").withPageFrame(nearEdge) }
+    }
 }

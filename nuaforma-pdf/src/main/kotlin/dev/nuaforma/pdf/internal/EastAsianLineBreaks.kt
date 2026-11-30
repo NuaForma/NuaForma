@@ -1,0 +1,46 @@
+package dev.nuaforma.pdf.internal
+
+import dev.nuaforma.pdf.PdfInline
+import dev.nuaforma.pdf.PdfTextRun
+import java.util.BitSet
+
+/** Character-oriented East Asian line breaks across adjacent runs without crossing layout controls. */
+internal object EastAsianLineBreaks {
+    private val unshapedScripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+        Character.UnicodeScript.KATAKANA)
+
+    fun isUnshapedScript(script: Character.UnicodeScript): Boolean = script in unshapedScripts
+
+    fun offsets(runs: List<PdfInline>): BitSet {
+        val breaks = BitSet()
+        var sourceOffset = 0
+        val sequence = StringBuilder()
+        for (run in runs) {
+            PageLayouter.checkCancellation()
+            if (run is PdfTextRun) sequence.append(run.text)
+            else {
+                add(sequence, sourceOffset, breaks)
+                sourceOffset += sequence.length + 1
+                sequence.setLength(0)
+            }
+        }
+        add(sequence, sourceOffset, breaks)
+        return breaks
+    }
+
+    private fun add(sequence: CharSequence, offset: Int, result: BitSet) {
+        if (sequence.isEmpty() || sequence.codePoints().noneMatch { isUnshapedScript(Character.UnicodeScript.of(it)) }) return
+        var left = Character.codePointAt(sequence, 0)
+        var boundary = Character.charCount(left)
+        while (boundary < sequence.length) {
+            if (boundary % 1024 < 2) PageLayouter.checkCancellation()
+            val right = Character.codePointAt(sequence, boundary)
+            if (eastAsian(left) || eastAsian(right)) result.set(offset + boundary)
+            left = right
+            boundary += Character.charCount(right)
+        }
+    }
+
+    private fun eastAsian(point: Int): Boolean = isUnshapedScript(Character.UnicodeScript.of(point)) ||
+        point in 0x3000..0x303F || point in 0xFF00..0xFFEF || point == 0x30FC
+}

@@ -35,9 +35,9 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return PdfParagraphBorders(edge("top", initial?.top), edge("right", initial?.right), edge("bottom", initial?.bottom), edge("left", initial?.left), edge("between", initial?.between))
     }
 
-    fun drawing(node: XmlElement, page: PdfPage): PdfLineDrawing {
+    fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false): PdfLineDrawing {
         focus(node)
-        return if (node.name.localPart == "pict") vml(node, page) else drawingMl(node, page)
+        return if (node.name.localPart == "pict") vml(node, page) else drawingMl(node, page, topLevelBody)
     }
 
     private fun vml(node: XmlElement, page: PdfPage): PdfLineDrawing {
@@ -80,23 +80,33 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             PdfLineStroke(weight, color(line.attribute("", "strokecolor") ?: "black"), dash, on, off), fixedX, fixedY, z < 0)
     }
 
-    private fun drawingMl(node: XmlElement, page: PdfPage): PdfLineDrawing {
+    private fun drawingMl(node: XmlElement, page: PdfPage, topLevelBody: Boolean): PdfLineDrawing {
         requireThat(node.elements().size == 1, "Invalid line drawing container")
         val anchor = node.elements().single(); focus(anchor)
         requireThat(anchor.name.namespaceURI == wp && anchor.name.localPart == "anchor", "Only anchored drawing lines are qualified")
         WordDrawingOrder.validate(anchor) { origin, message -> focus(origin); reject(message) }
         requireThat(anchor.attribute("", "simplePos") in setOf(null, "0", "false"), "Simple-position lines are not qualified")
         requireThat(anchor.attribute("", "behindDoc") in setOf(null, "0", "1", "false", "true"), "Invalid line layer")
-        requireThat(anchor.attribute("", "layoutInCell") in setOf(null, "1", "true"), "Lines escaping their owning cell are not qualified")
+        requireThat(topLevelBody || anchor.attribute("", "layoutInCell") in setOf(null, "1", "true"),
+            "Lines escaping their owning cell are not qualified")
+        val properties = anchor.descendants().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" }
+        // A line with explicit noFill can carry a second, inactive copy of noFill in saved paint metadata.
+        val savedPaint = properties?.let { props ->
+            WordFramePaint.passivePaintMetadata(props, allowSavedNoFill = true) { origin, message ->
+                focus(origin)
+                reject(message)
+            }
+        }.orEmpty()
+        val passive = savedPaint.flatMap { it.descendants().toList() }.toSet()
         val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
             wp14 to setOf("sizeRelH", "sizeRelV", "pctWidth", "pctHeight"))
-        anchor.descendants().firstOrNull { it.name.localPart !in allowed[it.name.namespaceURI].orEmpty() }?.let { unsupported ->
+        anchor.descendants().firstOrNull { it !in passive && it.name.localPart !in allowed[it.name.namespaceURI].orEmpty() }?.let { unsupported ->
             focus(unsupported)
             reject("Unsupported line effect, theme or geometry: ${unsupported.name.localPart.take(64)}")
         }
-        val all = anchor.descendants().toList()
+        val all = anchor.descendants().filter { it !in passive }.toList()
         fun one(ns: String, name: String): XmlElement = all.singleOrNull { it.name.namespaceURI == ns && it.name.localPart == name } ?: reject("Missing or duplicate line $name")
         requireThat(anchor.elements().count { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" } == 1, "Only non-wrapping lines are qualified")
         one(a, "graphicData").let { requireThat(it.attribute("", "uri") == wps, "Unsupported line graphic payload") }

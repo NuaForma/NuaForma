@@ -3,6 +3,7 @@ package dev.nuaforma.pdf
 import dev.nuaforma.pdf.internal.*
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -61,7 +62,8 @@ class PdfLineBreakTest {
         val texts = layout(p).elements.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() }
         assertEquals(listOf(40f, 10f), texts.map { it.x })
         val widths = PageLayouter.intrinsicWidths(paragraph(PdfTextRun("ab", style), PdfLineBreak(style), PdfTextRun("cdef", style)), measure)
-        assertEquals(40f to 40f, widths)
+        assertEquals(40f, widths.minimum)
+        assertEquals(40f, widths.maximum)
     }
 
     @Test
@@ -113,5 +115,85 @@ class PdfLineBreakTest {
             changed.withMinimumLineStyle(style), changed.withMinimumLineHeight(20f), changed.withUnderlineTrailingSpaces(true)))
             assertSame(mark, copy.paragraphMarkStyle)
         assertNull(changed.withParagraphMarkStyle(null).paragraphMarkStyle)
+    }
+
+    @Test
+    fun `disabling justification at a soft break leaves automatic line wrapping justified`() {
+        val source = paragraph(PdfTextRun("a bb", style), PdfLineBreak(style),
+            PdfTextRun("aaa bbb ccc ddd eee fff ggg hhh iii jjj", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, automaticLineSpacing = PdfAutomaticLineSpacing()))
+            .withLineGridPitch(18f)
+        val changed = source.withSoftLineBreakJustification(false).copy().withSpacing(PdfParagraphSpacing())
+        fun measured(p: PdfParagraph) = layout(p).elements.filterIsInstance<PositionedText>()
+            .filter { it.text.isNotBlank() }.map { Triple(it.text, it.x, it.baseline) }
+
+        val stretched = measured(source)
+        val natural = measured(changed)
+        assertTrue(source.justifySoftLineBreaks)
+        assertFalse(changed.justifySoftLineBreaks)
+        assertEquals(18f, changed.lineGridPitch)
+        assertEquals(170f, stretched.single { it.first == "bb" }.second)
+        assertEquals(30f, natural.single { it.first == "bb" }.second)
+        assertEquals(stretched.drop(2), natural.drop(2))
+        assertTrue(natural.map { it.third }.distinct().size > 2)
+    }
+
+    @Test
+    fun `character oriented East Asian lines can break across adjacent styled runs`() {
+        val p = paragraph(PdfTextRun("東京都", style), PdfTextRun("（日本語）", style.copy(color = PdfColor(10, 20, 30))),
+            format = PdfParagraphFormat(rightIndent = 140f, exactLineHeight = 10f))
+        val ordinary = assertThrows(PdfRenderException::class.java) { layout(p) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, ordinary.code)
+
+        val enabled = p.withEastAsianCharacterWrapping(true).copy(spaceAfter = 0f)
+        val lines = layout(enabled).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values
+            .map { row -> row.joinToString("") { it.text } }
+        assertEquals(listOf("東京都（", "日本語）"), lines)
+        assertTrue(enabled.eastAsianCharacterWrapping)
+        assertEquals(80f, PageLayouter.unwrappedTextWidth(enabled, measure), .01f)
+    }
+
+    @Test
+    fun `extra line leading expands natural height without changing preceding glyph advances`() {
+        val larger = style.withAdditionalLineLeading(4f).copy()
+        assertEquals(4f, larger.additionalLineLeading)
+        assertThrows(IllegalArgumentException::class.java) { larger.withAdditionalLineLeading(-1f) }
+        fun baselines(face: PdfTextStyle): List<Pair<Float, Float>> {
+            val body = paragraph(PdfTextRun("A", face), PdfLineBreak(face), PdfTextRun("B", face),
+                format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+            return Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(body), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+                val positions = mutableListOf<Pair<Float, Float>>()
+                val stripper = object : PDFTextStripper() {
+                    override fun processTextPosition(position: TextPosition) {
+                        if (position.unicode in setOf("A", "B")) positions += position.xDirAdj to position.yDirAdj
+                        super.processTextPosition(position)
+                    }
+                }
+                stripper.getText(pdf)
+                positions
+            }
+        }
+        val ordinary = baselines(style)
+        val expanded = baselines(larger)
+        assertEquals(2, expanded.size)
+        assertEquals(ordinary.map { it.first }, expanded.map { it.first })
+        assertEquals(2f, expanded[0].second - ordinary[0].second, .02f)
+        assertEquals(6f, expanded[1].second - ordinary[1].second, .02f)
+    }
+
+    @Test
+    fun `automatic cell widths measure simple interior default stops after their text`() {
+        val format = PdfParagraphFormat(leftIndent = 10f, firstLineIndent = 2f, rightIndent = 5f,
+            tabs = PdfTabSettings(defaultInterval = 30f))
+        val body = paragraph(PdfTextRun("AB", style), PdfTab(style), PdfTextRun("Z", style), format = format)
+        val width = PageLayouter.intrinsicWidths(body, measure)
+        assertEquals(75f, width.minimum)
+        assertEquals(75f, width.maximum)
+        val text = layout(body).elements.filterIsInstance<PositionedText>()
+        assertEquals(70f, text.single { it.text == "Z" }.x)
+
+        val decorated = body.copy(runs = listOf(PdfTextRun("AB", style), PdfTab(style.copy(underline = true)), PdfTextRun("Z", style)))
+        val failure = assertThrows(PdfRenderException::class.java) { PageLayouter.intrinsicWidths(decorated, measure) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
     }
 }

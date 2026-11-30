@@ -2,6 +2,18 @@
 
 This source change follows published `0.4.0-alpha.7`. It adds no public API, dependency, output profile or NuaForma template syntax.
 
+## Stored form prompts
+
+The DOCX-to-PDF provider can print the visible text saved in an unbound Word
+control when it matches its entry in a local building-block catalog. The
+qualified shapes are inline runs, paragraphs and table cells. A date picker
+can show its saved prompt with the original character formatting.
+
+The provider validates the isolated catalog, its internal relationships and
+each matching saved control before excluding the catalog from the print
+model. Bound controls, divergent cached text and external catalog resources
+remain outside the qualified profile. [Microsoft Word content controls](https://learn.microsoft.com/en-us/office/client-developer/word/content-controls-in-word)
+
 ## Bookmark boundaries
 
 Word permits [`bookmarkEnd`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.bookmarkend?view=openxml-3.0.1) between body blocks. The native reader maps qualified body-level starts/ends to existing paragraph boundaries, including the first/last paragraph of an adjacent table. It inserts no layout paragraphs and retains original diagnostic coordinates. Destinations and page references remain supported. Nonempty ranges ending after a paragraph can include its paragraph mark; text references to block-level ends remain unqualified instead of silently losing paragraph semantics. The existing cross-paragraph text-reference restriction also remains. Duplicate, unmatched, malformed and misplaced boundaries remain explicit failures.
@@ -31,6 +43,8 @@ Four synthetic A4/Letter cases, each two pages, were exported with actual Word f
 Complex `FORMCHECKBOX` fields retain their own `ffData`. Current `checked` overrides `default`; absence of both means unchecked. The reader uses the existing opaque vector model, with a cross for checked legacy fields, without requiring Wingdings or creating interactive PDF forms. [`sizeAuto`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.automaticallysizeformfield?view=openxml-2.12.3) follows field-character formatting; explicit size uses half-points, within 1–200 points. Color and bold line weight follow the qualified style.
 
 Form metadata is limited to `name`, `enabled`, `calcOnExit` and `checkBox`. It executes no calculations or interaction. Macros, bindings, unknown metadata, invalid states, conflicting sizes, decoration, navigation and forced complex-script checkbox fields remain unsupported.
+
+A saved legacy form bookmark can start immediately after the field’s opening marker and close immediately after the field. The text input retains its saved value and bookmark destination. A checkbox retains its printed shape. PDF navigation to a legacy checkbox bookmark remains unsupported. Matching IDs and names are required. The original DOCX retains both markers.
 
 ## Verification and Playground
 
@@ -102,3 +116,33 @@ The private local corpus still produces 10 complete PDFs from 250 inputs; nine f
 Unreleased source #294 treats qualified ASCII Word SEQ identifiers case-insensitively across increments, repeats and restarts. Counter identity is resolved in the private DOCX adapter with a locale-independent comparison. Original field instructions and stored cache bytes remain intact during Playground cleanup. The shared PDF model retains its existing identifier semantics, and bookmark/property/template names retain their existing handling.
 
 Four exact-source A4/Letter Word exports cover mixed-case and canonical controls with the sequence values 1, 2, 2, 7, 8. The Word variants have identical pixels at 144 dpi; two initial native pages were visually reviewed. Provider regressions compare complete text, page dimensions, embedded fonts, Word marker geometry and immutable native pixels across all four PDF profiles on a representative case. Reproduce source parts with `python tools/pdf-evaluation/own-engine/build_sequence_identity_fixtures.py --base nuaforma-docx-pdf/src/test/resources --output build/sequence-identity-sources`. Combined qualification passed the normal full build with 1,781 tests, seven actual HTTP sequence cases and two actual Playground cleanup/reuse cases. The combined four-fix HTTP/Playground group retains sixty exact native golden pages and Word anchor differences below 0.21 points; source counter instructions remain unchanged.
+
+A bookmark end stored between two paragraphs in the same table cell closes at
+the preceding paragraph. The PDF keeps the existing text, paragraph count and
+link destination. Block-ended text-reference ranges still require separate
+support. A4 and US Letter Word exports match equivalent inline bookmark ends.
+
+A collapsed bookmark pair between adjacent table cells attaches to the next
+cell's leading paragraph without adding a printed line. A4 and US Letter
+Word exports confirm equivalent placement in header tables. A range that
+spans cells or lacks an adjacent paragraph retains a source diagnostic.
+
+An external HTTP(S) hyperlink can carry Word's standard new-window or
+same-window target. The PDF preserves the URI and its fragment. The PDF
+viewer controls how it opens the destination.
+
+[Word hyperlink target frames](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.hyperlink.targetframe?view=openxml-3.0.1)
+
+
+An unbound body rich-text control around complete paragraphs can also carry
+qualified run properties for future editing. Those properties are validated
+as insertion metadata, and the saved paragraphs retain their own formatting.
+A Word control covering 47 pages rendered identically when only that
+block wrapper was removed. Inline controls follow their own rendering rules.
+
+
+A saved Word checkbox may also wrap one complete table cell. The qualified
+cell contains one paragraph and one text run with the glyph for the saved
+checked state. The adapter preserves the cell, paragraph and glyph layout,
+including the selected font slot. A four-page Word control retained the same
+appearance when the saved cells were lifted out of their control wrappers.

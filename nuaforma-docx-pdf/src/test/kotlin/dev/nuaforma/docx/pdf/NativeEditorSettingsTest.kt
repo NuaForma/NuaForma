@@ -18,7 +18,7 @@ class NativeEditorSettingsTest {
     @TempDir lateinit var temporary: Path
     private val word = PdfFixture.W
     private val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    private val defaults = """<w:hdrShapeDefaults xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml"><o:shapedefaults v:ext="edit" spidmax="2050"/><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1,2"/></o:shapelayout></w:hdrShapeDefaults>"""
+    private val defaults = """<w:hdrShapeDefaults xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml"><o:shapedefaults v:ext="edit" spidmax="2050"><o:colormenu v:ext="edit" strokecolor="red"/></o:shapedefaults><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1,2"/></o:shapelayout></w:hdrShapeDefaults>"""
 
     private fun frame(band: String, y: Int) = """<w:p><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:rect id="${band}Box" style="position:absolute;margin-left:300pt;margin-top:${y}pt;width:110pt;height:24pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;v-text-anchor:top" filled="f" stroked="f"><v:textbox inset="0pt,0pt,0pt,0pt"><w:txbxContent><w:p><w:r><w:t xml:space="preserve">${band.uppercase(java.util.Locale.ROOT)} BOX </w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>"""
 
@@ -28,7 +28,8 @@ class NativeEditorSettingsTest {
         parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString().replace("DejaVu Sans", "Liberation Sans").toByteArray()
         if (metadata) parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString().replace("</w:style>", "<w:next w:val=\"DeliberatelyMissing\"/></w:style>").toByteArray()
         parts["word/document.xml"] = """<w:document xmlns:w="$word" xmlns:r="$office"><w:body><w:p><w:r><w:t>Editor settings report</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Second page retained</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/><w:pgSz w:w="${if (letter) 12240 else 11906}" w:h="${if (letter) 15840 else 16838}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>""".toByteArray()
-        parts["word/header1.xml"] = """<w:hdr xmlns:w="$word"><w:p><w:r><w:t>Header normal</w:t></w:r></w:p>${frame("header", 20)}</w:hdr>""".toByteArray()
+        val headerFrame = frame("header", 20).replace("""stroked="f"""", """stroked="t" strokecolor="#000000" strokeweight="1pt"""")
+        parts["word/header1.xml"] = """<w:hdr xmlns:w="$word"><w:p><w:r><w:t>Header normal</w:t></w:r></w:p>$headerFrame</w:hdr>""".toByteArray()
         parts["word/footer1.xml"] = """<w:ftr xmlns:w="$word"><w:p><w:r><w:t>Footer normal</w:t></w:r></w:p>${frame("footer", height - 52)}</w:ftr>""".toByteArray()
         val editor = """<w:removePersonalInformation/><w:removeDateAndTime/><w:drawingGridHorizontalSpacing w:val="100"/><w:drawingGridVerticalSpacing w:val="284"/><w:drawingGridHorizontalOrigin w:val="1134"/><w:drawingGridVerticalOrigin w:val="1134"/><w:displayHorizontalDrawingGridEvery w:val="0"/><w:displayVerticalDrawingGridEvery w:val="2"/><w:doNotUseMarginsForDrawingGridOrigin/>"""
         parts["word/settings.xml"] = """<w:settings xmlns:w="$word"><w:defaultTabStop w:val="720"/>${if (metadata) defaults + editor + """<w:stylePaneSortMethod w:val="0004"/>""" else ""}</w:settings>""".toByteArray()
@@ -93,11 +94,52 @@ class NativeEditorSettingsTest {
             val docx = ByteArrayOutputStream()
             provider.generate(GenerationRequest(input.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX), FormatRequest(DocumentFormat.DOCX))), docx, GenerationContext())
             val parts = PdfFixture.unzip(docx.toByteArray())
-            assertTrue(parts.getValue("word/settings.xml").decodeToString().contains("hdrShapeDefaults"))
+            val settings = parts.getValue("word/settings.xml").decodeToString()
+            assertTrue(settings.contains("hdrShapeDefaults"))
+            assertTrue(settings.contains("colormenu"))
             assertTrue(parts.getValue("word/webSettings.xml").decodeToString().contains("relyOnVML"))
             assertTrue(parts.getValue("word/header1.xml").decodeToString().contains("HEADER BOX"))
             assertTrue(parts.getValue("word/footer1.xml").decodeToString().contains("FOOTER BOX"))
         }
         assertEquals(0L, Files.list(temporary).use { it.count() })
+    }
+
+    @Test
+    fun `unused header textbox defaults preserve both page bands and reject active VML inheritance`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val fixture = PdfFixture.unzip(source(letter = false, metadata = false))
+        val settings = "word/settings.xml"
+        val inset = """<w:hdrShapeDefaults xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:v="urn:schemas-microsoft-com:vml"><o:shapedefaults v:ext="edit" spidmax="2050">
+            <v:textbox inset="5.85pt,.7pt,5.85pt,.7pt"/></o:shapedefaults></w:hdrShapeDefaults>"""
+        val noShapes = fixture.toMutableMap()
+        for ((file, element) in listOf("word/header1.xml" to "hdr", "word/footer1.xml" to "ftr")) {
+            noShapes[file] = (fixture.getValue(file).decodeToString().substringBefore("<w:p><w:r><w:pict") + "</w:$element>").toByteArray()
+        }
+
+        fun input(parts: Map<String, ByteArray>, value: String): ByteArray = PdfFixture.zip(parts + (
+            settings to parts.getValue(settings).decodeToString().replace("</w:settings>", "$value</w:settings>").toByteArray()
+        ))
+        Loader.loadPDF(support.generate(input(noShapes, ""), "standard")).use { plain ->
+            Loader.loadPDF(support.generate(input(noShapes, inset), "standard")).use { actual ->
+                assertEquals(plain.numberOfPages, actual.numberOfPages)
+                for (page in 0 until plain.numberOfPages) {
+                    assertImagesMatch(PDFRenderer(plain).renderImageWithDPI(page, 96f),
+                        PDFRenderer(actual).renderImageWithDPI(page, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+
+        for (invalid in listOf(input(fixture, inset), input(noShapes, inset.replace(".7pt", "2cm")))) {
+            val failure = assertThrows(dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException::class.java) {
+                dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader(GenerationContext()) { _, _, _ -> "font" }
+                    .read(invalid, inspectImages = true)
+            }
+            assertEquals(settings, failure.part)
+        }
     }
 }

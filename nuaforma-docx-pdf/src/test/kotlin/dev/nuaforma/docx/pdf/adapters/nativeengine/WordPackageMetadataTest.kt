@@ -67,6 +67,17 @@ class WordPackageMetadataTest {
         rejects(parts().also { it["_rels/.rels"] = xml("<Wrong>$link</Wrong>") }, "_rels/.rels")
     }
 
+    @Test
+    fun `rooted custom property links preserve scalar values for document fields`() {
+        val rooted = parts(target = "/$properties")
+        assertEquals(normalize(parts()), normalize(rooted))
+        assertFalse(properties in rooted)
+        assertTrue(rooted.getValue("_rels/.rels").elements().isEmpty())
+        rejects(parts(target = "/$properties", mode = "TargetMode=\"External\""), "_rels/.rels")
+        rejects(parts(target = "//$properties"), "_rels/.rels")
+        rejects(parts(target = "/DocProps/custom.xml"), "_rels/.rels")
+    }
+
     @Test fun `custom property structure and scalar values reject active nested or malformed content`() {
         for (content in listOf(property() + property(), property(pid = "1"), property(pid = "invalid"), property(name = ""),
             property(extra = "linkTarget=\"https://invalid.example/\""), property().replace("D5CDD505", "00000000"),

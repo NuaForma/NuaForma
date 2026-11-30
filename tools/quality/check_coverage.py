@@ -9,18 +9,19 @@ MODULES = (
     "nuaforma-contracts", "nuaforma-core", "nuaforma-template", "nuaforma-docx",
     "nuaforma-docx-pdf", "nuaforma-pdf", "nuaforma-server", "nuaforma-playground",
 )
+NATIVE_DOCX_READER = "dev/nuaforma/docx/pdf/adapters/nativeengine/NativeDocxReader"
 
 
 def validate(root):
     report = ET.parse(root / REPORT).getroot()
-    classes = {node.attrib["name"] for node in report.findall("./package/class")}
+    classes = {node.attrib["name"]: node for node in report.findall("./package/class")}
     for module in MODULES:
         class_root = root / module / "build/classes"
         production = set()
         for language in ("kotlin", "java"):
             main = class_root / language / "main"
             production.update(path.relative_to(main).as_posix()[:-6] for path in main.rglob("*.class"))
-        if not production or not classes.intersection(production):
+        if production.isdisjoint(classes):
             raise ValueError(f"Missing production coverage inventory for {module}")
         has_tests = any(path for language in ("kotlin", "java")
                         for path in (class_root / language / "test").rglob("*.class"))
@@ -31,8 +32,13 @@ def validate(root):
         for module in MODULES for language in ("java", "kotlin")
         for path in (root / module / f"build/classes/{language}/main").rglob("*.class")
     }
-    if classes - all_production:
+    if classes.keys() - all_production:
         raise ValueError("Coverage contains non-production classes")
+    if NATIVE_DOCX_READER in all_production:
+        reader = classes.get(NATIVE_DOCX_READER)
+        reader_lines = reader.find("counter[@type='LINE']") if reader is not None else None
+        if reader_lines is None or int(reader_lines.get("covered", "0")) == 0:
+            raise ValueError("No coverage recorded for NativeDocxReader; check JaCoCo instrumentation")
     counters = {node.attrib["type"]: node.attrib for node in report.findall("counter")}
     if int(counters.get("LINE", {}).get("covered", "0")) <= 0:
         raise ValueError("No covered production lines were recorded")

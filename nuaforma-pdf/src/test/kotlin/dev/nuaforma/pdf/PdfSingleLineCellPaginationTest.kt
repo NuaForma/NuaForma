@@ -20,18 +20,21 @@ class PdfSingleLineCellPaginationTest {
     }
 
     @Test
-    fun `packing several physical lines still rejects unsupported cell keeps`() {
+    fun `keep lines still rejects a spanning cell before the final row`() {
         val runs = listOf(PdfTextRun("FIRST", font), PdfLineBreak(font), PdfTextRun("SECOND", font))
-        val error = assertThrows(PdfRenderException::class.java) { render(runs, keep = true, widow = false) }
+        val error = assertThrows(PdfRenderException::class.java) { render(runs, keep = true, widow = false, finalRow = false) }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
         assertEquals("Paragraph pagination rules inside table cells are not qualified", error.message)
     }
 
-    private fun render(runs: List<PdfInline>, keep: Boolean, widow: Boolean): List<*> {
+    private fun render(runs: List<PdfInline>, keep: Boolean, widow: Boolean, finalRow: Boolean = true): List<*> {
         val paragraph = PdfParagraph(runs,
             format = PdfParagraphFormat(exactLineHeight = 20f, keepLines = keep, widowControl = widow))
         val cell = PdfTableCell(listOf(paragraph), columnSpan = 2)
-        val table = PdfTable(listOf(100f, 100f), listOf(PdfTableRow(listOf(cell))))
+        val firstRow = PdfTableRow(listOf(cell))
+        val rows = if (finalRow) listOf(firstRow) else listOf(firstRow,
+            PdfTableRow(List(2) { PdfTableCell(listOf(PdfParagraph(listOf(PdfTextRun("TAIL", font))))) }))
+        val table = PdfTable(listOf(100f, 100f), rows)
         return DocumentLayouter.plain(PdfDocument(page, listOf(table), PdfFlow()), metrics, PdfRenderControl()).pages
     }
 }

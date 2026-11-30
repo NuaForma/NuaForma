@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 
 class NativeCompleteCellMarginsTest {
     private fun read(partial: Boolean, nestedAlignment: String? = null, splittable: Boolean = false,
-        automatic: Boolean = false, differentBorders: Boolean = false): PdfTable {
+        automatic: Boolean = false, differentBorders: Boolean = false, extraParentRow: Boolean = false): PdfTable {
         val parts = PdfFixture.parts()
         val settings = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
@@ -46,10 +46,12 @@ class NativeCompleteCellMarginsTest {
             val hostMargins = sides.entries.joinToString("") { (name, width) ->
                 """<w:$name w:type="dxa" w:w="$width"/>"""
             }
+            val extraRow = if (extraParentRow)
+                """<w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="6000"/></w:tcPr><w:p/></w:tc></w:tr>""" else ""
             """<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="6000"/><w:tblLayout w:type="fixed"/>
                 <w:tblCellMar>$hostMargins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid>
                 <w:tr>$keep<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="6000"/></w:tcPr>
-                <w:p><w:r><w:t>Before</w:t></w:r></w:p>$table<w:p><w:r><w:t>After</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"""
+                <w:p><w:r><w:t>Before</w:t></w:r></w:p>$table<w:p><w:r><w:t>After</w:t></w:r></w:p></w:tc></w:tr>$extraRow</w:tbl>"""
         }
         val path = "word/document.xml"
         val paragraph = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r></w:p>"
@@ -80,9 +82,17 @@ class NativeCompleteCellMarginsTest {
     }
 
     @Test
-    fun `nested tables still reject split parent rows at the source row`() {
+    fun `a fixed one-row parent can contain one fixed nested table even if Word permits splitting`() {
+        val row = read(partial = false, nestedAlignment = "right", splittable = true).rows.single()
+        assertEquals(true, row.allowSplit)
+        val nested = row.cells.single().blocks[1] as PdfTable
+        assertEquals(PdfTableAlignment.RIGHT, nested.alignment)
+    }
+
+    @Test
+    fun `nested tables still reject split multi-row parents at the source row`() {
         val error = assertThrows(NativeDocxReadException::class.java) {
-            read(partial = false, nestedAlignment = "right", splittable = true)
+            read(partial = false, nestedAlignment = "right", splittable = true, extraParentRow = true)
         }
         assertEquals("Nested tables require every row of the parent table to stay together", error.message)
     }

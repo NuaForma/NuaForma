@@ -54,7 +54,8 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                     defaultValue = "pdfa-3b", allowedValues = PdfOutputProfile.entries.map { it.id }),
                 OptionDefinition("version", OptionType.STRING, "1.4 for PDF/A-1b, otherwise 1.7; must match profile", allowedValues = listOf("1.4", "1.7")),
                 OptionDefinition("fontMode", OptionType.STRING, "Fonts are always embedded for native PDF; supplied faces are checked", defaultValue = "preserve", allowedValues = listOf("preserve", "validate", "embed")),
-                OptionDefinition("fonts", OptionType.ARRAY, "Private family/face/resource declarations; no font substitution"))),
+                OptionDefinition("fonts", OptionType.ARRAY, "Private family/face/resource declarations"),
+                OptionDefinition("wordFontAlternates", OptionType.BOOLEAN, "Allow a DOCX-saved alternate family when its primary family is unavailable", defaultValue = false))),
             generalOptions = original.generalOptions)
     }
 
@@ -105,7 +106,7 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
         val declared = capabilities().outputOptions[request.requirements.output.format].orEmpty().map { it.name }.toSet()
         if (request.requirements.output.options.keys.any { it !in declared } || request.requirements.options.extensions.isNotEmpty())
             fail(DiagnosticCodes.UNSUPPORTED_OPTION, RejectionReason.UNRECOGNIZED_PDF_OPTIONS)
-        val options = request.requirements.output.options.filterKeys { it in setOf("fonts", "fontMode") } + ("profile" to "standard")
+        val options = request.requirements.output.options.filterKeys { it in setOf("fonts", "fontMode", "wordFontAlternates") } + ("profile" to "standard")
         val requirements = GenerationRequirements(request.requirements.input, FormatRequest(DocumentFormat.PDF, options),
             GenerationOptions(locale = request.requirements.options.locale, timeZone = request.requirements.options.timeZone))
         return render(GenerationRequest(request.template, requirements, request.data, request.resources), output, context, true)
@@ -190,14 +191,37 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
             val options = PdfOptions.read(request.requirements.output.options)
             val fonts = suppliedFonts(request, context)
             val availableFonts = fonts.associateBy { it.family.lowercase(Locale.ROOT) to it.face }
+            val registeredFamilies = availableFonts.keys.map { it.first }.toSet()
+            val postScriptFamilies by lazy {
+                availableFonts.asSequence().filter { it.key.second == "regular" }.flatMap { (key, font) ->
+                    font.postScriptNames.asSequence().map { name -> name.lowercase(Locale.ROOT) to key.first }
+                }.groupBy({ it.first }, { it.second }).mapValues { (_, matches) -> matches.distinct().singleOrNull() }
+            }
+
+            var fontAlternates = emptyMap<String, String>()
+            val reportedAlternates = mutableSetOf<Pair<String, String>>()
 
             fun resolvedFont(family: String, bold: Boolean, italic: Boolean): NativePdfFont {
-                val name = family.lowercase(Locale.ROOT)
+                val requestedName = family.lowercase(Locale.ROOT)
+                // Word may save the same typeface under its PostScript name, with word separators.
+                val name = if (requestedName in registeredFamilies) requestedName
+                    else postScriptFamilies[requestedName.replace(" ", "")] ?: requestedName
                 val face = when { bold && italic -> "boldItalic"; bold -> "bold"; italic -> "italic"; else -> "regular" }
-                return availableFonts[name to face]
-                    ?: if (bold) availableFonts[name to if (italic) "italic" else "regular"]
-                        ?: missingFont(context, family, face)
-                    else missingFont(context, family, face)
+                fun localFace(key: String) = availableFonts[key to face]
+                    ?: if (bold) availableFonts[key to if (italic) "italic" else "regular"] else null
+                localFace(name)?.let { return it }
+                if (name !in registeredFamilies) {
+                    val alternate = fontAlternates[requestedName]?.lowercase(Locale.ROOT)?.let(::localFace)
+                    if (alternate != null) {
+                        if (reportedAlternates.add(requestedName to face)) {
+                            context.logging.operation("NATIVE_PDF_DECLARED_FONT_ALTERNATE_USED")
+                            context.logging.trace("NATIVE_PDF_DECLARED_FONT_ALTERNATE", mapOf("primary" to family,
+                                "alternate" to alternate.family, "requestedFace" to face, "selectedFace" to alternate.face))
+                        }
+                        return alternate
+                    }
+                }
+                missingFont(context, family, face)
             }
 
             val usedFonts = linkedMapOf<Pair<String, String>, NativePdfFont>()
@@ -227,9 +251,24 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                 return "font${usedFonts.keys.indexOf(identity)}"
             }
 
-            val reader = NativeDocxReader(context, ::fontReference) { family, bold, italic ->
-                bold && resolvedFont(family, bold, italic).face == if (italic) "italic" else "regular"
+            val symbolCoverage = mutableMapOf<NativePdfFont, Boolean?>()
+            fun coversRoundedSquare(font: NativePdfFont): Boolean? {
+                if (font in symbolCoverage) return symbolCoverage[font]
+                val covers = try {
+                    font.source().openStream().use { java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, it).canDisplay(0x25A2) }
+                } catch (_: java.awt.FontFormatException) { null }
+                symbolCoverage[font] = covers
+                return covers
             }
+
+            val reader = NativeDocxReader(context, ::fontReference,
+                syntheticBold = { family, bold, italic ->
+                    bold && resolvedFont(family, bold, italic).face == if (italic) "italic" else "regular"
+                }, roundedSquareFallback = { family ->
+                    val alternate = availableFonts["cambria math" to "regular"]
+                    if (alternate != null && coversRoundedSquare(resolvedFont(family, false, false)) == false &&
+                        coversRoundedSquare(alternate) == true) fontReference(alternate.family, false, false) else null
+                }, registerAlternates = if (options.wordFontAlternates) { alternates -> fontAlternates = alternates } else null)
             val imageFonts = mutableMapOf<Triple<String, Boolean, Boolean>, java.awt.Font>()
             val document = reader.read(filled.toByteArray(), { family, bold, italic ->
                 imageFonts.getOrPut(Triple(family.lowercase(Locale.ROOT), bold, italic)) {

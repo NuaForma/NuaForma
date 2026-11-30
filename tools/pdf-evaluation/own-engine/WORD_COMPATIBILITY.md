@@ -19,7 +19,7 @@ The DOCX adapter translates a qualified GDI EMF subset into request-local PNG pi
 
 Records cover solid/null brushes, basic/extended pens, lines, polygons, Bezier paths, rectangles, ellipses, rounded rectangles, bounded transforms/clipping, saved contexts, RGB source-copy DIBs and explicitly positioned text. Text uses configured physical font bytes and existing permission checks. There is no system-font substitution, Office invocation or external resource loading.
 
-Unknown records, EMF+ comments, GDI escapes, unsupported bitmaps and unqualified modes reject with an image-part diagnostic. Playground cleanup can remove that image and its reference while preserving surrounding band text and notes. Resource-limit/cancellation failures are not removable formatting.
+A single qualified EMF multiformat comment can carry a PDF alternative alongside ordinary GDI records. The conversion draws the classic EMF records and leaves the alternative untouched. Unknown records, EMF+ comments, GDI escapes, unsupported bitmaps and unqualified modes reject with an image-part diagnostic. Playground cleanup can remove that image and its reference while preserving surrounding band text and notes. Resource-limit/cancellation failures are not removable formatting.
 
 Limits include 4 MiB input, 20,000 records, 256 object handles, 32 saved contexts, 32,000 points and 64 clip operations. Raster limits are 4096 pixels per edge and 4,194,304 cumulative pixels per translation, alongside existing request byte limits. Identical image/size combinations share request-local results.
 
@@ -45,3 +45,35 @@ These are unaligned measurements, not a pixel-identity claim or a relaxed assert
 Playground impact: fewer unnecessary removals, focused image failures and original numeric values in cleanup explanations. No new production cleanup endpoint or permissive conversion mode is introduced.
 
 References: [paragraph marks](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.paragraphmarkrunproperties?view=openxml-3.0.1), [linked styles](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.linkedstyle?view=openxml-3.0.1), [style-pane filters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.stylepaneformatfilter?view=openxml-3.0.1), [EMF](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/).
+
+
+## Placeable WMF pictures
+
+The native adapter renders placeable WMF pictures with a matching anisotropic
+window, solid fills, null pens and filled polygon commands. Frame checksums,
+record sizes, object handles, points and cumulative raster size are validated
+before output. Unsupported records identify the media part for Playground
+cleanup. The raster uses the existing local PNG transport and shared image
+budgets. [Microsoft's WMF format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/ba5458c6-e885-41e6-b5d7-d54ef9e1065f)
+
+A4 and Letter controls cover the same shape in body and page bands in standard
+PDF and PDF/A-3b. The outer bounds of the painted areas differ from Word by at
+most one pixel at 96 dpi. Raster sampling inside the shape differs between
+renderers. An unknown drawing command fails in both profiles.
+
+
+## Saved Word Editor review state
+
+The adapter validates the recognized saved writing-style review decisions
+and writing goals before excluding the auxiliary editor part from the print
+model. The document's normal bookmarks and content retain their own rules.
+Unknown state, extension or workflow content remains unsupported. A
+four-page Word control was pixel-identical with the editor part removed.
+[Microsoft's Word Editor observation state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-ointxml/c811a731-c259-4712-ad74-3df0f25ca913)
+
+
+The Word setting that resaves displayed placeholder text is inert when none
+of the retained controls displays a placeholder. The adapter validates the
+boolean setting and guards displayed placeholders separately. A four-page
+Word control was pixel-identical with that setting removed.
+[OOXML placeholder resave setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.formsdesign?view=openxml-3.0.1)

@@ -6,10 +6,11 @@ internal data class TablePlacement(val row: Int, val column: Int, val cell: PdfT
 internal fun PdfTable.placements(): List<TablePlacement> {
     val occupied = Array(rows.size) { BooleanArray(columnWidths.size) }
     val result = mutableListOf<TablePlacement>()
+    val fixedGeometry = widthPolicy == PdfTableWidthPolicy.FIXED || hasSavedAutomaticOmittedGrid()
     rows.forEachIndexed { rowIndex, row ->
         val first = row.omittedLeadingColumns
         val end = columnWidths.size - row.omittedTrailingColumns
-        require(first < end && (first == 0 && end == columnWidths.size || widthPolicy == PdfTableWidthPolicy.FIXED)) {
+        require(first < end && (first == 0 && end == columnWidths.size || fixedGeometry)) {
             "Omitted columns require a nonempty fixed table grid"
         }
         var column = first
@@ -28,6 +29,28 @@ internal fun PdfTable.placements(): List<TablePlacement> {
             if (first == 0 && end == columnWidths.size) "Uncovered table grid" else "Table grid occupancy conflicts with omitted columns"
         }
     }
-    require(rows.none { it.allowSplit } || result.none { it.cell.rowSpan > 1 || it.cell.blocks.any { b -> b is PdfTable } }) { "Combined split/merged/nested rows are outside the trial profile" }
+    if (rows.any { it.allowSplit }) {
+        require(result.none { it.cell.rowSpan > 1 } &&
+            (result.none { it.cell.blocks.any { block -> block is PdfTable } } || requiresWholeNestedRow())) {
+            "Combined split/merged/nested rows are outside the trial profile"
+        }
+    }
     return result
 }
+
+internal fun PdfTable.requiresWholeNestedRow(): Boolean {
+    if (rows.singleOrNull()?.allowSplit != true || widthPolicy != PdfTableWidthPolicy.FIXED ||
+        repeatedHeaderRows != 0 || textRelativeTopOffset != null) return false
+    val child = rows.single().cells.flatMap { it.blocks.filterIsInstance<PdfTable>() }.singleOrNull()
+    return child?.widthPolicy == PdfTableWidthPolicy.FIXED
+}
+
+
+internal fun PdfTable.hasSavedAutomaticOmittedGrid(): Boolean =
+    widthPolicy == PdfTableWidthPolicy.AUTO_FIT && preferredWidth == null && border != null && repeatedHeaderRows == 0 &&
+        alignment == PdfTableAlignment.LEFT && rows.size >= 2 && columnWidths.size >= 2 && rows.withIndex().all { (index, row) ->
+            row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == if (index == 0) 1 else 0
+        } && rows.all { row -> row.continuationParagraph == null &&
+            row.cells.all { it.rowSpan == 1 && !it.protectPreferredWidth && !it.keepContentUnbroken &&
+                it.preferredWidth?.points != null && it.blocks.all { block -> block is PdfParagraph } }
+        }

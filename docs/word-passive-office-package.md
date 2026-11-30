@@ -5,6 +5,14 @@ This unreleased source profile admits bounded, validated resources without treat
 - A single empty `mso-contentType` processing instruction before the root of `customXml/itemN.xml` is accepted. Other instructions, nonempty arguments, duplicate instructions, instructions inside/after the root, DTDs and entities remain errors. Generic XML parsing remains strict; malformed conversion-copy diagnostics identify the offending part.
 - Internally owned, unbound custom XML data is excluded only from the private print model. Source #250 extends the original Office property-panel root allowlist to arbitrary passive data, after bounded ownership, relationship, content-type and optional datastore-property checks. Data, schema references and code-like strings are never executed, fetched or treated as template instructions. Any Word data binding remains an error. Bibliography namespace content and parts whose datastore properties declare the bibliography schema retain separate strict bibliography admission, including foreign or malformed-root rejection.
 - `word/stylesWithEffects.xml` requires its matching relationship/content type and equivalent supported ordinary styles/defaults. XML prefix, property order and equivalent on/off spelling do not create false differences. Additional ordinary styles must be unused and nondefault. Active or divergent formatting remains unsupported. Cleanup of that failure removes the auxiliary part rather than ordinary styles or story text.
+
+A qualified ordinary paragraph style can supply an explicit font, size and
+color when its effect copy omits the run properties. An East Asian font slot
+can repeat the same qualified family as the Latin slots.
+For legacy compatibility mode 14, the ordinary style also takes precedence
+over a qualified saved copy of after-spacing, explicit Latin font aliases,
+themed text color and a single themed bottom rule. Other differences retain
+the source diagnostic. [Microsoft's styles-with-effects specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/6d73a0c5-2d94-461e-81c8-843ad0e911a6)
 - Empty or internally owned font-table relationships and bounded `.ttf`/`.odttf` resources are accepted after graph/identity checks. Source font declarations are excluded from the private print model; font bytes are not decoded or installed. The caller must still supply every used face through the existing font catalogue. Missing fonts remain an error.
 - Internal PNG/JPEG theme-image relationships are accepted when complete and unused by printed theme-style references. Missing, external, orphaned and ambiguous resources remain errors. Active theme-style use with these images is not qualified.
 
@@ -27,6 +35,8 @@ Data parts remain bounded to `item1.xml` through `item99.xml`, with at most 16,3
 The untouched custom-data graph is checked before DOCX serialization can drop malformed relationships or normalize content-type failures. Development errors identify the original part and XML path without including stored payload text. The reader independently repeats graph admission for the print interpretation.
 
 Case-consistent `customXml` directory spelling variants are qualified for these owned data graphs, with exact relationship targets. This does not introduce case-insensitive OPC path lookup or admit orphan parts. The empty Office processing-instruction exception described above is unchanged; other processing instructions and DTD/entity content remain errors.
+
+Internal relationships for custom XML data, its datastore properties and `docProps/custom.xml` can also use an exact path rooted at the package, such as `/customXml/item1.xml`. Relative and rooted references to the same data part together are ambiguous and still rejected. [Microsoft's package-part documentation](https://learn.microsoft.com/en-us/dotnet/api/system.io.packaging.packagepart.createrelationship)
 
 Synthetic A4/Letter sources under `unbound-custom-xml` extend the existing passive-package fixtures with two owned application-data graphs, including unfinished template-looking and code-like strings. Their independently exported Word pages reuse existing immutable goldens only after exact raster equality. Regression checks cover all four PDF profiles, source/cleanup preservation, malformed and active graphs, node budgets, cancellation and simultaneous tenants. No font catalogue, template value, visible layout or output profile is selected by stored data.
 

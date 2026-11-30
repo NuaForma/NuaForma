@@ -1,5 +1,6 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
+import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import java.util.Locale
@@ -11,7 +12,8 @@ internal object NativeDocxFields {
     data class Instruction(val kind: String, val argument: String? = null, val linked: Boolean = false,
         val restart: Int? = null, val repeat: Boolean = false, val headingReset: Int? = null,
         val firstLevel: Int = 0, val lastLevel: Int = 2, val directOutlineLevels: Boolean = false,
-        val literal: String? = null, val mergeFormat: Boolean = false, val charFormat: Boolean = false)
+        val literal: String? = null, val mergeFormat: Boolean = false, val charFormat: Boolean = false,
+        val contentsStyles: Map<String, Int> = emptyMap(), val contentsOutline: Boolean = false)
 
     data class Form(val data: XmlElement, val properties: XmlElement?)
 
@@ -52,6 +54,7 @@ internal object NativeDocxFields {
         var first = 0; var last = 2
         var mergeFormat = false; var charFormat = false
         val seen = mutableSetOf<String>()
+        var contentsStyles = emptyMap<String, Int>()
         while (cursor < tokens.size) {
             val switch = next().lowercase(Locale.ROOT)
             if (switch == "\\*") {
@@ -77,14 +80,38 @@ internal object NativeDocxFields {
                     if (range.size != 2 || range[0] !in 1..9 || range[1] !in range[0]..9) fail("Invalid contents levels")
                     first = range[0] - 1; last = range[1] - 1
                 }
+                kind == "TOC" && switch == "\\t" -> {
+                    val arguments = next()
+                    if (!quotations[cursor - 1]) fail("Contents style selection must be quoted")
+                    contentsStyles = contentsStyles(arguments, fail)
+                }
                 kind == "TOC" && switch in setOf("\\u", "\\z") -> Unit
                 else -> fail("Unsupported field switch")
             }
         }
-        if (kind == "TOC" && "\\o" !in seen) fail("Contents require explicit outline levels")
+        if (kind == "TOC" && "\\o" !in seen && contentsStyles.isEmpty())
+            fail("Contents require explicit outline levels or paragraph styles")
+        if (contentsStyles.isNotEmpty() && "\\u" in seen)
+            fail("Combining explicit contents styles with directly assigned outline levels is outside this profile")
         if (kind == "SEQ" && (repeat && (restart != null || reset != null || "\\n" in seen) || restart != null && reset != null)) fail("Conflicting sequence switches")
         if (mergeFormat && charFormat) fail("Conflicting sequence formatting switches")
-        return Instruction(kind, argument, linked, restart, repeat, reset, first, last, "\\u" in seen, literal, mergeFormat, charFormat)
+        return Instruction(kind, argument, linked, restart, repeat, reset, first, last, "\\u" in seen, literal,
+            mergeFormat, charFormat, contentsStyles, "\\o" in seen)
+    }
+
+    private fun contentsStyles(value: String, fail: (String) -> Nothing): Map<String, Int> {
+        val hasComma = ',' in value
+        val hasSemicolon = ';' in value
+        if (hasComma == hasSemicolon) fail("Contents styles require one unambiguous list separator")
+        val parts = value.split(if (hasComma) ',' else ';').map(String::trim)
+        if (parts.size !in 2..128 || parts.size % 2 != 0) fail("Invalid contents style and level pairs")
+        val styles = linkedMapOf<String, Int>()
+        for ((name, rank) in parts.chunked(2)) {
+            if (name.isEmpty() || name.length > 253 || name.any(Char::isISOControl)) fail("Invalid contents style name")
+            val level = rank.singleOrNull()?.takeIf { it in '1'..'9' }?.digitToInt()?.minus(1) ?: fail("Invalid contents style level")
+            if (styles.putIfAbsent(name.lowercase(Locale.ROOT), level) != null) fail("Duplicate contents style")
+        }
+        return styles
     }
 
     fun isPageCount(kind: String): Boolean = kind in setOf("PAGE", "NUMPAGES", "SECTIONPAGES")
@@ -119,6 +146,95 @@ internal object NativeDocxFields {
             end.attributes.keys.all { it.namespaceURI == W && it.localPart == "id" } &&
             listOf(start, end).all { it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { child -> child.text.isBlank() } }
     }
+
+    /** Move a legacy form's saved bookmark outside its instruction before either field pass. */
+    fun normalizeFormBookmarks(root: XmlElement, context: GenerationContext, omitCheckboxBookmark: (String) -> Unit,
+        focus: (XmlElement) -> Unit, fail: (String) -> Nothing) {
+        val startName = QName(W, "bookmarkStart")
+        val endName = QName(W, "bookmarkEnd")
+        val paragraphName = QName(W, "p")
+        val runName = QName(W, "r")
+        val flags = QName(W, "fldChar")
+        val forms = mapOf(QName(W, "textInput") to "FORMTEXT", QName(W, "checkBox") to "FORMCHECKBOX")
+        val allowedContainers = setOf("body", "tc", "hdr", "ftr", "txbxContent", "footnote", "endnote")
+        val counts by lazy {
+            root.descendants().filter { node ->
+                context.checkActive()
+                node.name == startName || node.name == endName
+            }.groupingBy { it.name to it.attribute(W, "id") }.eachCount()
+        }
+
+        fun marker(run: XmlElement) = run.takeIf { it.name == runName }?.elements()?.singleOrNull { it.name == flags }
+        fun phase(run: XmlElement) = marker(run)?.attribute(W, "fldCharType")
+        for (container in root.descendants().filter { it.name.namespaceURI == W && it.name.localPart in allowedContainers }.toList()) {
+            for (paragraph in container.elements().filter { it.name == paragraphName }) {
+                context.checkActive()
+                val children = paragraph.children.mapIndexedNotNull { index, child -> (child as? XmlElement)?.let { index to it } }
+                val removals = mutableSetOf<XmlElement>()
+                for (position in 0 until children.lastIndex) {
+                    context.checkActive()
+                    val (beginIndex, begin) = children[position]
+                    val (startIndex, start) = children[position + 1]
+                    if (start.name != startName) continue
+                    val control = marker(begin)?.takeIf { it.attribute(W, "fldCharType") == "begin" } ?: continue
+                    val data = control.elements().singleOrNull { it.name == QName(W, "ffData") } ?: continue
+                    val command = data.elements().mapNotNull { forms[it.name] }.singleOrNull() ?: continue
+                    val formName = data.elements().singleOrNull { it.name == QName(W, "name") }?.attribute(W, "val")
+                    focus(start)
+                    if (formName == null || formName != start.attribute(W, "name") || !formName.matches(formBookmarkName))
+                        fail("Invalid bookmark name around a legacy form")
+                    val finish = formBookmarkEnd(children, position + 2, command, context, ::phase, fail)
+                    val end = children.getOrNull(finish + 1)?.second
+                    val id = start.attribute(W, "id")
+                    if (end == null || end.name != endName || !ownedBookmarkMarkers(start, end) ||
+                        counts[startName to id] != 1 || counts[endName to id] != 1)
+                        fail("Invalid bookmark range around a legacy form")
+                    if (command == "FORMTEXT") {
+                        paragraph.children[beginIndex] = start
+                        paragraph.children[startIndex] = begin
+                    } else {
+                        removals += start
+                        removals += end
+                        omitCheckboxBookmark(formName)
+                    }
+                }
+                if (removals.isNotEmpty()) paragraph.children.removeAll(removals)
+            }
+        }
+    }
+
+    private fun formBookmarkEnd(siblings: List<Pair<Int, XmlElement>>, begin: Int, command: String,
+        context: GenerationContext, markerPhase: (XmlElement) -> String?, fail: (String) -> Nothing): Int {
+        val instructionText = QName(W, "instrText")
+        val format = QName(W, "rPr")
+        val code = StringBuilder()
+        var separated = false
+        for (position in begin until minOf(siblings.size, begin + 256)) {
+            context.checkActive()
+            val node = siblings[position].second
+            if (node.name != QName(W, "r")) fail("Unsupported content inside a legacy form bookmark")
+            when (markerPhase(node)) {
+                "separate" -> {
+                    if (separated || instruction(code.toString(), fail).kind != command) fail("Invalid legacy form bookmark instruction")
+                    separated = true
+                }
+                "end" -> return position.takeIf { separated } ?: fail("Missing legacy form bookmark separator")
+                null -> if (!separated) {
+                    for (item in node.elements()) {
+                        if (item.name == format) continue
+                        if (item.name != instructionText || item.elements().isNotEmpty()) fail("Invalid legacy form bookmark instruction")
+                        val text = item.children.filterIsInstance<XmlText>().joinToString("") { it.text }
+                        if (text.length > 2_048 - code.length) fail("Field instruction budget exceeded")
+                        code.append(text)
+                    }
+                }
+                else -> fail("Nested legacy form bookmarks are not qualified")
+            }
+        }
+        fail("Missing legacy form bookmark end")
+    }
+
+    private val formBookmarkName = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
 
     // The control stores formatting for newly inserted text and its delimiting mark.
     // The saved contents use the runs and styles already present in the body.
@@ -342,10 +458,11 @@ internal object NativeDocxFields {
                     val tail = paragraph.elements().any { !local(it, "pPr") }
                     if (tail && (depth != 0 || cacheOnClosingLine))
                         fail("Text after multi-paragraph contents requires a separate paragraph")
-                    if (paragraph.elements().any { local(it, "pPr") && it.elements().any { p -> local(p, "sectPr") } })
+                    val sectionEnd = paragraph.elements().any { local(it, "pPr") && it.elements().any { p -> local(p, "sectPr") } }
+                    if (sectionEnd && (!local(container, "body") || depth != 0 || tail || cacheOnClosingLine))
                         fail("Contents crosses a section boundary")
-                    // A closing field marker alone is invisible and does not own the ordinary paragraph after it.
-                    if (!tail) container.children.remove(paragraph)
+                    // An otherwise empty closing paragraph can own a real section break.
+                    if (!tail && !sectionEnd) container.children.remove(paragraph)
                 }
                 if (depth == 0) { multi = false; beginning = null }
             }

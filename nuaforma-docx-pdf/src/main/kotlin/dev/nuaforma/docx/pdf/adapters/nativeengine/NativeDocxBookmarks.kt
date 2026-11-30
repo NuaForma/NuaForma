@@ -16,12 +16,17 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
             focus(node)
             if (!isWord(node, "bookmarkStart")) reject("Invalid editing bookmark namespace")
         }
+        val rowMarkers = rowsWithBookmarks(root)
+        for (row in rowMarkers) for (marker in row.elements().filter(::hasBookmarkName)) {
+            focus(marker)
+            if (!bookmark(marker)) reject("Invalid row bookmark namespace")
+        }
         val cellEnds = cellsWithBookmarkEnds(root)
         for (cell in cellEnds) for (marker in cell.elements().filter { it.name.localPart == "bookmarkEnd" }) {
             focus(marker)
             if (!isWord(marker, "bookmarkEnd")) reject("Invalid cell bookmark namespace")
         }
-        if (editing.isNotEmpty() || cellEnds.isNotEmpty() ||
+        if (editing.isNotEmpty() || cellEnds.isNotEmpty() || rowMarkers.isNotEmpty() ||
             root.descendants().any { isWord(it, "tbl") && it.elements().any { child -> isWord(child, "bookmarkEnd") } }) {
             validate(root, focus, reject)
         }
@@ -71,7 +76,8 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
     fun normalize(root: XmlElement, focus: (XmlElement) -> Unit, reject: (String) -> Nothing): Set<String> {
         val bodies = root.descendants().filter { isWord(it, "body") && it.elements().any(::bookmark) }.toList()
         val cells = cellsWithBookmarkEnds(root)
-        if (bodies.isEmpty() && cells.isEmpty()) return emptySet()
+        val rows = rowsWithBookmarks(root)
+        if (bodies.isEmpty() && cells.isEmpty() && rows.isEmpty()) return emptySet()
         validate(root, focus, reject)
         val names = root.descendants().filter { isWord(it, "bookmarkStart") }
             .associate { it.attribute(word, "id") to it.attribute(word, "name") }
@@ -80,17 +86,34 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
         for (cell in cells) {
             context.checkActive()
             val content = cell.elements().dropWhile { isWord(it, "tcPr") }
-            val ends = content.takeWhile { isWord(it, "bookmarkEnd") }
-            focus(cell.elements().first { it.name.localPart == "bookmarkEnd" })
-            val paragraph = content.getOrNull(ends.size)?.takeIf { isWord(it, "p") }
-                ?: reject("Cell bookmark ends require an adjacent leading paragraph")
-            if (ends.isEmpty() || content.drop(ends.size).any { it.name.localPart == "bookmarkEnd" })
-                reject("Cell bookmark ends must precede the first paragraph")
-            val properties = paragraph.elements().firstOrNull()?.takeIf { isWord(it, "pPr") }
-            val index = properties?.let { paragraph.children.indexOf(it) + 1 } ?: 0
-            cell.children.removeAll(ends.toSet())
-            paragraph.children.addAll(index, ends)
+            val moved = mutableSetOf<XmlElement>()
+            var cursor = 0
+            while (cursor < content.size) {
+                context.checkActive()
+                if (!isWord(content[cursor], "bookmarkEnd")) {
+                    cursor++
+                    continue
+                }
+                val previous = content.getOrNull(cursor - 1)
+                val start = cursor
+                while (cursor < content.size && isWord(content[cursor], "bookmarkEnd")) cursor++
+                val ends = content.subList(start, cursor)
+                focus(ends.first())
+                val next = content.getOrNull(cursor)?.takeIf { isWord(it, "p") }
+                    ?: reject("Cell bookmark ends require an adjacent following paragraph")
+                if (previous == null) {
+                    val properties = next.elements().firstOrNull()?.takeIf { isWord(it, "pPr") }
+                    val index = properties?.let { next.children.indexOf(it) + 1 } ?: 0
+                    next.children.addAll(index, ends)
+                } else {
+                    if (!isWord(previous, "p")) reject("Interior cell bookmark ends must follow a paragraph")
+                    previous.children.addAll(ends)
+                }
+                moved.addAll(ends)
+            }
+            cell.children.removeAll(moved)
         }
+        for (row in rows) normalizeCollapsedRowBookmarks(row, focus, reject)
         for (body in bodies) normalizeBody(body, focus, reject)
         return blockEndedRanges
     }
@@ -178,6 +201,37 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
         }
         for ((paragraph, nodes) in append) paragraph.children.addAll(nodes)
     }
+
+    private fun normalizeCollapsedRowBookmarks(row: XmlElement, focus: (XmlElement) -> Unit, reject: (String) -> Nothing) {
+        val children = row.elements()
+        val moved = mutableSetOf<XmlElement>()
+        for ((index, start) in children.withIndex()) {
+            context.checkActive()
+            if (!hasBookmarkName(start) || start in moved) continue
+            focus(start)
+            val end = children.getOrNull(index + 1)
+            val before = children.getOrNull(index - 1)
+            val after = children.getOrNull(index + 2)
+            if (!isWord(start, "bookmarkStart") || end == null || !isWord(end, "bookmarkEnd") ||
+                start.attribute(word, "id") != end.attribute(word, "id") || before == null || !isWord(before, "tc") ||
+                after == null || !isWord(after, "tc")) {
+                reject("Row bookmarks require a collapsed pair between table cells")
+            }
+            val paragraph = after.elements().firstOrNull { !isWord(it, "tcPr") }?.takeIf { isWord(it, "p") }
+                ?: reject("Row bookmarks require an adjacent cell paragraph")
+            val properties = paragraph.elements().firstOrNull()?.takeIf { isWord(it, "pPr") }
+            val at = properties?.let { paragraph.children.indexOf(it) + 1 } ?: 0
+            paragraph.children.addAll(at, listOf(start, end))
+            moved.add(start)
+            moved.add(end)
+        }
+        row.children.removeAll(moved)
+    }
+
+    private fun rowsWithBookmarks(root: XmlElement): List<XmlElement> = root.descendants()
+        .filter { isWord(it, "tr") && it.elements().any(::hasBookmarkName) }.toList()
+
+    private fun hasBookmarkName(node: XmlElement) = node.name.localPart in setOf("bookmarkStart", "bookmarkEnd")
 
     private fun cellsWithBookmarkEnds(root: XmlElement): List<XmlElement> = root.descendants()
         .filter { isWord(it, "tc") && it.elements().any { child -> child.name.localPart == "bookmarkEnd" } }.toList()

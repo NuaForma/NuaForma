@@ -61,17 +61,11 @@ class OwnEnginePaginationTest {
         assertTrue(first.format.widowControl)
     }
 
-    @Test fun `invalid pagination toggles and unqualified cell keeps are rejected`() {
+    @Test fun `invalid pagination toggles are rejected`() {
         for (flag in listOf("keepNext", "keepLines", "widowControl", "pageBreakBefore")) {
             val invalid = mutate("word/document.xml") { it.replaceFirst("<w:pPr>", "<w:pPr><w:$flag w:val=\"invalid\"/>") }
             assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(invalid) }
         }
-        val model = OwnEngineDocxReader().read(fixture())
-        val p = model.blocks.filterIsInstance<PdfParagraph>().first { text(it).startsWith("K01") }
-        val table = PdfTable(listOf(450f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p))))))
-        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
-            PdfEngine().render(PdfDocument(model.page, listOf(table), PdfFlow()), fonts())
-        }.code)
     }
 
     private fun mutate(part: String, change: (String) -> String): ByteArray {

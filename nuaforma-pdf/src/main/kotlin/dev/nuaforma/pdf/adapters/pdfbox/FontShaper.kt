@@ -22,25 +22,36 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
     private val cache = linkedMapOf<Key, Shape>()
     private var cachedCharacters = 0
     private val enabledFonts = mutableSetOf<String>()
-    private val symbolSpaces = mutableMapOf<String, Boolean>()
+    private val symbolAliases = mutableMapOf<String, Map<Char, Char>>()
     private val renderContext = FontRenderContext(AffineTransform(), true, true)
 
     fun enabled(fontId: String): Boolean = fontId in enabledFonts
 
-    fun fontInput(text: String, fontId: String): String =
-        if (' ' in text && symbolSpaces.getOrPut(fontId) { hasSymbolSpace(fontId) }) text.replace(' ', '\uF020') else text
+    fun fontInput(text: String, fontId: String): String {
+        if (text.none { it in ' '..'~' }) return text
+        val aliases = symbolAliases.getOrPut(fontId) { loadSymbolAliases(fontId) }
+        if (aliases.isEmpty() || text.none(aliases::containsKey)) return text
+        return buildString(text.length) { text.forEach { append(aliases[it] ?: it) } }
+    }
 
-    private fun hasSymbolSpace(fontId: String): Boolean {
+    private fun loadSymbolAliases(fontId: String): Map<Char, Char> {
         val font = font(fontId)
-        val ordinary = try { font.encode(" "); true } catch (_: IllegalArgumentException) { false }
-        if (ordinary) return false
         val ttf = trueType(fontId)
-        val symbol = ttf.cmap?.getSubtable(CmapTable.PLATFORM_WINDOWS, CmapTable.ENCODING_WIN_SYMBOL) ?: return false
-        val glyph = symbol.getGlyphId(0xF020)
-        if (glyph !in 1 until ttf.numberOfGlyphs || ttf.unicodeCmapLookup.getGlyphId(0xF020) != glyph ||
-            ttf.getAdvanceWidth(glyph) <= 0) return false
-        val outlines = ttf.glyph ?: return false
-        return outlines.getGlyph(glyph)?.path?.bounds2D?.isEmpty != false
+        val symbol = ttf.cmap?.getSubtable(CmapTable.PLATFORM_WINDOWS, CmapTable.ENCODING_WIN_SYMBOL) ?: return emptyMap()
+        val outlines = ttf.glyph ?: return emptyMap()
+        val aliases = mutableMapOf<Char, Char>()
+        for (value in ' '..'~') {
+            control.checkActive()
+            val alias = (value.code + 0xF000).toChar()
+            val glyph = symbol.getGlyphId(alias.code)
+            if (glyph !in 1 until ttf.numberOfGlyphs || ttf.unicodeCmapLookup.getGlyphId(alias.code) != glyph ||
+                ttf.getAdvanceWidth(glyph) <= 0) continue
+            val emptyGlyph = outlines.getGlyph(glyph)?.path?.bounds2D?.isEmpty ?: continue
+            if (emptyGlyph != (value == ' ')) continue
+            val ordinary = try { font.encode(value.toString()); true } catch (_: IllegalArgumentException) { false }
+            if (!ordinary) aliases[value] = alias
+        }
+        return aliases
     }
 
     /** Already-qualified bidi text follows the writer's direct encoding without optional shaping. */

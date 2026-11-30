@@ -45,12 +45,16 @@ internal object DocumentLayouter {
             val remaining = document.maxPages - layouts.size
             if (remaining <= 0) limit("Document page budget exceeded")
             val page = PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer)
-            (sequence.blocks.filterIsInstance<PdfParagraph>() + document.notes.flatMap { it.paragraphs }).forEach { ParagraphBounds.check(it, page) }
-            val single = PdfDocument(page, sequence.blocks, sequence.flow, document.referenceTargets, document.notes)
+            val notes = NoteResolver.forPageSequence(document, sequence)
+            sequence.blocks.filterIsInstance<PdfParagraph>().forEach {
+                ParagraphBounds.check(it, page, allowFlowRightOverhang = sequence.flow != null && notes.isEmpty())
+            }
+            notes.forEach { note -> note.paragraphs.forEach { ParagraphBounds.check(it, page) } }
+            val single = PdfDocument(page, sequence.blocks, sequence.flow, document.referenceTargets, notes)
             val pages = when {
-                document.notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control)
+                notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
-                else -> FlowLayouter.layout(single, measurer, remaining)
+                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading)
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
