@@ -48,8 +48,75 @@ class PlaceableWmfPictureTest {
         assertThrows(GenerationException::class.java) { picture.decode(fixture(), 2_000f, 25f, inspect = false) }
     }
 
+    @Test
+    fun `header bounds and record sizes reject inconsistent metafile inventories`() {
+        val picture = PlaceableWmfPicture(GenerationContext())
+        for ((offset, value) in listOf(4 to 1, 10 to -10, 12 to -20, 14 to 0, 16 to 1)) {
+            val data = fixture()
+            val header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            header.putShort(offset, value.toShort())
+            header.putShort(20, checksum(header))
+            val failure = assertThrows(WmfFailure::class.java) { picture.decode(data, 50f, 25f, inspect = true) }
+            assertEquals("WMF: Invalid placeable frame", failure.message)
+        }
+        for ((offset, value) in listOf(22 to 2, 24 to 10, 26 to 0x100, 28 to 1, 32 to 0, 34 to 2, 38 to 1)) {
+            val data = fixture()
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putShort(offset, value.toShort())
+            val failure = assertThrows(WmfFailure::class.java) { picture.decode(data, 50f, 25f, inspect = true) }
+            assertEquals("WMF: Invalid standard header", failure.message)
+        }
+        val records = records().toMutableList()
+        for (recordWords in listOf(2, Int.MAX_VALUE)) {
+            val data = file(records)
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(40, recordWords)
+            val failure = assertThrows(WmfFailure::class.java) { picture.decode(data, 50f, 25f, inspect = true) }
+            assertTrue(failure.message.orEmpty().contains("Invalid record size"))
+        }
+        val beyondEof = file(records + listOf(record(0)))
+        val failure = assertThrows(WmfFailure::class.java) { picture.decode(beyondEof, 50f, 25f, inspect = true) }
+        assertTrue(failure.message.orEmpty().contains("Invalid end record"))
+    }
+
+    @Test
+    fun `record playback requires a complete object table and bounded closed polygons`() {
+        val picture = PlaceableWmfPicture(GenerationContext())
+        val invalid = listOf(
+            Triple(0, record(0x0103, 7), "anisotropic mapping"),
+            Triple(0, record(0x020b, -20, -10), "Window origin"),
+            Triple(1, record(0x020b, -20, -11), "Window origin"),
+            Triple(2, record(0x020c, 50, 99), "Window size"),
+            Triple(3, record(0x0106, 3), "fill rule"),
+            Triple(4, record(0x02fc, 0, 0x5427, 256, 0), "solid brushes"),
+            Triple(4, record(0x02fc, 0, 0x5427, 0x25, 1), "solid brushes"),
+            Triple(5, record(0x012d, 1), "Unknown graphics object"),
+            Triple(6, record(0x02fa, 4, 0, 0, 0, 0), "null pens"),
+            Triple(6, record(0x02fa, 5, 1, 0, 0, 0), "null pens"),
+            Triple(7, record(0x012d, 2), "graphics object index"),
+            Triple(7, record(0x012d, 0), "filled-polygon state"),
+            Triple(8, record(0x0538, 0, 0), "polygon count"),
+            Triple(8, record(0x0538, 1, 2, 0, 0, 1, 1), "polygon point inventory"),
+            Triple(8, record(0x0538, 1, 3, 0, 0, 1, 1), "polygon point inventory"),
+            Triple(8, record(0x0538, 1, 3, 0, 31, 1, 1, 0, 0), "leaves its placeable frame"),
+        )
+        for ((index, command, detail) in invalid) {
+            val data = file(records().toMutableList().apply { this[index] = command })
+            val failure = assertThrows(WmfFailure::class.java) { picture.decode(data, 50f, 25f, inspect = true) }
+            assertTrue(failure.message.orEmpty().contains(detail), failure.message)
+        }
+        val winding = file(records().toMutableList().apply { this[3] = record(0x0106, 2) })
+        val rendered = requireNotNull(picture.decode(winding, 50f, 25f, inspect = false))
+        assertEquals(0xff275425.toInt(), ImageIO.read(ByteArrayInputStream(rendered)).getRGB(100, 50))
+        for ((width, height) in listOf(Float.NaN to 25f, 50f to Float.POSITIVE_INFINITY, 50f to 0f, 800f to 800f)) {
+            assertThrows(GenerationException::class.java) { picture.decode(fixture(), width, height, inspect = true) }
+        }
+    }
+
     private fun fixture(windowY: Int = 50, brushStyle: Int = 0, drawingCode: Int = 0x0538, rightEdge: Int = 90): ByteArray {
-        val records = listOf(
+        return file(records(windowY, brushStyle, drawingCode, rightEdge))
+    }
+
+    private fun records(windowY: Int = 50, brushStyle: Int = 0, drawingCode: Int = 0x0538, rightEdge: Int = 90) =
+        listOf(
             record(0x0103, 8), record(0x020b, -20, -10), record(0x020c, windowY, 100), record(0x0106, 1),
             record(0x02fc, brushStyle, 0x5427, 0x0025, 0), record(0x012d, 0),
             record(0x02fa, 5, 0, 0, 0, 0), record(0x012d, 1),
@@ -57,16 +124,19 @@ class PlaceableWmfPictureTest {
                 20, -5, 60, -5, 60, 15, 20, 15),
             record(0x01f0, 0), record(0x01f0, 1), record(0),
         )
+    private fun file(records: List<ByteArray>): ByteArray {
         val size = 40 + records.sumOf { it.size }
         val data = buffer(size)
         data.putInt(0x9ac6cdd7.toInt()).putShort(0).putShort(-10).putShort(-20).putShort(90).putShort(30)
             .putShort(288).putInt(0)
-        val checksum = (0 until 20 step 2).fold(0) { sum, offset -> sum xor (data.getShort(offset).toInt() and 0xffff) }
-        data.putShort(checksum.toShort()).putShort(1).putShort(9).putShort(0x300).putInt((size - 22) / 2)
+        data.putShort(checksum(data)).putShort(1).putShort(9).putShort(0x300).putInt((size - 22) / 2)
             .putShort(2).putInt(records.maxOf { it.size } / 2).putShort(0)
         records.forEach { data.put(it) }
         return data.array()
     }
+
+    private fun checksum(data: ByteBuffer): Short =
+        (0 until 20 step 2).fold(0) { sum, offset -> sum xor (data.getShort(offset).toInt() and 0xffff) }.toShort()
 
     private fun record(command: Int, vararg values: Int): ByteArray {
         val buffer = buffer(6 + values.size * 2).putInt(3 + values.size).putShort(command.toShort())
