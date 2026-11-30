@@ -163,6 +163,8 @@ In a modern, flat, left-aligned body table with matching explicit column and cel
 
 A complete, explicitly outlined automatic single-column table with matching physical table, grid and cell widths can retain its saved width into the right margin when its left edge is slightly offset into the left margin. The table must remain within the physical page.
 
+Qualified vertical merges retain the originating cell's top edge and the final continuation's bottom edge. In a modern unstyled body grid with matching physical cell widths, a single outline stroke and no interior horizontal table rule, an ordinary adjacent cell can supply its own matching horizontal rules. The originating cell's alignment governs a merged cell whose continuation paragraphs are empty and unpainted.
+
 ## Cached table condition flags
 
 Word print rendering uses the actual table regions and look settings. Qualified

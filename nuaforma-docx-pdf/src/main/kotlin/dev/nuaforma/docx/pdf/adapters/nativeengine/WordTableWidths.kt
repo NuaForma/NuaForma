@@ -78,9 +78,9 @@ internal object WordTableWidths {
         physical.withIndex().all { (index, width) -> width / 20f - widths[index] in -0.001f..0.051f }
     }
 
-    fun matchesExactPhysicalGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
+    fun matchesExactPhysicalGrid(rows: List<XmlElement>, widths: List<Float>, allowVerticalContinuations: Boolean = false): Boolean =
         rows.isNotEmpty() && rows.all { row ->
-            val physical = physicalRowWidths(row, widths.size) ?: return@all false
+            val physical = physicalRowWidths(row, widths.size, allowVerticalContinuations) ?: return@all false
             physical.withIndex().all { (index, width) -> width / 20f == widths[index] }
         }
 
@@ -189,7 +189,7 @@ internal object WordTableWidths {
         return start == widths.size - trailing
     }
 
-    private fun physicalRowWidths(row: XmlElement, columns: Int): List<Int>? {
+    private fun physicalRowWidths(row: XmlElement, columns: Int, allowVerticalContinuations: Boolean = false): List<Int>? {
         val rowProperties = row.child("trPr")
         if (rowProperties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter") }) return null
         val cells = row.elements().filter { it.name == QName(word, "tc") }
@@ -197,7 +197,8 @@ internal object WordTableWidths {
         return cells.map { cell ->
             val properties = cell.child("tcPr") ?: return null
             val width = properties.child("tcW") ?: return null
-            if (width.attribute(word, "type") != "dxa" || properties.child("gridSpan") != null || properties.child("vMerge") != null ||
+            if (width.attribute(word, "type") != "dxa" || properties.child("gridSpan") != null ||
+                !allowVerticalContinuations && properties.child("vMerge") != null ||
                 cell.elements().any { it.name.namespaceURI != word || it.name.localPart !in setOf("tcPr", "p") }) return null
             width.attribute(word, "w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
         }

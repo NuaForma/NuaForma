@@ -1719,6 +1719,15 @@ internal class NativeDocxReader(
                 declarations.values.all { it.value("val") in setOf("single", "nil", "none") } &&
                 WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
 
+            val uniformSparseGrid = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
+                position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                tableBorders.keys == setOf("top", "left", "bottom", "right", "insideV") &&
+                tableBorders.values.distinct().singleOrNull() != null &&
+                declarations.values.all { it.value("val") == "single" } &&
+                rowNodes.none { it.one("trPr")?.one("tblHeader") != null } &&
+                WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths, allowVerticalContinuations = true)
+
             val legacyFixedOutline = compatibilityModes.singleOrNull()?.value("val") == "14" &&
                 !automaticLayout && !fields && depth == 0 &&
                 position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
@@ -1734,7 +1743,7 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid,
+                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || uniformSparseGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -1985,7 +1994,15 @@ internal class NativeDocxReader(
                             edgePolicies.size == 1 && edgePolicies.single() === direct &&
                             direct.elements().all { edge -> edge.value("val") in setOf("single", "nil") }
 
-                        check(cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
+                        val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
+                            edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
+                                edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single"
+                            } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
+                                it.border == tableBorders["top"]
+                            }
+                        val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
+                            cp.one("vMerge") == null && uniformDirectHorizontal)
+                        check(uniformMergedCell || cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
                             (horizontalEdges || matchingStyleOutline || bandBottom || independentStroke ||
                                 (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
                             "Independent table edges with merged, nested or custom-bordered cells are not qualified")
@@ -2001,7 +2018,7 @@ internal class NativeDocxReader(
                             else -> null
                         }
                         when {
-                            independentStroke -> readCellBorders(requireNotNull(direct), inherited)
+                            independentStroke || uniformDirectHorizontal -> readCellBorders(requireNotNull(direct), inherited)
                             overridingEdges != null -> inherited.copy(
                                 top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
                             else -> inherited
@@ -2154,8 +2171,12 @@ internal class NativeDocxReader(
                                 check(origin.background == background, "Inconsistent vertical continuation shading")
                             }
                             source.current = cp.one("vMerge") ?: cp
-                            check(cp.one("vAlign") == null || origin.alignment == alignment, "Inconsistent vertical continuation alignment")
                             val marker = blocks.singleOrNull() as? PdfParagraph
+                            val passiveContinuationAlignment = uniformSparseGrid && marker != null &&
+                                marker.runs.all { it is PdfTextRun && it.text.isBlank() } && marker.background == null &&
+                                marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty()
+                            check(cp.one("vAlign") == null || origin.alignment == alignment || passiveContinuationAlignment,
+                                "Inconsistent vertical continuation alignment")
                             val initialBorders = origin.borders
                             val inheritedTop = initialBorders?.top?.border
                             val continuationTop = cellBorders?.top?.border
@@ -2174,15 +2195,29 @@ internal class NativeDocxReader(
                                 preferredTableWidth?.points != null && origin.preferredWidth?.points != null && preferredCellWidth?.points != null
                             val directExterior = originSuppliesFill && (border == null || compoundTable) && !sparseBorders && compatibleSavedWidths &&
                                 initialBorders != null && cellBorders != null && origin.sourceMargins == effectiveMargins
-                            check(cellBorders == null || initialBorders == cellBorders || boundedContinuation || directExterior,
-                                "Inconsistent vertical continuation borders")
-                            val exterior = if (!boundedContinuation && directExterior) {
+                            // Interior edges cannot interrupt a merged cell. The final bottom edge still prints.
+                            val continuationEdges = cp.one("tcBorders")?.elements().orEmpty()
+                            val uniformContinuationEdges = originSuppliesFill && !sparseBorders && !compoundTable &&
+                                border != null && origin.sourceMargins == effectiveMargins &&
+                                continuationEdges.isNotEmpty() && continuationEdges.all { edge ->
+                                    edge.name.localPart in setOf("top", "bottom") &&
+                                        (edge.value("val") == "nil" || edge.name.localPart == "bottom" &&
+                                            cellBorders?.bottom?.border == border)
+                                } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
+                                (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
+                            val sparseExterior = uniformSparseGrid && initialBorders != null && cellBorders != null &&
+                                origin.sourceMargins == effectiveMargins && initialBorders.left == cellBorders.left &&
+                                initialBorders.right == cellBorders.right
+                            check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
+                                directExterior || uniformContinuationEdges || sparseExterior, "Inconsistent vertical continuation borders")
+                            val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior)) {
                                 val last = requireNotNull(cellBorders)
                                 // Only the first top edge and last bottom edge bound the merged cell.
-                                origin.borders = requireNotNull(initialBorders).copy(bottom = last.bottom)
+                                origin.borders = (initialBorders ?: fallbackBorders).copy(bottom = last.bottom)
                                 last
                             } else initialBorders
-                            check(origin.declaredMargins == ownMargins || directExterior, "Inconsistent vertical continuation margins")
+                            check(origin.declaredMargins == ownMargins || directExterior || uniformContinuationEdges || sparseExterior,
+                                "Inconsistent vertical continuation margins")
                             origin.continuationSideBorders += PdfCellBorders(left = exterior?.left, right = exterior?.right)
                             check(blocks.all { it is PdfParagraph && it.runs.all { run -> run is PdfTextRun && run.text.isBlank() } }, "Continuation cells must not contain additional content")
                             if (boundedContinuation) continuations[rowIndex] = requireNotNull(marker) to requireNotNull(continuationTop).width
@@ -2216,7 +2251,7 @@ internal class NativeDocxReader(
             bookmarksBefore()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
-                !compoundTable && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid) {
+                !compoundTable && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
                 source.current = properties
                 val completeBodyMargins = modernTableAlignment && !fields && depth == 0 && position == null && completeDirectMargins
                 check(completeBodyMargins || fixedNestedMargins, "Explicit cell margins required for tables with cell borders")

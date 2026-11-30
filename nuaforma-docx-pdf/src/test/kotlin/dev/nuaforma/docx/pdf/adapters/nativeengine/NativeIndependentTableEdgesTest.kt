@@ -98,6 +98,55 @@ class NativeIndependentTableEdgesTest {
         }
     }
 
+    @Test
+    fun `merged cells retain their first top edge and final bottom edge`() {
+        for (sparse in listOf(false, true)) {
+            val source = verticalMerge(sparse)
+            val table = readTable(source, mode = 15)
+            val origin = table.rows.first().cells.first()
+            assertEquals(3, origin.rowSpan)
+            assertEquals(.5f, origin.borders?.top?.border?.width)
+            assertEquals(origin.borders?.top, origin.borders?.bottom)
+            assertEquals(origin.borders, readTable(source.replace("center", "top"), mode = 15).rows.first().cells.first().borders)
+        }
+        val suppressed = readTable(verticalMerge(sparse = false, lastBottom = absentBorder("bottom")), mode = 15)
+        assertNull(suppressed.rows.first().cells.first().borders?.bottom)
+    }
+
+    @Test
+    fun `merged independent edges retain width and continuation content checks`() {
+        for (source in listOf(
+            verticalMerge(sparse = true, continuationWidth = 2180),
+            verticalMerge(sparse = true, continuationText = "Unexpected content"),
+        )) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(source, mode = 15) }
+        }
+    }
+
+    private fun verticalMerge(sparse: Boolean, lastBottom: String = simpleBorder("bottom"),
+                              continuationWidth: Int = 2200, continuationText: String = ""): String {
+        val outline = listOf("top", "bottom", "left", "right", "insideV") + if (sparse) emptyList() else listOf("insideH")
+        val margins = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="90" w:type="dxa"/>""" }
+        val rows = (0..2).joinToString("") { row ->
+            val merge = if (row == 0) """<w:vMerge w:val="restart"/>""" else "<w:vMerge/>"
+            val align = if (sparse && row > 0) "center" else "top"
+            val width = if (row == 1) continuationWidth else 2200
+            val edges = if (!sparse && row > 0) "<w:tcBorders>" + absentBorder("top") +
+                (if (row == 1) absentBorder("bottom") else lastBottom) + "</w:tcBorders>" else ""
+            val adjacentEdges = if (sparse) "<w:tcBorders>" + simpleBorder("top") + simpleBorder("bottom") + "</w:tcBorders>" else ""
+            val content = if (row == 0) "Origin" else if (row == 1) continuationText else ""
+            """<w:tr><w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$merge$edges<w:vAlign w:val="$align"/></w:tcPr>
+            <w:p><w:r><w:t>$content</w:t></w:r></w:p></w:tc>
+            <w:tc><w:tcPr><w:tcW w:w="3400" w:type="dxa"/>$adjacentEdges</w:tcPr>
+            <w:p><w:r><w:t>Adjacent row</w:t></w:r></w:p></w:tc></w:tr>"""
+        }
+        return """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${outline.joinToString("", transform = ::simpleBorder)}</w:tblBorders>
+            <w:tblCellMar>$margins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2200"/><w:gridCol w:w="3400"/></w:tblGrid>$rows</w:tbl>"""
+    }
+
+    private fun absentBorder(side: String) = """<w:$side w:val="nil"/>"""
+
+    private fun simpleBorder(side: String) = """<w:$side w:val="single" w:sz="4" w:color="000000"/>"""
     private fun partialDirectBorders(layout: String, firstWidth: Int = 2000, merging: String = ""): String = """
         <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/><w:tblLayout w:type="$layout"/>
         <w:tblBorders><w:top w:val="single" w:sz="16" w:color="993333"/>
