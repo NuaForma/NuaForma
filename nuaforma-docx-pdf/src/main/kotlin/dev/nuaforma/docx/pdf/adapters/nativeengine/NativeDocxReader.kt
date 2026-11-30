@@ -103,6 +103,8 @@ internal class NativeDocxReader(
         val parts = unpack(bytes)
         parts.filterKeys { it.endsWith(".xml") || it.endsWith(".rels") }.forEach { (name, content) -> parse(content, name) }
         normalizeReviewAnnotations()
+        WordCachedPictureLinks.normalize(parsed[WordCachedPictureLinks.documentPart],
+            parsed[WordCachedPictureLinks.relationshipsPart], parts.keys, context)
         val mayOmitGalleryBookmarks by lazy {
             WordPageNumberControls.noReferenceConsumers(parsed.values.asSequence(), context)
         }

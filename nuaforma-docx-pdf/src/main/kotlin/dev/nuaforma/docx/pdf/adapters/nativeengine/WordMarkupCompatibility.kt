@@ -106,6 +106,12 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 throw error
             }
             if (WordGlossaryPlaceholders.normalize(archive, context)) changed = true
+            if (WordCachedPictureLinks.normalize(archive.root(WordCachedPictureLinks.documentPart),
+                    archive.root(WordCachedPictureLinks.relationshipsPart), archive.parts.keys, context)) {
+                archive.touch(WordCachedPictureLinks.documentPart)
+                archive.touch(WordCachedPictureLinks.relationshipsPart)
+                changed = true
+            }
             var scriptThemeRoles = false
             val wordParts = archive.parts.keys.filter { it.startsWith("word/") && it.endsWith(".xml") }
             val mayOmitGalleryBookmarks by lazy {

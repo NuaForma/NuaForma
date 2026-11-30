@@ -8,7 +8,7 @@ The native DOCX reader accepts the standard unqualified `a:blip/@cstate` values 
 
 The existing image bytes, physical extent, transform, crop and supported effects still determine the output. This qualification adds no image format, decoder, external retrieval, public API or dependency. Body, header/footer and supported note stories share the same rule, including pictures that pass the existing floating-image checks.
 
-Original story XML is checked before DOCX binding can discard unknown attributes. Invalid compression values, namespaced lookalikes, unknown attributes and linked pictures remain explicit failures with the original story and image path. Theme definitions remain owned by the separate theme policy. All image-format, transparency, geometry, byte/pixel, font and cancellation limits remain in force.
+Original story XML is checked before DOCX binding can discard unknown attributes. Invalid compression values, namespaced lookalikes, unknown attributes and linked-only pictures remain explicit failures with the original story and image path. Theme definitions remain owned by the separate theme policy. All image-format, transparency, geometry, byte/pixel, font and cancellation limits remain in force.
 
 ## Reproduction and verification
 
@@ -19,3 +19,11 @@ Actual Microsoft Word exports of both variants are pixel-identical at 96 dpi on 
 `WordPictureMetadataTest` covers the enumerated states, original-source failures and story/theme scope. `NativeImageCompressionStateTest` exercises cleanup preservation, exact Word/control geometry, fonts, immutable golden pages and all four independently validated PDF profiles. Malformed original attributes in body, header and footer must publish no PDF and retain their exact source part/path.
 
 Playground impact: existing generation and template cleanup use this same reader. Qualified compression metadata no longer needs removal; no new control or fallback is introduced. This source work does not publish a product release.
+
+
+A qualified inline body picture can carry an email content ID alongside
+its locally embedded PNG or JPEG. Conversion uses that embedded image
+and detaches the single-use CID reference without resolving it. Missing
+embedded data, shared references and other external targets remain outside
+this rule. A4 and US Letter controls render pixel-identically with or
+without the accompanying CID reference.
