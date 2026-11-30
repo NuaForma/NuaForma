@@ -124,7 +124,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     throw error
                 }
                 source.index(root, part)
-                if (part == WordAuxiliaryParts.INTELLIGENCE_PART) WordAuxiliaryParts.validateEmptyIntelligence(root) { node, message ->
+                if (part == WordAuxiliaryParts.INTELLIGENCE_PART) WordEditorState.validate(root, context) { node, message ->
                     source.current = node
                     throw source.failure(message, part)
                 }

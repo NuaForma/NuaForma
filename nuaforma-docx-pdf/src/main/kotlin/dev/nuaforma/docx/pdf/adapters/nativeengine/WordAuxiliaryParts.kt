@@ -67,7 +67,7 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
         valid(link.attribute("", "Target") == INTELLIGENCE_PART.substringAfterLast('/') &&
             link.attribute("", "TargetMode") in setOf(null, "Internal"), INTELLIGENCE_PART, root,
             "$INTELLIGENCE_DIAGNOSTIC: invalid relationship target")
-        validateEmptyIntelligence(root) { node, message -> throw failure(INTELLIGENCE_PART, node, message) }
+        WordEditorState.validate(root, context) { node, message -> throw failure(INTELLIGENCE_PART, node, message) }
         val types = parts["[Content_Types].xml"] ?: throw failure(INTELLIGENCE_PART, root, INTELLIGENCE_DIAGNOSTIC)
         val definitions = types.elements().filter { it.attribute("", "PartName") == "/$INTELLIGENCE_PART" }
         val definition = definitions.singleOrNull()
@@ -270,21 +270,6 @@ internal class WordAuxiliaryParts(private val context: GenerationContext,
         const val INTELLIGENCE_PART = "word/intelligence2.xml"
         const val INTELLIGENCE_DIAGNOSTIC = "Unsupported Word intelligence metadata"
         private const val INTELLIGENCE_RELATIONSHIP = "http://schemas.microsoft.com/office/2020/10/relationships/intelligence"
-        private const val INTELLIGENCE = "http://schemas.microsoft.com/office/intelligence/2020/intelligence"
-        private val intelligenceContainers = listOf("observations", "intelligenceSettings", "onDemandWorkflows")
-
-        fun validateEmptyIntelligence(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
-            if (root.name != QName(INTELLIGENCE, "intelligence") || root.attributes.isNotEmpty() ||
-                root.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(root, INTELLIGENCE_DIAGNOSTIC)
-            var previous = -1
-            for (child in root.elements()) {
-                val index = intelligenceContainers.indexOf(child.name.localPart)
-                if (index <= previous || child.name.namespaceURI != INTELLIGENCE || child.attributes.isNotEmpty() ||
-                    child.elements().isNotEmpty() || child.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
-                    reject(child, "$INTELLIGENCE_DIAGNOSTIC: only empty editor containers are qualified")
-                previous = index
-            }
-        }
     }
 
     private fun attributes(node: XmlElement): Map<QName, String> {

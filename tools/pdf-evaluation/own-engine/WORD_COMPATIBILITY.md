@@ -60,3 +60,13 @@ A4 and Letter controls cover the same shape in body and page bands in standard
 PDF and PDF/A-3b. The outer bounds of the painted areas differ from Word by at
 most one pixel at 96 dpi. Raster sampling inside the shape differs between
 renderers. An unknown drawing command fails in both profiles.
+
+
+## Saved Word Editor review state
+
+The adapter validates the recognized saved writing-style review decisions
+and writing goals before excluding the auxiliary editor part from the print
+model. The document's normal bookmarks and content retain their own rules.
+Unknown state, extension or workflow content remains unsupported. A
+four-page Word control was pixel-identical with the editor part removed.
+[Microsoft's Word Editor observation state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-ointxml/c811a731-c259-4712-ad74-3df0f25ca913)

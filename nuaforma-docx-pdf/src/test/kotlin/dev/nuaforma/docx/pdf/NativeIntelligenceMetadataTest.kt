@@ -13,26 +13,28 @@ class NativeIntelligenceMetadataTest {
     @TempDir lateinit var temporary: Path
 
     @Test
-    fun emptyOfficeEditorContainersPreservePrintedTextAndCleanupBytes() {
+    fun qualifiedEditorStatePreservesPrintedTextAndCleanupBytes() {
         val support = NativeWordFeatureSupport(temporary)
         val control = source(null)
-        val withMetadata = source(empty)
-        for (profile in listOf("standard", "pdfa-3b")) {
-            fun content(bytes: ByteArray) = Loader.loadPDF(support.generate(bytes, profile)).use { pdf ->
-                pdf.numberOfPages to PDFTextStripper().getText(pdf)
+        for (metadata in listOf(empty, observations)) {
+            val withMetadata = source(metadata)
+            for (profile in listOf("standard", "pdfa-3b")) {
+                fun content(bytes: ByteArray) = Loader.loadPDF(support.generate(bytes, profile)).use { pdf ->
+                    pdf.numberOfPages to PDFTextStripper().getText(pdf)
+                }
+                val expected = content(control)
+                assertTrue(expected.second.contains("Passive package metadata"))
+                assertEquals(expected, content(withMetadata))
             }
-            val expected = content(control)
-            assertTrue(expected.second.contains("Passive package metadata"))
-            assertEquals(expected, content(withMetadata))
+            val output = ByteArrayOutputStream()
+            val report = support.provider.cleanTemplate(withMetadata.inputStream(), output,
+                GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT)))
+            assertTrue(report.changes.isEmpty())
+            val contents = PdfFixture.unzip(withMetadata)
+            val cleaned = PdfFixture.unzip(output.toByteArray())
+            assertEquals(contents.keys, cleaned.keys)
+            contents.forEach { (name, bytes) -> assertArrayEquals(bytes, cleaned[name], name) }
         }
-        val output = ByteArrayOutputStream()
-        val report = support.provider.cleanTemplate(withMetadata.inputStream(), output,
-            GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT)))
-        assertTrue(report.changes.isEmpty())
-        val contents = PdfFixture.unzip(withMetadata)
-        val cleaned = PdfFixture.unzip(output.toByteArray())
-        assertEquals(contents.keys, cleaned.keys)
-        contents.forEach { (name, bytes) -> assertArrayEquals(bytes, cleaned[name], name) }
     }
 
     @Test
@@ -40,7 +42,9 @@ class NativeIntelligenceMetadataTest {
         val support = NativeWordFeatureSupport(temporary)
         val nested = empty.replace("<ai:onDemandWorkflows/>", "<ai:onDemandWorkflows><ai:onDemandWorkflow/></ai:onDemandWorkflows>")
         val foreign = empty.replace("<ai:observations/>", "<observations/>")
-        for (xml in listOf(nested, foreign)) {
+        for (xml in listOf(nested, foreign, observations.replace("Rejected", "Apply"),
+            observations.replace("_Int_example", "ordinaryBookmark"),
+            observations.replace("74B372B9-2EFF-4315-9A3F-32BA87CA82B1", "unrecognized"))) {
             val output = ByteArrayOutputStream()
             val error = assertThrows(GenerationException::class.java) { support.generate(source(xml), "standard", output) }
             assertEquals(0, output.size())
@@ -76,4 +80,19 @@ class NativeIntelligenceMetadataTest {
 
     private val empty = """<ai:intelligence xmlns:ai="http://schemas.microsoft.com/office/intelligence/2020/intelligence">""" +
         "<ai:observations/><ai:intelligenceSettings/><ai:onDemandWorkflows/></ai:intelligence>"
+
+    private val observations = """
+        <ai:intelligence xmlns:ai="http://schemas.microsoft.com/office/intelligence/2020/intelligence"
+          xmlns:ext="http://schemas.microsoft.com/office/2019/extlst">
+          <ai:observations>
+            <ai:bookmark ai:bookmarkName="_Int_example" ai:invalidationBookmarkName="" ai:hashCode="ZXhhbXBsZQ" ai:id="style1">
+              <ai:state ai:type="style" ai:value="Rejected"/>
+            </ai:bookmark>
+          </ai:observations>
+          <ai:intelligenceSettings><ai:extLst><ext:ext uri="74B372B9-2EFF-4315-9A3F-32BA87CA82B1">
+            <ai:goals ai:version="1" ai:formality="1"/>
+          </ext:ext></ai:extLst></ai:intelligenceSettings>
+          <ai:onDemandWorkflows/>
+        </ai:intelligence>
+    """.trimIndent()
 }
