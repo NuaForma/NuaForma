@@ -1098,7 +1098,8 @@ internal class NativeDocxReader(
                         markedPageBreak.destinations.none { it.name == "_GoBack" }) &&
                     (runs.size > 1 || !keepWithNext && !keepLines) &&
                     runs.drop(1).all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak } &&
-                    listEntry == null && contents == null && !geometry.mirror && lineDrawings.isEmpty(),
+                    (listEntry == null || markedPageBreak == null && (keepWithNext || keepLines)) &&
+                    contents == null && !geometry.mirror && lineDrawings.isEmpty(),
                     if (markedPageBreak != null) "Bookmark destinations require an ordinary leading page break"
                     else "Inline page breaks with paragraph keep rules are not qualified")
             }

@@ -105,6 +105,6 @@ internal fun PdfParagraph.hasHandledLeadingPageBreak(): Boolean =
     (runs.firstOrNull() as? PdfPageBreak)?.let { first ->
         (first.destinations.isNotEmpty() || (format.keepWithNext || format.keepLines) && runs.size > 1) &&
             format.textDirection == null && pageOffset == null && anchoredImages.isEmpty() && lines.isEmpty() &&
-            listLabel == null && contents == null &&
+            (listLabel == null || first.destinations.isEmpty()) && contents == null &&
             runs.drop(1).all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
     } == true
