@@ -1621,7 +1621,14 @@ internal class NativeDocxReader(
                 (regions.supportsOmittedColumns(0, 1) && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, savedWidths) ||
                     headerCount == 0 && regions.supportsOmittedColumns(1, 0) &&
                         WordTableWidths.matchesSavedLeadingOmission(rowNodes, savedWidths))
-            val automaticLayout = layout != "fixed" && !savedOmissionGrid
+            val doubleTableBorder = properties.one("tblBorders")?.takeIf { borders ->
+                borders.elements().any { it.value("val") == "double" } && depth == 0 && !fields && position == null &&
+                    modernTableAlignment && !regions.active && alignment == PdfTableAlignment.LEFT && headerCount == 0 &&
+                    tableWidth?.value("type") == "dxa" &&
+                    tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
+                    rowNodes.none { it.one("tblPrEx") != null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, savedWidths)
+            }?.let { borders -> WordTableBorders.uniformDoubleTable(borders) { origin, message -> source.current = origin; reject(message) } }
+            val automaticLayout = layout != "fixed" && !savedOmissionGrid && doubleTableBorder == null
             val explicitRows = if (!automaticLayout && !fields && depth == 0 && !regions.active && position == null &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)
@@ -1699,8 +1706,13 @@ internal class NativeDocxReader(
                 children(layer, borderNames.toSet())
                 layer.elements().forEach { declarations[it.name.localPart] = it }
             }
+            if (doubleTableBorder != null) {
+                source.current = properties
+                check(declarations.values.toSet() == properties.one("tblBorders")?.elements()?.toSet(),
+                    "Double table borders require one effective direct grid")
+            }
             val tableBorders = declarations.mapValues { (_, node) ->
-                WordTableBorders.read(node, themeColors) { origin, message -> source.current = origin; reject(message) }
+                doubleTableBorder ?: WordTableBorders.read(node, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
             val borderValues = borderNames.map(tableBorders::get).distinct()
             val completeBodyCellOutlines = modernTableAlignment && depth == 0 && !fields && !regions.active &&
@@ -1913,6 +1925,7 @@ internal class NativeDocxReader(
             )
 
             val fallbackStroke by lazy { border?.let { value ->
+                if (doubleTableBorder != null) return@let PdfEdgeStroke(value).withLineStyle(PdfLineStyle.DOUBLE)
                 val declarationsInUse = declarations.values.filter { it.value("val") in setOf("single", "outset", "inset") }
                 check(declarationsInUse.map(WordTableBorders::borderNumber).distinct().size <= 1,
                     "Mixed border rankings on a uniform table cannot be inferred")
@@ -2055,7 +2068,11 @@ internal class NativeDocxReader(
                     val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
                         edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
                     val rowStroke = rowBorderOverrides[rowIndex]
-                    val cellBorders = if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
+                    val cellBorders = if (doubleTableBorder != null) {
+                        source.current = cell
+                        check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
+                        fallbackBorders
+                    } else if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
                         else if (compoundTable) declaredCellBorders else if (sparseBorders) {
                         source.current = cell
                         val horizontalEdges = bottomOnly && edgePolicies.all { policy ->
@@ -2352,7 +2369,7 @@ internal class NativeDocxReader(
             bookmarksBefore()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
-                !compoundTable && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
+                !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
                 source.current = properties
                 val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
                 val completeBodyMargins = bodyMargins && completeDirectMargins
@@ -2607,7 +2624,7 @@ internal class NativeDocxReader(
             val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
             val savedGridOverflow = if (savedOverhangingGrid &&
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
-            return PdfTable(widths, rows, padding, border.takeUnless { compoundTable }, count, positionedIndent,
+            return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                     automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid -> PdfTableWidthPolicy.AUTO_FIT

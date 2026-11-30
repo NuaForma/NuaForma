@@ -112,6 +112,31 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `uniform half-point double borders keep a saved grid and simple horizontal spans`() {
+        val edges = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") { side ->
+            """<w:$side w:val="double" w:sz="4" w:space="0" w:color="224466"/>"""
+        }
+        fun cell(width: Int, span: String = "") = """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$span</w:tcPr>
+            <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/><w:tblBorders>$edges</w:tblBorders></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+            <w:tr>${cell(2000)}${cell(2000)}</w:tr><w:tr>${cell(4000, """<w:gridSpan w:val="2"/>""")}</w:tr></w:tbl>"""
+        val saved = readTable(table, 15)
+        assertEquals(PdfTableWidthPolicy.FIXED, saved.widthPolicy)
+        assertEquals(2, saved.rows.last().cells.single().columnSpan)
+        assertNull(saved.border)
+        for (row in saved.rows) for (physical in row.cells) {
+            val border = requireNotNull(physical.borders?.top)
+            assertEquals(PdfLineStyle.DOUBLE, border.lineStyle)
+            assertEquals(1.44f, border.border.width)
+            assertEquals(PdfColor(34, 68, 102), border.border.color)
+        }
+        assertThrows(NativeDocxReadException::class.java) { readTable(table.replaceFirst("224466", "332211"), 15) }
+        assertThrows(NativeDocxReadException::class.java) { readTable(table.replaceFirst("w:w=\"2000\"", "w:w=\"1990\""), 15) }
+    }
+
+
+    @Test
     fun `a zero width direct none edge suppresses the inherited edge like nil`() {
         val absent = """<w:top w:val="nil"/>"""
         val none = """<w:top w:val="none" w:sz="0" w:color="FFFFFF"/>"""

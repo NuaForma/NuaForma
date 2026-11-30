@@ -96,6 +96,21 @@ class PdfCellBorderTest {
         }
     }
 
+    @Test
+    fun `double edges occupy equal bands separated by one band of clearance`() {
+        val stroke = PdfEdgeStroke(PdfBorder(1.44f, blue)).withLineStyle(PdfLineStyle.DOUBLE)
+        for (horizontal in listOf(true, false)) {
+            val edge = PositionedTableBorder(20f, 22f, 60f, horizontal, stroke, Any())
+            val bands = TableBorderLayouter.paintElements(listOf(edge), 100f, 100f).filterIsInstance<PositionedRectangle>()
+            assertEquals(2, bands.size)
+            val (first, last) = bands
+            assertEquals(.48f, if (horizontal) first.height else first.width, .001f)
+            assertEquals(.48f, if (horizontal) last.height else last.width, .001f)
+            val offset = if (horizontal) last.top - first.top else last.x - first.x
+            assertEquals(.96f, offset, .001f)
+        }
+    }
+
     @Test fun `raw row top insets and final bottom reserve determine actual PDF text positions`() {
         val strong=PdfEdgeStroke(PdfBorder(4f,red))
         val thin=PdfEdgeStroke(PdfBorder(2f,blue))

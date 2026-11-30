@@ -166,6 +166,7 @@ class PdfEdgeStroke private constructor(val border: PdfBorder, val priority: Lon
     init {
         require(priority >= 0) { "Invalid edge priority" }
         require(lineStyle == PdfLineStyle.SOLID || lineStyle == PdfLineStyle.DASHED && border.width <= 4f ||
+            lineStyle == PdfLineStyle.DOUBLE && border.width >= .3f ||
             (lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP || lineStyle == PdfLineStyle.THICK_THIN_SMALL_GAP) &&
             border.width >= 3 * COMPOUND_BORDER_SMALL_GAP) { "Invalid table edge stroke" }
     }

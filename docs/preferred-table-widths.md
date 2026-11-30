@@ -249,3 +249,11 @@ omission expressed as a percentage. The saved percentage must agree, within
 half its source unit, with the omitted portion of the physical grid. A
 25-page Word control retained the same appearance when the two qualified
 omissions used the corresponding explicit twip widths.
+
+
+An ordinary body table can retain uniform direct double borders when all
+six saved edge rules use the same color, half-point source bands and zero
+spacing. Each cell width and any horizontal span must agree with the saved
+physical grid. Word exports of three samples and both A4 and Letter controls
+were pixel-identical after making that grid explicitly fixed. The two
+renderers both paint .48-point bands in the paper controls.

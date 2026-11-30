@@ -59,7 +59,7 @@ internal object TableBorderLayouter {
                 } else if (edge.stroke.lineStyle == PdfLineStyle.SOLID) {
                     painting += Triple(rectangle, edge.stroke, order)
                 } else {
-                    val small = COMPOUND_BORDER_SMALL_GAP
+                    val small = if (edge.stroke.lineStyle == PdfLineStyle.DOUBLE) stroke.width / 3 else COMPOUND_BORDER_SMALL_GAP
                     val large = stroke.width - 2 * small
                     val forward = edge.stroke.lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP
                     val first = if (forward) large else small

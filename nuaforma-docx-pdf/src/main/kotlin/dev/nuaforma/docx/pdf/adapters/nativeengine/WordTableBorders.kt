@@ -144,6 +144,27 @@ internal object WordTableBorders {
         return PdfBorder(width, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
     }
 
+    fun uniformDoubleTable(container: XmlElement, reject: (XmlElement, String) -> Nothing): PdfBorder? {
+        val declarations = container.elements()
+        if (declarations.size != edges.size || declarations.map { it.name.localPart }.toSet() != edges ||
+            declarations.any { it.attribute(word, "val") != "double" }) return null
+        val colors = declarations.map { edge ->
+            if (edge.name.namespaceURI != word || edge.attributes.keys.any {
+                    it.namespaceURI != word || it.localPart !in setOf("val", "sz", "color", "space")
+                } || edge.attribute(word, "sz") != "4" || edge.attribute(word, "space") !in setOf(null, "0"))
+                reject(edge, "Double table borders require half-point bands and zero spacing")
+            val rgb = when (val color = edge.attribute(word, "color")) {
+                "auto" -> 0
+                else -> color?.takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) }?.toInt(16)
+                    ?: reject(edge, "Invalid double table border color")
+            }
+            PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255)
+        }
+        val color = colors.distinct().singleOrNull() ?: reject(declarations.first(), "Double table borders require a uniform color")
+        // Word's PDF export paints two .48-point bands with equal clearance.
+        return PdfBorder(1.44f, color)
+    }
+
     fun compoundStyle(node: XmlElement): PdfLineStyle? = when (node.attribute(word, "val")) {
         "thinThickSmallGap" -> PdfLineStyle.THIN_THICK_SMALL_GAP
         "thickThinSmallGap" -> PdfLineStyle.THICK_THIN_SMALL_GAP
