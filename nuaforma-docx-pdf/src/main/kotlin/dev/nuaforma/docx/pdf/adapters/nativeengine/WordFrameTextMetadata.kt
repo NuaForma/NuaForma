@@ -9,6 +9,7 @@ import dev.nuaforma.pdf.PdfTextBoxAutoFit
 internal object WordFrameTextMetadata {
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private val bodyGeometry = setOf("rot", "vert", "wrap", "lIns", "tIns", "rIns", "bIns", "anchor", "anchorCtr", "upright")
 
     fun validateSource(root: XmlElement, context: GenerationContext, reject: (XmlElement, String) -> Nothing) {
         for (shape in root.descendants()) {
@@ -17,7 +18,11 @@ internal object WordFrameTextMetadata {
                 shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
             val bodies = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "bodyPr" }
             if (bodies.size != 1) reject(bodies.getOrNull(1) ?: shape, "Missing or duplicate frame bodyPr")
-            validate(bodies.single(), unrotated(shape, reject), reject)
+            val body = bodies.single()
+            val unrotated = unrotated(shape, reject)
+            if (validate(body, unrotated, reject) == null && body.elements().any {
+                    it.name.namespaceURI == drawing && it.name.localPart == "noAutofit"
+                }) validateFixed(body, unrotated, reject)
         }
     }
 
@@ -34,27 +39,38 @@ internal object WordFrameTextMetadata {
         if (fittings.size > 1) reject(fittings[1], "Duplicate shape autofit declaration")
         val fit = fittings.singleOrNull() ?: return null
         if (fit.name.namespaceURI != drawing) reject(fit, "Invalid original shape autofit namespace")
-        if (!unrotated || node.attribute("", "rot") != "0" || node.attribute("", "vert") != "horz")
+        if (!unrotated || node.attribute("", "rot") !in setOf(null, "0") ||
+            node.attribute("", "vert") !in setOf(null, "horz"))
             reject(node, "Shape autofit requires unrotated horizontal text")
-        validateFitSource(node, fit, reject)
-        return when (node.attribute("", "wrap")) {
+        validateFitSource(node, fit, fixed = false, reject)
+        return when (node.attribute("", "wrap") ?: "square") {
             "square" -> PdfTextBoxAutoFit.HEIGHT
             "none" -> PdfTextBoxAutoFit.WIDTH_AND_HEIGHT
             else -> reject(node, "Unsupported shape autofit text wrapping")
         }
     }
 
-    private fun validateFitSource(node: XmlElement, fit: XmlElement, reject: (XmlElement, String) -> Nothing) {
-        val geometry = setOf("rot", "vert", "wrap", "lIns", "tIns", "rIns", "bIns", "anchor", "anchorCtr", "upright")
-        val defaults = mapOf("spcFirstLastPara" to setOf("0", "false"), "vertOverflow" to setOf("overflow"),
+    fun validateFixed(node: XmlElement, unrotated: Boolean, reject: (XmlElement, String) -> Nothing) {
+        val child = node.elements().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "noAutofit" }
+            ?: reject(node, "Frame autofitting is unsupported")
+        val hasAdditionalPolicy = node.elements().size != 1 ||
+            node.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in bodyGeometry + "vertOverflow" }
+        if (hasAdditionalPolicy && !unrotated) reject(node, "Extended fixed-frame policy requires an unrotated shape")
+        validateFitSource(node, child, fixed = true, reject)
+    }
+
+    private fun validateFitSource(node: XmlElement, fit: XmlElement, fixed: Boolean, reject: (XmlElement, String) -> Nothing) {
+        // Word always uses the WordprocessingML paragraph spacing in these fixed text boxes.
+        val edgeSpacing = if (fixed) setOf("0", "false", "1", "true") else setOf("0", "false")
+        val defaults = mapOf("spcFirstLastPara" to edgeSpacing, "vertOverflow" to setOf("overflow"),
             "horzOverflow" to setOf("overflow"), "numCol" to setOf("1"), "spcCol" to setOf("0"),
             "rtlCol" to setOf("0", "false"), "fromWordArt" to setOf("0", "false"),
             "forceAA" to setOf("0", "false"), "compatLnSpc" to setOf("0", "false", "1", "true"))
         if (node.attributes.any { (key, value) ->
-                key.namespaceURI.isNotEmpty() || key.localPart !in geometry && value !in defaults[key.localPart].orEmpty()
+                key.namespaceURI.isNotEmpty() || key.localPart !in bodyGeometry && value !in defaults[key.localPart].orEmpty()
             } || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
-            reject(node, "Unsupported original shape autofit text policy")
-        if (!empty(fit)) reject(fit, "Invalid shape autofit properties")
+            reject(node, if (fixed) "Unsupported text frame policy" else "Unsupported original shape autofit text policy")
+        if (!empty(fit)) reject(fit, if (fixed) "Invalid fixed frame properties" else "Invalid shape autofit properties")
         val optional = node.elements().filterNot { it === fit }
         if (optional.size > 1) reject(optional[1], "Multiple additional shape autofit properties")
         val warp = optional.singleOrNull() ?: return

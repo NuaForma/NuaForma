@@ -6,11 +6,12 @@ internal class PdfOptions private constructor(
     val docxOptions: Map<String, Any?>,
     val paragraphDefaults: ParagraphDefaults?,
     val profile: PdfProfile,
+    val wordFontAlternates: Boolean,
 ) {
     data class ParagraphDefaults(val afterTwips: Int?, val line240ths: Int?)
 
     companion object {
-        private val keys = setOf("version", "profile", "fontMode", "fonts", "paragraphDefaults")
+        private val keys = setOf("version", "profile", "fontMode", "fonts", "paragraphDefaults", "wordFontAlternates")
         fun read(values: Map<String, Any?>): PdfOptions {
             if (values.keys.any { it !in keys }) invalid(RejectionReason.UNRECOGNIZED_PDF_OPTIONS)
             val profile = if (!values.containsKey("profile")) PdfProfile.PDFA_3B else
@@ -21,7 +22,9 @@ internal class PdfOptions private constructor(
                 if (raw.isEmpty() || raw.keys.any { it !in setOf("afterTwips", "line240ths") }) invalid(RejectionReason.INVALID_PARAGRAPHDEFAULTS_FIELDS)
                 ParagraphDefaults(integer(raw, "afterTwips", 0..2880), integer(raw, "line240ths", 1..2400))
             }
-            return PdfOptions(values.filterKeys { it in setOf("fontMode", "fonts") }, defaults, profile)
+            val wordFontAlternates = if (!values.containsKey("wordFontAlternates")) false else
+                values["wordFontAlternates"] as? Boolean ?: invalid(RejectionReason.NATIVE_PDF_UNQUALIFIED_OPTION)
+            return PdfOptions(values.filterKeys { it in setOf("fontMode", "fonts") }, defaults, profile, wordFontAlternates)
         }
 
         private fun integer(values: Map<*, *>, name: String, range: IntRange): Int? {

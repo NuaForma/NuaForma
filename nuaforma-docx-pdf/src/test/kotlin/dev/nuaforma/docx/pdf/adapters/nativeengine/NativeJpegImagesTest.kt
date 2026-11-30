@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -40,6 +41,33 @@ class NativeJpegImagesTest {
             assertFalse(actual.colorModel.hasAlpha())
             assertArrayEquals(expected.getRGB(0, 0, 80, 40, null, 0, 80), actual.getRGB(0, 0, 80, 40, null, 0, 80))
             assertArrayEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10), normalized.copyOf(8))
+        }
+    }
+
+    @Test
+    fun `Adobe CMYK uses the print profile and rejects ambiguous color markers`() {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/fixtures/native-adobe-cmyk-swatches.jpg"))
+            .use { it.readBytes() }
+        val part = "word/media/swatches.jpg"
+        val image = ImageIO.read(NativeJpegImages(GenerationContext()).decode(bytes, part).inputStream())
+        assertEquals(240, image.width)
+        assertEquals(140, image.height)
+        assertFalse(image.colorModel.hasAlpha())
+        for ((point, expected) in listOf((40 to 35) to Color.WHITE, (120 to 35) to Color(98, 99, 101),
+            (200 to 35) to Color(170, 80, 110))) {
+            val actual = Color(image.getRGB(point.first, point.second))
+            assertTrue(kotlin.math.abs(actual.red - expected.red) <= 2)
+            assertTrue(kotlin.math.abs(actual.green - expected.green) <= 2)
+            assertTrue(kotlin.math.abs(actual.blue - expected.blue) <= 2)
+        }
+
+        val adobe = (0 until bytes.size - 1).first { bytes[it] == 0xff.toByte() && bytes[it + 1] == 0xee.toByte() }
+        val adobeLength = ((bytes[adobe + 2].toInt() and 0xff) shl 8) + (bytes[adobe + 3].toInt() and 0xff)
+        val noAdobe = bytes.copyOfRange(0, adobe) + bytes.copyOfRange(adobe + 2 + adobeLength, bytes.size)
+        val wrongTransform = bytes.copyOf().also { it[adobe + 1 + adobeLength] = 1 }
+        for (bad in listOf(noAdobe, wrongTransform)) {
+            val error = assertThrows(NativeDocxReadException::class.java) { NativeJpegImages(GenerationContext()).decode(bad, part) }
+            assertEquals(part, error.part)
         }
     }
 

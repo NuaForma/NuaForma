@@ -17,7 +17,21 @@ internal object WordAuthoringMetadata {
 
         fun XmlElement.value(name: String) = attribute(W, name)
 
+        val styleRunProperties = if (!complexText && part == "word/styles.xml" && root.name.namespaceURI == W &&
+            root.name.localPart == "styles") {
+            root.elements().filter { it.name.namespaceURI == W && it.name.localPart == "style" }
+                .flatMap { style -> style.elements().filter { it.name.namespaceURI == W && it.name.localPart == "rPr" } }
+                .toSet()
+        } else emptySet()
         val nodes = root.descendants().toList()
+        for (paragraph in nodes.filter { it.name.namespaceURI == W && it.name.localPart == "p" }) {
+            for (tag in paragraph.elements().filter { it.name.namespaceURI == W && it.name.localPart == "smartTag" }) {
+                val runs = smartTagRuns(tag) { invalid -> current = invalid; reject() }
+                val index = paragraph.children.indexOf(tag)
+                paragraph.children.removeAt(index)
+                paragraph.children.addAll(index, runs)
+            }
+        }
         for (node in nodes) {
             current = node
             node.attributes.keys.removeIf { name ->
@@ -95,10 +109,35 @@ internal object WordAuthoringMetadata {
                         child.attributes.keys.any { it.namespaceURI != W || it.localPart != "type" } || child.children.isNotEmpty()) reject()
                     node.children.remove(child)
                 }
-                "rPr" -> runMetadata(node, complexText) { child -> current = child; reject() }
+                "rPr" -> runMetadata(node, complexText, node in styleRunProperties) { child -> current = child; reject() }
                 "rFonts" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("cs", "eastAsia", "cstheme", "eastAsiaTheme") }
                 "lang" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
                 "r" -> node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "lastRenderedPageBreak" }
+            }
+        }
+    }
+
+    fun smartTagIdentity(node: XmlElement, namespaceAttribute: String, nameAttribute: String): Pair<String, String>? {
+        val namespace = node.attribute(W, namespaceAttribute) ?: return null
+        val name = node.attribute(W, nameAttribute) ?: return null
+        if (namespace.length !in 1..2_048 || name.length !in 1..253 || name.any { it.isISOControl() || it.isWhitespace() }) return null
+        val absolute = try { java.net.URI(namespace).isAbsolute } catch (_: java.net.URISyntaxException) { false }
+        if (!absolute) return null
+        return namespace to name
+    }
+
+    private fun smartTagRuns(node: XmlElement, reject: (XmlElement) -> Nothing): List<XmlElement> {
+        if (node.attributes.size != 2 || smartTagIdentity(node, "uri", "element") == null ||
+            node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node)
+        return node.elements().flatMap { child ->
+            if (child.name.namespaceURI != W) reject(child)
+            when (child.name.localPart) {
+                "smartTag" -> smartTagRuns(child, reject)
+                "r" -> {
+                    if (child.elements().any { it.name.namespaceURI != W || it.name.localPart !in setOf("rPr", "t") }) reject(child)
+                    listOf(child)
+                }
+                else -> reject(child)
             }
         }
     }
@@ -194,15 +233,17 @@ internal object WordAuthoringMetadata {
         }
     }
 
-    private fun runMetadata(node: XmlElement, complexText: Boolean, reject: (XmlElement) -> Nothing) {
+    private fun runMetadata(node: XmlElement, complexText: Boolean, styleRunProperties: Boolean, reject: (XmlElement) -> Nothing) {
         node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "noProof" }
         if (complexText) return
         for (child in node.elements().filter { it.name.namespaceURI == W && it.name.localPart in setOf("szCs", "bCs", "iCs") }) {
             if (child.elements().isNotEmpty() || child.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
                 child.attributes.keys.any { it.namespaceURI != W || it.localPart != "val" }) reject(child)
             val value = child.attribute(W, "val")
-            val valid = if (child.name.localPart == "szCs") value?.toIntOrNull()?.let { it in 1..1_638 } == true
-                else value in setOf(null, "true", "false", "1", "0", "on", "off")
+            val valid = if (child.name.localPart == "szCs") {
+                // Legacy styles can carry an unset zero size for the unused complex-script face.
+                styleRunProperties && value == "0" || value?.toIntOrNull()?.let { it in 1..1_638 } == true
+            } else value in setOf(null, "true", "false", "1", "0", "on", "off")
             if (!valid) reject(child)
             node.children.remove(child)
         }

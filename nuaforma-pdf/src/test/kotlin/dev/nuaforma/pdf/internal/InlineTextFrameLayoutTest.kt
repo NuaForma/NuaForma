@@ -63,7 +63,9 @@ class InlineTextFrameLayoutTest {
             PdfTextBox(0f, 1f, 60f, 24f, listOf(text)),
             PdfTextBox(0f, 0f, 60f, 24f, listOf(text), rotation = 25f),
             PdfTextBox(0f, 0f, 60f, 24f, listOf(text), wrap = PdfBoxWrap.TOP_BOTTOM),
-            frame.withAutoFit(PdfTextBoxAutoFit.HEIGHT), frame.withVisibleTextOverflow(true),
+            frame.withAutoFit(PdfTextBoxAutoFit.HEIGHT),
+            PdfTextBox(0f, 0f, 60f, 24f, listOf(text), verticalAlignment = PdfVerticalAlignment.CENTER)
+                .withVisibleTextOverflow(true),
         )) assertEquals("Inline text frames require fixed unrotated geometry", assertThrows(IllegalArgumentException::class.java) {
             box.withInlineParagraph(host)
         }.message)
@@ -87,6 +89,56 @@ class InlineTextFrameLayoutTest {
             assertEquals(20f, positioned.x)
             assertEquals(20f, positioned.top)
         }
+    }
+
+    @Test
+    fun `fixed inline frames preserve visible overflow without increasing their body line advance`() {
+        val text = (1..5).map { index ->
+            PdfParagraph(listOf(PdfTextRun("Line$index", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 12f))
+        }
+        val inline = PdfTextBox(0f, 0f, 60f, 24f, text, padding = noPadding)
+            .withVisibleTextOverflow(true).withInlineParagraph(paragraph())
+        val after = PdfParagraph(listOf(PdfTextRun("After", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 12f))
+        val placed = FlowLayouter.layout(PdfDocument(page, listOf(inline, after), PdfFlow()), metrics).single()
+        val box = placed.elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(24f, box.box.height)
+        assertEquals(60f, box.contentHeight)
+        assertEquals(text.size, box.elements.filterIsInstance<PositionedText>().size)
+        assertEquals(61.6f, placed.elements.filterIsInstance<PositionedText>().single().baseline, .001f)
+
+        val nearBottom = after.copy(format = PdfParagraphFormat(exactLineHeight = 174f))
+        val error = assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.layout(PdfDocument(page, listOf(nearBottom, inline), PdfFlow()), metrics)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        assertTrue(error.message.orEmpty().contains("physical page"))
+    }
+
+    @Test
+    fun `keep with next reserves a dedicated inline frame before moving the heading`() {
+        val filler = PdfParagraph(listOf(PdfTextRun("Filler", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 168f))
+        val heading = PdfParagraph(listOf(PdfTextRun("Heading", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val ordinary = frame.withInlineParagraph(paragraph())
+        val pages = FlowLayouter.layout(PdfDocument(page, listOf(filler, heading, ordinary), PdfFlow()), metrics)
+        assertEquals(2, pages.size)
+        assertEquals("Filler", pages.first().elements.filterIsInstance<PositionedText>().single().text)
+        assertEquals("Heading", pages.last().elements.filterIsInstance<PositionedText>().single().text)
+        assertEquals(34f, pages.last().elements.filterIsInstance<PositionedBox>().single().top)
+    }
+
+    @Test
+    fun `a wrapped frame can move without the preceding kept heading`() {
+        val filler = PdfParagraph(listOf(PdfTextRun("Filler", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 168f))
+        val heading = PdfParagraph(listOf(PdfTextRun("Heading", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val wrapped = PdfTextBox(20f, 0f, 160f, 48f, frame.paragraphs, padding = noPadding,
+            wrap = PdfBoxWrap.TOP_BOTTOM)
+        val pages = FlowLayouter.layout(PdfDocument(page, listOf(filler, heading, wrapped), PdfFlow()), metrics)
+        assertEquals(2, pages.size)
+        assertEquals(listOf("Filler", "Heading"), pages.first().elements.filterIsInstance<PositionedText>().map { it.text })
+        assertEquals(20f, pages.last().elements.filterIsInstance<PositionedBox>().single().top)
     }
 
     @Test

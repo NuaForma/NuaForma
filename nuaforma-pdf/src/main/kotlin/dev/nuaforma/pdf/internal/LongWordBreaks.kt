@@ -8,9 +8,15 @@ import java.util.regex.Pattern
 internal data class TextRunSlice(val run: Int, val from: Int, val until: Int, val metrics: TextMetrics)
 
 /** Splits an oversized unshaped word without changing its source runs or grapheme clusters. */
-internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer) {
+internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer, fillerRange: IntRange? = null) {
     private val clusters: List<List<TextRunSlice>>
     private var cursor = 0
+
+    val maximumUnbreakableWidth: Float
+        get() = clusters.maxOf { parts ->
+            PageLayouter.checkCancellation()
+            parts.sumOf { it.metrics.width.toDouble() }.toFloat()
+        }
 
     val hasMore: Boolean get() = cursor < clusters.size
 
@@ -23,7 +29,13 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         val result = mutableListOf<List<TextRunSlice>>()
         var run = 0
         var runStart = 0
+        var firstFiller = -1
+        var finalFiller = -1
         while (matcher.find()) {
+            if (fillerRange != null && matcher.start() in fillerRange) {
+                if (firstFiller < 0) firstFiller = result.size
+                finalFiller = result.size
+            }
             PageLayouter.checkCancellation()
             var start = matcher.start()
             val parts = mutableListOf<TextRunSlice>()
@@ -38,6 +50,15 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
                 start = end
             }
             result += parts
+        }
+        // Keep any text touching the filler with the first and last glyph of that sequence.
+        if (firstFiller >= 0 && finalFiller < result.lastIndex) {
+            result[finalFiller] = result.subList(finalFiller, result.size).flatten()
+            result.subList(finalFiller + 1, result.size).clear()
+        }
+        if (firstFiller > 0) {
+            result[0] = result.subList(0, firstFiller + 1).flatten()
+            result.subList(1, firstFiller + 1).clear()
         }
         clusters = result
     }
@@ -74,6 +95,23 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         TextRunSlice(run, from, until, measurer.measure(runs[run].first.substring(from, until), runs[run].second))
 
     companion object {
+        private val fillerPattern = Regex("[‘“]?_{2,}[’”]?[.,]?")
+
+        private val dotRun = Regex("[.…]{3,}")
+        private val adjacentText = Regex("""[\p{IsLatin}0-9(‘’“”):,.;!?]{0,24}""")
+
+        fun underscoreFiller(text: String): IntRange? =
+            if (fillerPattern.matches(text)) text.indexOf('_')..text.lastIndexOf('_') else null
+
+        fun dottedFiller(text: String): IntRange? {
+            val matches = dotRun.findAll(text).iterator()
+            if (!matches.hasNext()) return null
+            val run = matches.next().range
+            if (matches.hasNext() || run.first > 24 || text.length - run.last - 1 > 24) return null
+            return run.takeIf { adjacentText.matches(text.substring(0, run.first)) &&
+                adjacentText.matches(text.substring(run.last + 1)) }
+        }
+
         private val graphemes = Pattern.compile("\\X")
     }
 }

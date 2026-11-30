@@ -8,15 +8,18 @@ import java.awt.geom.AffineTransform
 
 /** Physical ink uses the placed glyph outlines rather than unrelated extrema of the whole face. */
 internal object GlyphInkBounds {
+    data class Bounds(val ascent: Float, val descent: Float, val left: Float, val right: Float)
 
     fun measure(font: PDType0Font, shape: FontShaper.Shape, style: PdfTextStyle,
-                lineMetrics: FloatArray?, control: PdfRenderControl): Pair<Float, Float> {
+                lineMetrics: FloatArray?, control: PdfRenderControl): Bounds {
         val face = (font.descendantFont as PDCIDFontType2).trueTypeFont
         val outlines = face.glyph ?: throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Cannot read supplied font layout data")
         val scale = style.size.toDouble() / face.unitsPerEm
         val transform = AffineTransform.getScaleInstance(scale, scale)
         var ascent = 0f
         var descent = 0f
+        var left = 0f
+        var right = 0f
         for (glyph in shape.glyphs) {
             control.checkActive()
             val outline = outlines.getGlyph(glyph.id)?.path ?: continue
@@ -25,6 +28,8 @@ internal object GlyphInkBounds {
             val bounds = if (style.syntheticBold) BasicStroke(style.size / 35f).createStrokedShape(path).bounds2D else path.bounds2D
             ascent = maxOf(ascent, bounds.maxY.toFloat() + style.baselineShift - glyph.y)
             descent = maxOf(descent, -bounds.minY.toFloat() - style.baselineShift + glyph.y)
+            left = minOf(left, bounds.minX.toFloat() * style.horizontalScale + glyph.x)
+            right = maxOf(right, bounds.maxX.toFloat() * style.horizontalScale + glyph.x)
         }
 
         fun decoration(positionIndex: Int, thicknessIndex: Int) {
@@ -42,7 +47,7 @@ internal object GlyphInkBounds {
 
         if (style.underline) decoration(3, 4)
         if (style.strikethrough) decoration(5, 6)
-        return ascent to descent
+        return Bounds(ascent, descent, left, right)
     }
 }
 

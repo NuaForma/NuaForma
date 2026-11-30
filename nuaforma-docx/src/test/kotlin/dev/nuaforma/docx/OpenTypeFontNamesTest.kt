@@ -123,4 +123,15 @@ class OpenTypeFontNamesTest {
         assertThrows(UnsupportedOperationException::class.java) { (names as MutableSet<String>).add("Other") }
         assertTrue(java.lang.reflect.Modifier.isStatic(OpenTypeFontNames::class.java.getMethod("families", ByteArray::class.java).modifiers))
     }
+
+    @Test
+    fun `PostScript identifiers have their own records and do not become declared families`() {
+        val input = table(Name(1, "Example Face"), Name(6, "ExampleFace-Regular"),
+            Name(6, "Example-Fake", platform = 1), Name(6, "Invalid Name"))
+        assertEquals(setOf("Example Face"), OpenTypeFontNames.families(input))
+        val names = OpenTypeFontNames.postScriptNames(input)
+        assertEquals(setOf("ExampleFace-Regular"), names)
+        assertThrows(UnsupportedOperationException::class.java) { (names as MutableSet<String>).add("Unregistered") }
+        assertEquals(emptySet<String>(), OpenTypeFontNames.postScriptNames(table(Name(1, "Example Face"))))
+    }
 }

@@ -1,0 +1,122 @@
+package dev.nuaforma.docx.pdf.adapters.nativeengine
+
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class WordThemeScriptFontsTest {
+    private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private fun parse(text: String) = ConversionXml(GenerationContext()).read(text.toByteArray())
+    private fun fail(node: XmlElement, detail: String): Nothing = error("${node.name.localPart}: $detail")
+
+    @Test
+    fun `explicit script facenames match the selected Word role and locale`() {
+        val family = parse("""<a:majorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface=""/>
+            <a:font script="Arab" typeface="Arabic"/><a:font script="Hebr" typeface="Hebrew"/>
+            <a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/></a:majorFont>""")
+        for ((bidi, eastAsia, expectedBidi, expectedEastAsia) in listOf(
+            listOf("ar-SA", "zh-CN", "Arabic", "Simplified"),
+            listOf("he-IL", "zh-TW", "Hebrew", "Traditional"),
+            listOf("en-US", "zh-Hans-SG", "Latin", "Simplified"),
+        )) {
+            val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:val="en-US" w:bidi="$bidi" w:eastAsia="$eastAsia"/></w:settings>""")
+            val target = mutableMapOf<String, String>()
+            WordThemeScriptFonts.addRoles(family, "major", "Latin", WordThemeScriptFonts.languages(settings, ::fail), target, ::fail)
+            assertEquals(mapOf("majorBidi" to expectedBidi, "majorEastAsia" to expectedEastAsia), target)
+        }
+    }
+
+    @Test
+    fun `ambiguous active theme declarations fail with the responsible node`() {
+        val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="ar-SA"/></w:settings>""")
+        val family = parse("""<a:majorFont xmlns:a="$drawing"><a:latin typeface="Latin"/>
+            <a:font script="Arab" typeface="First"/><a:font script="Arab" typeface="Second"/></a:majorFont>""")
+        val error = assertThrows(IllegalStateException::class.java) {
+            WordThemeScriptFonts.addRoles(family, "major", "Latin", WordThemeScriptFonts.languages(settings, ::fail), mutableMapOf(), ::fail)
+        }
+        assertEquals("font: Duplicate script theme font", error.message)
+        val invalid = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="invalid language"/></w:settings>""")
+        assertEquals("themeFontLang: Invalid script theme font locale", assertThrows(IllegalStateException::class.java) {
+            WordThemeScriptFonts.languages(invalid, ::fail)
+        }.message)
+        val role = """<w:r xmlns:w="$word"><w:rPr><w:rFonts w:asciiTheme="majorBidi"/></w:rPr></w:r>"""
+        assertTrue(WordThemeScriptFonts.usesScriptRole(parse(role), GenerationContext()))
+        assertFalse(WordThemeScriptFonts.usesScriptRole(parse(role.replace("majorBidi", "majorAscii")), GenerationContext()))
+    }
+
+    @Test
+    fun `all theme font slots prevent treating a script locale as inert`() {
+        val direct = """<w:rFonts xmlns:w="$word" w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" w:eastAsia="Arial"/>"""
+        assertFalse(WordThemeScriptFonts.usesThemeFonts(parse(direct), GenerationContext()))
+        for (slot in listOf("asciiTheme", "hAnsiTheme", "cstheme", "eastAsiaTheme")) {
+            val active = direct.replace("/>", """ w:$slot="minorHAnsi"/>""")
+            assertTrue(WordThemeScriptFonts.usesThemeFonts(parse(active), GenerationContext()))
+        }
+        val invalid = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:val="invalid locale" w:bidi="he-IL"/></w:settings>""")
+        assertEquals(setOf("bidi"), WordThemeScriptFonts.languages(invalid, ::fail).keys)
+        assertThrows(IllegalStateException::class.java) { WordThemeScriptFonts.languages(invalid, true, ::fail) }
+    }
+
+    @Test
+    fun `missing and mismatched locales do not select a script or override explicit defaults`() {
+        val family = parse("""<a:minorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface="Explicit"/>
+            <a:ea typeface=""/><a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/>
+            <a:font script="Jpan" typeface="Japanese"/><a:font script="Hang" typeface="Korean"/></a:minorFont>""")
+        for ((bidi, eastAsia, expected) in listOf(
+            Triple("ja-JP", "en-Latn-US", "Latin"),
+            Triple("ko-KR", "zh-MO", "Traditional"),
+            Triple("zh-Hans", "zh-SG", "Simplified"),
+            Triple("en-Latn-US", "ja-JP", "Japanese"),
+            Triple("en-US", "ko-KR", "Korean"),
+            Triple("en-US", "zh", null),
+            Triple("en-US", "ar-SA", null),
+            Triple("en-US", "he-IL", null),
+            Triple("en-US", "en-Cyrl", null),
+            Triple("fr-FR", "fr-FR", null),
+        )) {
+            val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="$bidi" w:eastAsia="$eastAsia"/></w:settings>""")
+            val target = mutableMapOf<String, String>()
+            WordThemeScriptFonts.addRoles(family, "minor", "Latin", WordThemeScriptFonts.languages(settings, ::fail), target, ::fail)
+            assertEquals(expected?.let { mapOf("minorEastAsia" to it) }.orEmpty(), target, "$bidi / $eastAsia")
+        }
+        assertTrue(WordThemeScriptFonts.languages(null, ::fail).isEmpty())
+        val emptySettings = parse("""<w:settings xmlns:w="$word"><w:other/></w:settings>""")
+        assertTrue(WordThemeScriptFonts.languages(emptySettings, ::fail).isEmpty())
+    }
+
+    @Test
+    fun `malformed settings and typefaces fail at the exact script declaration`() {
+        for ((content, detail) in listOf(
+            "<w:themeFontLang/><w:themeFontLang/>" to "Duplicate theme font language settings",
+            "<w:themeFontLang>visible</w:themeFontLang>" to "Invalid theme font language settings",
+            "<w:themeFontLang><w:other/></w:themeFontLang>" to "Invalid theme font language settings",
+            "<w:themeFontLang invalid=\"1\"/>" to "Invalid theme font language settings",
+            "<w:themeFontLang w:other=\"en-US\"/>" to "Invalid theme font language settings",
+        )) {
+            val settings = parse("""<w:settings xmlns:w="$word">$content</w:settings>""")
+            val error = assertThrows(IllegalStateException::class.java) { WordThemeScriptFonts.languages(settings, ::fail) }
+            assertEquals("themeFontLang: $detail", error.message)
+        }
+        val settings = parse("""<w:settings xmlns:w="$word"><w:themeFontLang w:bidi="ar-SA"/></w:settings>""")
+        val languages = WordThemeScriptFonts.languages(settings, ::fail)
+        for (font in listOf(
+            """<a:font script="Arab"/>""",
+            """<a:font script="Arab" typeface=" "/>""",
+            """<a:font script="Arab" typeface="${"x".repeat(129)}"/>""",
+            """<a:font script="Arab" typeface="Invalid&#x9;face"/>""",
+            """<a:font script="Arab" typeface="Valid" a:foreign="1"/>""",
+            """<a:font script="Arab" typeface="Valid" foreign="1"/>""",
+            """<a:font script="Arab" typeface="Valid">Text</a:font>""",
+            """<a:font script="Arab" typeface="Valid"><a:other/></a:font>""",
+        )) {
+            val family = parse("""<a:minorFont xmlns:a="$drawing">$font</a:minorFont>""")
+            val error = assertThrows(IllegalStateException::class.java) {
+                WordThemeScriptFonts.addRoles(family, "minor", "Latin", languages, mutableMapOf(), ::fail)
+            }
+            assertEquals("font: Invalid script theme font", error.message)
+        }
+    }
+}

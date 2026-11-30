@@ -39,11 +39,15 @@ internal object DocumentTransforms {
                     }
                 }
                 is PdfImage -> listOf(image(block, key))
-                is PdfTextBox -> listOf(PdfTextBox(block.left, block.top, block.width, block.height,
+                is PdfTextBox -> {
+                    if (block.anchorParagraphId != null && scope != Scope.BODY) unsupported("A text frame owner requires body flow")
+                    listOf(PdfTextBox(block.left, block.top, block.width, block.height,
                     blocks(block.paragraphs, key, Scope.FRAME).map { it as PdfParagraph }, block.anchor, block.rotation,
                     block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, metadata(block, key, PdfSemanticRole.FRAME))
                     .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
-                    .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding).withWrapPadding(block.wrapPadding))
+                    .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
+                    .withWrapPadding(block.wrapPadding).withAnchorParagraph(block.anchorParagraphId))
+                }
                 is PdfTable -> {
                     if (block.textRelativeTopOffset != null && (scope != Scope.BODY || document.flow == null))
                         unsupported("Floating tables require the main body flow")
@@ -54,14 +58,18 @@ internal object DocumentTransforms {
                         .withOmittedColumns(row.omittedLeadingColumns, row.omittedTrailingColumns)
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .withTextRelativeTopOffset(block.textRelativeTopOffset))
+                    .withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace))
                 }
             }
         }
 
         fun band(value: PdfPageBand?, path: String): PdfPageBand? = value?.let {
             PdfPageBand(it.offset, it.maxHeight, blocks(it.blocks, path, Scope.BAND)).let { mapped ->
-                if (it.reserveContentSpace) mapped.withContentReservation() else mapped
+                when {
+                    it.reserveContentSpace -> mapped.withContentReservation()
+                    it.fixedBodyMargin -> mapped.withFixedBodyMargin()
+                    else -> mapped
+                }
             }
         }
 
@@ -74,9 +82,10 @@ internal object DocumentTransforms {
             val flow = sequence.flow?.let { PdfFlow(band(it.header, "$key-header"), band(it.footer, "$key-footer"), it.maxPages,
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
             PdfPageSequence(sequence.page, blocks(sequence.blocks, key, Scope.BODY), flow, sequence.numbering)
-                .withPageFrame(sequence.pageFrame)
+                .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
+                .withBlankContinuationNotice(note.blankContinuationNotice)
         })
     }
 

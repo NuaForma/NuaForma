@@ -10,6 +10,12 @@ The qualified subset contains at most one Office `shapedefaults` and one `shapel
 
 These identifiers do not supply geometry, text style or rendering properties. They can coexist with otherwise qualified VML frames or lines; those objects still pass their own normal structural and layout checks. Nothing is added to the print model from the identifier declarations, and the original DOCX metadata is preserved. Supporting identifier metadata does not imply general VML or visible shape-default support.
 
+The source profile also admits a single leaf `o:colormenu` inside `o:shapedefaults` when it only stores a bounded named or six-digit RGB `strokecolor` for the editor menu. [Microsoft documents this as a UI default](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/5e17fcf5-a6e9-418e-83bb-3ebe9194593e). Word exports of synthetic two-page A4 and Letter documents showed identical pages with the menu absent, red, or green. An actual stroke defined on a shape still uses the normal VML validation and rendering rules.
+
+## Editable ranges
+
+A pair of matching `permStart` and `permEnd` markers in ordinary body paragraphs can mark a range editable by everyone in Word. PDF rendering keeps the text and layout while interpreting these markers as editing metadata. The source DOCX keeps the protection and range information. Mismatched ranges, unexpected payloads and ranges in a separate drawing remain outside this qualification. [Microsoft's range permission definition](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.permstart)
+
 ## HTML-export preferences
 
 [`relyOnVML`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.relyonvml?view=openxml-3.0.1) selects an HTML-export representation. It does not choose a PDF backend or turn off VML validation. The native reader accepts its standard on/off values (including an absent value) as nonprinting metadata.
@@ -31,6 +37,12 @@ Only the internal print-model copy loses this metadata. Normal DOCX generation a
 Validated `stylePaneSortMethod` is a [UI sort preference](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.stylepanesortmethods). The qualified values are `name`, `priority`, `font`, `basedOn`, `type`, `default` and Word's legacy codes `0000` through `0005`. The setting must be a unique leaf with one namespaced value; unknown values, attributes, children and visible content reject. It does not reorder paragraphs or change style inheritance.
 
 Validated style `w:next` declares the paragraph style suggested when an editor inserts a new paragraph. It does not assign a style to existing following paragraphs. The reader retains independent `pStyle`, `rStyle` and `basedOn` behavior; missing targets, self-targets and cycles in these unused editor preferences are not traversed. Each style may have one `next` leaf with a nonblank identifier of at most 253 characters, without controls or other attributes/content. The original declaration is retained in DOCX generation and cleanup. Invalid metadata still identifies its actual source node.
+
+## Vertical document line grids
+
+A section with `docGrid` type `lines` uses its declared `linePitch` for ordinary single-spaced body paragraphs. A natural line box rounds up to a whole grid interval. An exact line height or an inherited `snapToGrid` value of `false` uses the paragraph's own spacing. A table cell follows the section grid only when `adjustLineHeightInTable` is enabled. Page-band spacing is independent of the body grid.
+
+`linesAndChars`, `snapToChars` and combinations that require character-grid layout remain unsupported. The vertical-only profile was compared with Word on A4 and Letter, including body text, exact heights, paragraph opt-out and the table switch. The measured baseline difference was at most 0.14 point for body controls and 0.08 point for table controls.
 
 ## Verification and Playground
 

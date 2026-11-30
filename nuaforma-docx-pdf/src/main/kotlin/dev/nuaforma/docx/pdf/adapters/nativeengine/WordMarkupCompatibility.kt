@@ -105,14 +105,26 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (error.diagnostics.any { it.code == DiagnosticCodes.INVALID_TEMPLATE }) return bytes
                 throw error
             }
-            for (part in archive.parts.keys.filter { it.startsWith("word/") && it.endsWith(".xml") }) {
+            if (WordGlossaryPlaceholders.normalize(archive, context)) changed = true
+            if (WordCachedPictureLinks.normalize(archive.root(WordCachedPictureLinks.documentPart),
+                    archive.root(WordCachedPictureLinks.relationshipsPart), archive.parts.keys, context)) {
+                archive.touch(WordCachedPictureLinks.documentPart)
+                archive.touch(WordCachedPictureLinks.relationshipsPart)
+                changed = true
+            }
+            var scriptThemeRoles = false
+            val wordParts = archive.parts.keys.filter { it.startsWith("word/") && it.endsWith(".xml") }
+            val mayOmitGalleryBookmarks by lazy {
+                WordPageNumberControls.noReferenceConsumers(wordParts.asSequence().mapNotNull(archive::root), context)
+            }
+            for (part in wordParts) {
                 val root = try { archive.root(part) ?: continue }
                 catch (error: GenerationException) {
                     if (error.diagnostics.any { it.code == DiagnosticCodes.INVALID_TEMPLATE }) return bytes
                     throw error
                 }
                 source.index(root, part)
-                if (part == WordAuxiliaryParts.INTELLIGENCE_PART) WordAuxiliaryParts.validateEmptyIntelligence(root) { node, message ->
+                if (part == WordAuxiliaryParts.INTELLIGENCE_PART) WordEditorState.validate(root, context) { node, message ->
                     source.current = node
                     throw source.failure(message, part)
                 }
@@ -120,6 +132,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     archive.touch(part)
                     changed = true
                 }
+                if (!scriptThemeRoles) scriptThemeRoles = WordThemeScriptFonts.usesScriptRole(root, context)
                 if (part == "word/webSettings.xml") WordWebSettings(context).validateSeparateFilesSource(root) { node ->
                     source.current = node
                     source.failure("Invalid original Word web export preference", part)
@@ -127,6 +140,10 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (part == "word/settings.xml") WordAuthoringMetadata.validateCompatibilitySource(root) { node ->
                     source.current = node
                     source.failure("Unsupported original Word compatibility structure", part)
+                }
+                if (part == "word/settings.xml") WordSettingsMetadata(context).validateLineSpacingSource(root) { node ->
+                    source.current = node
+                    throw source.failure("Invalid page-edge line spacing compatibility setting", part)
                 }
                 if (part == "word/settings.xml") WordSettingsMetadata(context).validateEditingSource(root) { node ->
                     source.current = node
@@ -197,6 +214,10 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 WordThemeColors.validateSource(root) { node, message ->
                     source.current = node
                     throw source.failure(message, part)
+                }
+                WordSettingsMetadata(context).validatePrintSwitchesSource(root) { flag ->
+                    source.current = flag
+                    throw source.failure("Invalid Word print-layout switch", part)
                 }
                 WordSectionMetadata.validateSource(root) { node, message ->
                     source.current = node
@@ -291,10 +312,17 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     source.current = node
                     throw source.failure(message, part)
                 }
-                if (WordPageNumberControls.normalizeSource(root)) {
+                val normalizedRichBlocks = WordSavedRichTextBlocks.normalizeSource(root, context)
+                val normalizedInlineControls = WordInlineContentControls.normalizeSource(root, context)
+                val normalizedGalleries = WordPageNumberControls.normalizeSource(root) { mayOmitGalleryBookmarks }
+                if (normalizedGalleries || normalizedInlineControls || normalizedRichBlocks) {
                     archive.touch(part)
                     changed = true
                 }
+            }
+            if (scriptThemeRoles) WordThemeScriptFonts.languages(archive.root("word/settings.xml")) { node, detail ->
+                source.current = node
+                throw source.failure(detail, "word/settings.xml")
             }
             return if (changed) archive.bytes() else bytes
         }

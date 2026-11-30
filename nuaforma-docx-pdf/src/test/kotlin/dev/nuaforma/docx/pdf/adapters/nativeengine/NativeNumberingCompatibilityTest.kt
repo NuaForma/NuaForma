@@ -22,11 +22,42 @@ class NativeNumberingCompatibilityTest {
     private fun body(text: String) = xml("""<w:body xmlns:w="$word">$text</w:body>""")
 
     @Test
-    fun `table list items keep source order and frames still reject`() {
+    fun `unbound inherited levels keep ordinary body paragraphs unnumbered`() {
+        val document = body("<w:p><w:r><w:t>Ordinary</w:t></w:r></w:p>")
+        val paragraph = document.elements().single()
+        val style = xml("""<w:style xmlns:w="$word" w:styleId="Hint"><w:pPr><w:numPr>
+            <w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>""")
+        val plain = NativeDocxNumbering(root(), document) { listOf(style) }
+        assertNull(plain.entry(paragraph))
+        assertTrue(plain.hasInheritedLevelHint(paragraph))
+        val copy = body("<w:p/>").elements().single()
+        plain.alias(paragraph, copy)
+        assertTrue(plain.hasInheritedLevelHint(copy))
+
+        val linked = NativeDocxNumbering(root(first = level(0, extra = """<w:pStyle w:val="Hint"/>""")), document) { listOf(style) }
+        assertFalse(linked.hasInheritedLevelHint(paragraph))
+        val direct = body("""<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:p>""")
+        assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(), direct) { listOf(style) } }
+    }
+
+    @Test
+    fun `table list items keep source order and unsupported legacy frames still reject`() {
         val document = body(paragraph() + "<w:tbl><w:tr><w:tc>${paragraph()}</w:tc><w:tc>${paragraph()}</w:tc></w:tr></w:tbl>" + paragraph())
         val numbering = NativeDocxNumbering(root(), document) { emptyList() }
         assertEquals(listOf("1.", "2.", "3.", "4."), document.descendants().filter { it.name.localPart == "p" }.map { numbering.entry(it)!!.value.text }.toList())
         assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(), body("<w:txbxContent>${paragraph()}</w:txbxContent>")) { emptyList() } }
+    }
+
+    @Test
+    fun `drawing text boxes continue one list independently of the main story`() {
+        fun frame() = """<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+             <wps:txbx><w:txbxContent>${paragraph()}${paragraph()}</w:txbxContent></wps:txbx></wps:wsp>"""
+        val document = body(paragraph() + frame() + paragraph() + frame() + paragraph())
+        val definition = root(override = """<w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride>""")
+        val numbering = NativeDocxNumbering(definition, document) { emptyList() }
+        val labels = document.descendants().filter { it.name.localPart == "p" }
+            .map { requireNotNull(numbering.entry(it)).value.text }.toList()
+        assertEquals(listOf("5.", "5.", "6.", "6.", "7.", "8.", "7."), labels)
     }
 
     @Test
@@ -53,6 +84,49 @@ class NativeNumberingCompatibilityTest {
         }
         val bad = level(0, "unknown", "%1")
         assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root("<w:abstractNum w:abstractNumId=\"9\">$bad</w:abstractNum>"), body(paragraph())) { emptyList() } }
+    }
+
+    @Test
+    fun `unused ordinal numbering definitions retain other labels and active ordinal numbering stays unsupported`() {
+        val ordinal = level(0, "ordinal", "%1)")
+        val extra = """<w:abstractNum w:abstractNumId="9">$ordinal</w:abstractNum>
+            <w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
+        val plain = body(paragraph() + paragraph())
+        val numbers = NativeDocxNumbering(root(extra), plain) { emptyList() }
+        assertEquals(listOf("1.", "2."), plain.elements().map { requireNotNull(numbers.entry(it)).value.text })
+
+        val active = body(paragraph(9))
+        var focus: XmlElement? = null
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxNumbering(root(extra), active, { focus = it }) { emptyList() }
+        }
+        assertEquals("Unsupported numbering format", failure.message)
+        assertEquals("lvl", focus?.name?.localPart)
+    }
+
+    @Test
+    fun `unused numbering style references retain other lists and active references remain unsupported`() {
+        val link = """<w:numStyleLink w:val="NumberingStyle"/>"""
+        val abstract = """<w:abstractNum w:abstractNumId="9">$link</w:abstractNum>"""
+        val instance = """<w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
+        val styles = { name: String -> name == "NumberingStyle" }
+        val plain = body(paragraph() + paragraph())
+        val numbers = NativeDocxNumbering(root(abstract + instance), plain, isNumberingStyle = styles) { emptyList() }
+        assertEquals(listOf("1.", "2."), plain.elements().map { requireNotNull(numbers.entry(it)).value.text })
+
+        var focused: XmlElement? = null
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxNumbering(root(abstract + instance), body(paragraph(9)), { focused = it }, styles) { emptyList() }
+        }
+        assertTrue(failure.message.orEmpty().startsWith("Active numbering style links"))
+        assertEquals("numStyleLink", focused?.name?.localPart)
+
+        for (invalid in listOf(abstract.replace("NumberingStyle", "Unknown"), abstract.replace(link, link + link),
+            abstract.replace(link, link + level(0)), abstract.replace(link, link.replace("/>", " bad=\"1\"/>")))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                NativeDocxNumbering(root(invalid + instance), plain, isNumberingStyle = styles) { emptyList() }
+            }
+        }
     }
 
     @Test

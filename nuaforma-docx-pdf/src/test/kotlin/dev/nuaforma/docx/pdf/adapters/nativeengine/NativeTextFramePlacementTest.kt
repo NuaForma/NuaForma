@@ -5,6 +5,10 @@ import dev.nuaforma.contracts.GenerationLogging
 import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.*
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.pdfparser.PDFStreamParser
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -25,6 +29,41 @@ class NativeTextFramePlacementTest {
         val error = assertThrows(NativeDocxReadException::class.java) { read(xml) }
         assertEquals(reason, error.message)
         assertEquals(part, error.part)
+    }
+
+    @Test
+    fun `a very short blank footer host does not move its one page-absolute text frame`() {
+        fun footer(line: Int): PdfPageBand {
+            val attributes = document.substringAfter("<w:document").substringBefore(">")
+            val frame = floating.replace(Regex("(<wp:position[HV] relativeFrom=)\"[^\"]+\""), "\$1\"page\"")
+            val footer = """<w:ftr$attributes><w:p><w:pPr><w:spacing w:line="$line" w:lineRule="auto"
+                w:before="0" w:after="0"/></w:pPr><w:r><w:drawing>$frame</w:drawing></w:r></w:p></w:ftr>"""
+            val parts = source.toMutableMap()
+            val types = "[Content_Types].xml"
+            val declared = """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"""
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$declared</Types>").toByteArray()
+            val relationships = "word/_rels/document.xml.rels"
+            val link = """<Relationship Id="shortFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"""
+            parts[relationships] = parts.getValue(relationships).decodeToString()
+                .replace("</Relationships>", "$link</Relationships>").toByteArray()
+            val reference = """<w:footerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                w:type="default" r:id="shortFooter"/>"""
+            val section = requireNotNull(Regex("<w:sectPr\\b[^>]*>").find(document)).value
+            parts[part] = document.replaceFirst(section, section + reference)
+                .replaceFirst("<w:pgMar ", """<w:pgMar w:footer="420" """).toByteArray()
+            parts["word/footer1.xml"] = footer.toByteArray()
+            return requireNotNull(NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(parts)).flow?.footer)
+        }
+
+        val short = footer(14).blocks.single() as PdfTextBox
+        val normal = footer(240).blocks
+        val frame = normal.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBoxAnchor.PAGE, short.anchor)
+        assertEquals(frame.left, short.left)
+        assertEquals(frame.top, short.top)
+        assertEquals(frame.paragraphs.map { it.runs }, short.paragraphs.map { it.runs })
+        assertEquals(1, normal.filterIsInstance<PdfParagraph>().size)
     }
 
     @Test
@@ -50,6 +89,58 @@ class NativeTextFramePlacementTest {
             inline.replace("<a:noAutofit/>", "<a:spAutoFit/>") to "Inline text frames require fixed unrotated body geometry",
         )
         for ((shape, reason) in cases) rejected(body.replace(inline, shape), reason)
+    }
+
+    @Test
+    fun `inline text frames next to visible text report the frame rather than a picture property`() {
+        val adjacentRun = document.replace(floating, inline)
+        val sameRun = adjacentRun.replaceFirst("</w:drawing></w:r><w:r>", "</w:drawing>")
+        assertNotEquals(adjacentRun, sameRun)
+        for (mixed in listOf(adjacentRun, sameRun)) {
+            rejected(mixed, "Inline text frames require a dedicated body paragraph")
+        }
+    }
+
+    @Test
+    fun `anchored shapes preserve text and paint with inactive style references`() {
+        val black = """<a:scrgbClr r="0" g="0" b="0"/>"""
+        val refs = listOf("lnRef", "fillRef", "effectRef").joinToString("") { """<a:$it idx="0">$black</a:$it>""" }
+        val style = """<wps:style>$refs<a:fontRef idx="minor"/></wps:style>"""
+        val implicit = document.replace("""<wps:cNvSpPr txBox="1"/>""", "<wps:cNvSpPr/>")
+            .replace("<wps:txbx>", "$style<wps:txbx>")
+        assertNotEquals(document, implicit)
+        val explicit = read(document)
+        val actual = read(implicit)
+        assertEquals(explicit.paragraphs.map { it.runs }, actual.paragraphs.map { it.runs })
+        assertEquals(explicit.paragraphs.map { it.format }, actual.paragraphs.map { it.format })
+        assertEquals(explicit.fill, actual.fill)
+        assertEquals(explicit.border, actual.border)
+        assertEquals(explicit.padding, actual.padding)
+        assertEquals(explicit.width, actual.width)
+        assertEquals(explicit.height, actual.height)
+        rejected(implicit.replaceFirst("""idx="0"""", """idx="1""""), "Unsupported shape content")
+        rejected(implicit.replace("<wps:cNvSpPr/>", """<wps:cNvSpPr txBox="0"/>"""), "Text frame required")
+    }
+
+    @Test
+    fun `an ordinary text frame follows its owner when that paragraph starts on a new page`() {
+        val attached = floating.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+        val payload = document.replace(floating, attached)
+            .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_ANCHOR</w:t></w:r></w:p>")
+            .replaceFirst("<w:p><w:pPr>", "<w:p><w:pPr><w:pageBreakBefore/>")
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + (part to payload.toByteArray())))
+        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+        val owner = model.blocks.filterIsInstance<PdfParagraph>().single { it.semantics?.id == frame.anchorParagraphId }
+        assertTrue(owner.format.pageBreakBefore)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            assertTrue(PDFTextStripper().apply { endPage = 1 }.getText(pdf).contains("BEFORE_ANCHOR"))
+            fun rectangles(page: Int) = PDFStreamParser(pdf.getPage(page)).parse().count { it is Operator && it.name == "re" }
+            assertEquals(0, rectangles(0))
+            assertTrue(rectangles(1) > 0)
+        }
     }
 
     @Test

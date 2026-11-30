@@ -5,7 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import javax.xml.namespace.QName
 
-/** List-gallery identifiers and explicitly disabled section restarts do not change printed numbering. */
+/** List-gallery identifiers leave printed numbering unchanged. Active section restarts stay available to the list reader. */
 internal class WordNumberingMetadata(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -55,7 +55,7 @@ internal class WordNumberingMetadata(private val context: GenerationContext) {
     fun validateDefinitionNamesSource(root: XmlElement, failure: (XmlElement) -> NativeDocxReadException) {
         if (root.name.namespaceURI != word || root.name.localPart != "numbering") throw failure(root)
         for (definition in root.elements().filter { it.name.localPart == "abstractNum" }) {
-            val names = definition.elements().filter { it.name.localPart in setOf("styleLink", "name") }
+            val names = definition.elements().filter { it.name.localPart in setOf("styleLink", "numStyleLink", "name") }
             val duplicate = names.groupBy { it.name.localPart }.values.firstOrNull { it.size > 1 }
             if (duplicate != null) throw failure(duplicate[1])
             for (node in names) {
@@ -88,6 +88,11 @@ internal class WordNumberingMetadata(private val context: GenerationContext) {
             context.checkActive()
             if (node.name.namespaceURI != word) continue
             for ((key, value) in node.attributes.toMap()) {
+                if (node.name.localPart == "abstractNum" && key == QName(word15, "restartNumberingAfterBreak") &&
+                    value in setOf("1", "true", "on")) {
+                    if (node.attribute(word, "abstractNumId")?.toIntOrNull() !in 0..1_000_000) throw failure(node)
+                    continue
+                }
                 val inert = when {
                     node.name.localPart == "lvl" && key.namespaceURI == word && key.localPart == "tplc" -> value.matches(Regex("[A-Fa-f0-9]{8}"))
                     node.name.localPart == "lvl" && key.namespaceURI == word && key.localPart == "tentative" -> value in setOf("true", "false", "1", "0", "on", "off")

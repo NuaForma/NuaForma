@@ -2,8 +2,10 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import javax.xml.namespace.QName
 
 class WordPictureMetadataTest {
 
@@ -43,6 +45,19 @@ class WordPictureMetadataTest {
     }
 
     @Test
+    fun `empty outlines on unstyled pictures have no paint while styled or attributed lines remain qualified separately`() {
+        assertFalse(normalize(fill = "<a:ln/>").descendants().any { it.name.localPart == "ln" })
+        assertThrows(NativeDocxReadException::class.java) { normalize(fill = "<a:ln/><a:ln/>") }
+        for (outline in listOf("<a:ln w=\"0\"/>", "<a:ln>text</a:ln>", "<a:ln><a:solidFill/></a:ln>")) {
+            assertTrue(normalize(fill = outline).descendants().any { it.name.localPart == "ln" })
+        }
+        val styled = picture(fill = "<a:ln/>")
+        styled.children += XmlElement(QName(styled.name.namespaceURI, "style"))
+        WordPictureMetadata.normalize(styled) { _, message -> fail(message) }
+        assertTrue(styled.descendants().any { it.name.localPart == "ln" })
+    }
+
+    @Test
     fun `unknown extensions and visible line fills remain for strict source rejection`() {
         val unknown = dpi("0").replace("28A0092B", "00000000")
         val root = normalize(fill = "<a:ln><a:solidFill/></a:ln>", extension = unknown)
@@ -52,6 +67,24 @@ class WordPictureMetadataTest {
         assertTrue(duplicate.descendants().any { it.name.localPart == "extLst" })
     }
 
+
+    @Test
+    fun `inactive saved colors are ignored when the picture has neither an active fill nor an active outline`() {
+        val fill = """<a:ext uri="{909E8E84-426E-40DD-AFC4-6F175D3DCCD1}"><a14:hiddenFill>
+            <a:solidFill><a:srgbClr val="D52C81"/></a:solidFill></a14:hiddenFill></a:ext>""".trimIndent()
+        val outline = """<a:ext uri="{91240B29-F687-4F45-9708-019B960494DF}"><a14:hiddenLine w="9525">
+            <a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:miter lim="800000"/>
+            <a:headEnd/><a:tailEnd/></a14:hiddenLine></a:ext>""".trimIndent()
+        val active = """<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"""
+        val passive = """<a:noFill/><a:ln w="9525"><a:noFill/></a:ln>"""
+        val saved = "<a:extLst>$fill$outline</a:extLst>"
+        assertTrue(normalize(fill = passive + saved).descendants().none { it.name.localPart == "extLst" })
+        for (unsupported in listOf(
+            "<a:noFill/><a:ln>$active</a:ln>$saved",
+            "$active<a:ln><a:noFill/></a:ln>$saved",
+            passive + saved.replace("</a:extLst>", "<a:ext uri=\"unknown\"/></a:extLst>"),
+        )) assertThrows(NativeDocxReadException::class.java) { normalize(fill = unsupported) }
+    }
 
     private fun shadow(attributes: String = "") =
         """<a:extLst><a:ext uri="{53640926-AAD7-44D8-BBD7-CCE9431645EC}"><a14:shadowObscured $attributes/></a:ext></a:extLst>"""
@@ -69,12 +102,53 @@ class WordPictureMetadataTest {
     }
 
     @Test
+    fun `case-variant shadow flag pair is passive only without a shadow`() {
+        val extension = shadow().substringAfter("<a:extLst>").substringBefore("</a:extLst>")
+        val caseVariant = extension.replace("44D8", "44d8")
+        val pair = "<a:extLst>$extension$caseVariant</a:extLst>"
+        assertFalse(normalize(fill = pair).descendants().any { it.name.localPart == "extLst" })
+
+        for (invalid in listOf(
+            "<a:extLst>$extension$extension</a:extLst>",
+            "<a:extLst>$extension$caseVariant$extension</a:extLst>",
+            pair.replaceFirst("shadowObscured ", "shadowObscured val=\"0\" "),
+            "<a:effectLst/>$pair",
+            "<a:effectDag/>$pair",
+        )) assertThrows(NativeDocxReadException::class.java) { normalize(fill = invalid) }
+    }
+
+    @Test
     fun `malformed shadow flags remain distinguishable from passive picture metadata`() {
         val flags = listOf(shadow("val=\"unchecked\""), shadow("a14:val=\"true\""),
             shadow().replace("a14:shadowObscured", "a:shadowObscured"),
             shadow().replace("53640926", "12345678"), shadow() + shadow())
         for (flag in flags) assertThrows(NativeDocxReadException::class.java) { normalize(fill = flag) }
     }
+
+    @Test
+    fun `a present empty stretch and an empty fill rectangle both cover the picture`() {
+        for (metadata in listOf("<a:stretch/>", "<a:stretch><a:fillRect/></a:stretch>")) {
+            val root = storyWithStretch(metadata)
+            WordPictureMetadata.validateSource(root) { _, message -> fail(message) }
+            val fill = root.elements().single()
+            assertEquals("stretch", fill.elements().single().name.localPart)
+        }
+    }
+
+    @Test
+    fun `source inspection detects duplicate stretches before XML normalization`() {
+        val values = listOf("", "<a:stretch/><a:stretch/>",
+            "<a:stretch><a:fillRect/><a:fillRect/></a:stretch>",
+            """<a:stretch><a:fillRect l="5000"/></a:stretch>""")
+        for (metadata in values) assertThrows(NativeDocxReadException::class.java) {
+            WordPictureMetadata.validateSource(storyWithStretch(metadata)) { _, message ->
+                throw NativeDocxReadException(message, "word/document.xml")
+            }
+        }
+    }
+
+    private fun storyWithStretch(metadata: String) = ConversionXml(GenerationContext()).read(
+        """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><pic:blipFill>$metadata</pic:blipFill></w:document>""".toByteArray())
 
     private fun storyBlip(name: String, attributes: String) = ConversionXml(GenerationContext()).read(
         """<w:$name xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:blip r:embed="image" $attributes/></w:$name>""".toByteArray())
@@ -156,4 +230,35 @@ class WordPictureMetadataTest {
             rejected(svgExtension, "An SVG picture requires a distinct embedded raster fallback", fallback)
     }
 
+    @Test
+    fun `valid drawing creation identifiers and decorative metadata are removed together`() {
+        val creation = """<a:ext uri="{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}">
+            <a16:creationId id="{01234567-89AB-CDEF-0123-456789ABCDEF}"/></a:ext>"""
+        val decorative = """<a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">
+            <adec:decorative val="1"/></a:ext>"""
+        fun inline(properties: String) = ConversionXml(GenerationContext()).read("""
+            <wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:a16="http://schemas.microsoft.com/office/drawing/2014/main"
+                xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative">
+                <wp:docPr id="4" name="proof"><a:extLst>$properties</a:extLst></wp:docPr>
+            </wp:inline>""".trimIndent().toByteArray())
+        fun omit(root: XmlElement) = WordPictureMetadata.normalize(root) { _, message ->
+            throw NativeDocxReadException(message, "word/document.xml")
+        }
+
+        val known = inline(creation + decorative)
+        omit(known)
+        val props = known.elements().single()
+        assertEquals("4", props.attribute("", "id"))
+        assertTrue(props.elements().isEmpty())
+
+        val unrelated = inline("""<a:ext uri="unknown"/>""")
+        omit(unrelated)
+        assertEquals(1, unrelated.elements().single().elements().size)
+        for (invalid in listOf(creation.replace("456789ABCDEF", "invalid"), creation + creation,
+            creation + """<a:ext uri="unknown"/>""", creation.replace("a16:creationId", "a:creationId"))) {
+            assertThrows(NativeDocxReadException::class.java) { omit(inline(invalid)) }
+        }
+    }
 }

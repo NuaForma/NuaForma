@@ -105,6 +105,26 @@ class PdfAnchoredImageTest {
         }
     }
 
+    @Test
+    fun `an unwrapped paragraph picture clips at the top edge without moving its text`() {
+        fun anchor(top: Float, wrap: PdfImageWrap = PdfImageWrap.NONE) =
+            PdfAnchoredImage(image(), 90f, top, wrap = wrap)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+        val expectedText = layout(listOf(paragraph("ordinary text"))).single().elements.filterIsInstance<PositionedText>()
+        val laidOut = layout(listOf(paragraph("ordinary text", listOf(anchor(-30f))))).single()
+        assertEquals(expectedText, laidOut.elements.filterIsInstance<PositionedText>())
+        val visible = laidOut.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(90f, visible.x)
+        assertEquals(0f, visible.top)
+        assertEquals(50f, visible.image.width)
+        assertEquals(30f, visible.image.height)
+        assertEquals(PdfImageCrop(top = .25f), visible.image.crop)
+        for (outside in listOf(anchor(-70f), anchor(-30f, PdfImageWrap.TOP_BOTTOM))) {
+            val failure = assertThrows(PdfRenderException::class.java) { layout(listOf(paragraph("overflow", listOf(outside)))) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        }
+    }
+
     @Test fun `invalid geometry budgets and unsupported combinations cannot silently discard anchored content`() {
         for (crop in listOf({ PdfImageCrop(left = Float.NaN) }, { PdfImageCrop(left = .8f, right = .2f) }, { PdfImageCrop(top = -1f) }))
             assertThrows(IllegalArgumentException::class.java) { crop() }
@@ -127,4 +147,69 @@ class PdfAnchoredImageTest {
         }.code)
         assertThrows(PdfRenderException::class.java) { layout(List(9) { paragraph("before") } + paragraph("over budget", listOf(PdfAnchoredImage(image(), 20f, 0f))), 1) }
     }
+
+    @Test
+    fun `negative source insets reveal the bounded margin and keep the same image rectangle`() {
+        val bitmap = image(PdfImageCrop(top = -.2f, bottom = .1f))
+        val anchored = PdfAnchoredImage(bitmap, 20f, 0f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+        val block = paragraph("proof", listOf(anchored))
+        val placement = layout(listOf(block)).single().elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(20f, placement.top)
+        assertEquals(40f, placement.image.height)
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(block), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            val pixels = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+            assertEquals(Color.WHITE.rgb, pixels.getRGB(65, 22))
+            assertEquals(Color.RED.rgb, pixels.getRGB(25, 42))
+            assertEquals(Color.BLUE.rgb, pixels.getRGB(65, 42))
+            assertEquals(Color.WHITE.rgb, pixels.getRGB(65, 63))
+        }
+        assertThrows(IllegalArgumentException::class.java) { PdfImageCrop(top = -.2501f) }
+    }
+
+    @Test
+    fun `a leading inline picture shares a text baseline without consuming the text descent`() {
+        val sameLine = PdfParagraph(listOf(PdfImageRun(image()), PdfTextRun("Label", style)), spaceAfter = 0f,
+            format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+        val first = layout(listOf(sameLine, paragraph("Below"))).single()
+        val image = first.elements.filterIsInstance<PositionedImage>().single()
+        val label = first.elements.filterIsInstance<PositionedText>().single { it.text == "Label" }
+        val next = first.elements.filterIsInstance<PositionedText>().single { it.text == "Below" }
+        assertEquals(20f, image.top)
+        assertEquals(70f, label.x)
+        assertEquals(60f, label.baseline)
+        assertEquals(73.2f, next.baseline, .001f)
+    }
+
+    @Test
+    fun `an inline picture between plain text runs keeps the word positions and line advance`() {
+        val sameLine = PdfParagraph(listOf(PdfTextRun("Left", style), PdfImageRun(image()), PdfTextRun("Right", style)),
+            spaceAfter = 0f, format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+        val placed = layout(listOf(sameLine, paragraph("Below"))).single()
+        val picture = placed.elements.filterIsInstance<PositionedImage>().single()
+        val texts = placed.elements.filterIsInstance<PositionedText>().associateBy { it.text }
+        assertEquals(40f, picture.x)
+        assertEquals(20f, picture.top)
+        assertEquals(60f, texts.getValue("Left").baseline)
+        assertEquals(60f, texts.getValue("Right").baseline)
+        assertEquals(90f, texts.getValue("Right").x)
+        assertEquals(73.2f, texts.getValue("Below").baseline, .001f)
+    }
+    @Test
+    fun `a tabbed picture uses the font line only for its additional paragraph leading`() {
+        fun place(multiplier: Float): Pair<PositionedImage, Float> {
+            val block = PdfParagraph(listOf(PdfTab(style), PdfImageRun(image())), spaceAfter = 0f,
+                format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(multiplier)))
+            val placed = layout(listOf(block, paragraph("After"))).single().elements
+            return placed.filterIsInstance<PositionedImage>().single() to
+                placed.filterIsInstance<PositionedText>().single { it.text == "After" }.baseline
+        }
+
+        val (ordinary, y) = place(1f)
+        val (spaced, offset) = place(1.15f)
+        assertEquals(ordinary.x, spaced.x)
+        assertEquals(ordinary.top, spaced.top)
+        assertEquals(1.5f, offset - y, .001f)
+    }
+
 }

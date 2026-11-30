@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 /** Validate qualified section defaults before omitting nonprinting preferences from the render view. */
 internal object WordSectionMetadata {
     private const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private const val W15 = "http://schemas.microsoft.com/office/word/2012/wordml"
     private val starts = setOf("nextPage", "continuous", "oddPage", "evenPage", "nextColumn")
     private val booleans = setOf("0", "1", "false", "true", "off", "on")
 
@@ -24,12 +25,22 @@ internal object WordSectionMetadata {
                 section.children.remove(suppression)
             }
             section.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart in setOf("formProt", "paperSrc", "textDirection", "rtlGutter") }
+            // The qualified body has one column, so following it or explicitly using one column is equivalent.
+            section.children.removeIf { it is XmlElement && it.name.namespaceURI == W15 && it.name.localPart == "footnoteColumns" }
         }
     }
 
     private fun validateSection(section: XmlElement, reject: (XmlElement, String) -> Nothing) {
         validatePaperSource(section, reject)
         WordPageBorders.validateSectionSource(section, reject)
+        val noteColumns = section.elements().filter { it.name.localPart == "footnoteColumns" }
+        if (noteColumns.size > 1) reject(noteColumns[1], "Duplicate footnote column setting")
+        noteColumns.singleOrNull()?.let { setting ->
+            if (setting.name.namespaceURI != W15 || setting.attributes.keys.any { it.namespaceURI != W || it.localPart != "val" } ||
+                setting.elements().isNotEmpty() || setting.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+                setting.attribute(W, "val") !in setOf("0", "1"))
+                reject(setting, "Footnotes require the default or one column")
+        }
         for (name in listOf("type", "formProt", "textDirection", "rtlGutter", "noEndnote")) {
             val settings = section.elements().filter { it.name.localPart == name }
             if (settings.size > 1) reject(settings[1], "Duplicate original section property: $name")

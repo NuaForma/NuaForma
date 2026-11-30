@@ -106,3 +106,24 @@ Run `./gradlew build verifyEmbeddedConsumers verifyLibraryPublication` for the c
 The recorded final run combined the full build, all eight proof renders, local publication verification and five independent Java/Kotlin consumers: **successful in 13m 58s**, with **555 JVM tests and zero failures/errors/skips**. The library tests use Java 17 and server tests use Java 25. The standalone PDF-engine consumer actually rendered a PDF; the existing production-PDF consumer retained its separate missing-runtime/DOCX checks. All 90 final comparison PNGs across 18 page pairs were byte-identical to the visually reviewed versions, including the original letter/report/advanced-table regressions and these five new pages. Source/reference provenance, final candidate hashes and full-page 300-dpi barcode scans were refreshed for the final artifacts. All expected font resources in the six new reference/candidate PDFs are embedded Liberation Sans faces. Nothing was staged, committed, pushed or remotely published.
 
 The source representations and rotation distinctions can be checked against Microsoft's [VML positioning/rotation description](https://learn.microsoft.com/en-us/windows/win32/vml/web-workshop---how-to-use-vml-on-web-pages----positioning-shapes), [VML wrapping values](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.vml.wordprocessing.wrapvalues?view=openxml-3.0.1) and [Word text-box rotation guidance](https://support.microsoft.com/en-us/word/rotate-text-in-word). Actual exported references and independent rasters determine the measured results here.
+
+
+Unrotated floating text boxes with shape autofit may omit the default text
+rotation, direction and wrapping. The adapter treats those as zero rotation,
+horizontal text and square wrapping. A 47-page Word control rendered
+identically with those three defaults written explicitly.
+
+
+A floating rectangular text box can omit the explicit text-box flag when it
+contains actual Word text-box content and its nonvisual properties are empty.
+Zero line, fill and effect references with an empty minor-font reference
+are accepted as inactive. Word comparisons verified these two omissions
+independently across 47 pages. Active style references still require support.
+
+
+A footer containing only one page-absolute floating text box can use a very
+short, empty automatic line as its Word anchor. The adapter retains the
+box and leaves the unused host line out of the footer flow. The qualification
+requires page-relative positions on both axes and no painted content,
+spacing or pagination effect in the host. Changing that line to ordinary
+spacing in Word produced identical output on both pages of the control.

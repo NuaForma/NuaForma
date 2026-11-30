@@ -135,7 +135,9 @@ internal class NativeTemplateCleanup(private val context: GenerationContext) {
         val malformedJpeg = error.part.matches(Regex("word/media/[A-Za-z0-9_.-]+\\.(?i:jpe?g)")) && reason.startsWith("Unsupported or malformed JPEG image")
         val orphanThumbnail = error.part.matches(Regex("docProps/thumbnail\\.(?:png|jpe?g|emf)")) && reason == "Orphan package thumbnail metadata"
         val intelligence = error.part == WordAuxiliaryParts.INTELLIGENCE_PART && reason.startsWith(WordAuxiliaryParts.INTELLIGENCE_DIAGNOSTIC)
-        if ((reason == "Unsupported package part" || intelligence || error.part.endsWith(".emf", true) && reason.startsWith("EMF:") || malformedJpeg || orphanThumbnail) && error.part in pkg.parts) {
+        val unsupportedMetafile = error.part.endsWith(".emf", true) && reason.startsWith("EMF:") ||
+            error.part.endsWith(".wmf", true) && reason.startsWith("WMF:")
+        if ((reason == "Unsupported package part" || intelligence || unsupportedMetafile || malformedJpeg || orphanThumbnail) && error.part in pkg.parts) {
             pkg.remove(error.part, reason)
             return true
         }

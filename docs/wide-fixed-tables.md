@@ -23,3 +23,12 @@ Run `python3 tools/pdf-evaluation/own-engine/build_wide_fixed_table_fixtures.py 
 Export the synthetic sources with Microsoft Word, macros disabled, and record source/PDF hashes and the Word version/build. Compare actual native output with those exports before authoring initial 96-DPI images and their hash receipts. Existing golden replacement still requires explicit maintainer approval. Private samples and fonts remain local.
 
 Local corpus qualification retains 13 complete PDFs and 237 explicit rejections across 250 unchanged sources. All thirteen prior PDFs and twenty-two pages remain pixel-identical. This fixed-grid refinement advances a table-width barrier; overlong words in narrow cells remain a separate rendering limitation.
+
+
+## Bookmarks in a clipped page-band table
+
+The existing narrow right-edge clipping for fixed page-band tables retains a
+bookmark attached to visible text when the destination begins inside the
+physical page. The grid and text alignment are preserved, and the existing
+clipping applies to the rules and fills. A bookmark starting outside the page
+receives a measured overflow diagnostic.

@@ -102,6 +102,48 @@ The A4 and Letter controls place the same rows on the same pages near a
 page boundary. General floating tables that require side wrapping retain
 a source diagnostic.
 
+A centered table that reserves space in ordinary body flow can continue
+onto the next page. When its first row moves to a fresh page, the table
+keeps its starting offset. Once rows have already printed, continuation
+rows start at the normal top of the body area. The wider centered profile
+requires blank paragraphs followed by an explicit page break, so there is
+no visible text to wrap beside the table.
+
+## Optional hyphens in automatic cells
+
+An optional hyphen contributes to the minimum width only when its break is
+taken. The unbroken width excludes the mark. The renderer measures the
+visible hyphen in its own text style and keeps the existing handling of mixed
+scripts, positioned objects and tabs.
+
+## Protected widths that extend into the margin
+
+A modern left-aligned body table can reuse its saved grid when a negative
+indent and matching physical cell widths place its outer edge in the right
+margin. The table and protected horizontal spans must agree with that grid.
+The measured content and strokes must fit inside the physical page.
+
+For a flat body table with multiple inline tabs or an explicit tab stop,
+the same geometry can use fixed column widths when the saved grid agrees
+with the point widths on the table and in each row. The tabs are then
+positioned during normal line layout inside each cell. Both outside edges
+must fit on the physical sheet.
+
+## Rounded fixed column widths
+
+Complete fixed tables can retain their saved grid when each physical cell
+preference exceeds its grid column by at most one twip and the declared table
+width is within the sum of the column rounding. This also qualifies centered
+legacy tables with one common stroke on the top, bottom and inner horizontal
+edges and explicitly suppressed vertical edges. Merged, omitted and nested
+cells still require their own qualified grid rules.
+
+Two identical, valid explicit layout settings can be treated as one setting.
+Conflicting layout settings remain ambiguous and are reported at their source.
+For a fixed body table with automatic overall width, complete rows that all
+declare the same physical cell widths can redistribute the saved column widths.
+Their total must agree with the saved grid.
+
 ## Empty table properties in conditional styles
 
 A qualified conditional table region can contain an empty table-property block.
@@ -116,6 +158,12 @@ of all cells with explicit absent strokes. Word uses the equivalent borderless
 table, including the borderless default padding and width calculation.
 Identical cell and table strokes can also share the same implicit padding.
 Other cell-border combinations retain the existing qualification.
+
+In a modern, flat, left-aligned body table with matching explicit column and cell widths, a cell can replace an individual table edge with its own solid stroke or suppress it with an explicit absent stroke. The remaining edges inherit the table's strokes. This applies to fixed tables and automatic tables whose saved physical grid is corroborated by the cell widths.
+
+A complete, explicitly outlined automatic single-column table with matching physical table, grid and cell widths can retain its saved width into the right margin when its left edge is slightly offset into the left margin. The table must remain within the physical page.
+
+Qualified vertical merges retain the originating cell's top edge and the final continuation's bottom edge. In a modern unstyled body grid with matching physical cell widths, a single outline stroke and no interior horizontal table rule, an ordinary adjacent cell can supply its own matching horizontal rules. The originating cell's alignment governs a merged cell whose continuation paragraphs are empty and unpainted.
 
 ## Cached table condition flags
 
@@ -142,3 +190,70 @@ use top, center or bottom alignment within that fragment. Content split across
 fragments starts at the top of each fragment. The available height includes
 the row frame, and cell content keeps its existing clipping bounds. Word
 exports on A4 and US Letter cover each alignment with a shorter sibling cell.
+
+## Uniform conditional styles across a column span
+
+A horizontal span in a modern body table can retain its conditional formatting
+when each covered grid slot resolves to the same table-style layers. A span
+whose slots select different layers retains its diagnostic. A4 and US Letter
+Word exports confirm the shared row fill and text formatting against a directly
+formatted control.
+
+A centered automatic table with a complete shared physical grid keeps its
+alignment when a row records a left-justification exception. The reader
+requires matching widths in every row. Other row justification exceptions
+retain a diagnostic. A4, US Letter and a multipage Word report corroborate
+the common table placement.
+
+In a qualified flat physical grid, a direct cell edge explicitly set to
+none with zero width suppresses that edge just like a nil declaration.
+It still differs from an omitted cell edge, which may inherit the table
+stroke. A4 and US Letter Word controls verify the two explicit spellings.
+
+A single near-full-width centered floating table can reserve its height in its
+own paginated section, even when a later section uses different paper geometry.
+A4 and US Letter Word controls include a following landscape section and
+document-wide footnotes before or after the table.
+
+A flat page-band table with a single top rule can repeat the same stroke
+on its cells. The inherited and direct widths and colors must match. The
+existing bottom-edge policy remains in effect, including an explicit
+bottom suppression.
+
+Word can retain a complete physical grid in an automatic table whose final
+rows omit one narrow trailing column. The adapter uses that grid only when the
+overall and spanning cell widths agree with it and every omitted width matches
+the saved column. A4 and US Letter Word controls agree with explicitly fixed
+tables, including ordinary wrapping inside a cell.
+
+
+The adapter also keeps the saved physical grid of a two-column automatic table
+when its first row omits a narrow leading column and the remaining rows each
+span both columns. The saved table width, first cell width, spanning cell
+widths and omitted width must agree with the grid. The leading omission
+remains visible and retains the eligible cell rules. Word controls on A4
+and US Letter produce identical output with the same grid explicitly fixed.
+
+
+Modern body tables with a corroborated physical grid can use direct dashed
+cell edges at the qualified half- and three-quarter-point source widths.
+The PDF uses the stroke widths and dash patterns observed in Word on A4
+and US Letter. On those controls the endpoints of long horizontal strokes
+differed from Word by up to 1.32 points. The engine keeps separate dash runs
+at adjacent cell boundaries and applies Word's low conflict weight for
+dashed edges. [Microsoft's cell border precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+
+
+A fixed body table saved with a percentage preference can retain a trailing
+omission expressed as a percentage. The saved percentage must agree, within
+half its source unit, with the omitted portion of the physical grid. A
+25-page Word control retained the same appearance when the two qualified
+omissions used the corresponding explicit twip widths.
+
+
+An ordinary body table can retain uniform direct double borders when all
+six saved edge rules use the same color, half-point source bands and zero
+spacing. Each cell width and any horizontal span must agree with the saved
+physical grid. Word exports of three samples and both A4 and Letter controls
+were pixel-identical after making that grid explicitly fixed. The two
+renderers both paint .48-point bands in the paper controls.

@@ -16,6 +16,46 @@ class NativePageNumberGalleryTest {
     @TempDir lateinit var temporary: Path
 
     @Test
+    fun `saved chapter preferences without a heading preserve printed page numbering`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, wrapped = false))
+        val document = parts.getValue(part).decodeToString()
+        fun modified(attributes: String, heading: Boolean = false): ByteArray {
+            val body = if (heading) document.replaceFirst("</w:pPr>", """<w:outlineLvl w:val="0"/></w:pPr>""") else document
+            val numbered = body.replace("</w:sectPr>", """<w:pgNumType w:start="3" $attributes/></w:sectPr>""")
+            return PdfFixture.zip(parts + (part to numbered.toByteArray()))
+        }
+
+        val plain = support.generate(modified(""), "standard")
+        val withChapter = support.generate(modified("""w:chapStyle="1" w:chapSep="enDash""""), "standard")
+        Loader.loadPDF(plain).use { expected ->
+            Loader.loadPDF(withChapter).use { actual ->
+                assertEquals(2, actual.numberOfPages)
+                assertTrue(PDFTextStripper().getText(actual).contains("FOOTER_PAGE 3"))
+                for (index in 0 until actual.numberOfPages) {
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(index, 96f),
+                        PDFRenderer(actual).renderImageWithDPI(index, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+
+        val negatives = listOf(modified("""w:chapStyle="1"""", heading = true), modified("""w:chapStyle="10""""),
+            modified("""w:chapSep="unrecognized""""))
+        for (input in negatives) {
+            val failure = assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "font" }.read(input, inspectImages = true)
+            }
+            assertEquals(part, failure.part)
+            assertTrue(failure.message.orEmpty().contains("chapter", ignoreCase = true))
+        }
+    }
+
+    @Test
     fun `nested gallery controls retain page fields and the page band's printed formatting`() {
         val support = NativeWordFeatureSupport(temporary)
         val before = support.generate(template(support, wrapped = false), "standard")
@@ -48,8 +88,20 @@ class NativePageNumberGalleryTest {
             changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
                 .replaceFirst("<w:noProof/>", """<w:noProof w:val="bad"/>""")
         }
+        support.rejectChanged(source, "word/footer1.xml", "sdt") {
+            changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
+                .replace("minorBidi", "unexpectedThemeRole")
+        }
         support.rejectChanged(source, "word/header1.xml", "sdt") {
             changedBand(it, "hdr", "Top", "HEADER_PAGE", true).replace("Page Numbers (Top of Page)", "Watermarks")
+        }
+        support.rejectChanged(source, "word/footer1.xml", "sdt") {
+            changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
+                .replaceFirst("""<w:b w:val="1"/>""", """<w:b w:val="bad"/>""")
+        }
+        support.rejectChanged(source, "word/footer1.xml", "sdt") {
+            changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
+                .replace("fr-CA", "bad locale")
         }
     }
 
@@ -95,9 +147,10 @@ class NativePageNumberGalleryTest {
     }
 
     private fun gallery(content: String, position: String, id: Int): String =
-        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/></w:rPr>""" +
+        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/><w:lang w:val="fr-CA"/></w:rPr>""" +
             """<w:id w:val="$id"/><w:docPartObj><w:docPartGallery w:val="Page Numbers ($position of Page)"/><w:docPartUnique/></w:docPartObj>""" +
-            "</w:sdtPr><w:sdtEndPr><w:rPr><w:noProof/></w:rPr></w:sdtEndPr><w:sdtContent>$content</w:sdtContent></w:sdt>"
+            """</w:sdtPr><w:sdtEndPr><w:rPr><w:noProof/><w:b w:val="1"/><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsiaTheme="minorHAnsi" w:cstheme="minorBidi"/>""" +
+            """<w:color w:val="000000" w:themeColor="text1"/><w:lang w:eastAsia="en-US"/></w:rPr></w:sdtEndPr><w:sdtContent>$content</w:sdtContent></w:sdt>"""
 
     private fun paragraph(content: String): String =
         """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr>$content</w:p>"""

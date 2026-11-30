@@ -4,9 +4,10 @@ import dev.nuaforma.pdf.*
 
 internal object TableLayouter {
     data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>)
+    private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
         val widowRanges: List<ClosedFloatingPointRange<Float>>)
-    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val borderGroup: Any = Any()) {
+    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
         val frame: Float get() = table.rows.indices.maxOf(::frameAt)
@@ -18,42 +19,120 @@ internal object TableLayouter {
 
         fun rowCells(index: Int) = cells.filter { it.placement.row == index }
 
+        fun rowsHeight(first: Int, last: Int): Float =
+            if (first == last) heights[first] else offsets[last + 1] - offsets[first]
+
     }
 
     fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false): Measured {
         require(depth <= 1) { "Only one nested table level is supported" }
+        if ((band || depth > 0) && source.requiresWholeNestedRow())
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Splittable rows with nested tables require ordinary body flow")
         if (source.textRelativeTopOffset != null && (depth > 0 || band))
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Floating tables require the main body flow")
         if (depth > 0 && source.widthPolicy == PdfTableWidthPolicy.FIT_CONTENTS) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Natural widths in nested tables are not qualified")
-        val table = TableWidthResolver.resolve(source, measurer, availableWidth)
-        val customBorders = table.rows.any { row -> row.cells.any { it.borders != null } }
-        val styles = table.rows.flatMap { it.cells }.flatMap { cell ->
-            cell.borders?.let { listOfNotNull(it.top, it.right, it.bottom, it.left).map { it.border } } ?: listOfNotNull(table.border)
+        val customBorders = source.rows.any { row -> row.cells.any { it.borders != null } }
+        val styles = source.rows.flatMap { it.cells }.flatMap { cell ->
+            val exterior = cell.borders?.let { listOfNotNull(it.top, it.right, it.bottom, it.left).map { it.border } }
+                ?: listOfNotNull(source.border)
+            exterior + cell.continuationSideBorders.flatMap { listOfNotNull(it.left?.border, it.right?.border) }
         }.toSet()
         val consistentBorders = styles.size <= 1
-        val complex = depth > 0 || table.rows.any { row -> row.cells.any { cell -> cell.columnSpan != 1 || cell.rowSpan != 1 || cell.blocks.any { it is PdfTable } } }
-        if (customBorders && complex && !consistentBorders && !horizontalEdgesOnly(table, depth, styles)) {
+        val complex = depth > 0 || source.rows.any { row -> row.cells.any { cell -> cell.columnSpan != 1 || cell.rowSpan != 1 || cell.blocks.any { it is PdfTable } } }
+        val mergedMonoEdges = customBorders && complex && !consistentBorders && depth == 0 && !band && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS &&
+            source.border == null && source.alignment != PdfTableAlignment.RIGHT && styles.map { it.color }.distinct().size == 1 &&
+            source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                row.continuationParagraph == null && row.cells.all { cell ->
+                    cell.rowSpan <= 4 && (cell.rowSpan == 1 || source.repeatedHeaderRows == 0) && cell.blocks.all { it is PdfParagraph }
+                } }
+        val savedOmittedGrid = source.hasSavedAutomaticOmittedGrid()
+        if (savedOmittedGrid && (depth != 0 || band)) {
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic tables with omitted columns require ordinary body flow")
+        }
+        val shorterFullSpanGrid = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT && source.alignment == PdfTableAlignment.LEFT &&
+            source.preferredWidth == null && source.border != null && source.repeatedHeaderRows == 0 &&
+            styles.map { it.color }.distinct().singleOrNull() == source.border.color &&
+            source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                row.continuationParagraph == null && row.cells.all { it.rowSpan == 1 &&
+                    !it.protectPreferredWidth && !it.keepContentUnbroken && it.preferredWidth?.points != null &&
+                    it.blocks.all { block -> block is PdfParagraph } }
+            } &&
+            source.rows.last().cells.singleOrNull()?.let {
+                it.columnSpan == source.columnWidths.size && requireNotNull(it.preferredWidth?.points) < source.columnWidths.sum() - .001f
+            } == true
+        val savedGrid = if ((mergedMonoEdges || savedOmittedGrid || shorterFullSpanGrid) && source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
+            AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)
+        } else null
+        val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
+        val horizontalBorders = horizontalEdgesOnly(table, depth, styles)
+        val separatedHorizontalRows = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            !mergedMonoEdges && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS && source.repeatedHeaderRows == 0 &&
+            !horizontalBorders && table.rows.size > 1 && (savedOmittedGrid || shorterFullSpanGrid ||
+                source.border != null && table.rows.any { row ->
+                    val edges = row.cells.firstOrNull()?.borders
+                    val stroke = edges?.top
+                    stroke != null && stroke.lineStyle == PdfLineStyle.SOLID && stroke.border != source.border &&
+                        edges == PdfCellBorders(stroke, stroke, stroke, stroke) &&
+                        row.cells.all { it.borders == edges }
+                }) && table.rows.all { row ->
+                row.omittedLeadingColumns == 0 && (row.omittedTrailingColumns == 0 || savedOmittedGrid) && row.continuationParagraph == null &&
+                    row.cells.all { it.rowSpan == 1 && it.borders != null && it.blocks.all { block -> block is PdfParagraph } }
+            }
+        val completeEqualWidthEdges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.border == null && source.repeatedHeaderRows == 0 &&
+            table.rows.size > 1 && styles.map { it.width }.distinct().size == 1 &&
+            table.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                row.continuationParagraph == null && row.cells.all { cell ->
+                    cell.rowSpan == 1 && cell.blocks.all { it is PdfParagraph } &&
+                        cell.borders?.let { edges ->
+                            listOf(edges.top, edges.right, edges.bottom, edges.left).all { it?.lineStyle == PdfLineStyle.SOLID }
+                        } == true
+                }
+            }
+        if (customBorders && complex && !consistentBorders && !horizontalBorders &&
+            !mergedMonoEdges && !separatedHorizontalRows && !completeEqualWidthEdges) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom borders with merged or nested cells are not qualified")
         }
-        val topInsets = table.rows.map { row -> maxOf(table.border?.width ?: 0f, row.cells.maxOfOrNull { it.borders?.top?.border?.width ?: 0f } ?: 0f) }
+        val topInsets = if (separatedHorizontalRows) resolvedHorizontalInsets(table) else table.rows.map { row ->
+            maxOf(table.border?.width ?: 0f, row.cells.maxOfOrNull { it.borders?.top?.border?.width ?: 0f } ?: 0f)
+        }
         val heights = MutableList(table.rows.size) { table.rows[it].minimumHeight ?: 0f }
+        val canKeepParagraphs = !band && depth == 0 && table.repeatedHeaderRows == 0 &&
+            table.rows.none { row -> row.omittedLeadingColumns != 0 || row.omittedTrailingColumns != 0 ||
+                row.cells.any { cell -> cell.rowSpan != 1 || cell.blocks.any { it !is PdfParagraph } } }
+        val keepGroupEnds = table.rows.indices.toMutableList()
+        if (canKeepParagraphs) {
+            for (index in table.rows.lastIndex - 1 downTo 0) {
+                PageLayouter.checkCancellation()
+                val leading = table.rows[index].cells.firstOrNull()?.printableBlocks?.firstOrNull() as? PdfParagraph
+                if (leading?.format?.keepWithNext == true) keepGroupEnds[index] = keepGroupEnds[index + 1]
+            }
+        }
         val frame = table.cellMargins.top + table.cellMargins.bottom + (table.border?.width ?: 0f)
+        val paddedMarkers = depth == 0 && !band
+        // Retain clearance even when a wider neighboring stroke wins edge resolution.
+        val markerClearance = if (paddedMarkers) (styles.maxOfOrNull { it.width } ?: 0f) / 2f else 0f
         val cells = table.placements().map { placement ->
             PageLayouter.checkCancellation()
             val margins = placement.cell.margins ?: table.cellMargins
-            val width = table.columnWidths.subList(placement.column, placement.column + placement.cell.columnSpan).sum() - margins.left - margins.right
+            val leftMarkerAllowance = if (paddedMarkers) (margins.left - markerClearance).coerceAtLeast(0f) else 0f
+            val adjustment = savedGrid?.lineWidthAdjustments?.get(placement.row to placement.column) ?: 0f
+            val width = table.columnWidths.subList(placement.column, placement.column + placement.cell.columnSpan).sum() -
+                margins.left - margins.right + adjustment
             if (!width.isFinite() || width <= 0f) overflow("Cell margins leave no content width")
             val pieces = mutableListOf<Piece>()
             val widowRanges = mutableListOf<ClosedFloatingPointRange<Float>>()
             var top = 0f
             var after = 0f
+            var keepStart: Float? = null
             val blocks = placement.cell.printableBlocks
             for ((blockIndex, block) in blocks.withIndex()) {
                 when (block) {
                     is PdfParagraph -> {
                         if (block.runs.any { it is PdfPageBreak })
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside table cells are not qualified")
-                        if (block.format.keepWithNext || block.format.pageBreakBefore)
+                        if (block.format.keepWithNext && !canKeepParagraphs || block.format.pageBreakBefore)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         val shapeFree = if (block.anchoredImages.isEmpty()) block else {
                             if (!band || depth != 0 || block.anchoredImages.any { !it.cellRelative }) {
@@ -61,19 +140,51 @@ internal object TableLayouter {
                             }
                             block.copy(anchoredImages = emptyList())
                         }
-                        val p = FlowLayouter.paragraph(shapeFree, width, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
-                            next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true)
-                        if (p.lines.size > 1 && block.format.keepLines)
-                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
+                        val blankBandCell = depth == 0 && band && isPlainEmptyParagraph(block)
+                        val layoutWidth = if (width >= 1f) width else {
+                            if (!blankBandCell) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                                "Cell content width is below the layout minimum; required=1.0 pt; available=$width pt")
+                            // An undecorated blank can retain its line metrics inside a sub-point spacer column.
+                            1f
+                        }
+                        val content = when {
+                            blankBandCell -> normalizeBlankBandCell(shapeFree, layoutWidth, measurer)
+                            depth == 0 && !band -> suppressOverwideBlankSpaces(shapeFree, layoutWidth, measurer)
+                            else -> shapeFree
+                        }
+                        val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
+                            next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
+                            leftMarkerAllowance = leftMarkerAllowance)
+                        if (p.lines.size > 1 && block.format.keepLines) {
+                            val onlyVisibleLastParagraph = placement.row == table.rows.lastIndex && placement.column == 0 &&
+                                blocks.size == 1 && table.rows[placement.row].cells.all { neighbor ->
+                                    neighbor === placement.cell || neighbor.printableBlocks.all { block ->
+                                        block is PdfParagraph && isPlainEmptyParagraph(block)
+                                    }
+                                }
+                            if (!canKeepParagraphs || placement.cell.columnSpan != 1 && !onlyVisibleLastParagraph)
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
+                        }
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
                         val paragraphTop = top
                         for ((index, line) in p.lines.withIndex()) {
                             pieces += Piece(top, p.heights[index], line)
                             top += p.heights[index]
                         }
-                        if (block.format.widowControl && p.lines.size > 1) {
+                        if (block.format.keepLines && p.lines.size > 1) {
+                            widowRanges += paragraphTop..top
+                        } else if (block.format.widowControl && p.lines.size > 1) {
                             widowRanges += paragraphTop..(paragraphTop + p.heights[0] + p.heights[1])
                             if (p.lines.size > 2) widowRanges += (top - p.heights.last() - p.heights[p.heights.lastIndex - 1])..top
+                        }
+                        if (canKeepParagraphs && block.format.keepWithNext && blocks.getOrNull(blockIndex + 1) is PdfParagraph) {
+                            keepStart = keepStart ?: paragraphTop
+                        } else {
+                            keepStart?.let { start ->
+                                val end = if (block.format.keepLines) top else paragraphTop + (p.heights.firstOrNull() ?: 0f)
+                                widowRanges += start..end
+                            }
+                            keepStart = null
                         }
                         after = ParagraphSpacing.after(block, blockIndex == blocks.lastIndex)
                         top += after
@@ -96,7 +207,7 @@ internal object TableLayouter {
             }
             val cellFrame = margins.top + margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f)
             if (placement.cell.rowSpan == 1) heights[placement.row] = maxOf(heights[placement.row], top + cellFrame)
-            Cell(placement, pieces, top, margins, widowRanges)
+            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start })
         }
         heights.indices.forEach { if (heights[it] == 0f) heights[it] = if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[it] else frame }
         for (cell in cells.filter { it.placement.cell.rowSpan > 1 }) {
@@ -123,7 +234,54 @@ internal object TableLayouter {
         val closing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
-        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing)
+        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds)
+    }
+
+    private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&
+        paragraph.format.textDirection == null && paragraph.endDestinations.isEmpty() && paragraph.runs.all { run ->
+            run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null && run.semantics == null &&
+                !run.style.underline && !run.style.strikethrough && run.style.background == null
+        }
+
+    private fun isPlainEmptyParagraph(paragraph: PdfParagraph): Boolean = blankUnadorned(paragraph) &&
+        paragraph.background == null && paragraph.pageOffset == null && paragraph.borders == null &&
+        paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty()
+
+    private fun normalizeBlankBandCell(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
+        val format = paragraph.format
+        val positioned = if (format.leftIndent + format.rightIndent + maxOf(0f, format.firstLineIndent) >= width)
+            paragraph.copy(format = format.copy(leftIndent = 0f, rightIndent = 0f, firstLineIndent = 0f)) else paragraph
+        return suppressOverwideBlankSpaces(positioned, width, measurer)
+    }
+
+    private fun suppressOverwideBlankSpaces(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
+        val format = paragraph.format
+        if (paragraph.underlineTrailingSpaces != null || !blankUnadorned(paragraph)) return paragraph
+        val available = width - format.leftIndent - format.rightIndent - format.firstLineIndent
+        val measured = paragraph.runs.sumOf { measurer.measure((it as PdfTextRun).text, it.style).width.toDouble() }
+        return if (measured > available && available > 0f) paragraph.withUnderlineTrailingSpaces(false) else paragraph
+    }
+
+    private fun resolvedHorizontalInsets(table: PdfTable): List<Float> {
+        var previousBottom = arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size)
+        return table.rows.map { row ->
+            val nextBottom = arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size)
+            var result = table.border?.width ?: 0f
+            var column = row.omittedLeadingColumns
+            for (cell in row.cells) {
+                val edges = requireNotNull(cell.borders)
+                val top = edges.top
+                repeat(cell.columnSpan) {
+                    val previous = previousBottom[column]
+                    val winner = if (previous != null && (top == null || previous.priority >= top.priority)) previous else top
+                    result = maxOf(result, winner?.border?.width ?: 0f)
+                    nextBottom[column] = edges.bottom
+                    column++
+                }
+            }
+            previousBottom = nextBottom
+            result
+        }
     }
 
     private fun horizontalEdgesOnly(table: PdfTable, depth: Int, styles: Set<PdfBorder>): Boolean =
@@ -156,7 +314,8 @@ internal object TableLayouter {
                 strokeFrame(layout, cell.placement.cell,
                     PositionedRectangle(left, top + a - from, width, b - a, cell.placement.cell.background, null), top + b - from,
                     a == start || closeStart && a == from, b == end || closeEnd && b == until,
-                    if (b == layout.contentEnd || closeEnd && b == until) layout.closing else 0f, target)
+                    if (b == layout.contentEnd || closeEnd && b == until) layout.closing else 0f, target,
+                    continuationSegments(layout, cell.placement, a, b))
             } else target += PositionedRectangle(left, top + a - from + layout.closing / 2, width, b - a, cell.placement.cell.background, table.border)
             for (piece in cell.pieces) {
                 val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
@@ -173,33 +332,79 @@ internal object TableLayouter {
 
     fun canContinueBetweenRows(layout: Measured, row: Int): Boolean {
         val table = layout.table
-        val outline = table.border ?: return false
-        if (row <= 0 || table.widthPolicy != PdfTableWidthPolicy.FIXED || table.repeatedHeaderRows != 0 ||
+        val repeatedHeader = table.repeatedHeaderRows == 1
+        if (row <= 0 || table.widthPolicy != PdfTableWidthPolicy.FIXED ||
+            table.repeatedHeaderRows != 0 && !repeatedHeader ||
+            table.rows.any { it.omittedLeadingColumns != 0 || it.omittedTrailingColumns != 0 } ||
             layout.cells.any { cell -> cell.placement.cell.columnSpan != 1 || cell.placement.cell.rowSpan != 1 ||
                 cell.placement.cell.printableBlocks.any { it is PdfTable } }) return false
 
-        fun matchesOutline(cells: List<Cell>, top: Boolean): Boolean = cells.all { cell ->
-            val edges = cell.placement.cell.borders
-            val stroke = if (edges == null) outline else (if (top) edges.top else edges.bottom)?.border
-            stroke == outline
+        val above = layout.rowCells(row - 1)
+        val below = layout.rowCells(row)
+        fun border(cell: Cell, top: Boolean): PdfBorder? {
+            val edges = cell.placement.cell.borders ?: return table.border
+            return (if (top) edges.top else edges.bottom)?.border
         }
 
-        return matchesOutline(layout.rowCells(row - 1), top = false) && matchesOutline(layout.rowCells(row), top = true)
+        val outline = table.border ?: above.firstOrNull()?.let { border(it, top = false) } ?: return false
+        return above.all { border(it, top = false) == outline } && below.all { border(it, top = true) == outline } &&
+            (!repeatedHeader || layout.rowCells(0).all { border(it, top = false) == outline })
     }
 
+    fun canFragmentRow(layout: Measured, row: Int): Boolean =
+        !layout.customBorders || layout.consistentBorders || canFragmentUniformRow(layout, row)
+
     private fun canFragmentUniformRow(layout: Measured, row: Int): Boolean {
-        val outline = layout.table.border ?: return false
+        val cells = layout.rowCells(row)
+        val outline = layout.table.border ?: cells.firstOrNull()?.placement?.cell?.borders?.top?.border ?: return false
         if (!canContinueBetweenRows(layout, row) ||
             row < layout.table.rows.lastIndex && !canContinueBetweenRows(layout, row + 1)) return false
-        return layout.rowCells(row).all { cell ->
+        return cells.all { cell ->
             val edges = cell.placement.cell.borders
-            edges == null || listOf(edges.top, edges.right, edges.bottom, edges.left).all { it?.border == outline }
+            if (edges == null) layout.table.border == outline
+            else listOf(edges.top, edges.right, edges.bottom, edges.left).all { it?.border == outline }
         }
     }
 
     fun cut(layout: Measured, row: Int, from: Float, limit: Float): Float {
-        if (layout.customBorders && !layout.consistentBorders && !canFragmentUniformRow(layout, row))
+        if (!canFragmentRow(layout, row))
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting borders in fragmented rows are not qualified")
+        return contentCut(layout, row, from, limit)
+    }
+
+    fun firstFragmentHeight(layout: Measured, row: Int): Float? {
+        val cells = layout.rowCells(row)
+        val cell = cells.maxByOrNull { it.pieces.size } ?: return null
+        val height = layout.heights[row]
+        if (cells.size > 1) {
+            if (cells.all { it.pieces.size <= 1 }) return height + layout.closing
+            // A shared line grid lets every occupied cell start in the same visible fragment.
+            val sameLineGrid = cells.all { candidate -> candidate.pieces.withIndex().all { (index, piece) ->
+                val reference = cell.pieces[index]
+                kotlin.math.abs(piece.top - reference.top) <= .001f &&
+                    kotlin.math.abs(piece.height - reference.height) <= .001f
+            } }
+            if (!sameLineGrid) return null
+        }
+        if (layout.table.rows[row].minimumHeight?.let { it >= height - .001f } == true || cell.pieces.isEmpty())
+            return height + layout.closing
+        val first = cell.pieces.first()
+        var end = first.top + first.height
+        for (protected in cells.flatMap { it.widowRanges }.sortedBy { it.start }) {
+            PageLayouter.checkCancellation()
+            if (protected.start > end) break
+            if (protected.start < end - .001f && protected.endInclusive > end + .001f)
+                end = protected.endInclusive
+        }
+        if (end <= .001f || contentCut(layout, row, 0f, end) < end - .001f) return null
+        return end + layout.frameAt(row) + layout.closing
+    }
+
+    // The note planner measures whether a row would split without planning or painting its discarded fragment.
+    fun canStartRow(layout: Measured, row: Int, limit: Float): Boolean =
+        contentCut(layout, row, 0f, limit) > .001f
+
+    private fun contentCut(layout: Measured, row: Int, from: Float, limit: Float): Float {
         var end = minOf(layout.rowCells(row).maxOf { it.contentHeight }, limit)
         var remaining = 20_000
         while (remaining-- > 0) {
@@ -252,8 +457,20 @@ internal object TableLayouter {
         PdfVerticalAlignment.BOTTOM -> spare
     }
 
+    private fun continuationSegments(layout: Measured, placement: TablePlacement, from: Float, until: Float): List<SideSegment> {
+        val edges = placement.cell.continuationSideBorders
+        if (edges.isEmpty()) return emptyList()
+        return (listOf(requireNotNull(placement.cell.borders)) + edges).mapIndexedNotNull { index, style ->
+            val row = placement.row + index
+            val start = maxOf(from, layout.offsets[row])
+            val end = minOf(until, layout.offsets[row + 1])
+            if (end - start <= .001f) null else SideSegment(start - from, end - from, style)
+        }
+    }
+
     private fun strokeFrame(layout: Measured, cell: PdfTableCell, frame: PositionedRectangle, bottom: Float,
-                            drawTop: Boolean, drawBottom: Boolean, verticalExtra: Float, target: MutableList<PositionedElement>) {
+                            drawTop: Boolean, drawBottom: Boolean, verticalExtra: Float, target: MutableList<PositionedElement>,
+                            segments: List<SideSegment> = emptyList()) {
         target += frame
         val uniform = layout.table.border?.let { PdfEdgeStroke(it) }
         val policy = cell.borders ?: PdfCellBorders(uniform, uniform, uniform, uniform)
@@ -264,19 +481,30 @@ internal object TableLayouter {
 
         if (drawTop) edge(policy.top, frame.x, frame.top, frame.width, true)
         if (drawBottom) edge(policy.bottom, frame.x, bottom, frame.width, true)
-        edge(policy.left, frame.x, frame.top, frame.height + verticalExtra, false)
-        edge(policy.right, frame.x + frame.width, frame.top, frame.height + verticalExtra, false)
+        if (segments.isEmpty()) {
+            edge(policy.left, frame.x, frame.top, frame.height + verticalExtra, false)
+            edge(policy.right, frame.x + frame.width, frame.top, frame.height + verticalExtra, false)
+        } else for ((index, segment) in segments.withIndex()) {
+            val length = segment.bottom - segment.top + if (index == segments.lastIndex) verticalExtra else 0f
+            edge(segment.borders.left, frame.x, frame.top + segment.top, length, false)
+            edge(segment.borders.right, frame.x + frame.width, frame.top + segment.top, length, false)
+        }
     }
 
     fun checkWidth(table: PdfTable, available: Float, left: Float, physicalRight: Float = available) {
         val right = table.leftIndent + table.columnWidths.sum()
         val limit = minOf(available + table.rightOverflow, physicalRight)
-        if (left + table.leftIndent < 0 || right > limit + 0.01f) overflow("Table exceeds its containing width")
+        if (left + table.leftIndent < 0f)
+            overflow("Table exceeds its physical left boundary; required=${-table.leftIndent} pt; available=$left pt")
+        if (right > limit + 0.01f)
+            overflow("Table exceeds its containing width; required=$right pt; available=$limit pt")
         if (table.rightOverflow > 0f) {
             val stroke = maxOf(table.border?.width ?: 0f, table.rows.maxOf { row ->
                 row.cells.maxOfOrNull { it.borders?.right?.border?.width ?: 0f } ?: 0f
             }) / 2f
-            if (right + stroke > physicalRight) overflow("Table exceeds its physical right boundary")
+            val strokedRight = right + stroke
+            if (strokedRight > physicalRight)
+                overflow("Table exceeds its physical right boundary; required=$strokedRight pt; available=$physicalRight pt")
         }
     }
 

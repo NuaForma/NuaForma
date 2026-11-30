@@ -91,4 +91,46 @@ class NativeDocxBookmarksTest {
         }
         assertThrows(IllegalArgumentException::class.java) { normalize(body.replace("$start$text", text)) }
     }
+
+    @Test
+    fun `interior cell bookmark ends attach to the preceding paragraph in source order`() {
+        val context = GenerationContext()
+        val xml = ConversionXml(context)
+        val otherStart = """<w:bookmarkStart w:id="2" w:name="Other"/>"""
+        val otherEnd = """<w:bookmarkEnd w:id="2"/>"""
+        val body = "<w:tbl><w:tr><w:tc><w:tcPr/><w:p>$start$otherStart$text</w:p>$otherEnd$end<w:p>$text</w:p></w:tc></w:tr></w:tbl>"
+        val root = xml.read("""<w:body xmlns:w="$word">$body</w:body>""".toByteArray())
+        val bookmarks = NativeDocxBookmarks(context)
+        val before = xml.write(root)
+        bookmarks.validateSource(root, {}, { throw IllegalArgumentException(it) })
+        assertArrayEquals(before, xml.write(root))
+        assertEquals(setOf("Target", "Other"), bookmarks.normalize(root, {}, { throw IllegalArgumentException(it) }))
+
+        val paragraphs = root.descendants().filter { it.name.localPart == "p" }.toList()
+        val first = paragraphs.first().elements()
+        assertEquals(listOf("bookmarkStart", "bookmarkStart", "r", "bookmarkEnd", "bookmarkEnd"), first.map { it.name.localPart })
+        assertEquals(listOf("2", "1"), first.takeLast(2).map { it.attribute(word, "id") })
+        assertEquals(listOf("r"), paragraphs.last().elements().map { it.name.localPart })
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize(body.replace("$otherEnd$end<w:p>$text</w:p>", "$otherEnd$end<w:tbl/><w:p>$text</w:p>"))
+        }
+    }
+
+
+    @Test
+    fun `a collapsed boundary between row cells keeps its destination with the next cell`() {
+        val cell = "<w:tc><w:tcPr/><w:p><w:pPr/>$text</w:p></w:tc>"
+        val row = "<w:tbl><w:tr>$cell$start$end$cell</w:tr></w:tbl>"
+        val root = normalize(row)
+        val p = root.descendants().filter { it.name.localPart == "p" }.toList()
+        assertEquals(listOf("pPr", "r"), p[0].elements().map { it.name.localPart })
+        assertEquals(listOf("pPr", "bookmarkStart", "bookmarkEnd", "r"), p[1].elements().map { it.name.localPart })
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:tbl><w:tr>$start$cell$end$cell</w:tr></w:tbl>")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:tbl><w:tr>$cell$start$end<w:tc><w:tbl/>$cell</w:tc></w:tr></w:tbl>")
+        }
+    }
+
 }

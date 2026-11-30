@@ -53,4 +53,23 @@ class PdfTextRelativeTableTest {
             DocumentLayouter.plain(document(12, flow = null), measure, PdfRenderControl())
         }
     }
+
+    @Test
+    fun `a space-reserving anchored table continues after its first visible rows or moves with its offset`() {
+        val rows = (1..4).map { PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Cell-$it"))))) }
+        val table = PdfTable(listOf(200f), rows, cellMargins = PdfMargins(0f, 5f, 0f, 5f), border = null)
+            .withTextRelativeTopOffset(1.8f, reserveFlowSpace = true)
+
+        for ((precedingLines, initialRows) in listOf(19 to 3, 22 to 0)) {
+            val blocks = List(precedingLines) { paragraph("Before") } + table + paragraph("After")
+            val layouts = DocumentLayouter.plain(PdfDocument(page, blocks, PdfFlow()), measure, PdfRenderControl()).pages
+            assertEquals(2, layouts.size)
+            val rectangles = layouts.map { it.elements.filterIsInstance<PositionedRectangle>() }
+            assertEquals(listOf(initialRows, 4 - initialRows), rectangles.map { it.size })
+            assertEquals(if (initialRows == 0) 21.8f else 20f, rectangles.last().first().top, .001f)
+            val text = layouts.flatMap { DocumentLayouter.texts(it.elements).toList() }.map { it.text }
+            assertEquals((1..4).map { "Cell-$it" }, text.filter { it.startsWith("Cell-") })
+            assertEquals("After", text.last())
+        }
+    }
 }

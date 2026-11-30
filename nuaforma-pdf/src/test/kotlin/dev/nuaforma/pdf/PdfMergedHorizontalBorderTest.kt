@@ -34,6 +34,49 @@ class PdfMergedHorizontalBorderTest {
     }
 
     @Test
+    fun `a complete merged row outline reserves the winning stroke on both boundaries`() {
+        val content = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val thicker = PdfEdgeStroke(PdfBorder(1f, black.border.color), 3L)
+        val regular = PdfTableCell(listOf(content), borders = PdfCellBorders(blue, blue, blue, blue))
+        val merged = PdfTableCell(listOf(content), columnSpan = 2,
+            borders = PdfCellBorders(thicker, thicker, thicker, thicker))
+        val row = PdfTableRow(listOf(regular, regular))
+        val source = PdfTable(listOf(80f, 60f), listOf(row, PdfTableRow(listOf(merged)), row), border = blue.border)
+
+        val measured = TableLayouter.measure(source, measure, 200f)
+        assertEquals(listOf(.5f, 1f, 1f), measured.topInsets)
+    }
+
+    @Test
+    fun `automatic tables retain compatible saved widths at an omitted edge and a shorter full span`() {
+        val content = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val thicker = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 3L)
+        val outline = PdfCellBorders(thicker, thicker, thicker, thicker)
+        fun cell(points: Float, span: Int = 1, edges: PdfCellBorders? = null) = PdfTableCell(
+            listOf(content), columnSpan = span, preferredWidth = PdfPreferredWidth.points(points), borders = edges)
+        fun table(first: PdfTableRow, last: PdfTableRow) = PdfTable(listOf(80f, 60f), listOf(first, last),
+            border = blue.border, widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+
+        val omitted = PdfTableRow(listOf(cell(80f))).withOmittedColumns(0, 1)
+        val full = PdfTableRow(listOf(cell(140f, 2)))
+        val measured = TableLayouter.measure(table(omitted, full), measure, 200f)
+        assertEquals(listOf(80f, 60f), measured.table.columnWidths)
+        assertEquals(1, measured.table.rows.first().omittedTrailingColumns)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(omitted, PdfTableRow(listOf(cell(135f, 2)))), measure, 200f)
+        }.code)
+
+        val regularEdges = PdfCellBorders(blue, blue, blue, blue)
+        val regular = PdfTableRow(listOf(cell(80f, edges = regularEdges), cell(60f, edges = regularEdges)))
+        val shorter = PdfTableRow(listOf(cell(80f, 2, outline)))
+        val bounded = TableLayouter.measure(table(regular, shorter), measure, 200f)
+        assertEquals(listOf(80f, 60f), bounded.table.columnWidths)
+        assertEquals(1f, bounded.topInsets.last())
+    }
+
+    @Test
     fun `mixed widths and vertical custom sides still require supported merge geometry`() {
         val thick = PdfEdgeStroke(PdfBorder(.75f, blue.border.color), blue.priority)
         for (source in listOf(table(top = thick), table(side = black))) {

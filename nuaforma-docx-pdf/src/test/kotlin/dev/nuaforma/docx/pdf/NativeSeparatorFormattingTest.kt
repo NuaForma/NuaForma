@@ -110,4 +110,28 @@ class NativeSeparatorFormattingTest {
             it.replace("<w:footnoteRef />", "<w:footnoteRef unexpected=\"1\" />")
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `an empty paragraph following the continuation rule preserves both printed pages`(paper: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val folder = "/note-separator-formatting/continuation/control/$paper/"
+        val parts = PdfFixture.unzip(support.bytes(folder + "source.docx")).toMutableMap()
+        val part = "word/footnotes.xml"
+        val original = parts.getValue(part).decodeToString()
+        val rule = Regex("(<w:footnote\\b[^>]*w:type=\"continuationSeparator\"[^>]*>.*?)(</w:footnote>)", RegexOption.DOT_MATCHES_ALL)
+        requireNotNull(rule.find(original))
+        parts[part] = rule.replace(original) { "${it.groupValues[1]}<w:p/>${it.groupValues[2]}" }.toByteArray()
+        Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { actual ->
+            assertEquals(2, actual.numberOfPages)
+            for (index in 0 until actual.numberOfPages) {
+                val expected = ImageIO.read(support.bytes(folder + "page-${index + 1}.png").inputStream())
+                assertImagesMatch(expected, PDFRenderer(actual).renderImageWithDPI(index, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+    }
 }

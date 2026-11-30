@@ -71,6 +71,63 @@ class NativeWideFixedTableTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `a complete outlined automatic column retains its width inside the page margin`(paper: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val pageWidth = if (paper == "a4") 11906 else 12240
+        val width = pageWidth - 2880 + 400
+        fun overflow(source: ByteArray): Float = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(source).blocks.filterIsInstance<PdfTable>().single().rightOverflow
+
+        val automatic = outlinedColumn(support, paper, width, "autofit")
+        assertEquals(19.6f, overflow(automatic), .002f)
+        assertEquals(0f, overflow(outlinedColumn(support, paper, pageWidth + 180, "autofit")))
+        val fixed = outlinedColumn(support, paper, width, "fixed")
+        Loader.loadPDF(support.generate(fixed, "standard")).use { control ->
+            Loader.loadPDF(support.generate(automatic, "standard")).use { result ->
+                val markers = Regex("WIDE_FIELD|TAIL_FIELD|SECOND_ROW")
+                val expected = support.positions(control, markers)
+                assertEquals(3, expected.size)
+                assertEquals(expected, support.positions(result, markers))
+                assertImagesMatch(PDFRenderer(control).renderImageWithDPI(0, 96f),
+                    PDFRenderer(result).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+    }
+
+    private fun outlinedColumn(support: NativeWordFeatureSupport, paper: String, width: Int, layout: String): ByteArray {
+        val parts = PdfFixture.unzip(support.bytes("/wide-fixed-tables/15-zero/$paper/source.docx"))
+        val path = "word/document.xml"
+        val original = parts.getValue(path).decodeToString()
+        val pageWidth = if (paper == "a4") 11906 else 12240
+        val pageHeight = if (paper == "a4") 16838 else 15840
+        val edges = listOf("top", "left", "bottom", "right")
+        val margins = edges.joinToString("") { """<w:$it w:w="0" w:type="dxa"/>""" }
+        val borders = edges.joinToString("") { """<w:$it w:val="single" w:sz="4" w:color="000000"/>""" }
+        val first = "WIDE_FIELD " + "Aaaaa ".repeat(if (paper == "a4") 12 else 13) + "TAIL_FIELD"
+        val rows = listOf(first, "SECOND_ROW").joinToString("") { text ->
+            """<w:tr><w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>
+            <w:tcBorders>$borders</w:tcBorders><w:tcMar>$margins</w:tcMar></w:tcPr>
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="300" w:lineRule="exact"/></w:pPr>
+            <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>$text</w:t></w:r></w:p></w:tc></w:tr>"""
+        }
+        val document = original.substringBefore("<w:body>") + """
+            <w:body><w:tbl><w:tblPr><w:tblW w:w="$width" w:type="dxa"/><w:tblInd w:w="-8" w:type="dxa"/>
+            <w:tblBorders><w:bottom w:val="single" w:sz="10" w:color="CCCCCC"/></w:tblBorders>
+            <w:tblLayout w:type="$layout"/><w:tblCellMar>$margins</w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="$width"/></w:tblGrid>$rows</w:tbl>
+            <w:sectPr><w:pgSz w:w="$pageWidth" w:h="$pageHeight"/>
+            <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+            </w:sectPr></w:body></w:document>
+        """.trimIndent()
+        return PdfFixture.zip(parts + (path to document.toByteArray()))
+    }
+
     private fun rejected(support: NativeWordFeatureSupport, source: ByteArray, explanation: String) {
         for (profile in listOf("standard", "pdfa-3b")) {
             val output = ByteArrayOutputStream()
@@ -93,10 +150,21 @@ class NativeWideFixedTableTest {
             assertNotEquals(original, changed)
             parts["word/document.xml"] = changed.toByteArray()
             rejected(support, PdfFixture.zip(parts), "Table exceeds its containing width")
-            support.rejectChanged(source, "word/document.xml", "tbl") { xml ->
+            fun addTwips(xml: String, count: Int): String {
                 val width = Regex("""<w:tblW\b[^>]*\bw:w="([0-9]+)"""").find(xml)!!.groups[1]!!
-                xml.replaceRange(width.range, (width.value.toInt() + 1).toString())
+                return xml.replaceRange(width.range, (width.value.toInt() + count).toString())
             }
+            val rounded = PdfFixture.zip(parts + ("word/document.xml" to addTwips(original, 1).toByteArray()))
+            Loader.loadPDF(support.generate(rounded, "standard")).use { native ->
+                assertEquals(1, native.numberOfPages)
+                val golden = ImageIO.read(support.bytes("/wide-fixed-tables/15-zero/$paper/page-1.png").inputStream())
+                assertImagesMatch(golden, PDFRenderer(native).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+            support.rejectChanged(source, "word/document.xml", "tbl") { addTwips(it, 10) }
         }
     }
 

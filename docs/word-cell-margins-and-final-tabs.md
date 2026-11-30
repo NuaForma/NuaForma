@@ -18,7 +18,7 @@ An oversized first data row can begin after preceding text when a legal fragment
 
 ## Final-line tabs
 
-The shared engine accepts tabs on the final line of a left-to-right justified paragraph. Tab stops and leaders retain the left-aligned geometry. If the line wraps after left tabs, only the words following the final tab spread to the right margin. Earlier fields and leaders keep their resolved positions. A right, centered or decimal tab on a line that requires justification retains an explicit diagnostic. Centered and right-aligned tab paragraphs retain their existing restriction.
+The shared engine accepts tabs on the final line of a left-to-right justified paragraph. Tab stops and leaders retain the left-aligned geometry. If the line wraps after left tabs, only the words following the final tab spread to the right margin. Earlier fields and leaders keep their resolved positions. A right, centered or decimal tab on a line that requires justification retains an explicit diagnostic. Centered and right-aligned paragraphs also support an undecorated leading sequence of default tabs followed by text. The tabs contribute to the line width: centered text shifts by half the additional advance, while the right-aligned text preserves its right edge. This case uses the existing tab and line-width bounds.
 
 Word's decimal tab separator follows the exporting workstation's [regional number settings](https://support.microsoft.com/en-us/word/use-decimal-tabs-to-line-up-numbers-with-decimal-points). Qualification fixtures therefore declare a comma separator matching the reference exporter. All 48 content anchors for the four stop kinds and four leaders agree within 0.091 point horizontally and 0.131 point vertically on both papers. The number of decorative leader glyphs can differ because of fractional advances: text-inventory comparison normalizes repeated leader glyphs only, while geometry and every native golden pixel still assert. Decimal tabs with a numeric suffix expose a separate existing anchor discrepancy, tracked in #272; this work does not claim that discrepancy is fixed.
 
@@ -47,3 +47,11 @@ Page-band tables repeat as a whole. Their paragraphs retain text and vertical sp
 ## Cell end markers
 
 Qualified Word `w:hideMark` lets a row size to its printable content, without the final cell marker's font metrics. In a plain trailing empty paragraph there is no printed line. Earlier paragraphs, cell margins, borders and explicit minimum row heights still take up space. A disabled toggle retains the ordinary marker behavior. This qualification covers top-level cells with ordinary text and plain empty trailing paragraphs. Complex end marks, decorated or spaced empty trailing paragraphs, nested and vertically merged cells remain explicit source rejections. The shared model can express the plain trailing paragraph omission through `PdfTableCell.withOmittedTrailingEmptyParagraph(enabled)`.
+
+
+## Empty cells with inherited padding
+
+In a modern left-aligned body table with exact saved column widths and a uniform
+border, a truly empty cell can inherit its padding when the visible cells declare
+all four margins. The empty cell keeps the table's border. Visible cells without
+complete margins retain the existing diagnostic in this case.

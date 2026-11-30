@@ -8,7 +8,9 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 internal class WordSettingsMetadata(private val context: GenerationContext) {
     data class Formatting(val additiveParagraphSpacing: Boolean = false, val flipLegacyMirrorIndents: Boolean = false,
         val overrideNormalTableStyle: Boolean = false, val openTypeFeatures: Boolean = false,
-        val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null)
+        val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
+        val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
+        val justifySoftLineBreaks: Boolean = true)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -17,16 +19,49 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
         "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
-        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture")
+        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
 
-    fun normalizeGrid(node: XmlElement, reject: () -> Nothing) {
+    fun normalizeGrid(node: XmlElement, reject: () -> Nothing): Boolean {
         leaf(node, setOf("type", "linePitch", "charSpace"), reject)
-        if (node.attribute(word, "type") !in setOf(null, "default")) reject()
-        for (name in listOf("linePitch", "charSpace")) {
-            val value = node.attribute(word, name) ?: continue
-            if (value.toIntOrNull() == null) reject()
+        val type = node.attribute(word, "type")
+        if (type !in setOf(null, "default", "lines")) reject()
+        val pitch = node.attribute(word, "linePitch")?.let { it.toIntOrNull() ?: reject() }
+        val characterSpace = node.attribute(word, "charSpace")?.let { it.toIntOrNull() ?: reject() }
+        if (type == "lines" && (pitch == null || pitch !in 20..288_000 || characterSpace !in setOf(null, 0))) reject()
+        return type == "lines"
+    }
+
+    fun validatePrintSwitchesSource(root: XmlElement, reject: (XmlElement) -> Nothing) =
+        processPrintSwitches(root, omit = false, inactiveLineNumbers = true, reject = reject)
+
+    private fun processPrintSwitches(root: XmlElement, omit: Boolean, inactiveLineNumbers: Boolean,
+        keepParagraphGrid: Boolean = false, reject: (XmlElement) -> Nothing) {
+        for (parent in root.descendants()) {
+            context.checkActive()
+            val name = parent.name.localPart
+            if (parent.name.namespaceURI != word || name != "pPr" && name != "rPr") continue
+            val switches = parent.elements().filter { it.name.localPart == "snapToGrid" ||
+                name == "pPr" && inactiveLineNumbers && it.name.localPart == "suppressLineNumbers" }
+            val seen = mutableSetOf<String>()
+            for (flag in switches) {
+                if (!seen.add(flag.name.localPart) || flag.name.namespaceURI != word) reject(flag)
+                toggle(flag, word) { reject(flag) }
+                if (omit && !(keepParagraphGrid && name == "pPr" && flag.name.localPart == "snapToGrid")) parent.children.remove(flag)
+            }
+        }
+    }
+
+    fun validateLineSpacingSource(root: XmlElement, reject: (XmlElement) -> Nothing) {
+        val compatibility = root.elements().filter { it.name.namespaceURI == word && it.name.localPart == "compat" }
+            .flatMap { it.elements() }
+        for (name in listOf("suppressTopSpacing", "suppressBottomSpacing")) {
+            val flags = compatibility.filter { it.name.localPart == name }
+            if (flags.size > 1) reject(flags[1])
+            val flag = flags.singleOrNull() ?: continue
+            if (flag.name.namespaceURI != word) reject(flag)
+            toggle(flag, word) { reject(flag) }
         }
     }
 
@@ -108,7 +143,14 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             root.descendants().any { it.name.namespaceURI == word && it.name.localPart == "endnoteReference" }
         }
         for ((name, root) in parts) WordSectionMetadata.normalizeForms(root, hasEndnotes) { node, _ -> throw failure(name, node) }
-        normalizeGrids(parts, failure)
+        val lineGrids = normalizeGrids(parts, failure)
+        val inactiveLineNumbers = parts.values.none { root -> root.descendants().any { node ->
+            context.checkActive()
+            node.name.namespaceURI == word && node.name.localPart == "lnNumType"
+        } }
+        for ((name, root) in parts) processPrintSwitches(root, omit = true, inactiveLineNumbers, keepParagraphGrid = lineGrids) { flag ->
+            throw failure(name, flag)
+        }
         normalizeRightIndents(parts, failure)
         val settings = parts[part] ?: return Formatting()
         validateEditingSource(settings) { throw failure(part, it) }
@@ -124,6 +166,40 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val writingStyles = mutableSetOf<Pair<String, String>>()
         WordHeaderControlDirection.normalize(parts, context)
         val complexText = WordAuthoringMetadata.containsComplexText(parts.values)
+        fun containsWordNode(predicate: (XmlElement) -> Boolean): Boolean = parts.values.any { root ->
+            root.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && predicate(node)
+            }
+        }
+
+        fun containsText(node: XmlElement, predicate: (Char) -> Boolean): Boolean =
+            node.children.filterIsInstance<XmlText>().any { text -> text.text.any(predicate) }
+
+        fun inactiveLegacyProperty(name: String): Boolean = when (name) {
+            "balanceSingleByteDoubleByteWidth" -> {
+                val previousLatinProfile = !complexText && !containsWordNode { node ->
+                    node.name.localPart == "t" && containsText(node) {
+                        it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
+                    }
+                }
+                previousLatinProfile || parts.values.none { root ->
+                    root.descendants().any { node ->
+                        context.checkActive()
+                        val name = node.name.localPart
+                        name == "t" && containsText(node) { it.isWhitespace() || it in setOf('\u00A0', '\u2007', '\u202F') } ||
+                            node.name.namespaceURI == word && name in setOf("fldSimple", "fldChar", "instrText", "sym")
+                    }
+                }
+            }
+            "doNotLeaveBackslashAlone" -> !containsWordNode { node ->
+                node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
+                    node.name.localPart == "t" && containsText(node) { it == '\\' }
+            }
+            else -> error("Unknown legacy compatibility property")
+        }
+
+        val smartTagTypes = mutableSetOf<Pair<String, String>>()
         for (child in settings.elements()) {
             context.checkActive()
 
@@ -132,6 +208,11 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             if (child.name.namespaceURI == word14 && child.name.localPart == "defaultImageDpi") {
                 imageSaveDpi(child) { throw failure(part, child) }
                 settings.children.remove(child)
+            } else if (child.name.namespaceURI == word && child.name.localPart == "smartTagType") {
+                leaf(child, setOf("namespaceuri", "name")) { throw failure(part, child) }
+                val identity = WordAuthoringMetadata.smartTagIdentity(child, "namespaceuri", "name")
+                valid(identity != null && smartTagTypes.add(identity))
+                settings.children.remove(child)
             } else if (child.name.namespaceURI == word && child.name.localPart == "stylePaneSortMethod") {
                 valid(editorNames.add(child.name.localPart))
                 leaf(child, setOf("val")) { throw failure(part, child) }
@@ -139,8 +220,11 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 settings.children.remove(child)
             } else if (child.name.namespaceURI == word && child.name.localPart in editorToggles + drawingMeasures) {
                 valid(editorNames.add(child.name.localPart))
-                if (child.name.localPart in editorToggles) toggle(child, word) { throw failure(part, child) }
-                else {
+                if (child.name.localPart in editorToggles) {
+                    toggle(child, word) { throw failure(part, child) }
+                    if (child.name.localPart == "formsDesign" && boolean(child.attribute(word, "val")) { throw failure(part, child) })
+                        valid(!containsWordNode { it.name.localPart == "showingPlcHdr" })
+                } else {
                     leaf(child, setOf("val")) { throw failure(part, child) }
                     val value = child.attribute(word, "val")
                     valid(value != null && value.matches(Regex("[0-9]{1,10}")) && value.toLongOrNull() in 0L..2_147_483_647L)
@@ -200,11 +284,20 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     settings.children.remove(child)
                 }
                 "hdrShapeDefaults" -> {
-                    WordShapeIdentifiers(context).validate(child) { throw failure(part, child) }
+                    WordShapeIdentifiers(context).validate(child, noLegacyBandShapes = {
+                        parts.values.filter { root ->
+                            root.name.namespaceURI == word && root.name.localPart in setOf("hdr", "ftr")
+                        }.none { root ->
+                            root.descendants().any { node ->
+                                context.checkActive()
+                                node.name.namespaceURI == "urn:schemas-microsoft-com:vml"
+                            }
+                        }
+                    }) { throw failure(part, child) }
                     settings.children.remove(child)
                 }
                 "compat" -> {
-                    val resolved = compatibility(child, complexText) { failure(part, it) }
+                    val resolved = compatibility(child, complexText, ::inactiveLegacyProperty) { failure(part, it) }
                     formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation)
                 }
             }
@@ -212,7 +305,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return formatting
     }
 
-    /** Only reached after every section grid has been validated as inactive. */
+    /** A line-only grid never adjusts horizontal paragraph indents. */
     private fun normalizeRightIndents(parts: Map<String, XmlElement>, failure: (String, XmlElement) -> NativeDocxReadException) {
         for ((part, root) in parts) for (parent in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "pPr" }) {
             val switches = parent.elements().filter { it.name.namespaceURI == word && it.name.localPart == "adjustRightInd" }
@@ -225,37 +318,55 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         }
     }
 
-    private fun normalizeGrids(parts: Map<String, XmlElement>, failure: (String, XmlElement) -> NativeDocxReadException) {
+    private fun normalizeGrids(parts: Map<String, XmlElement>, failure: (String, XmlElement) -> NativeDocxReadException): Boolean {
+        var active = false
         for ((name, root) in parts) for (section in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "sectPr" }) {
             val grids = section.elements().filter { it.name.namespaceURI == word && it.name.localPart == "docGrid" }
             if (grids.size > 1) throw failure(name, grids[1])
             for (grid in grids) {
                 context.checkActive()
-                normalizeGrid(grid) { throw failure(name, grid) }
-                section.children.remove(grid)
+                if (normalizeGrid(grid) { throw failure(name, grid) }) active = true
+                else section.children.remove(grid)
             }
         }
+        return active
     }
 
-    private fun compatibility(root: XmlElement, complexText: Boolean, failure: (XmlElement) -> NativeDocxReadException): Formatting {
+    private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
+                              failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
         var additive = false
         var flipMirror = false
         var overrideNormal = false
         var openType = false
         var trailingSpaces: Boolean? = null
+        var suppressBottomSpacing = false
+        var suppressTopSpacing: XmlElement? = null
+        var lineGridInTables = false
+        var justifySoftLineBreaks = true
         for (setting in root.elements()) {
             context.checkActive()
 
             fun reject(): Nothing = throw failure(setting)
 
             if (setting.name.namespaceURI != word) continue
-            if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout")) {
+            if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
                 if (setting.name.localPart == "useFELayout" && enabled && complexText) reject()
                 if (setting.name.localPart == "ulTrailSpace") trailingSpaces = enabled
+                if (setting.name.localPart == "suppressBottomSpacing") suppressBottomSpacing = enabled
+                if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled
+                if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
+                if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
+                root.children.remove(setting)
+            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone")) {
+                val name = setting.name.localPart
+                if (!names.add(name)) reject()
+                toggle(setting, word, ::reject)
+                if (boolean(setting.attribute(word, "val"), ::reject) && !inactiveLegacyProperty(name)) reject()
                 root.children.remove(setting)
             } else if (setting.name.localPart == "doNotUseHTMLParagraphAutoSpacing") {
                 if (!names.add(setting.name.localPart)) reject()
@@ -270,7 +381,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 root.children.remove(setting)
             }
         }
-        return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces)
+        return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
+            suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
+            lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

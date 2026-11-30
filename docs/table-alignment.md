@@ -20,3 +20,12 @@ diagnostic. The native and Word control pages retain their positions when
 a matching declaration is present.
 
 [Word row alignment properties](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablerowproperties?view=openxml-3.0.1)
+
+
+## Matching cell outlines in centered tables
+
+For a modern, centered automatic table, an exact physical grid with a complete
+matching outline on every unmerged cell can override inherited table borders.
+The inherited outline and inner horizontal rules must all specify the same
+single stroke. The four matching cell edges determine the visible grid.
+Missing or competing cell edges retain the existing source diagnostic.

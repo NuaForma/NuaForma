@@ -73,6 +73,32 @@ class NativeDocxNotesTest {
         }
     }
 
+    @Test
+    fun `only policy-only note stories may retain multiple empty separator paragraphs`() {
+        for (kind in PdfNoteKind.entries) {
+            val name = NativeDocxNotes.kindName(kind)
+            val policy = NativeDocxNotes.defaults().getValue(kind)
+            fun separator(type: String, id: Int, trailing: String) =
+                """<w:$name w:type="$type" w:id="$id"><w:p><w:r><w:$type/></w:r></w:p>$trailing</w:$name>"""
+            fun read(text: String) = NativeDocxNotes(
+                mapOf(kind to xml("""<w:${name}s xmlns:w="$namespace">$text</w:${name}s>""")),
+                mapOf(kind to policy),
+                ::fail,
+            )
+            val empty = "<w:p/>"
+            val separator = separator("separator", -1, empty.repeat(2))
+            val continuation = separator("continuationSeparator", 0, empty.repeat(4))
+            val inactive = read(separator + continuation)
+            assertTrue(inactive.readDefinitions { _, _ -> error("A policy-only story cannot render notes") }.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) {
+                read(separator + continuation + """<w:$name w:id="1"><w:p/></w:$name>""")
+            }
+            for (invalid in listOf(empty.repeat(9), "<w:p><w:pPr/></w:p>", """<w:p unexpected="1"/>""")) {
+                assertThrows(IllegalArgumentException::class.java) { read(separator("separator", -1, invalid)) }
+            }
+        }
+    }
+
     @Test fun `invalid policies and changed separator geometry are rejected rather than silently normalized`() {
         for (property in listOf("<w:numFmt w:val=\"unknown\"/>", "<w:numStart w:val=\"0\"/>",
             "<w:numRestart w:val=\"eachPage\"/>", "<w:pos w:val=\"beneathText\"/>",
@@ -141,5 +167,31 @@ class NativeDocxNotesTest {
             blank.replace("</w:p>", "<w:r><w:t>Notice</w:t></w:r></w:p>"))) {
             assertThrows(IllegalArgumentException::class.java) { notes(invalid, policy) }
         }
+    }
+
+    @Test
+    fun `an ordinary blank automatic notice is measured only when its policy is referenced`() {
+        val regular = """<w:footnote w:id="2"><w:p/></w:footnote>"""
+        val blank = """<w:footnote w:id="-19" w:type="continuationNotice"><w:p><w:pPr>
+            <w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:p></w:footnote>"""
+        val marker = PdfParagraph(listOf(PdfNoteLabel(style), PdfTextRun(" one", style)))
+        val notice = PdfParagraph(listOf(PdfTextRun(" ", style)))
+        for (referenced in listOf(true, false)) {
+            val policy = if (referenced) properties("""<w:footnote w:id="-19"/>""") else NativeDocxNotes.defaults().getValue(PdfNoteKind.FOOTNOTE)
+            val source = notes(blank + regular, policy)
+            source.call(PdfNoteKind.FOOTNOTE, "2", style, null)
+            val result = source.readDefinitions { node, _ ->
+                listOf(if (node.attribute(namespace, "type") == "continuationNotice") notice else marker)
+            }.single()
+            if (referenced) assertSame(notice, result.blankContinuationNotice) else assertNull(result.blankContinuationNotice)
+        }
+        assertThrows(IllegalArgumentException::class.java) { notes(blank.replace("after=\"0\"", "after=\"60\"") + regular) }
+
+        val endnotePolicy = properties("""<w:endnote w:id="-19"/>""", PdfNoteKind.ENDNOTE)
+        val endBlank = blank.replace("w:footnote", "w:endnote")
+        fun endnotes(xml: String) = NativeDocxNotes(mapOf(PdfNoteKind.ENDNOTE to this.xml("<w:endnotes xmlns:w=\"$namespace\">$xml</w:endnotes>")),
+            mapOf(PdfNoteKind.ENDNOTE to endnotePolicy), ::fail)
+        assertNotNull(endnotes(endBlank))
+        assertThrows(IllegalArgumentException::class.java) { endnotes(endBlank + regular.replace("w:footnote", "w:endnote")) }
     }
 }

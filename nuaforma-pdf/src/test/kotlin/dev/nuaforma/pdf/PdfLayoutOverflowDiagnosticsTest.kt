@@ -78,6 +78,187 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `justified body items retain their hanging marker and the following text indent`() {
+        val label = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, PdfAlignment.LEFT, PdfListSuffix.TAB)
+        val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, leftIndent = 25f, firstLineIndent = -32f,
+            exactLineHeight = 10f)
+        val item = paragraph("aa bb cc dd", format, label)
+        val flow = DocumentLayouter.plain(PdfDocument(page, listOf(item), PdfFlow()), measurer, PdfRenderControl())
+        val text = flow.pages.single().elements.filterIsInstance<PositionedText>()
+        assertEquals(3f, text.single { it.text == "1." }.x, .002f)
+        assertEquals(35f, text.single { it.text == "aa" }.x, .002f)
+    }
+
+    @Test
+    fun `centered and right aligned cell list markers may occupy verified padding`() {
+        val label = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, PdfAlignment.CENTER, PdfListSuffix.TAB)
+        val format = PdfParagraphFormat(leftIndent = 25f, firstLineIndent = -25f, exactLineHeight = 10f)
+
+        fun cell(marker: PdfListLabel, padding: Float): PdfTable = PdfTable(
+            listOf(70f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("a", format, marker)))))),
+            cellMargins = PdfMargins(0f, 0f, 0f, padding), border = PdfBorder(.5f, PdfColor(0, 0, 0)),
+        )
+
+        for ((marker, padding, overlap) in listOf(
+            Triple(label, 11f, 10f),
+            Triple(label.copy(alignment = PdfAlignment.RIGHT), 21f, 20f),
+        )) {
+            val result = DocumentLayouter.plain(PdfDocument(page, listOf(cell(marker, padding)), PdfFlow()), measurer, PdfRenderControl())
+            val text = result.pages.single().elements.filterIsInstance<PositionedText>()
+            assertEquals(10f + padding - overlap, text.single { it.text == "1." }.x, .002f)
+            assertEquals(10f + padding + 25f, text.single { it.text == "a" }.x, .002f)
+        }
+
+        failure("List marker exceeds left boundary", 10f, 8.75f) {
+            TableLayouter.measure(cell(label, 9f), measurer, 80f)
+        }
+        failure("List marker exceeds left boundary", 10f, 10.75f) {
+            TableLayouter.measure(cell(label.copy(tabStop = 28f), 11f), measurer, 80f)
+        }
+
+        val thin = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val thick = PdfEdgeStroke(PdfBorder(2f, PdfColor(0, 0, 0)), priority = 1)
+        val neighbor = PdfTableCell(listOf(paragraph("b")), borders = PdfCellBorders(right = thick))
+        val numbered = PdfTableCell(listOf(paragraph("a", format, label)), borders = PdfCellBorders(left = thin))
+        val adjacent = PdfTable(listOf(30f, 50f), listOf(PdfTableRow(listOf(neighbor, numbered))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 10.5f))
+        failure("List marker exceeds left boundary", 10f, 9.5f) {
+            TableLayouter.measure(adjacent, measurer, 80f)
+        }
+    }
+
+    @Test
+    fun `tables report which edge exceeds the available geometry`() {
+        fun table(width: Float, indent: Float = 0f, border: PdfBorder? = null) =
+            PdfTable(listOf(width), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph()))))),
+                border = border, leftIndent = indent)
+
+        failure("Table exceeds its physical left boundary", 12f, 10f) {
+            TableLayouter.checkWidth(table(50f, -12f), 80f, 10f, 90f)
+        }
+        failure("Table exceeds its containing width", 81f, 80f) {
+            TableLayouter.checkWidth(table(81f), 80f, 10f, 90f)
+        }
+        failure("Table exceeds its physical right boundary", 90.5f, 90f) {
+            val stroked = table(90f, border = PdfBorder(1f, PdfColor(0, 0, 0))).withRightOverflow(10f)
+            TableLayouter.checkWidth(stroked, 80f, 10f, 90f)
+        }
+    }
+
+    @Test
+    fun `a fixed page band preserves text alignment while clipping a narrow right overhang`() {
+        val largePage = PdfPage(160f, 200f, PdfMargins(40f, 10f, 20f, 10f))
+        val sky = PdfColor(130, 190, 230)
+        val top = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        fun table(
+            rightWidth: Float, side: PdfEdgeStroke? = null, caption: String = "end", navigation: PdfTextNavigation? = null,
+        ): PdfTable {
+            val left = PdfTableCell(listOf(paragraph("start")), borders = PdfCellBorders(top = top))
+            val rightText = paragraph(caption, PdfParagraphFormat(exactLineHeight = 10f, alignment = PdfAlignment.RIGHT))
+                .copy(runs = listOf(PdfTextRun(caption, style, navigation)))
+            val right = PdfTableCell(listOf(rightText), background = sky, borders = PdfCellBorders(top = top, right = side))
+            return PdfTable(listOf(60f, rightWidth), listOf(PdfTableRow(listOf(left, right))),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null, leftIndent = -9.5f).withRightOverflow(60f)
+        }
+        fun band(grid: PdfTable) = FlowLayouter.bandContent(PdfPageBand(0f, 40f, listOf(grid)), largePage,
+            number = 1, totalPages = 1, sequencePages = 1, measurer = measurer).first
+        val anchor = PdfTextNavigation(destinations = listOf(PdfDestination("headerNote")))
+        val elements = band(table(110f, navigation = anchor))
+        val text = elements.filterIsInstance<PositionedText>().single { it.text == "end" }
+        assertEquals(140.5f, text.x, .002f)
+        assertEquals(anchor, text.navigation)
+        val shade = elements.filterIsInstance<PositionedRectangle>().single { it.fill == sky }
+        assertEquals(160f, shade.x + shade.width, .002f)
+        val rules = TableBorderLayouter.paintElements(elements, largePage.width, largePage.height).filterIsInstance<PositionedRectangle>()
+        assertEquals(160f, rules.maxOf { it.x + it.width }, .002f)
+
+        failure("Page-band bookmark falls outside the physical page", 160.5f, 160f) {
+            band(table(110f, caption = "x", navigation = anchor))
+        }
+        val link = PdfTextNavigation(PdfLink.External("https://example.invalid/header"))
+        for (unsupported in listOf(table(130f), table(110f, top), table(110f, navigation = link))) {
+            val error = assertThrows(PdfRenderException::class.java) { band(unsupported) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
+    @Test
+    fun `automatic table negotiation reports the combined cell minima and available width`() {
+        val cells = listOf(PdfTableCell(listOf(paragraph("ABCDE"))), PdfTableCell(listOf(paragraph("KLMNO"))))
+        val table = PdfTable(listOf(40f, 40f), listOf(PdfTableRow(cells)),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+        val error = assertThrows(PdfRenderException::class.java) { AutoTableWidths.resolve(table, measurer, 80f) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        val measurements = Regex("Automatic table minimum widths exceed the containing width or layout limit; required=([0-9.]+) pt; available=80.0 pt")
+            .matchEntire(error.message.orEmpty())
+        assertNotNull(measurements, error.message)
+        assertEquals(100f, measurements!!.groupValues[1].toFloat(), .003f)
+    }
+
+    @Test
+    fun `saved mixed borders allow only a half twip of line adjustment inside existing cell padding`() {
+        val blocks = listOf(paragraph("ABC"))
+        fun measure(width: Float, margins: PdfMargins): AutoTableWidths.SavedGrid {
+            val source = PdfTable(listOf(width),
+                listOf(PdfTableRow(listOf(PdfTableCell(blocks, preferredWidth = PdfPreferredWidth.points(width))))),
+                cellMargins = margins, widthPolicy = PdfTableWidthPolicy.AUTO_FIT,
+                preferredWidth = PdfPreferredWidth.points(width))
+            return AutoTableWidths.resolveMixedBorderGrid(source, measurer, 80f)
+        }
+        val padding = PdfMargins(0f, 1f, 0f, 1.01f)
+        val calibrated = measure(32f, padding)
+        assertEquals(listOf(32f), calibrated.table.columnWidths)
+        assertEquals(.011f, calibrated.lineWidthAdjustments.getValue(0 to 0), .001f)
+        assertTrue(measure(33f, padding).lineWidthAdjustments.isEmpty())
+        assertThrows(PdfRenderException::class.java) { measure(31.95f, padding) }
+        assertThrows(PdfRenderException::class.java) { measure(29.99f, PdfMargins(0f, 0f, 0f, 0f)) }
+    }
+
+    @Test
+    fun `a narrow cell keeps its blank line without suppressing decorated spaces or printed text`() {
+        fun table(text: String, face: PdfTextStyle = style, trim: Boolean? = null): TableLayouter.Measured =
+            TableLayouter.measure(PdfTable(listOf(30f, 1.2f, 30f), listOf(PdfTableRow(listOf(
+                PdfTableCell(listOf(paragraph("A"))), PdfTableCell(listOf(PdfParagraph(listOf(PdfTextRun(text, face)),
+                    format = PdfParagraphFormat(exactLineHeight = 12f)).withUnderlineTrailingSpaces(trim))),
+                PdfTableCell(listOf(paragraph("B")))))), cellMargins = PdfMargins(0f, 0f, 0f, 0f)), measurer, 80f)
+        val empty = table(" ", trim = false)
+        val filled = table("   ")
+        assertEquals(empty.table.columnWidths, filled.table.columnWidths)
+        assertEquals(empty.heights, filled.heights)
+        val visible = assertThrows(PdfRenderException::class.java) { table("C") }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, visible.code)
+        val styled = listOf(style.copy(underline = true), style.withStrikethrough(true), style.withBackground(PdfColor(255, 255, 0)))
+        for (face in styled) {
+            val failure = assertThrows(PdfRenderException::class.java) { table(" ", face) }
+            assertContainsWidth(failure)
+        }
+    }
+
+    private fun assertContainsWidth(failure: PdfRenderException) {
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        assertTrue(failure.message.orEmpty().startsWith("Whitespace exceeds line width; required="))
+    }
+
+    @Test
+    fun `blank subpoint band cells retain vertical space with unpainted horizontal indentation`() {
+        val pageBand = PdfParagraphFormat(leftIndent = 7.2f, rightIndent = 5f, firstLineIndent = 3f, exactLineHeight = 12f)
+        fun measure(text: String, format: PdfParagraphFormat, face: PdfTextStyle = style): TableLayouter.Measured {
+            val marker = PdfParagraph(listOf(PdfTextRun(text, face)), 0f, 0f, format)
+            val cells = listOf(PdfTableCell(listOf(paragraph("A"))), PdfTableCell(listOf(marker)), PdfTableCell(listOf(paragraph("B"))))
+            return TableLayouter.measure(PdfTable(listOf(30f, .5f, 30f), listOf(PdfTableRow(cells)),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f)), measurer, 80f, band = true)
+        }
+        val normal = measure(" ", PdfParagraphFormat(exactLineHeight = 12f))
+        val indented = measure(" ", pageBand)
+        assertEquals(normal.heights, indented.heights)
+        assertEquals(listOf(30f, .5f, 30f), indented.table.columnWidths)
+        failure("Cell content width is below the layout minimum", 1f, .5f) { measure("X", pageBand) }
+        failure("Cell content width is below the layout minimum", 1f, .5f) {
+            measure(" ", pageBand, style.copy(underline = true))
+        }
+    }
+
+    @Test
     fun `a standalone left aligned picture can use the free right page margin`() {
         fun picture(width: Float, clipped: Boolean = true) =
             PdfImageRun(PdfImage(ByteArray(24), width, 8f)).withLineClipping(clipped)

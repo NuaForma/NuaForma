@@ -10,14 +10,14 @@ internal object TableBorderLayouter {
     private data class Interval(val start: Float, val end: Float, val edge: PositionedTableBorder, val order: Int)
     private fun key(value: Float) = (value * 1_024).roundToInt()
 
-    fun rectangles(elements: List<PositionedElement>, width: Float, height: Float): List<PositionedRectangle> {
+    fun paintElements(elements: List<PositionedElement>, width: Float, height: Float): List<PositionedElement> {
         val edges = elements.filterIsInstance<PositionedTableBorder>()
         if (edges.isEmpty()) return emptyList()
         if (edges.size > 20_000) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Table border budget exceeded")
         if (edges.any { !it.x.isFinite() || !it.top.isFinite() || !it.length.isFinite() || it.length <= tolerance }) {
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Invalid table border geometry")
         }
-        val result = mutableListOf<PositionedRectangle>()
+        val result = mutableListOf<PositionedElement>()
         for (group in edges.groupBy { it.group }.values) {
             PageLayouter.checkCancellation()
             val resolved = group.groupBy { it.horizontal to key(if (it.horizontal) it.top else it.x) }.values.flatMap(::collapse)
@@ -33,7 +33,7 @@ internal object TableBorderLayouter {
                 return if (y <= line.top + line.length + tolerance) line.stroke.border.width else null
             }
             val paintingOrder = compareBy<PositionedTableBorder> { it.stroke.priority }.thenBy { it.stroke.border.width }.thenBy { !it.horizontal }
-            val painting = mutableListOf<Triple<PositionedRectangle, PdfEdgeStroke, Int>>()
+            val painting = mutableListOf<Triple<PositionedElement, PdfEdgeStroke, Int>>()
             for (edge in resolved.sortedWith(paintingOrder)) {
                 PageLayouter.checkCancellation()
                 val stroke = edge.stroke.border
@@ -46,10 +46,31 @@ internal object TableBorderLayouter {
                     rectangle.x + rectangle.width > width + tolerance || rectangle.top + rectangle.height > height + tolerance) {
                     throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Table border geometry exceeds its page")
                 }
-                painting += Triple(rectangle, edge.stroke, if (edge.horizontal) 2 else 0)
-
+                val order = if (edge.horizontal) 2 else 0
+                if (edge.stroke.lineStyle == PdfLineStyle.DASHED) {
+                    val line = PdfLineStroke(stroke.width, stroke.color, PdfLineStyle.DASHED)
+                    val painted = if (edge.horizontal) {
+                        val center = rectangle.top + rectangle.height / 2
+                        PositionedStroke(rectangle.x, center, rectangle.x + rectangle.width, center, line)
+                    } else {
+                        PositionedStroke(edge.x, rectangle.top, edge.x, rectangle.top + rectangle.height, line)
+                    }
+                    painting += Triple(painted, edge.stroke, order)
+                } else if (edge.stroke.lineStyle == PdfLineStyle.SOLID) {
+                    painting += Triple(rectangle, edge.stroke, order)
+                } else {
+                    val small = if (edge.stroke.lineStyle == PdfLineStyle.DOUBLE) stroke.width / 3 else COMPOUND_BORDER_SMALL_GAP
+                    val large = stroke.width - 2 * small
+                    val forward = edge.stroke.lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP
+                    val first = if (forward) large else small
+                    val last = if (forward) small else large
+                    val bands = if (edge.horizontal) listOf(rectangle.copy(height = first),
+                        rectangle.copy(top = rectangle.top + first + small, height = last))
+                    else listOf(rectangle.copy(width = first), rectangle.copy(x = rectangle.x + first + small, width = last))
+                    bands.forEach { painting += Triple(it, edge.stroke, order) }
+                }
             }
-            result += painting.sortedWith(compareBy<Triple<PositionedRectangle, PdfEdgeStroke, Int>> { it.third }.thenBy { it.second.priority }.thenBy { it.second.border.width }).map { it.first }
+            result += painting.sortedWith(compareBy<Triple<PositionedElement, PdfEdgeStroke, Int>> { it.third }.thenBy { it.second.priority }.thenBy { it.second.border.width }).map { it.first }
         }
         return result
     }
@@ -62,6 +83,7 @@ internal object TableBorderLayouter {
         val points = intervals.flatMap { listOf(it.start, it.end) }.distinct().sorted()
         val active = PriorityQueue(compareByDescending<Interval> { it.edge.stroke.priority }.thenByDescending { it.edge.stroke.border.width }.thenBy { it.order })
         val result = mutableListOf<PositionedTableBorder>(); var cursor = 0
+        var previousWinner: PositionedTableBorder? = null
         for ((start, end) in points.zipWithNext()) {
             PageLayouter.checkCancellation()
             while (cursor < intervals.size && intervals[cursor].start <= start + tolerance) active += intervals[cursor++]
@@ -70,9 +92,11 @@ internal object TableBorderLayouter {
             val winner = active.peek().edge
             val previous = result.lastOrNull()
             val previousEnd = previous?.let { (if (it.horizontal) it.x else it.top) + it.length }
-            if (previous != null && previous.stroke == winner.stroke && abs(previousEnd!! - start) <= tolerance) {
+            val canJoin = winner.stroke.lineStyle != PdfLineStyle.DASHED || previousWinner === winner
+            if (canJoin && previous != null && previous.stroke == winner.stroke && abs(previousEnd!! - start) <= tolerance) {
                 result[result.lastIndex] = previous.copy(length = end - (if (previous.horizontal) previous.x else previous.top))
             } else result += winner.copy(x = if (winner.horizontal) start else winner.x, top = if (winner.horizontal) winner.top else start, length = end - start)
+            previousWinner = winner
         }
         return result
     }

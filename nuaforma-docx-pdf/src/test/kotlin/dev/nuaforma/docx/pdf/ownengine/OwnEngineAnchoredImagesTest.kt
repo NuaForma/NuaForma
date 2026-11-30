@@ -23,22 +23,56 @@ class OwnEngineAnchoredImagesTest {
     private fun fonts() = listOf("regular" to "Regular", "bold" to "Bold", "italic" to "Italic").map { (id, face) ->
         PdfFont(id, requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-$face.ttf")).use { it.readBytes() })
     }
-    private fun rewrite(old: String, replacement: String): ByteArray {
+    private fun rewrite(old: String, replacement: String): ByteArray = rewrite("left") { text ->
+        check(text.contains(old))
+        text.replace(old, replacement)
+    }
+
+    private fun rewrite(kind: String, transform: (String) -> String): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            ZipInputStream(source("left").inputStream()).use { input ->
+            ZipInputStream(source(kind).inputStream()).use { input ->
                 while (true) {
                     val entry = input.nextEntry ?: break
                     val bytes = input.readBytes()
                     zip.putNextEntry(ZipEntry(entry.name))
-                    zip.write(if (entry.name == "word/document.xml") {
-                        val text = bytes.decodeToString(); check(text.contains(old)); text.replace(old, replacement).toByteArray()
-                    } else bytes)
+                    zip.write(if (entry.name == "word/document.xml") transform(bytes.decodeToString()).toByteArray() else bytes)
                     zip.closeEntry()
                 }
             }
         }
         return output.toByteArray()
+    }
+
+    @Test
+    fun `only tiny saved bottom padding can extend both-sides square image wrapping`() {
+        fun sourceWithPadding(kind: String, side: String, amount: Int): ByteArray = rewrite(kind) { xml ->
+            val effect = Regex("<[A-Za-z][\\w]*:effectExtent\\b[^>]*/>")
+            val properties = Regex("<([A-Za-z][\\w]*):docPr\\b").find(xml)!!
+            val prefix = properties.groupValues[1]
+            val dimensions = listOf("l", "t", "r", "b").joinToString(" ") { name ->
+                """$name="${if (name == side) amount else 0}""""
+            }
+            val padding = "<$prefix:effectExtent $dimensions/>"
+            effect.find(xml)?.let { xml.replaceRange(it.range, padding) }
+                ?: xml.replaceRange(properties.range.first, properties.range.first, padding)
+        }
+        fun anchor(bytes: ByteArray) = OwnEngineDocxReader().read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.anchoredImages }.single()
+        val zero = anchor(sourceWithPadding("both-sides", "b", 0))
+        val saved = anchor(sourceWithPadding("both-sides", "b", 635))
+        assertEquals(zero.distances.bottom + .05f, saved.distances.bottom, .0001f)
+        assertEquals(zero.distances.left, saved.distances.left)
+        assertEquals(zero.image.width, saved.image.width)
+        assertEquals(zero.image.height, saved.image.height)
+        assertEquals(zero.image.crop, saved.image.crop)
+        assertArrayEquals(zero.image.bytes(), saved.image.bytes())
+        for ((side, amount) in listOf("b" to 636, "l" to 635, "t" to 635, "r" to 635)) {
+            val failure = assertThrows(IllegalArgumentException::class.java) { anchor(sourceWithPadding("both-sides", side, amount)) }
+            assertTrue(failure.message.orEmpty().contains("effectExtent/@$side"), failure.message)
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) { anchor(sourceWithPadding("left", "b", 635)) }
+        assertTrue(failure.message.orEmpty().contains("effectExtent/@b"), failure.message)
     }
 
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {

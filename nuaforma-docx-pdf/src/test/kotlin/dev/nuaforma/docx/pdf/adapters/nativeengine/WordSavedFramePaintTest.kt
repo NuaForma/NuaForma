@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,6 +23,56 @@ class WordSavedFramePaintTest {
         val xml = paint(inactive, storedFill + storedLine + storedEffects)
         val consumed = WordFramePaint.passivePaintMetadata(xml, ::reject)
         assertEquals(setOf("extLst", "effectLst"), consumed.map { it.name.localPart }.toSet())
+    }
+
+    @Test
+    fun `an empty saved hidden outline is passive only with one explicitly invisible outline`() {
+        val emptyStored = """<a:ext uri="{91240B29-F687-4f45-9708-019B960494DF}"/>"""
+        val current = "<a:ln><a:noFill/></a:ln>"
+        val accepted = WordFramePaint.passivePaintMetadata(paint(current, emptyStored), ::reject)
+        assertEquals("extLst", accepted.single().name.localPart)
+        val ink = """<a:ln w="6350"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"""
+        for (invalid in listOf(paint("", emptyStored), paint(ink, emptyStored), paint(current, emptyStored + storedLine))) {
+            assertThrows(IllegalArgumentException::class.java) { WordFramePaint.passivePaintMetadata(invalid, ::reject) }
+        }
+    }
+
+    @Test
+    fun `only complete inactive shape style references can be discarded`() {
+        val color = """<a:scrgbClr r="0" g="0" b="0"/>"""
+        val source = """<wps:style xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:foreign="urn:test">
+            <a:lnRef idx="0">$color</a:lnRef><a:fillRef idx="0">$color</a:fillRef>
+            <a:effectRef idx="0">$color</a:effectRef><a:fontRef idx="minor"/></wps:style>"""
+        val xml = ConversionXml(GenerationContext())
+        fun inactive(style: String) = WordFramePaint.hasInactiveShapeStyle(xml.read(style.toByteArray()))
+        assertTrue(inactive(source))
+        for ((before, after) in listOf(
+            "wps:style" to "foreign:style",
+            "wps:style" to "wps:properties",
+            "<wps:style " to """<wps:style unexpected="1" """,
+            "</wps:style>" to "extra</wps:style>",
+            """<a:fontRef idx="minor"/>""" to "",
+            "a:effectRef" to "a:lnRef",
+            "a:effectRef" to "foreign:effectRef",
+            """<a:effectRef idx="0">""" to """<a:effectRef idx="0" extra="1">""",
+            """<a:effectRef idx="0">""" to """<a:effectRef idx="0">extra""",
+            """<a:effectRef idx="0">""" to """<a:effectRef idx="1">""",
+            """<a:fontRef idx="minor"/>""" to """<a:fontRef idx="major"/>""",
+            """<a:fontRef idx="minor"/>""" to """<a:fontRef idx="minor">$color</a:fontRef>""",
+            color to "",
+            color to color.replace("a:scrgbClr", "foreign:scrgbClr"),
+            color to """<a:srgbClr val="000000"/>""",
+            color to """<a:scrgbClr r="0" g="0"/>""",
+            color to color.replace("""r="0"""", """r="1""""),
+            color to color.replace("""g="0"""", """g="1""""),
+            color to color.replace("""b="0"""", """b="1""""),
+            color to """<a:scrgbClr r="0" g="0" b="0"><a:alpha val="100000"/></a:scrgbClr>""",
+            color to """<a:scrgbClr r="0" g="0" b="0">text</a:scrgbClr>""",
+        )) {
+            val invalid = source.replace(before, after)
+            assertFalse(inactive(invalid), after)
+        }
     }
 
     @Test

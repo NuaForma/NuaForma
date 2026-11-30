@@ -30,6 +30,9 @@ class NativeEndnoteSuppressionTest {
         val baseline = PdfFixture.zip(parts)
         parts[documentPart] = withFlag(document, "<w:noEndnote/>").toByteArray()
         val suppressed = PdfFixture.zip(parts)
+        parts[endnotePart] = parts.getValue(endnotePart).decodeToString()
+            .replace("</w:endnote>", "<w:p/></w:endnote>").toByteArray()
+        val withEmptySeparatorFollowers = PdfFixture.zip(parts)
         for (profile in listOf("standard", "pdfa-3b")) {
             fun text(source: ByteArray) = Loader.loadPDF(support.generate(source, profile)).use { pdf ->
                 pdf.numberOfPages to PDFTextStripper().getText(pdf)
@@ -37,6 +40,7 @@ class NativeEndnoteSuppressionTest {
             val control = text(baseline)
             assertTrue(control.second.isNotBlank())
             assertEquals(control, text(suppressed))
+            assertEquals(control, text(withEmptySeparatorFollowers))
         }
     }
 

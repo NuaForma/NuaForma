@@ -6,18 +6,20 @@ This source change addresses a cleanup report that removed an anchored image, pa
 
 - Qualified images with `wp:anchor` and `wrapNone` can occur in body paragraphs with notes and in header/footer stories. Page-relative physical coordinates and paragraph-relative y coordinates retain their anchor. Signed y offsets are allowed only when final placement stays on the physical page.
 - Existing bounded VML rectangle and DrawingML text-frame profiles can occur in page bands. PAGE/NUMPAGES/SECTIONPAGES fields resolve for each repeated page before frame measurement. Frame bounds, rotation and content must still satisfy the existing frame profile.
-- Unwrapped page-band art remains below body text in drawing order. Its position does not reserve extra body space or move ordinary footer text; measured ordinary story content still uses the existing reservation policy. Explicit strict neutral-model bands retain their height/margin checks.
+- Unwrapped page-band art uses the saved drawing layer. Header objects with distinct explicit layer or stacking order may overlap. Their position does not reserve extra body space or move ordinary footer text. Measured ordinary story content still uses the existing reservation policy, and explicit strict neutral-model bands retain their height and margin checks.
 - Word's zero-valued `wp14:sizeRelH`/`sizeRelV` placeholders are validated and retain the explicit `wp:extent` rectangle. Active nonzero percentage sizing is rejected rather than guessed. Unknown anchor children identify the actual child path, so cleanup can target it rather than deleting the entire drawing/story.
 - Valid `w:pPr/w:rPr/w:highlight` on nonprinting paragraph marks survives cleanup. A separate Word export with `none`, yellow and green mark formatting confirms that it does not create a background behind ordinary visible text. `none` is also accepted on numbered marks; colored numbered marks and visible-run highlighting remain outside this change, because their visible backgrounds require separate qualification.
 - Passive attached-template references can still be detached during cleanup. Saved internal formatting remains; no local/network target is fetched. Remaining template instructions stay literal.
 
-Wrapped page-band images/frames, overlapping floating objects within one story, cell anchors, unqualified drawing effects and nonzero relative sizing remain explicit failures. Unwrapped body images with notes must not overlap the reserved footnote area. Source/physical-page bounds, cancellation, resource budgets, request-local state and independent PDF validation remain mandatory. Cleanup validates structural support, not missing fonts, template syntax/data or universal final-layout success.
+Wrapped page-band images and frames, overlapping footer objects, ambiguous header stacking, cell anchors, unqualified drawing effects and nonzero relative sizing remain explicit failures. Unwrapped body images with notes must not overlap the reserved footnote area. Source and physical-page bounds, cancellation, resource budgets, request-local state and independent PDF validation remain mandatory. Cleanup validates structural support. Font availability, template syntax, data and final layout are checked during generation.
 
 ## Regression coverage
 
 `WordFloatingBandsTest` derives A4/Letter documents from the public Word compatibility fixture, converts large header/smaller footer EMF logos to floating drawings, adds a body logo with Word relative-size placeholders and mark highlighting, and retains actual footnotes/endnotes. It checks cleanup followed by actual provider PDF generation, literal-marker retention, paired passive-template detachment, focused unknown-child cleanup, rejected active sizing/wrapping, a repeated footer text frame with page fields, archival validation and unchanged PDF/A-1b transparency refusal.
 
 `PdfFloatingBandsTest` checks repeated image/frame placement, fields, concurrency/isolation, negative footer-relative offsets without baseline drift, physical overflow, unsupported wrapping/overlap and body glyphs over unwrapped header art. Existing page-band, image, note and visual golden tests remain part of the complete build.
+
+`PdfPageBandsTest` checks the visible paint order and rejects an ambiguous stack. A4 and Letter Word exports matched the expected colors at all eighteen sampled points across the two rectangles and their overlap, including a header object explicitly placed behind another object.
 
 ## Independent Word comparison
 

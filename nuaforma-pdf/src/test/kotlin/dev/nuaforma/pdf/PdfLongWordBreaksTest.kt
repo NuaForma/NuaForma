@@ -30,6 +30,52 @@ class PdfLongWordBreaksTest {
     }
 
     @Test
+    fun `underscore fillers wrap within a paragraph and retain closing punctuation and source offsets`() {
+        val marked = paragraph(PdfTextRun("a \u201c", style), PdfTextRun("______", style.copy(size = 12f)),
+            PdfTextRun("\u201d. z", style)).copy(semantics = PdfBlockSemantics("filler", PdfSemanticRole.PARAGRAPH))
+        assertFalse(marked.breakLongWords)
+        assertEquals(listOf("a", "\u201c__", "___", "_\u201d.", "z"), lines(marked))
+        val parts = layout(marked).elements.filterIsInstance<PositionedText>()
+        assertEquals(listOf(0, 2, 3, 5, 8, 9, 12), parts.map { it.logicalOffset })
+        assertEquals(listOf(12f, 12f, 12f), parts.filter { it.text.all { glyph -> glyph == '_' } }.map { it.style.size })
+        assertEquals(listOf("___", "___", "_"), lines(paragraph(PdfTextRun("_______", style))))
+        assertEquals(listOf("___", "_,"), lines(paragraph(PdfTextRun("____,", style))))
+        val linked = PdfTextRun("_______", style, PdfTextNavigation(PdfLink.External("https://example.test")))
+        for (unsupported in listOf(PdfTextRun("__a____", style), linked)) {
+            val error = assertThrows(PdfRenderException::class.java) { lines(paragraph(unsupported)) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
+    @Test
+    fun `dotted fillers wrap across styled runs and retain adjoining text`() {
+        val inline = paragraph(PdfTextRun("a:", style), PdfTextRun("…….", style.copy(size = 12f)))
+        assertEquals(listOf("a:…", "…."), lines(inline))
+        assertEquals(listOf("...", "…b"), lines(paragraph(PdfTextRun("...…b", style))))
+        val linked = PdfTextRun("……..", style, PdfTextNavigation(PdfLink.External("https://example.test")))
+        for (unsupported in listOf(linked, PdfTextRun("a.b.c.d", style), PdfTextRun("...á...b", style))) {
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) { lines(paragraph(unsupported)) }.code)
+        }
+    }
+
+    @Test
+    fun `a single auto fit column grows for dotted fillers while honoring unbroken cells`() {
+        val p = paragraph(PdfTextRun("…".repeat(11), style))
+        val cell = PdfTableCell(listOf(p))
+        fun table(value: PdfTableCell) = PdfTable(listOf(35f), listOf(PdfTableRow(listOf(value))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), widthPolicy = PdfTableWidthPolicy.AUTO_FIT,
+            preferredWidth = PdfPreferredWidth.points(35f))
+        val measured = TableLayouter.measure(table(cell), measurer, 80f)
+        assertEquals(80f, measured.table.columnWidths.single(), .002f)
+        val text = measured.cells.single().pieces.flatMap { it.elements }.filterIsInstance<PositionedText>()
+        assertEquals(listOf("…".repeat(8), "…".repeat(3)), text.map { it.text })
+        val failure = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(cell.withUnbrokenContent(true)), measurer, 80f)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+    }
+
+    @Test
     fun `a word is rechecked against the narrower continuation after a hanging first line`() {
         val format = PdfParagraphFormat(leftIndent = 15f, firstLineIndent = -15f, exactLineHeight = 10f)
         val paragraph = paragraph(PdfTextRun("ABC DEF", style)).copy(format = format)

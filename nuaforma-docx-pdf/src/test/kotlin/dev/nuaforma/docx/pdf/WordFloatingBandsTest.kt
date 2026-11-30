@@ -178,12 +178,14 @@ class WordFloatingBandsTest {
             Triple("""<a:prstGeom prst="rect">""", """<a:prstGeom prst="ellipse">""", "prstGeom"),
             Triple("<a:fillRect/>", """<a:fillRect l="1000"/>""", "fillRect"),
             Triple("""<a:off x="0" y="0"/>""", """<a:off x="12700" y="0"/>""", "off"),
-            Triple("""<a:ext cx="1270000" cy="635000"/>""", """<a:ext cx="1270001" cy="635000"/>""", "ext"))) {
+            Triple("""<a:ext cx="1270000" cy="635000"/>""", """<a:ext cx="1540000" cy="635000"/>""", "ext"))) {
             val entries = parts(source("a4"))
             val body = entries.getValue("word/document.xml").decodeToString()
             assertTrue(body.contains(before))
             entries["word/document.xml"] = body.replace(before, after).toByteArray()
-            val error = assertThrows(NativeDocxReadException::class.java) { NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)) }
+            val error = assertThrows(NativeDocxReadException::class.java, {
+                NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+            }, after)
             assertEquals("word/document.xml", error.part)
             assertTrue(error.sourceContext.path!!.endsWith("$element[1]"), error.sourceContext.path)
             assertTrue(error.sourceContext.path!!.contains("drawing[1]"))
@@ -532,6 +534,35 @@ class WordFloatingBandsTest {
         }
         assertEquals("word/document.xml", error.part)
         assertEquals("Relative image sizing requires a page-fixed unwrapped picture with explicit offsets", error.message)
+    }
+
+    @Test
+    fun `page anchored body backdrops retain only their visible area`() {
+        for (paper in listOf("a4", "letter")) {
+            val entries = parts(resource("/floating-drawings/image-body-behind/$paper/source.docx"))
+            val part = "word/document.xml"
+            val raw = entries.getValue(part).decodeToString()
+            val offset = Regex("""(<[\w]+:positionV relativeFrom="page"><[\w]+:posOffset>)-?\d+""")
+            assertEquals(1, offset.findAll(raw).count())
+            val nominal = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+                .blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+            entries[part] = raw.replace(offset) { it.groupValues[1] + "-152400" }.toByteArray()
+
+            val clipped = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+                .blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+            assertEquals(0f, clipped.top, .01f)
+            assertEquals(nominal.left, clipped.left, .01f)
+            assertEquals(nominal.image.width, clipped.image.width, .01f)
+            assertEquals(nominal.image.height - 12f, clipped.image.height, .01f)
+            assertEquals(nominal.drawingOrder, clipped.drawingOrder)
+
+            entries[part] = raw.replace(offset) { it.groupValues[1] + "-520700" }.toByteArray()
+            val unseen = assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+            }
+            assertEquals("Anchored picture has no usable area inside the page", unseen.message)
+            assertEquals(part, unseen.part)
+        }
     }
 
     @Test

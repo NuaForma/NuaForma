@@ -211,6 +211,29 @@ class PdfPrivateGlyphTest {
     }
 
     @Test
+    fun `legacy symbol ASCII aliases preserve the intended glyph and its original logical character`() {
+        val engine = PdfEngine()
+        for (embedding in PdfFontEmbedding.entries) {
+            val fonts = listOf(PdfFont("symbols", legacySymbolFont(), embedding),
+                PdfFont("regular", resource("LiberationSans-Regular.ttf")))
+            Loader.loadPDF(engine.render(document("\uF071\uF020\uF071"), fonts)).use { expected ->
+                Loader.loadPDF(engine.render(document("q q"), fonts)).use { actual ->
+                    val extracted = PDFTextStripper().getText(actual)
+                    assertTrue(extracted.contains("q q"), extracted)
+                    assertFalse(extracted.contains('\uF071'), extracted)
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+            val error = assertThrows(PdfRenderException::class.java) { engine.render(document("z"), fonts) }
+            assertEquals(PdfFailureCode.MISSING_GLYPH, error.code)
+        }
+    }
+
+    @Test
     fun `a symbol cmap cannot use a printed private glyph as a space`() {
         val fonts = listOf(PdfFont("symbols", legacySymbolFont(visibleSpace = true)),
             PdfFont("regular", resource("LiberationSans-Regular.ttf")))

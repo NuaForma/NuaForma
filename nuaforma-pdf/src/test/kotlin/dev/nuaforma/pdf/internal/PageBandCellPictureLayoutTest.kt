@@ -40,6 +40,29 @@ class PageBandCellPictureLayoutTest {
     }
 
     @Test
+    fun `paragraph-anchored pictures resolve their vertical crop from the final band position`() {
+        val order = PdfDrawingOrder(PdfDrawingLayer.FOREGROUND)
+        val placed = PdfAnchoredImage(picture, 185f, 10f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+            .withDrawingOrder(order)
+        val visible = PageBandObjects.place(listOf(placed to 0f), emptyList(), 200f, page, metrics, foreground = true)
+            .single() as PositionedImage
+        assertEquals(185f, visible.x)
+        assertEquals(210f, visible.top)
+        assertEquals(15f, visible.image.width)
+        assertEquals(30f, visible.image.height)
+        assertEquals(PdfImageCrop(right = .625f, bottom = .4f), visible.image.crop)
+        assertEquals(order, visible.drawingOrder)
+        assertTrue(visible.foreground && visible.pageY)
+
+        val invisible = PdfAnchoredImage(picture, 185f, 40f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+            .withDrawingOrder(order)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            PageBandObjects.place(listOf(invisible to 0f), emptyList(), 200f, page, metrics)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+    }
+
+    @Test
     fun `a picture with no visible physical rectangle fails explicitly`() {
         for ((x, y) in listOf(-40f to 0f, 0f to -70f, 200f to 0f, 0f to 220f)) {
             assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {

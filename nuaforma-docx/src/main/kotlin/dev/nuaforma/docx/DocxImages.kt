@@ -12,11 +12,18 @@ object DocxImages {
     @JvmStatic
     @JvmOverloads
     @Throws(GenerationException::class)
-    fun normalize(bytes: ByteArray, context: GenerationContext = GenerationContext()): ByteArray {
+    fun normalize(bytes: ByteArray, context: GenerationContext = GenerationContext()): ByteArray = normalize(bytes, context, false)
+
+    /** Normalize an unprofiled four-channel print JPEG with a fixed, portable CMYK profile. */
+    @JvmStatic
+    @Throws(GenerationException::class)
+    fun normalizeCmykJpeg(bytes: ByteArray, context: GenerationContext): ByteArray = normalize(bytes, context, true)
+
+    private fun normalize(bytes: ByteArray, context: GenerationContext, cmykForPrint: Boolean): ByteArray {
         context.checkActive()
         resource(bytes.size.toLong() in 1..minOf(4_194_304L, context.limits.maxExpandedBytes / 2))
         val source = bytes.copyOf()
-        val decoded = ImageDecoder.decode(source, ContentPipeContext(Locale.ROOT, ZoneOffset.UTC, context)) { width, height ->
+        val decoded = ImageDecoder.decode(source, ContentPipeContext(Locale.ROOT, ZoneOffset.UTC, context), cmykForPrint) { width, height ->
             val pixels = width.toLong() * height
             resource(width in 1..8192 && height in 1..8192 && pixels in 1..16_000_000 &&
                 pixels <= (context.limits.maxExpandedBytes - source.size.toLong() * 2) / 12)

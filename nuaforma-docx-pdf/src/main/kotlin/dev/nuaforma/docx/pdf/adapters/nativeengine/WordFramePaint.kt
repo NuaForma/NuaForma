@@ -24,6 +24,9 @@ internal object WordFramePaint {
             if (anchor.name.namespaceURI != wp || anchor.name.localPart != "anchor") continue
             for (shape in anchor.descendants().filter { it.name.namespaceURI == wps && it.name.localPart == "wsp" }) {
                 if (shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
+                val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
+                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single())))
+                    reject(styles.getOrNull(1) ?: styles.first(), "Unsupported text frame style references")
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
                 passivePaintMetadata(properties, reject)
@@ -32,7 +35,29 @@ internal object WordFramePaint {
         }
     }
 
-    fun passivePaintMetadata(parent: XmlElement, reject: (XmlElement, String) -> Nothing): Set<XmlElement> {
+    fun hasInactiveShapeStyle(style: XmlElement): Boolean {
+        val references = style.elements()
+        if (style.name.namespaceURI != wps || style.name.localPart != "style" || style.attributes.isNotEmpty() ||
+            hasText(style) || references.size != 4 || references.map { it.name.localPart }.toSet() !=
+                setOf("lnRef", "fillRef", "effectRef", "fontRef")) return false
+        return references.all { reference ->
+            if (reference.name.namespaceURI != drawing || reference.attributes.size != 1 || hasText(reference)) return@all false
+            if (reference.name.localPart == "fontRef") {
+                reference.attribute("", "idx") == "minor" && reference.elements().isEmpty()
+            } else {
+                val color = reference.elements().singleOrNull()
+                reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
+                    color.name.localPart == "scrgbClr" && color.attributes.size == 3 &&
+                    setOf("r", "g", "b").all { color.attribute("", it) == "0" } &&
+                    color.elements().isEmpty() && !hasText(color)
+            }
+        }
+    }
+
+    fun passivePaintMetadata(parent: XmlElement, reject: (XmlElement, String) -> Nothing): Set<XmlElement> =
+        passivePaintMetadata(parent, allowSavedNoFill = false, reject)
+
+    fun passivePaintMetadata(parent: XmlElement, allowSavedNoFill: Boolean, reject: (XmlElement, String) -> Nothing): Set<XmlElement> {
         val effects = parent.childrenNamed("effectLst")
         val emptyEffects = effects.singleOrNull()?.takeIf(::emptyEffectList)
         val lists = parent.childrenNamed("extLst")
@@ -47,7 +72,15 @@ internal object WordFramePaint {
             reject(list, "Invalid saved frame paint list")
         val seen = mutableSetOf<String>()
         for (entry in entries) {
-            val saved = entry.elements().singleOrNull() ?: reject(entry, "A saved frame paint extension requires one property")
+            val saved = entry.elements().singleOrNull()
+            if (saved == null) {
+                val emptySavedOutline = entry.name.namespaceURI == drawing && entry.name.localPart == "ext" &&
+                    entry.attributes.size == 1 && hiddenProperties.getValue("hiddenLine").equals(entry.attribute("", "uri"), ignoreCase = true) &&
+                    entry.elements().isEmpty() && !hasText(entry)
+                val visible = parent.childrenNamed("ln").singleOrNull()
+                if (emptySavedOutline && visible != null && strokePaint(visible, reject) == null && seen.add("hiddenLine")) continue
+                reject(entry, "A saved frame paint extension requires one property")
+            }
             val name = saved.name.localPart
             val uri = hiddenProperties[name]
             if (entry.name.namespaceURI != drawing || entry.name.localPart != "ext" || entry.attributes.size != 1 ||
@@ -57,8 +90,10 @@ internal object WordFramePaint {
             when (name) {
                 "hiddenFill" -> {
                     val fill = parent.childrenNamed("noFill").singleOrNull()
-                    if (fill == null || !empty(fill) || saved.attributes.isNotEmpty() ||
-                        saved.childrenNamed("solidFill").size != 1 || saved.elements().size != 1)
+                    val savedPaint = saved.elements().singleOrNull()
+                    val savedSolid = savedPaint?.name?.namespaceURI == drawing && savedPaint.name.localPart == "solidFill"
+                    val savedEmpty = allowSavedNoFill && savedPaint?.name?.namespaceURI == drawing && savedPaint.name.localPart == "noFill"
+                    if (fill == null || !empty(fill) || saved.attributes.isNotEmpty() || !(savedSolid || savedEmpty))
                         reject(saved, "Saved frame fill requires an explicit invisible fill and stored solid color")
                     fillColor(saved, reject)
                 }
