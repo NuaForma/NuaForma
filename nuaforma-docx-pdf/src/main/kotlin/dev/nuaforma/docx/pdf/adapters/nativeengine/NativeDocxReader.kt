@@ -3057,7 +3057,7 @@ internal class NativeDocxReader(
                             source.current = requireNotNull(drawingNode)
                             check(block.elements().all { it === ownerRun || it.name.namespaceURI == word && it.name.localPart == "pPr" } &&
                                 ownerRun.elements().all { it === drawingNode || it.name.namespaceURI == word && it.name.localPart == "rPr" },
-                                "Inline text frames require a dedicated paragraph")
+                                "Inline text frames require a dedicated body paragraph")
                             val placeholder = XmlElement(block.name, block.attributes, block.namespaces)
                             placeholder.children.addAll(block.children.filterNot { it === ownerRun })
                             numbering.alias(block, placeholder)
@@ -3698,6 +3698,11 @@ internal class NativeDocxReader(
         check(node.elements().size == 1, "Unsupported drawing")
         val inline = node.elements().single()
         check(inline.name.namespaceURI == wp && inline.name.localPart == "inline", "Only inline images are supported")
+        if (inline.descendants().any { it.name.namespaceURI == "http://schemas.microsoft.com/office/word/2010/wordprocessingShape" &&
+                it.name.localPart == "txbx" }) {
+            source.current = node
+            reject("Inline text frames require a dedicated body paragraph")
+        }
         imageAttributes(inline) { name, value -> name.namespaceURI.isEmpty() && name.localPart in setOf("distT", "distB", "distL", "distR") && value == "0" }
         val preferredSvg = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "blip" }?.let { element ->
             val reference = WordPictureMetadata.svgReference(element) { invalid, message -> source.current = invalid; reject(message) }

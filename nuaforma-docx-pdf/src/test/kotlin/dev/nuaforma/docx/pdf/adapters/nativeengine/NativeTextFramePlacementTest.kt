@@ -92,6 +92,16 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `inline text frames next to visible text report the frame rather than a picture property`() {
+        val adjacentRun = document.replace(floating, inline)
+        val sameRun = adjacentRun.replaceFirst("</w:drawing></w:r><w:r>", "</w:drawing>")
+        assertNotEquals(adjacentRun, sameRun)
+        for (mixed in listOf(adjacentRun, sameRun)) {
+            rejected(mixed, "Inline text frames require a dedicated body paragraph")
+        }
+    }
+
+    @Test
     fun `anchored shapes preserve text and paint with inactive style references`() {
         val black = """<a:scrgbClr r="0" g="0" b="0"/>"""
         val refs = listOf("lnRef", "fillRef", "effectRef").joinToString("") { """<a:$it idx="0">$black</a:$it>""" }
