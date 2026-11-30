@@ -132,3 +132,10 @@ same-window target. The PDF preserves the URI and its fragment. The PDF
 viewer controls how it opens the destination.
 
 [Word hyperlink target frames](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.hyperlink.targetframe?view=openxml-3.0.1)
+
+
+An unbound body rich-text control around complete paragraphs can also carry
+qualified run properties for future editing. Those properties are validated
+as insertion metadata, and the saved paragraphs retain their own formatting.
+A Word control covering 47 pages rendered identically when only that
+block wrapper was removed. Inline controls follow their own rendering rules.

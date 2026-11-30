@@ -69,14 +69,19 @@ internal object WordInlineContentControls {
         }
     }
 
-    private fun insertionStyle(node: XmlElement): Boolean = container(node, setOf("rFonts", "sz", "szCs", "color", "lang")) &&
+    fun insertionStyle(node: XmlElement, savedBodyMetadata: Boolean = false): Boolean =
+        container(node, setOf("rFonts", "sz", "szCs", "color", "lang")) &&
         node.elements().all { child ->
             if (child.word("rFonts")) leaf(child, setOf("ascii", "hAnsi", "eastAsia", "cs", "cstheme")) &&
                 child.attributes.isNotEmpty() && child.attributes.values.all { it.isNotBlank() && bounded(it) } &&
                 child.attribute(word, "cstheme") in themeFonts
             else when (child.name.localPart) {
-                "color" -> leaf(child, setOf("val")) && child.attribute(word, "val")?.matches(Regex("[0-9a-fA-F]{6}|auto")) == true
-                "lang" -> leaf(child, setOf("val", "eastAsia", "bidi")) && child.attributes.values.all { it.matches(Regex("[A-Za-z0-9-]{1,35}")) }
+                "color" -> leaf(child, if (savedBodyMetadata) setOf("val", "themeColor") else setOf("val")) &&
+                    child.attribute(word, "val")?.matches(Regex("[0-9a-fA-F]{6}|auto")) == true &&
+                    child.attribute(word, "themeColor")?.let(WordThemeColors::supportsBorderRole) != false
+                "lang" -> leaf(child, setOf("val", "eastAsia", "bidi")) && child.attributes.values.all { value ->
+                    value.matches(Regex("[A-Za-z0-9-]{1,35}")) || savedBodyMetadata && value == "es-ES_tradnl"
+                }
                 else -> leaf(child, setOf("val")) && child.attribute(word, "val")?.toIntOrNull() in 1..1638
             }
         }

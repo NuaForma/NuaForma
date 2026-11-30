@@ -25,6 +25,25 @@ class WordSavedRichTextBlocksTest {
     }
 
     @Test
+    fun `valid insertion appearance leaves stored body paragraphs unchanged`() {
+        val style = """<w:rPr><w:rFonts w:ascii="Liberation Sans" w:cstheme="minorBidi"/>
+            <w:color w:val="202020" w:themeColor="text1"/><w:sz w:val="20"/><w:szCs w:val="20"/>
+            <w:lang w:val="es-ES_tradnl" w:eastAsia="en-US"/></w:rPr>"""
+        val source = input("body").replace("<w:sdtPr>", "<w:sdtPr>$style")
+        val context = GenerationContext()
+        val codec = ConversionXml(context)
+        val before = codec.read(source.toByteArray())
+        val paragraphs = before.descendants().filter { it.name.localPart == "p" }.toList()
+        assertTrue(WordSavedRichTextBlocks.normalizeSource(before, context))
+        assertEquals(paragraphs, before.elements().single().elements())
+        for (unsupported in listOf(source.replace("text1", "unknown"), source.replace("w:szCs", "w:shd"),
+            source.replace("<w:rPr>", "<w:rPr><w:b/>"))) {
+            val root = codec.read(unsupported.toByteArray())
+            assertFalse(WordSavedRichTextBlocks.normalizeSource(root, context))
+        }
+    }
+
+    @Test
     fun `metadata capable of changing the printed content remains explicit`() {
         for (source in listOf(
             input("body").replace("<w:richText/>", "<w:dataBinding w:xpath=\"/root\"/>"),

@@ -30,7 +30,8 @@ internal object WordSavedRichTextBlocks {
     private fun savedParagraphs(control: XmlElement): List<XmlElement>? {
         if (!children(control, setOf("sdtPr", "sdtEndPr", "sdtContent"))) return null
         val properties = control.one("sdtPr") ?: return null
-        if (!children(properties, setOf("id", "richText"))) return null
+        if (!children(properties, setOf("id", "richText", "rPr"))) return null
+        properties.one("rPr")?.let { if (!WordInlineContentControls.insertionStyle(it, savedBodyMetadata = true)) return null }
         val id = properties.one("id") ?: return null
         if (id.attributes.keys != setOf(QName(word, "val")) || id.attribute(word, "val")?.toIntOrNull() == null ||
             id.elements().isNotEmpty() || !blankText(id)) return null
