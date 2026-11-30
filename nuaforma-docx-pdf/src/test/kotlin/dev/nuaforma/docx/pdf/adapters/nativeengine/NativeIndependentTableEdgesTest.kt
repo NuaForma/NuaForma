@@ -89,6 +89,22 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `a zero width direct none edge suppresses the inherited edge like nil`() {
+        val absent = """<w:top w:val="nil"/>"""
+        val none = """<w:top w:val="none" w:sz="0" w:color="FFFFFF"/>"""
+        for (layout in listOf("fixed", "autofit")) {
+            val source = partialDirectBorders(layout)
+            val expected = readTable(source, mode = 15).rows.single().cells.map { it.borders }
+            val actual = readTable(source.replace(absent, none), mode = 15).rows.single().cells.map { it.borders }
+            assertNull(actual.first()?.top)
+            assertEquals(expected, actual)
+            assertThrows(NativeDocxReadException::class.java) {
+                readTable(source.replace(absent, none.replace("""w:sz="0"""", """w:sz="6"""")), mode = 15)
+            }
+        }
+    }
+
+    @Test
     fun `partial direct borders require a flat complete matching physical grid`() {
         for (table in listOf(
             partialDirectBorders("autofit", firstWidth = 1980),

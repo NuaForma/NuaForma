@@ -204,3 +204,8 @@ alignment when a row records a left-justification exception. The reader
 requires matching widths in every row. Other row justification exceptions
 retain a diagnostic. A4, US Letter and a multipage Word report corroborate
 the common table placement.
+
+In a qualified flat physical grid, a direct cell edge explicitly set to
+none with zero width suppresses that edge just like a nil declaration.
+It still differs from an omitted cell edge, which may inherit the table
+stroke. A4 and US Letter Word controls verify the two explicit spellings.

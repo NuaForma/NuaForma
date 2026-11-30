@@ -2018,7 +2018,10 @@ internal class NativeDocxReader(
                         val direct = cp.one("tcBorders")
                         val independentStroke = directCellEdgeGrid && direct != null &&
                             edgePolicies.size == 1 && edgePolicies.single() === direct &&
-                            direct.elements().all { edge -> edge.value("val") in setOf("single", "nil") }
+                            direct.elements().all { edge ->
+                                edge.value("val") in setOf("single", "nil") ||
+                                    edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
+                            }
 
                         val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
                             edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
