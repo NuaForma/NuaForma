@@ -11,8 +11,9 @@ when the row contains a vertical merge of up to four rows. The reservation follo
 Word and covers the first row. A merged cell can continue across a later page
 boundary under the existing row layout rules.
 
-In an ordinary table, a single paragraph in the sole full-width cell of the final
-row can keep its lines together. When the paragraph cannot fit in the remaining
+In an ordinary table, a single paragraph in the first horizontally merged cell of
+the final row can keep its lines together when any neighboring cells are empty
+and free of text decorations. When the paragraph cannot fit in the remaining
 space, the existing row fragmentation logic keeps all its lines on the next page.
 A4 and Letter controls confirm Word's page assignments with the policy on and off.
 

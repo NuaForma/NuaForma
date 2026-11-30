@@ -159,16 +159,16 @@ class PdfParagraphPaginationTest {
         assertTrue(listOf("Heading", "Merged", "FIRST", "SECOND", "THIRD").all { it in moved[1] })
     }
 
-    @Test fun `keep lines reserves all lines in a full-width merged final cell`() {
+    @Test fun `keep lines reserves all lines in the only visible merged final cell`() {
         val style = PdfTextStyle("regular", 10f)
         val content = (1..5).flatMap { i -> listOf(PdfTextRun("CELL_$i", style), PdfLineBreak(style)) }.dropLast(1)
-        fun table(keep: Boolean, fullWidth: Boolean) = PdfTable(
+        fun table(keep: Boolean, fullWidth: Boolean, neighborText: String = "Side") = PdfTable(
             List(if (fullWidth) 2 else 3) { 30f },
             listOf(
                 PdfTableRow(List(if (fullWidth) 2 else 3) { PdfTableCell(listOf(p("First"))) }),
                 PdfTableRow(
                     listOf(PdfTableCell(listOf(p("placeholder", lines = keep).copy(runs = content)), columnSpan = 2)) +
-                        if (fullWidth) emptyList() else listOf(PdfTableCell(listOf(p("Side")))),
+                        if (fullWidth) emptyList() else listOf(PdfTableCell(listOf(p(neighborText)))),
                     allowSplit = true,
                 ),
             ),
@@ -178,10 +178,12 @@ class PdfParagraphPaginationTest {
         val split = pages(fillers(3) + table(keep = false, fullWidth = true))
         assertEquals(2, split.size)
         assertTrue("CELL_1" in split[0] && "CELL_5" in split[1])
-        val kept = pages(fillers(3) + table(keep = true, fullWidth = true))
-        assertEquals(2, kept.size)
-        assertFalse("CELL_" in kept[0])
-        assertTrue((1..5).all { "CELL_$it" in kept[1] })
+        for (source in listOf(table(keep = true, fullWidth = true), table(keep = true, fullWidth = false, neighborText = " "))) {
+            val kept = pages(fillers(3) + source)
+            assertEquals(2, kept.size)
+            assertFalse("CELL_" in kept[0])
+            assertTrue((1..5).all { "CELL_$it" in kept[1] })
+        }
         val partialSpan = assertThrows(PdfRenderException::class.java) { pages(listOf(table(keep = true, fullWidth = false))) }
         assertEquals("Paragraph pagination rules inside table cells are not qualified", partialSpan.message)
     }

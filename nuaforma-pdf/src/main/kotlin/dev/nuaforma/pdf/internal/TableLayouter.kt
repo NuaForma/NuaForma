@@ -138,7 +138,7 @@ internal object TableLayouter {
                             }
                             block.copy(anchoredImages = emptyList())
                         }
-                        val blankBandCell = depth == 0 && band && isBlankBandCell(block)
+                        val blankBandCell = depth == 0 && band && isPlainEmptyParagraph(block)
                         val layoutWidth = if (width >= 1f) width else {
                             if (!blankBandCell) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
                                 "Cell content width is below the layout minimum; required=1.0 pt; available=$width pt")
@@ -154,9 +154,13 @@ internal object TableLayouter {
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
                             leftMarkerAllowance = leftMarkerAllowance)
                         if (p.lines.size > 1 && block.format.keepLines) {
-                            val fullWidthLastParagraph = placement.row == table.rows.lastIndex && placement.column == 0 &&
-                                placement.cell.columnSpan == table.columnWidths.size && blocks.size == 1
-                            if (!canKeepParagraphs || placement.cell.columnSpan != 1 && !fullWidthLastParagraph)
+                            val onlyVisibleLastParagraph = placement.row == table.rows.lastIndex && placement.column == 0 &&
+                                blocks.size == 1 && table.rows[placement.row].cells.all { neighbor ->
+                                    neighbor === placement.cell || neighbor.printableBlocks.all { block ->
+                                        block is PdfParagraph && isPlainEmptyParagraph(block)
+                                    }
+                                }
+                            if (!canKeepParagraphs || placement.cell.columnSpan != 1 && !onlyVisibleLastParagraph)
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         }
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
@@ -237,7 +241,7 @@ internal object TableLayouter {
                 !run.style.underline && !run.style.strikethrough && run.style.background == null
         }
 
-    private fun isBlankBandCell(paragraph: PdfParagraph): Boolean = blankUnadorned(paragraph) &&
+    private fun isPlainEmptyParagraph(paragraph: PdfParagraph): Boolean = blankUnadorned(paragraph) &&
         paragraph.background == null && paragraph.pageOffset == null && paragraph.borders == null &&
         paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty()
 
