@@ -121,3 +121,8 @@ A bookmark end stored between two paragraphs in the same table cell closes at
 the preceding paragraph. The PDF keeps the existing text, paragraph count and
 link destination. Block-ended text-reference ranges still require separate
 support. A4 and US Letter Word exports match equivalent inline bookmark ends.
+
+A collapsed bookmark pair between adjacent table cells attaches to the next
+cell's leading paragraph without adding a printed line. A4 and US Letter
+Word exports confirm equivalent placement in header tables. A range that
+spans cells or lacks an adjacent paragraph retains a source diagnostic.

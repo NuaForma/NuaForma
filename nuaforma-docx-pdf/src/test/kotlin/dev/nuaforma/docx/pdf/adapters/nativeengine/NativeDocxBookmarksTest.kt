@@ -116,4 +116,21 @@ class NativeDocxBookmarksTest {
         }
     }
 
+
+    @Test
+    fun `a collapsed boundary between row cells keeps its destination with the next cell`() {
+        val cell = "<w:tc><w:tcPr/><w:p><w:pPr/>$text</w:p></w:tc>"
+        val row = "<w:tbl><w:tr>$cell$start$end$cell</w:tr></w:tbl>"
+        val root = normalize(row)
+        val p = root.descendants().filter { it.name.localPart == "p" }.toList()
+        assertEquals(listOf("pPr", "r"), p[0].elements().map { it.name.localPart })
+        assertEquals(listOf("pPr", "bookmarkStart", "bookmarkEnd", "r"), p[1].elements().map { it.name.localPart })
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:tbl><w:tr>$start$cell$end$cell</w:tr></w:tbl>")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            normalize("<w:tbl><w:tr>$cell$start$end<w:tc><w:tbl/>$cell</w:tc></w:tr></w:tbl>")
+        }
+    }
+
 }
