@@ -214,3 +214,8 @@ A single near-full-width centered floating table can reserve its height in its
 own paginated section, even when a later section uses different paper geometry.
 A4 and US Letter Word controls include a following landscape section and
 document-wide footnotes before or after the table.
+
+A flat page-band table with a single top rule can repeat the same stroke
+on its cells. The inherited and direct widths and colors must match. The
+existing bottom-edge policy remains in effect, including an explicit
+bottom suppression.

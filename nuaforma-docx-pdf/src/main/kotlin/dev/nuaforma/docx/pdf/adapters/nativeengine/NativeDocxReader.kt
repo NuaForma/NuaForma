@@ -2024,6 +2024,15 @@ internal class NativeDocxReader(
                             edge.name.namespaceURI == word && edge.name.localPart == "bottom"
                         } }
                         val direct = cp.one("tcBorders")
+                        val bandRepeatedTop = multiBandRule && direct != null &&
+                            edgePolicies.filter { it !== direct }.all { policy -> policy.elements().all { edge ->
+                                edge.name == javax.xml.namespace.QName(word, "bottom")
+                            } } &&
+                            declaredCellBorders?.top?.border == tableBorders["top"] &&
+                            direct.elements().all { edge -> edge.name.namespaceURI == word &&
+                                (edge.name.localPart == "top" && edge.value("val") == "single" ||
+                                    edge.name.localPart == "bottom" && edge.value("val") == "nil")
+                            }
                         val independentStroke = directCellEdgeGrid && direct != null &&
                             edgePolicies.size == 1 && edgePolicies.single() === direct &&
                             direct.elements().all { edge ->
@@ -2040,12 +2049,12 @@ internal class NativeDocxReader(
                         val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
                             cp.one("vMerge") == null && uniformDirectHorizontal)
                         check(uniformMergedCell || cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                            (horizontalEdges || matchingStyleOutline || bandBottom || independentStroke ||
+                            (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
                                 (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
                             "Independent table edges with merged, nested or custom-bordered cells are not qualified")
                         val inherited = tableCellEdges(rowIndex, column, span)
                         val overridingEdges = when {
-                            horizontalEdges || bandBottom -> declaredCellBorders
+                            horizontalEdges || bandBottom || bandRepeatedTop -> declaredCellBorders
                             matchingStyleOutline -> {
                                 // Under a uniform table outline, Word applies horizontal band lines across the row.
                                 // Cell-side styles do not introduce an interior vertical edge without an insideV line.

@@ -52,7 +52,29 @@ class NativePageBandTableRuleTest {
         assertEquals("word/footer1.xml", error.part)
     }
 
-    private fun read(border: String, preferences: List<Int> = listOf(5040), marker: String = ""): PdfTable {
+    @Test
+    fun `matching direct top rules in flat page band cells preserve the inherited rule`() {
+        val widths = listOf(4200, 500, 3900)
+        val bottom = """<w:bottom w:val="nil"/>"""
+        val inheritedBottom = "<w:tcPr><w:tcBorders>${rule("bottom")}</w:tcBorders></w:tcPr>"
+        val control = read(rule("top"), widths, directEdges = bottom, styleCellProperties = inheritedBottom)
+        val subject = read(rule("top"), widths, directEdges = rule("top") + bottom, styleCellProperties = inheritedBottom)
+        assertEquals(control.columnWidths, subject.columnWidths)
+        assertEquals(control.rows.single().cells.map { it.borders?.top?.border },
+            subject.rows.single().cells.map { it.borders?.top?.border })
+        assertEquals(control.rows.single().cells.map { it.borders?.bottom },
+            subject.rows.single().cells.map { it.borders?.bottom })
+        assertThrows(NativeDocxReadException::class.java) {
+            read(rule("top"), widths, directEdges = rule("top").replace("000000", "225588") + bottom)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read(rule("top"), widths, directEdges = rule("top") + rule("left") + bottom)
+        }
+    }
+
+    private fun read(border: String, preferences: List<Int> = listOf(5040), marker: String = "",
+        directEdges: String = "", styleCellProperties: String = "",
+    ): PdfTable {
         val parts = PdfFixture.parts()
         val path = "word/document.xml"
         val rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -77,7 +99,8 @@ class NativePageBandTableRuleTest {
         val cells = preferences.mapIndexed { index, width ->
             val note = marker.takeIf { index == 0 }.orEmpty()
             val after = if (note.isEmpty()) "" else """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>$note</w:r>"""
-            """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/></w:tcPr>
+            val edges = if (directEdges.isEmpty()) "" else "<w:tcBorders>$directEdges</w:tcBorders>"
+            """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$edges</w:tcPr>
                 <w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact" w:after="0"/></w:pPr>
                 <w:r><w:t>Footer</w:t></w:r>$after</w:p></w:tc>"""
         }.joinToString("")
@@ -87,7 +110,7 @@ class NativePageBandTableRuleTest {
             <w:bottom w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
             </w:tblPr><w:tblGrid>$grid</w:tblGrid><w:tr>$cells</w:tr></w:tbl></w:ftr>""".toByteArray()
         val style = """<w:style w:type="table" w:styleId="FooterRule"><w:name w:val="Footer Rule"/>
-            <w:tblPr><w:tblBorders>$border</w:tblBorders></w:tblPr></w:style>"""
+            <w:tblPr><w:tblBorders>$border</w:tblBorders></w:tblPr>$styleCellProperties</w:style>"""
         val styles = "word/styles.xml"
         parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", style + "</w:styles>").toByteArray()
         val source = PdfFixture.zip(parts)
