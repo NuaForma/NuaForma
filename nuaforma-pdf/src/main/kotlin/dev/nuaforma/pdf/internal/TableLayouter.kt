@@ -153,8 +153,12 @@ internal object TableLayouter {
                         val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
                             leftMarkerAllowance = leftMarkerAllowance)
-                        if (p.lines.size > 1 && block.format.keepLines && (!canKeepParagraphs || placement.cell.columnSpan != 1))
-                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
+                        if (p.lines.size > 1 && block.format.keepLines) {
+                            val fullWidthLastParagraph = placement.row == table.rows.lastIndex && placement.column == 0 &&
+                                placement.cell.columnSpan == table.columnWidths.size && blocks.size == 1
+                            if (!canKeepParagraphs || placement.cell.columnSpan != 1 && !fullWidthLastParagraph)
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
+                        }
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
                         val paragraphTop = top
                         for ((index, line) in p.lines.withIndex()) {

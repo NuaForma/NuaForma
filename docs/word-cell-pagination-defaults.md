@@ -11,6 +11,11 @@ when the row contains a vertical merge of up to four rows. The reservation follo
 Word and covers the first row. A merged cell can continue across a later page
 boundary under the existing row layout rules.
 
+In an ordinary table, a single paragraph in the sole full-width cell of the final
+row can keep its lines together. When the paragraph cannot fit in the remaining
+space, the existing row fragmentation logic keeps all its lines on the next page.
+A4 and Letter controls confirm Word's page assignments with the policy on and off.
+
 ## Independent fixtures
 
 Sixteen maintained exact-source Word exports cover A4 and Letter, natural wrapping, one or five available line slots, ordinary flags, and effective keep-next rejection cases. Eight wrapped Word variant/control comparisons covering sixteen pages have identical pixels at 144 dpi. Four initial native controls covering eight pages match complete Word text, page assignments, paper dimensions and embedded fonts; the largest measured anchor difference is 0.21 points. Initial native pages were visually reviewed. No existing protected golden file was replaced.
