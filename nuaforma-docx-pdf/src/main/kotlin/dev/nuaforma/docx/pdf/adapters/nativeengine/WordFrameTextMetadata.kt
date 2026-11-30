@@ -39,10 +39,11 @@ internal object WordFrameTextMetadata {
         if (fittings.size > 1) reject(fittings[1], "Duplicate shape autofit declaration")
         val fit = fittings.singleOrNull() ?: return null
         if (fit.name.namespaceURI != drawing) reject(fit, "Invalid original shape autofit namespace")
-        if (!unrotated || node.attribute("", "rot") != "0" || node.attribute("", "vert") != "horz")
+        if (!unrotated || node.attribute("", "rot") !in setOf(null, "0") ||
+            node.attribute("", "vert") !in setOf(null, "horz"))
             reject(node, "Shape autofit requires unrotated horizontal text")
         validateFitSource(node, fit, fixed = false, reject)
-        return when (node.attribute("", "wrap")) {
+        return when (node.attribute("", "wrap") ?: "square") {
             "square" -> PdfTextBoxAutoFit.HEIGHT
             "none" -> PdfTextBoxAutoFit.WIDTH_AND_HEIGHT
             else -> reject(node, "Unsupported shape autofit text wrapping")

@@ -64,6 +64,15 @@ class WordFrameTextMetadataTest {
     }
 
     @Test
+    fun `omitted autofit geometry uses horizontal text and square wrapping defaults`() {
+        val omitted = "<wps:bodyPr>$fit</wps:bodyPr>"
+        assertEquals(validate(body()), validate(omitted))
+        assertEquals(PdfTextBoxAutoFit.WIDTH_AND_HEIGHT, validate("""<wps:bodyPr wrap="none">$fit</wps:bodyPr>"""))
+        assertEquals("bodyPr: Shape autofit requires unrotated horizontal text",
+            assertThrows(IllegalArgumentException::class.java) { validate(omitted, unrotated = false) }.message)
+    }
+
+    @Test
     fun `autofit rejects incompatible rotation wrapping and editing flags`() {
         val cases = listOf(
             body(attributes = """other:upright="0"""") to "Invalid original frame text flag namespace",
