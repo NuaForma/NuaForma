@@ -1036,7 +1036,10 @@ internal class NativeDocxReader(
                     emptyList()
                 }
                 "hyperlink" -> {
-                    check(node.attributes.keys.all { it.namespaceURI == rel && it.localPart == "id" || it.namespaceURI == word && it.localPart in setOf("anchor", "history") }, "Unsupported hyperlink attribute")
+                    source.current = node
+                    check(node.attributes.keys.all { it.namespaceURI == rel && it.localPart == "id" ||
+                        it.namespaceURI == word && it.localPart in setOf("anchor", "history", "tgtFrame") }, "Unsupported hyperlink attribute")
+                    val frame = node.value("tgtFrame")
                     node.value("history")?.let { check(it in setOf("0", "1", "true", "false", "on", "off"), "Invalid hyperlink history") }
                     children(node, setOf("r", "fldSimple"))
                     val id = node.attribute(rel, "id")
@@ -1056,6 +1059,11 @@ internal class NativeDocxReader(
                     } else {
                         val address = partRelations[id] ?: reject("Missing hyperlink relationship")
                         externalHyperlink(address, anchor)
+                    }
+                    if (frame != null) {
+                        check(frame in setOf("_blank", "_self") && link is PdfLink.External &&
+                            link.uri.substringBefore(':').lowercase(java.util.Locale.ROOT) in setOf("http", "https"),
+                            "Unsupported hyperlink target frame")
                     }
                     check(node.elements().isNotEmpty(), "Empty hyperlink")
                     val linkIdentity = "source-link${linkCounter++}"

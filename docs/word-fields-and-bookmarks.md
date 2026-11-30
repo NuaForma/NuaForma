@@ -126,3 +126,9 @@ A collapsed bookmark pair between adjacent table cells attaches to the next
 cell's leading paragraph without adding a printed line. A4 and US Letter
 Word exports confirm equivalent placement in header tables. A range that
 spans cells or lacks an adjacent paragraph retains a source diagnostic.
+
+An external HTTP(S) hyperlink can carry Word's standard new-window or
+same-window target. The PDF preserves the URI and its fragment. The PDF
+viewer controls how it opens the destination.
+
+[Word hyperlink target frames](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.hyperlink.targetframe?view=openxml-3.0.1)
