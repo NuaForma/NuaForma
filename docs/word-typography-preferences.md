@@ -138,6 +138,10 @@ Nonstandard spaces, decomposed characters and unsupported combinations
 with positioning, text decorations, right-to-left layout or shaping retain
 explicit source diagnostics.
 
+## Saved black paint on list labels
+
+An explicit solid black Word text fill, a zero-width outline with no fill, and a coincident zero-distance black shadow can be represented by ordinary black label text. The PDF adapter validates the original shape before binding and retains its diagnostic when the outline, shadow or fill would change the visible paint.
+
 ## Hanging list markers left of the text area
 
 A left-aligned marker with a tab suffix can extend left of the text area when

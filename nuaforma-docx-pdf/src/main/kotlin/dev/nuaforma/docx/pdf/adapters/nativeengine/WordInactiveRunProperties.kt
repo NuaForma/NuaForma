@@ -14,6 +14,10 @@ internal object WordInactiveRunProperties {
 
     fun validateSource(root: XmlElement, reject: (XmlElement, String) -> Nothing) {
         for (properties in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "rPr" }) {
+            if (root.name == QName(word, "numbering")) {
+                val fills = properties.elements().filter { it.name == QName(word14, "textFill") }
+                if (fills.size > 1) reject(fills[1], "Duplicate original Word numbering text fill")
+            }
             for (name in names) {
                 val nodes = properties.elements().filter { it.name.localPart == name }
                 if (nodes.size > 1) reject(nodes[1], "Duplicate inactive run property")
@@ -54,18 +58,47 @@ internal object WordInactiveRunProperties {
         var changed = false
         for (level in root.descendants().filter { it.name == QName(word, "lvl") }) {
             val properties = level.elements().singleOrNull { it.name == QName(word, "rPr") } ?: continue
-            val ink = properties.elements().singleOrNull { it.name == QName(word, "color") } ?: continue
+            val inks = properties.elements().filter { it.name == QName(word, "color") }
+            val plainBlackInk = inks.singleOrNull()?.let { ink ->
+                ink.attributes == mapOf(QName(word, "val") to "000000") && ink.elements().isEmpty() &&
+                    ink.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+            } == true
+            val savedPaint = if (inks.isEmpty()) savedBlackNumberPaint(properties) else emptyList()
+            if (!plainBlackInk && savedPaint.isEmpty()) continue
             val shadow = properties.elements().singleOrNull { it.name == QName(word14, "shadow") } ?: continue
-            if (ink.attributes != mapOf(QName(word, "val") to "000000") || ink.elements().isNotEmpty() ||
-                ink.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
-                shadow.attributes != zeroShadowParameters || shadow.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
+            if (shadow.attributes != zeroShadowParameters ||
+                shadow.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
             val color = shadow.elements().singleOrNull() ?: continue
             if (color.name != QName(word14, "srgbClr") || color.attributes != mapOf(QName(word14, "val") to "000000") ||
                 color.elements().isNotEmpty() || color.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
             properties.children.remove(shadow)
+            if (savedPaint.isNotEmpty()) {
+                properties.children.removeAll(savedPaint.toSet())
+                properties.children += XmlElement(QName(word, "color", "w"),
+                    linkedMapOf(QName(word, "val", "w") to "000000"))
+            }
             changed = true
         }
         return changed
+    }
+
+    private fun savedBlackNumberPaint(properties: XmlElement): List<XmlElement> {
+        fun shape(node: XmlElement, name: String, attributes: Map<String, String> = emptyMap()): Boolean =
+            node.name == QName(word14, name) && node.attributes == attributes.mapKeys { QName(word14, it.key) } &&
+                node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+
+        val fill = properties.elements().singleOrNull { it.name == QName(word14, "textFill") } ?: return emptyList()
+        val solid = fill.elements().singleOrNull() ?: return emptyList()
+        val rgb = solid.elements().singleOrNull() ?: return emptyList()
+        if (!shape(fill, "textFill") || !shape(solid, "solidFill") ||
+            !shape(rgb, "srgbClr", mapOf("val" to "000000")) || rgb.elements().isNotEmpty()) return emptyList()
+        val outline = properties.elements().singleOrNull { it.name == QName(word14, "textOutline") } ?: return emptyList()
+        if (!shape(outline, "textOutline", mapOf("w" to "0", "cap" to "rnd", "cmpd" to "sng", "algn" to "ctr")) ||
+            outline.elements().size != 3) return emptyList()
+        val (none, dash, join) = outline.elements()
+        if (!shape(none, "noFill") || !shape(dash, "prstDash", mapOf("val" to "solid")) ||
+            !shape(join, "bevel") || listOf(none, dash, join).any { it.elements().isNotEmpty() }) return emptyList()
+        return listOf(outline, fill)
     }
 
     private fun validateShape(node: XmlElement, reject: (XmlElement, String) -> Nothing) {

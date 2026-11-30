@@ -87,6 +87,40 @@ class WordInactiveRunPropertiesTest {
     }
 
     @Test
+    fun `saved black numbering paint normalizes only with the matching coincident shadow`() {
+        val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        val shadow = """<e:shadow e:blurRad="0" e:dist="0" e:dir="0" e:sx="0" e:sy="0"
+            e:kx="0" e:ky="0" e:algn="none"><e:srgbClr e:val="000000"/></e:shadow>"""
+        val outline = """<e:textOutline e:w="0" e:cap="rnd" e:cmpd="sng" e:algn="ctr">
+            <e:noFill/><e:prstDash e:val="solid"/><e:bevel/></e:textOutline>"""
+        val fill = """<e:textFill><e:solidFill><e:srgbClr e:val="000000"/></e:solidFill></e:textFill>"""
+
+        fun numbering(contents: String) = xml.read("""
+            <w:numbering xmlns:w="$word" xmlns:e="$word14"><w:abstractNum><w:lvl><w:rPr>$contents</w:rPr></w:lvl>
+            </w:abstractNum></w:numbering>
+        """.trimIndent().toByteArray())
+
+        val input = numbering(shadow + outline + fill)
+        assertTrue(WordInactiveRunProperties.normalizeSource(input, ::reject))
+        val properties = input.descendants().single { it.name.localPart == "rPr" }
+        val color = properties.elements().single()
+        assertEquals("color", color.name.localPart)
+        assertEquals("000000", color.attribute(word, "val"))
+        assertFalse(WordInactiveRunProperties.normalizeSource(input, ::reject))
+        assertThrows(NativeDocxReadException::class.java) {
+            WordInactiveRunProperties.normalizeSource(numbering(shadow + outline + fill + fill), ::reject)
+        }
+
+        for (source in listOf(
+            shadow.replace("e:dist=\"0\"", "e:dist=\"1\"") + outline + fill,
+            shadow + outline.replace("e:w=\"0\"", "e:w=\"12700\"") + fill,
+            shadow + outline + fill.replace("000000", "AA0000"),
+            shadow + outline + fill + """<w:color w:val="AA0000"/>""",
+        )) {
+            assertFalse(WordInactiveRunProperties.normalizeSource(numbering(source), ::reject))
+        }
+    }
+    @Test
     fun `original invalid namespaces duplicate attributes values and nested content reject`() {
         for (content in listOf("""<w:dstrike w:val="unknown"/>""", """<w:dstrike val="0"/>""",
             """<w:dstrike w:val="0" extra="1"/>""", """<x:dstrike w:val="0"/>""",
