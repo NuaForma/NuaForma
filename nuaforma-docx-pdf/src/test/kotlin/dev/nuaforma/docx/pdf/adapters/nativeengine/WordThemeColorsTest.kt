@@ -146,6 +146,28 @@ class WordThemeColorsTest {
     }
 
     @Test
+    fun `clear conditional cell fills ignore validated saved foreground themes`() {
+        val background = """w:val="clear" w:fill="FFFFFF" w:themeFill="accent1" w:themeFillTint="88""""
+        val saved = """w:color="FF0000" w:themeColor="accent2" w:themeTint="A2""""
+        fun cell(attributes: String) = root("""<w:shd xmlns:w="$word" $attributes/>""")
+        val colors = colors()
+        assertEquals(colors.cellFill(cell("""$background w:color="auto"""")), colors.cellFill(cell("$background $saved")))
+        val reject: (dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement, String) -> Nothing = { _, message ->
+            throw NativeDocxReadException(message, "word/styles.xml")
+        }
+        val conditional = root("""<w:styles xmlns:w="$word"><w:style w:type="table"><w:tblStylePr w:type="band1Vert">""" +
+            """<w:tcPr><w:shd $background $saved/></w:tcPr></w:tblStylePr></w:style></w:styles>""")
+        val original = xml.write(conditional)
+        WordThemeColors.validateSource(conditional, reject)
+        assertArrayEquals(original, xml.write(conditional))
+        for (attributes in listOf("$background ${saved.replace("accent2", "unknown")}",
+            "$background ${saved.replace("A2", "GG")}", "${background.replace("clear", "pct20")} $saved")) {
+            assertThrows(NativeDocxReadException::class.java) { colors.cellFill(cell(attributes)) }
+        }
+        assertThrows(NativeDocxReadException::class.java) { WordThemeColors.validateTableShading(cell("$background $saved"), reject) }
+    }
+
+    @Test
     fun `solid cell shading covers the cached background with the explicit foreground`() {
         val cells = colors()
         val blue = """<w:shd xmlns:w="$word" w:val="solid" w:color="247DA1" w:fill="E6B640"/>"""

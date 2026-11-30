@@ -250,13 +250,20 @@ internal class WordThemeColors(
             node.attribute(W, "themeFill") == null && node.attribute(W, "fill")?.matches(Regex("[0-9A-Fa-f]{6}")) == true
 
         private fun validateCellFill(node: XmlElement, reject: (XmlElement, String) -> Nothing, table: Boolean = false) {
+            val foreground = node.attribute(W, "color")
+            val role = node.attribute(W, "themeFill")
+            val foregroundTransforms = listOf("themeTint", "themeShade")
+            // A clear cell pattern paints no foreground. Word can still save its cached theme color.
+            val savedForeground = !table && node.attribute(W, "val") == "clear" && role in roles &&
+                node.attribute(W, "themeColor") in roles && foreground?.matches(Regex("[0-9A-Fa-f]{6}")) == true &&
+                foregroundTransforms.all { node.attribute(W, it)?.matches(Regex("[0-9A-Fa-f]{2}")) != false }
+            val allowed = setOf("val", "color", "fill", "themeFill", "themeFillTint", "themeFillShade")
             if (node.name.namespaceURI != W || node.attributes.keys.any { it.namespaceURI != W ||
-                    it.localPart !in setOf("val", "color", "fill", "themeFill", "themeFillTint", "themeFillShade") } ||
+                    it.localPart !in allowed && !(savedForeground && it.localPart in foregroundTransforms + "themeColor") } ||
                 node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Invalid cell theme fill structure")
             // Word paints a plain explicit cell fill even when the clear pattern is omitted.
             if (!table && node.attributes.size == 1 && node.attribute(W, "fill")?.matches(Regex("[0-9A-Fa-f]{6}")) == true) return
-            val foreground = node.attribute(W, "color")
             if (!table && node.attribute(W, "val") == "solid") {
                 val cache = node.attribute(W, "fill")
                 if (foreground?.matches(Regex("[0-9A-Fa-f]{6}")) != true ||
@@ -275,11 +282,10 @@ internal class WordThemeColors(
             }
             // A clear pattern paints only the background. Keep explicit fill separate from
             // unqualified foreground combinations without a real color behind the cell.
-            val qualifiedForeground = foreground == "auto" || (table || hasExplicitCellFill(node)) &&
+            val qualifiedForeground = savedForeground || foreground == "auto" || (table || hasExplicitCellFill(node)) &&
                 (foreground == null || foreground.matches(Regex("[0-9A-Fa-f]{6}")))
             if (node.attribute(W, "val") != "clear" || !qualifiedForeground)
                 reject(node, if (table) "Unsupported table shading" else "Unsupported cell shading")
-            val role = node.attribute(W, "themeFill")
             if (role != null && role != "none" && role !in roles) reject(node, "Unsupported cell theme fill role")
             val cached = node.attribute(W, "fill")
             if (cached != null && cached != "auto" && !cached.matches(Regex("[0-9A-Fa-f]{6}"))) reject(node, "Invalid cached cell fill")
