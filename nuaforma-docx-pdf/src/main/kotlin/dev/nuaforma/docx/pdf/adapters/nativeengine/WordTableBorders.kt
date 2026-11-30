@@ -36,7 +36,12 @@ internal object WordTableBorders {
     }
 
     /** A complete explicit cell grid takes precedence over an otherwise uniform table outline. */
-    fun allCellsOverrideOutline(rows: List<XmlElement>, grid: List<XmlElement>, context: GenerationContext): Boolean {
+    fun allCellsOverrideOutline(
+        rows: List<XmlElement>,
+        grid: List<XmlElement>,
+        context: GenerationContext,
+        matchesStroke: (XmlElement) -> Boolean = { it.attribute(word, "val") in solid },
+    ): Boolean {
         val sides = setOf("top", "right", "bottom", "left")
         return rows.isNotEmpty() && rows.all { row ->
             context.checkActive()
@@ -52,7 +57,7 @@ internal object WordTableBorders {
                     declarations.none { it.name.localPart in setOf("gridSpan", "vMerge") } &&
                     cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
                     borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&
-                    borders.all { it.name.namespaceURI == word && it.attribute(word, "val") in solid }
+                    borders.all { it.name.namespaceURI == word && matchesStroke(it) }
             }
         }
     }

@@ -1683,10 +1683,21 @@ internal class NativeDocxReader(
                 position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) < .01f && completeDirectMargins &&
                 WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context)
-            val overriddenOutline = completeBodyCellOutlines && borderLayers.size == 1 &&
+            val directOverriddenOutline = completeBodyCellOutlines && borderLayers.size == 1 &&
                 borderLayers.single() === properties.one("tblBorders") &&
                 (tableBorders.keys == marginSides || tableBorders.keys == setOf("bottom")) &&
                 tableBorders.values.distinct().singleOrNull() != null
+            val inheritedTop = declarations["top"]
+            val centeredOverriddenOutline = modernTableAlignment && depth == 0 && !fields && position == null &&
+                alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths &&
+                tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                borderLayers.size == 1 && properties.one("tblBorders") == null &&
+                declarations.keys == marginSides + "insideH" && inheritedTop?.value("val") == "single" &&
+                declarations.values.all { it.attributes == inheritedTop.attributes } &&
+                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
+                    it.attributes == inheritedTop.attributes
+                }
+            val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
             val compoundEdges = rowNodes.flatMap { row ->
                 row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
                     .flatMap { it.one("tcPr")?.one("tcBorders")?.elements().orEmpty() }

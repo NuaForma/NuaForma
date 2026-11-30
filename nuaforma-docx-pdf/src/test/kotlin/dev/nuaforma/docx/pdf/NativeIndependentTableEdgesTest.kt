@@ -1,8 +1,11 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -33,6 +36,60 @@ class NativeIndependentTableEdgesTest {
             pixelTolerance = 0.0
             allowedDifferentPixelsPercent = 0.0
             threshold = 1
+        }
+    }
+
+    @Test
+    fun `complete centered cell outlines override matching inherited sparse table rules`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val stroke = """w:val="single" w:sz="4" w:space="0" w:color="auto""""
+        fun rule(name: String) = "<w:$name $stroke/>"
+        val outline = listOf("top", "left", "bottom", "right")
+        val cellBorders = outline.joinToString("", transform = ::rule)
+        val tableRules = "<w:tblBorders>" + cellBorders + rule("insideH") + "</w:tblBorders>"
+
+        for (paper in listOf("a4", "letter")) {
+            val original = PdfFixture.unzip(support.bytes("/theme-colors/$paper/source.docx"))
+            val settings = "word/settings.xml"
+            val base = original.getValue(part).decodeToString()
+            fun render(inherited: Boolean, left: String = cellBorders) = support.generate(PdfFixture.zip(
+                original.mapValues { (name, bytes) ->
+                    when (name) {
+                        "word/styles.xml", "word/stylesWithEffects.xml" -> {
+                            val style = """<w:style w:type="table" w:styleId="CellOutline"><w:name w:val="Cell Outline"/>""" +
+                                "<w:tblPr>" + (if (inherited) tableRules else "") + "</w:tblPr>" +
+                                """<w:tblStylePr w:type="firstCol"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>"""
+                            bytes.decodeToString().replace("</w:styles>", "$style</w:styles>").toByteArray()
+                        }
+                        settings -> bytes.decodeToString().replace("""w:val="14"/>""", """w:val="15"/>""").toByteArray()
+                        part -> {
+                            fun bordered(marker: String, width: Int, edges: String) = cell(marker).replace("2500", "$width")
+                                .replace("</w:tcPr>", "<w:tcBorders>$edges</w:tcBorders></w:tcPr>")
+                            val table = """<w:tbl><w:tblPr><w:tblStyle w:val="CellOutline"/><w:tblW w:type="auto" w:w="0"/>""" +
+                                """<w:jc w:val="center"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>""" +
+                                """<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>""" +
+                                """<w:tblLook w:val="0680"/></w:tblPr>""" +
+                                """<w:tblGrid><w:gridCol w:w="3400"/><w:gridCol w:w="5200"/></w:tblGrid>""" +
+                                "<w:tr>" + bordered("TOP_LEFT", 3400, left) + bordered("TOP_RIGHT", 5200, cellBorders) +
+                                "</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400, cellBorders) +
+                                bordered("LOWER_RIGHT", 5200, cellBorders) + "</w:tr></w:tbl>"
+                            (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" +
+                                base.substringAfter("<w:sectPr>")).toByteArray()
+                        }
+                        else -> bytes
+                    }
+                },
+            ), "standard")
+            fun image(data: ByteArray) = Loader.loadPDF(data).use { PDFRenderer(it).renderImageWithDPI(0, 96f) }
+            assertImagesMatch(image(render(false)), image(render(true))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+            for (unmatched in listOf(cellBorders.replace(rule("left"), ""), cellBorders.replace("sz=\"4", "sz=\"6"))) {
+                val rejected = assertThrows(GenerationException::class.java) { render(true, unmatched) }
+                assertTrue(rejected.diagnostics.single().sourceContext?.explanation.orEmpty().contains("independent visibility"))
+            }
         }
     }
 
