@@ -112,3 +112,10 @@ Unrotated floating text boxes with shape autofit may omit the default text
 rotation, direction and wrapping. The adapter treats those as zero rotation,
 horizontal text and square wrapping. A 47-page Word control rendered
 identically with those three defaults written explicitly.
+
+
+A floating rectangular text box can omit the explicit text-box flag when it
+contains actual Word text-box content and its nonvisual properties are empty.
+Zero line, fill and effect references with an empty minor-font reference
+are accepted as inactive. Word comparisons verified these two omissions
+independently across 47 pages. Active style references still require support.

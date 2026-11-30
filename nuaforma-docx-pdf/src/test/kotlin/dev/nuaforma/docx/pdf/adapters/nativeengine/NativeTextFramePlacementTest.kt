@@ -57,6 +57,27 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `anchored shapes preserve text and paint with inactive style references`() {
+        val black = """<a:scrgbClr r="0" g="0" b="0"/>"""
+        val refs = listOf("lnRef", "fillRef", "effectRef").joinToString("") { """<a:$it idx="0">$black</a:$it>""" }
+        val style = """<wps:style>$refs<a:fontRef idx="minor"/></wps:style>"""
+        val implicit = document.replace("""<wps:cNvSpPr txBox="1"/>""", "<wps:cNvSpPr/>")
+            .replace("<wps:txbx>", "$style<wps:txbx>")
+        assertNotEquals(document, implicit)
+        val explicit = read(document)
+        val actual = read(implicit)
+        assertEquals(explicit.paragraphs.map { it.runs }, actual.paragraphs.map { it.runs })
+        assertEquals(explicit.paragraphs.map { it.format }, actual.paragraphs.map { it.format })
+        assertEquals(explicit.fill, actual.fill)
+        assertEquals(explicit.border, actual.border)
+        assertEquals(explicit.padding, actual.padding)
+        assertEquals(explicit.width, actual.width)
+        assertEquals(explicit.height, actual.height)
+        rejected(implicit.replaceFirst("""idx="0"""", """idx="1""""), "Unsupported shape content")
+        rejected(implicit.replace("<wps:cNvSpPr/>", """<wps:cNvSpPr txBox="0"/>"""), "Text frame required")
+    }
+
+    @Test
     fun `an ordinary text frame follows its owner when that paragraph starts on a new page`() {
         val attached = floating.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
         val payload = document.replace(floating, attached)

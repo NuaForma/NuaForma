@@ -24,10 +24,32 @@ internal object WordFramePaint {
             if (anchor.name.namespaceURI != wp || anchor.name.localPart != "anchor") continue
             for (shape in anchor.descendants().filter { it.name.namespaceURI == wps && it.name.localPart == "wsp" }) {
                 if (shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
+                val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
+                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single())))
+                    reject(styles.getOrNull(1) ?: styles.first(), "Unsupported text frame style references")
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
                 passivePaintMetadata(properties, reject)
                 properties.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }.forEach { strokePaint(it, reject) }
+            }
+        }
+    }
+
+    fun hasInactiveShapeStyle(style: XmlElement): Boolean {
+        val references = style.elements()
+        if (style.name.namespaceURI != wps || style.name.localPart != "style" || style.attributes.isNotEmpty() ||
+            hasText(style) || references.size != 4 || references.map { it.name.localPart }.toSet() !=
+                setOf("lnRef", "fillRef", "effectRef", "fontRef")) return false
+        return references.all { reference ->
+            if (reference.name.namespaceURI != drawing || reference.attributes.size != 1 || hasText(reference)) return@all false
+            if (reference.name.localPart == "fontRef") {
+                reference.attribute("", "idx") == "minor" && reference.elements().isEmpty()
+            } else {
+                val color = reference.elements().singleOrNull()
+                reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
+                    color.name.localPart == "scrgbClr" && color.attributes.size == 3 &&
+                    setOf("r", "g", "b").all { color.attribute("", it) == "0" } &&
+                    color.elements().isEmpty() && !hasText(color)
             }
         }
     }

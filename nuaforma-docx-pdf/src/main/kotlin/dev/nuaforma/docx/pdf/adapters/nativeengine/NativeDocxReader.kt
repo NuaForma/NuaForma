@@ -2735,10 +2735,16 @@ internal class NativeDocxReader(
                 WordHeaderBackdrop.isUnlabelledShape(shape)
             val shapeChildren = if (plainBackdrop) setOf("cNvSpPr", "spPr", "style", "bodyPr")
                 else setOf("cNvSpPr", "spPr", "txbx", "bodyPr")
-            check(shape.elements().size == shapeChildren.size &&
-                shape.elements().all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
+            val inactiveStyle = if (plainBackdrop || inline) null else shape.elements()
+                .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
+                ?.takeIf(WordFramePaint::hasInactiveShapeStyle)
+            val contentChildren = shape.elements().filterNot { it === inactiveStyle }
+            check(contentChildren.size == shapeChildren.size &&
+                contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
             val nonvisual = one(shape, wps, "cNvSpPr")
-            check(plainBackdrop || nonvisual.attribute("", "txBox") in setOf("1", "true"), "Text frame required")
+            val implicitTextRole = !inline && nonvisual.attributes.isEmpty() && nonvisual.elements().isEmpty() &&
+                nonvisual.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+            check(plainBackdrop || implicitTextRole || nonvisual.attribute("", "txBox") in setOf("1", "true"), "Text frame required")
             if (inline) check(nonvisual.attributes.size == 1 && nonvisual.elements().size <= 1 &&
                 nonvisual.elements().all { lock -> lock.name.namespaceURI == drawing && lock.name.localPart == "spLocks" &&
                     lock.elements().isEmpty() && lock.attributes.size == 1 &&
