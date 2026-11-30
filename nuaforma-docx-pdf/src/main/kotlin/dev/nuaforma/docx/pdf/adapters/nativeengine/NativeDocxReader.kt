@@ -529,6 +529,12 @@ internal class NativeDocxReader(
         val defaultTables = styles.values.filter { it.value("type") == "table" && it.value("default") in setOf("1", "true", "on") }
         check(defaultTables.size <= 1, "Multiple default table styles are not qualified")
         val defaultTable = defaultTables.singleOrNull()?.value("styleId")
+        val hasDefaultCharacterStyle by lazy {
+            styles.values.any { style -> style.value("type") == "character" &&
+                (style.value("default") in setOf("1", "true", "on") ||
+                    style.one("name")?.value("val")?.trim()?.equals("Default Paragraph Font", ignoreCase = true) == true)
+            }
+        }
 
         fun chain(id: String?, type: String, seen: Set<String> = emptySet()): List<XmlElement> {
             if (id == null) return emptyList()
@@ -537,7 +543,19 @@ internal class NativeDocxReader(
             check(style.value("type") == type, "Wrong style type")
             children(style, setOf("name", "basedOn", "pPr", "rPr") +
                 if (type == "table") setOf("tblPr", "tcPr", "tblStylePr") else emptySet())
-            val parent = style.one("basedOn")?.value("val")
+            val basedOn = style.one("basedOn")
+            val parent = basedOn?.value("val")
+            // Word applies the document defaults when these built-in bases have no definition.
+            val implicitParent = defaultRun?.one("rFonts") != null && parent !in styles && when (type) {
+                "paragraph" -> parent == "Normal" && normalStyle == null
+                "character" -> parent == "DefaultParagraphFont" && !hasDefaultCharacterStyle
+                else -> false
+            }
+            if (implicitParent) {
+                attributes(requireNotNull(basedOn), setOf("val"))
+                children(basedOn, emptySet())
+                return listOf(style)
+            }
             return (parent?.let { chain(it, type, seen + id) } ?: emptyList()) + style
         }
 
