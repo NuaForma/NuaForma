@@ -1974,399 +1974,404 @@ internal class NativeDocxReader(
                 val continuationSideBorders: MutableList<PdfCellBorders> = mutableListOf(),
             )
             val specs = mutableListOf<Pair<List<CellSpec>, Boolean>>()
-            var previous = mapOf<Int, CellSpec>()
-            val events = table.elements().iterator()
 
-            fun bookmarksBefore(row: XmlElement? = null) {
-                for (event in events) {
-                    if (event === row) return
-                    if (event.name.localPart == "bookmarkEnd") finishBookmark(event, tableEnding = true)
-                }
-            }
+            fun readSourceRows() {
+                var previous = mapOf<Int, CellSpec>()
+                val events = table.elements().iterator()
 
-            for ((rowIndex, row) in rowNodes.withIndex()) {
-                bookmarksBefore(row)
-                source.current = row
-                children(row, setOf("trPr", "tc", "tblPrEx"))
-                val rowProperties = row.one("trPr")
-                rowProperties?.let { children(it, setOf("cantSplit", "tblHeader", "trHeight", "jc",
-                    "gridBefore", "gridAfter", "wBefore", "wAfter")) }
-                val (leading, trailing) = WordTableOmittedGrid.read(rowProperties, widths,
-                    allowTrailingPercentage = !automaticLayout && depth == 0 && !fields && tableWidth?.value("type") == "pct") { origin, message ->
-                    source.current = origin
-                    reject(message)
-                }
-                if (leading + trailing > 0) {
-                    source.current = rowProperties ?: row
-                    val bottomRule = bottomOnly && !fields && position == null && regions.supportsOmittedColumns(leading, trailing)
-                    check(automaticOmissionGrid || !automaticLayout && depth == 0 && (!sparseBorders || bottomRule),
-                        "Omitted Word columns require a top-level fixed table with uniform borders or a qualified bottom rule")
-                }
-                omissions += leading to trailing
-                val lastColumn = widths.size - trailing
-                rowProperties?.one("jc")?.let { property ->
-                    val rowAlignment = WordTableAlignment.read(property) { origin, message -> source.current = origin; reject(message) }
-                    source.current = property
-                    check(rowAlignment == alignment, "Table row alignment differs from the effective table alignment")
-                }
-                rowHeights += rowProperties?.one("trHeight")?.let { node ->
-                    WordRowHeights.read(node) { origin, message -> source.current = origin; reject(message) }
+                fun bookmarksBefore(row: XmlElement? = null) {
+                    for (event in events) {
+                        if (event === row) return
+                        if (event.name.localPart == "bookmarkEnd") finishBookmark(event, tableEnding = true)
+                    }
                 }
 
-                fun enabled(node: XmlElement): Boolean = when (node.value("val")) { null, "1", "true" -> true; "0", "false" -> false; else -> reject("Invalid row toggle") }
-
-                val allowSplit = rowProperties?.one("cantSplit")?.let { !enabled(it) } ?: true
-                headerFlags += rowProperties?.one("tblHeader")?.let(::enabled) == true
-                val cells = mutableListOf<CellSpec>()
-                val marginInputs = mutableListOf<PdfMargins>()
-                val active = mutableMapOf<Int, CellSpec>()
-                var column = leading
-                for (cell in row.elements().filter { it.name.localPart == "tc" }) {
-                    children(cell, setOf("tcPr", "p", "tbl"))
-                    val cp = cell.one("tcPr") ?: reject("Explicit cell properties required")
-                    children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark"))
-                    val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
-                    check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
-                    val cellStyles = regions.layers(rowIndex, column, span)
-                    val uniformHorizontalRegion = regions.active && span > 1 && depth == 0 && !fields &&
-                        position == null && modernTableAlignment && (column until column + span).all { slot ->
-                            regions.layers(rowIndex, slot) == cellStyles
-                        }
-                    check(!regions.active || cp.one("vMerge") == null &&
-                        (span == 1 || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
-                        "Merged conditional table regions are not qualified")
-                    val cellProperties = cellStyles.mapNotNull { it.one("tcPr") } + cp
-                    val marginDeclarations = cellProperties.mapNotNull { it.one("tcMar") }
-                    val effectiveMargins = WordCellMargins.resolve(marginDeclarations, padding) { origin, message ->
+                for ((rowIndex, row) in rowNodes.withIndex()) {
+                    bookmarksBefore(row)
+                    source.current = row
+                    children(row, setOf("trPr", "tc", "tblPrEx"))
+                    val rowProperties = row.one("trPr")
+                    rowProperties?.let { children(it, setOf("cantSplit", "tblHeader", "trHeight", "jc",
+                        "gridBefore", "gridAfter", "wBefore", "wAfter")) }
+                    val (leading, trailing) = WordTableOmittedGrid.read(rowProperties, widths,
+                        allowTrailingPercentage = !automaticLayout && depth == 0 && !fields && tableWidth?.value("type") == "pct") { origin, message ->
                         source.current = origin
                         reject(message)
                     }
-                    marginInputs += effectiveMargins
-                    val edgePolicies = cellProperties.mapNotNull { it.one("tcBorders") }
-                    if (rowExceptionBorders) {
-                        source.current = cell
-                        val competingBorders = rowBorderOverrides[rowIndex] != null && edgePolicies.isNotEmpty()
-                        check(!competingBorders && cp.one("vMerge") == null && leading == 0 && (trailing == 0 || automaticOmissionGrid) &&
-                            cell.elements().none { it.name.localPart == "tbl" },
-                            "Row border exceptions require complete non-nested rows without competing cell borders")
+                    if (leading + trailing > 0) {
+                        source.current = rowProperties ?: row
+                        val bottomRule = bottomOnly && !fields && position == null && regions.supportsOmittedColumns(leading, trailing)
+                        check(automaticOmissionGrid || !automaticLayout && depth == 0 && (!sparseBorders || bottomRule),
+                            "Omitted Word columns require a top-level fixed table with uniform borders or a qualified bottom rule")
                     }
-                    if (compoundTable) {
-                        source.current = cell
-                        val direct = cp.one("tcBorders")
-                        for (edge in direct?.elements().orEmpty().filter { WordTableBorders.compoundStyle(it) != null }) {
-                            source.current = edge
-                            check((edge.name.localPart != "top" || rowIndex == 0) &&
-                                (edge.name.localPart != "bottom" || rowIndex == rowNodes.lastIndex),
-                                "Horizontal compound cell borders are qualified at the table outline")
-                        }
-                        check(cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                            leading == 0 && trailing == 0 &&
-                            edgePolicies.filter { it !== direct }.none { policy ->
-                                policy.elements().any { WordTableBorders.compoundStyle(it) != null }
-                            }, "Compound cell borders require horizontal spans, complete rows and direct edges")
+                    omissions += leading to trailing
+                    val lastColumn = widths.size - trailing
+                    rowProperties?.one("jc")?.let { property ->
+                        val rowAlignment = WordTableAlignment.read(property) { origin, message -> source.current = origin; reject(message) }
+                        source.current = property
+                        check(rowAlignment == alignment, "Table row alignment differs from the effective table alignment")
                     }
-                    val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
-                        edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
-                    val rowStroke = rowBorderOverrides[rowIndex]
-                    val cellBorders = if (doubleTableBorder != null) {
-                        source.current = cell
-                        check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
-                        fallbackBorders
-                    } else if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
-                        else if (compoundTable) declaredCellBorders else if (sparseBorders) {
-                        source.current = cell
-                        val horizontalEdges = bottomOnly && edgePolicies.all { policy ->
-                            policy.elements().all { edge -> edge.name.namespaceURI == word &&
-                                edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single" }
-                        } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
-                            it.border.width == tableBorders["bottom"]?.width
-                        }
-                        val styleBorders = cellStyles.mapNotNull { layer -> layer.one("tcPr")?.one("tcBorders")?.let { layer to it } }
-                        val matchingStyleOutline = uniformTableOutline != null && cp.one("gridSpan") == null &&
-                            cp.one("tcBorders") == null && styleBorders.all { (layer, _) ->
-                                layer.name.localPart == "style" || layer.value("type") in setOf("wholeTable", "band1Horz", "band2Horz")
-                            } && edgePolicies.all { policy ->
-                                policy.elements().all { edge ->
-                                    edge.name.namespaceURI == word && edge.name.localPart in outlineSides && edge.value("val") == "single"
-                                }
-                            } && declaredCellBorders?.let { edges ->
-                                listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { it.border == uniformTableOutline }
-                            } == true
-                        val bandBottom = multiBandRule && edgePolicies.all { policy -> policy.elements().all { edge ->
-                            edge.name.namespaceURI == word && edge.name.localPart == "bottom"
-                        } }
-                        val direct = cp.one("tcBorders")
-                        val bandRepeatedTop = multiBandRule && direct != null &&
-                            edgePolicies.filter { it !== direct }.all { policy -> policy.elements().all { edge ->
-                                edge.name == javax.xml.namespace.QName(word, "bottom")
-                            } } &&
-                            declaredCellBorders?.top?.border == tableBorders["top"] &&
-                            direct.elements().all { edge -> edge.name.namespaceURI == word &&
-                                (edge.name.localPart == "top" && edge.value("val") == "single" ||
-                                    edge.name.localPart == "bottom" && edge.value("val") == "nil")
-                            }
-                        val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
-                            edgePolicies.size == 1 && edgePolicies.single() === direct &&
-                            direct.elements().all { edge ->
-                                edge.value("val") in setOf("single", "dashed", "nil") ||
-                                    edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
-                            }
+                    rowHeights += rowProperties?.one("trHeight")?.let { node ->
+                        WordRowHeights.read(node) { origin, message -> source.current = origin; reject(message) }
+                    }
 
-                        val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
-                            edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
-                                edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single"
+                    fun enabled(node: XmlElement): Boolean = when (node.value("val")) { null, "1", "true" -> true; "0", "false" -> false; else -> reject("Invalid row toggle") }
+
+                    val allowSplit = rowProperties?.one("cantSplit")?.let { !enabled(it) } ?: true
+                    headerFlags += rowProperties?.one("tblHeader")?.let(::enabled) == true
+                    val cells = mutableListOf<CellSpec>()
+                    val marginInputs = mutableListOf<PdfMargins>()
+                    val active = mutableMapOf<Int, CellSpec>()
+                    var column = leading
+                    for (cell in row.elements().filter { it.name.localPart == "tc" }) {
+                        children(cell, setOf("tcPr", "p", "tbl"))
+                        val cp = cell.one("tcPr") ?: reject("Explicit cell properties required")
+                        children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark"))
+                        val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
+                        check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
+                        val cellStyles = regions.layers(rowIndex, column, span)
+                        val uniformHorizontalRegion = regions.active && span > 1 && depth == 0 && !fields &&
+                            position == null && modernTableAlignment && (column until column + span).all { slot ->
+                                regions.layers(rowIndex, slot) == cellStyles
+                            }
+                        check(!regions.active || cp.one("vMerge") == null &&
+                            (span == 1 || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
+                            "Merged conditional table regions are not qualified")
+                        val cellProperties = cellStyles.mapNotNull { it.one("tcPr") } + cp
+                        val marginDeclarations = cellProperties.mapNotNull { it.one("tcMar") }
+                        val effectiveMargins = WordCellMargins.resolve(marginDeclarations, padding) { origin, message ->
+                            source.current = origin
+                            reject(message)
+                        }
+                        marginInputs += effectiveMargins
+                        val edgePolicies = cellProperties.mapNotNull { it.one("tcBorders") }
+                        if (rowExceptionBorders) {
+                            source.current = cell
+                            val competingBorders = rowBorderOverrides[rowIndex] != null && edgePolicies.isNotEmpty()
+                            check(!competingBorders && cp.one("vMerge") == null && leading == 0 && (trailing == 0 || automaticOmissionGrid) &&
+                                cell.elements().none { it.name.localPart == "tbl" },
+                                "Row border exceptions require complete non-nested rows without competing cell borders")
+                        }
+                        if (compoundTable) {
+                            source.current = cell
+                            val direct = cp.one("tcBorders")
+                            for (edge in direct?.elements().orEmpty().filter { WordTableBorders.compoundStyle(it) != null }) {
+                                source.current = edge
+                                check((edge.name.localPart != "top" || rowIndex == 0) &&
+                                    (edge.name.localPart != "bottom" || rowIndex == rowNodes.lastIndex),
+                                    "Horizontal compound cell borders are qualified at the table outline")
+                            }
+                            check(cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
+                                leading == 0 && trailing == 0 &&
+                                edgePolicies.filter { it !== direct }.none { policy ->
+                                    policy.elements().any { WordTableBorders.compoundStyle(it) != null }
+                                }, "Compound cell borders require horizontal spans, complete rows and direct edges")
+                        }
+                        val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
+                            edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
+                        val rowStroke = rowBorderOverrides[rowIndex]
+                        val cellBorders = if (doubleTableBorder != null) {
+                            source.current = cell
+                            check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
+                            fallbackBorders
+                        } else if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
+                            else if (compoundTable) declaredCellBorders else if (sparseBorders) {
+                            source.current = cell
+                            val horizontalEdges = bottomOnly && edgePolicies.all { policy ->
+                                policy.elements().all { edge -> edge.name.namespaceURI == word &&
+                                    edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single" }
                             } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
-                                it.border == tableBorders["top"]
+                                it.border.width == tableBorders["bottom"]?.width
                             }
-                        val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
-                            cp.one("vMerge") == null && uniformDirectHorizontal)
-                        check(uniformMergedCell || cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                            (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
-                                (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
-                            "Independent table edges with merged, nested or custom-bordered cells are not qualified")
-                        val inherited = tableCellEdges(rowIndex, column, span)
-                        val overridingEdges = when {
-                            horizontalEdges || bandBottom || bandRepeatedTop -> declaredCellBorders
-                            matchingStyleOutline -> {
-                                // Under a uniform table outline, Word applies horizontal band lines across the row.
-                                // Cell-side styles do not introduce an interior vertical edge without an insideV line.
-                                val bands = styleBorders.filter { (layer, _) -> layer.value("type") in setOf("band1Horz", "band2Horz") }
-                                bands.fold(PdfCellBorders()) { chosen, (_, declaration) -> readCellBorders(declaration, chosen) }
+                            val styleBorders = cellStyles.mapNotNull { layer -> layer.one("tcPr")?.one("tcBorders")?.let { layer to it } }
+                            val matchingStyleOutline = uniformTableOutline != null && cp.one("gridSpan") == null &&
+                                cp.one("tcBorders") == null && styleBorders.all { (layer, _) ->
+                                    layer.name.localPart == "style" || layer.value("type") in setOf("wholeTable", "band1Horz", "band2Horz")
+                                } && edgePolicies.all { policy ->
+                                    policy.elements().all { edge ->
+                                        edge.name.namespaceURI == word && edge.name.localPart in outlineSides && edge.value("val") == "single"
+                                    }
+                                } && declaredCellBorders?.let { edges ->
+                                    listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { it.border == uniformTableOutline }
+                                } == true
+                            val bandBottom = multiBandRule && edgePolicies.all { policy -> policy.elements().all { edge ->
+                                edge.name.namespaceURI == word && edge.name.localPart == "bottom"
+                            } }
+                            val direct = cp.one("tcBorders")
+                            val bandRepeatedTop = multiBandRule && direct != null &&
+                                edgePolicies.filter { it !== direct }.all { policy -> policy.elements().all { edge ->
+                                    edge.name == javax.xml.namespace.QName(word, "bottom")
+                                } } &&
+                                declaredCellBorders?.top?.border == tableBorders["top"] &&
+                                direct.elements().all { edge -> edge.name.namespaceURI == word &&
+                                    (edge.name.localPart == "top" && edge.value("val") == "single" ||
+                                        edge.name.localPart == "bottom" && edge.value("val") == "nil")
+                                }
+                            val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
+                                edgePolicies.size == 1 && edgePolicies.single() === direct &&
+                                direct.elements().all { edge ->
+                                    edge.value("val") in setOf("single", "dashed", "nil") ||
+                                        edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
+                                }
+
+                            val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
+                                edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
+                                    edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single"
+                                } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
+                                    it.border == tableBorders["top"]
+                                }
+                            val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
+                                cp.one("vMerge") == null && uniformDirectHorizontal)
+                            check(uniformMergedCell || cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
+                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
+                                    (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
+                                "Independent table edges with merged, nested or custom-bordered cells are not qualified")
+                            val inherited = tableCellEdges(rowIndex, column, span)
+                            val overridingEdges = when {
+                                horizontalEdges || bandBottom || bandRepeatedTop -> declaredCellBorders
+                                matchingStyleOutline -> {
+                                    // Under a uniform table outline, Word applies horizontal band lines across the row.
+                                    // Cell-side styles do not introduce an interior vertical edge without an insideV line.
+                                    val bands = styleBorders.filter { (layer, _) -> layer.value("type") in setOf("band1Horz", "band2Horz") }
+                                    bands.fold(PdfCellBorders()) { chosen, (_, declaration) -> readCellBorders(declaration, chosen) }
+                                }
+                                else -> null
                             }
-                            else -> null
-                        }
-                        when {
-                            independentStroke || uniformDirectHorizontal -> readCellBorders(requireNotNull(direct), inherited)
-                            overridingEdges != null -> inherited.copy(
-                                top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
-                            else -> inherited
-                        }
-                    } else declaredCellBorders?.takeUnless {
-                        cellMargins == null && it == fallbackBorders && (suppressGrid || border == null ||
-                            edgePolicies.none { policy -> policy.elements().any { it.value("val") == "none" } })
-                    }
-                    // Explicit horizontal padding cannot place text inside a visible border's inner half.
-                    val leftInset = (cellBorders?.left?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
-                    val rightInset = (cellBorders?.right?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
-                    val physicalMargins = effectiveMargins.copy(
-                        left = if (independentPhysicalEdges || marginDeclarations.any { it.one("left") != null })
-                            maxOf(effectiveMargins.left, leftInset) else effectiveMargins.left,
-                        right = if (independentPhysicalEdges || marginDeclarations.any { it.one("right") != null })
-                            maxOf(effectiveMargins.right, rightInset) else effectiveMargins.right)
-                    val ownMargins = physicalMargins.takeUnless { it == padding }
-                    val alignment = cellProperties.mapNotNull { it.one("vAlign") }.lastOrNull()?.let { node ->
-                        attributes(node, setOf("val")); children(node, emptySet())
-                        when (node.value("val")) { "top" -> PdfVerticalAlignment.TOP; "center" -> PdfVerticalAlignment.CENTER; "bottom" -> PdfVerticalAlignment.BOTTOM; else -> reject("Unsupported cell vertical alignment") }
-                    } ?: PdfVerticalAlignment.TOP
-                    val cellWidth = cp.one("tcW")
-                    var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
-                    var keepContentUnbroken = false
-                    val protectPreferredWidth = cp.one("noWrap")?.let { node ->
-                        val enabled = WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
-                        if (!enabled || !automaticLayout) return@let false
-                        source.current = node
-                        if (cellWidth?.value("type") in setOf(null, "pct", "auto")) {
-                            check(depth == 0 && !fields && !naturalWidths && span == 1 && cp.one("vMerge") == null &&
-                                position == null && modernTableAlignment && cell.elements().all { it.name.localPart in setOf("tcPr", "p") },
-                                "Unbroken percentage and automatic cell content requires a top-level unmerged body cell")
-                            keepContentUnbroken = true
-                            return@let false
-                        }
-                        val physical = preferredCellWidth?.points
-                        check(depth == 0 && cp.one("vMerge") == null && physical != null && physical > 0f,
-                            "Cell no-wrap in automatic tables requires a positive physical width and a top-level unmerged row")
-                        if (span == 1) true else {
-                            check((preferredTableWidth?.points ?: 0f) > 0f,
-                                "Spanning cell no-wrap requires a physically preferred table")
-                            if (span < widths.size) {
-                                check(!fields && modernTableAlignment && position == null,
-                                    "Partially spanning no-wrap requires an ordinary modern body table")
-                                return@let true
+                            when {
+                                independentStroke || uniformDirectHorizontal -> readCellBorders(requireNotNull(direct), inherited)
+                                overridingEdges != null -> inherited.copy(
+                                    top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
+                                else -> inherited
                             }
-                            tableWidthFloor = maxOf(tableWidthFloor ?: 0f, requireNotNull(physical))
-                            // The span protects the table as a whole; do not distribute its preference again.
-                            preferredCellWidth = null
-                            false
+                        } else declaredCellBorders?.takeUnless {
+                            cellMargins == null && it == fallbackBorders && (suppressGrid || border == null ||
+                                edgePolicies.none { policy -> policy.elements().any { it.value("val") == "none" } })
                         }
-                    } ?: false
-                    if (naturalWidths) automaticDimension(cellWidth ?: reject("Missing cell width"))
-                    else if (!automaticLayout && cellWidth == null) {
-                        val savedWidth = savedFixedWidths && span == 1 && cp.one("vMerge") == null
-                        check(independentPhysicalEdges || fixedNestedMargins || savedWidth, "Missing cell width")
-                    } else if (!automaticLayout) {
-                        val preferred = dimension(requireNotNull(cellWidth))
-                        val declared = widths.subList(column, column + span).sum()
-                        val difference = declared - preferred
-                        // Word retains the fixed outer edge when the last cell's preferred width is slightly smaller.
-                        val roundedFinalCell = depth == 0 && !fields && trailing == 0 &&
-                            tableWidth?.value("type") == "dxa" && column + span == widths.size &&
-                            difference > 0f && difference <= 3f / 20f + .001f
-                        // A last row spanning the complete established fixed grid cannot shrink that grid.
-                        val narrowerFullSpan = difference > 0f && rowIndex == rowNodes.lastIndex &&
-                            span == widths.size && cp.one("vMerge") == null && establishedFixedGrid
-                        check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedStoredGrid || narrowerFullSpan || proportionalFixedGrid,
-                            "Inconsistent cell width")
-                    }
-                    val background = cellProperties.mapNotNull { it.one("shd") }.lastOrNull()?.let(themeColors::cellFill)
-                    val hideMark = cp.one("hideMark")?.takeIf { node ->
-                        WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
-                    }
-                    val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 && column == 0 &&
-                        span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP
-                    val blocks = cell.elements().filter { it.name.localPart != "tcPr" }.map { child ->
-                        when (child.name.localPart) {
-                            "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
-                                else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, bodyCell = true,
-                                    mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
-                                        it.value("val") in setOf(null, "continue")
-                                    } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
-                                val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
-                                val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
-                                    properties.one("tblInd") != null && preferredTableWidth?.points?.let {
-                                        kotlin.math.abs(it - widths.sum()) <= 2f
-                                    } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
-                                val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
-                                val resolved = paragraph.withLongWordBreaking(depth == 0 && (fixedWrapping || savedGridWrapping))
-                                if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
-                                    // The first cell controls row keep-with-next. A single empty paragraph in a
-                                    // later cell of an indivisible row has no successor within its own cell.
-                                    val neutralKeep = !allowSplit && column > leading &&
-                                        cell.elements().count { it.name.localPart != "tcPr" } == 1 &&
-                                        resolved.anchoredImages.isEmpty() && resolved.lines.isEmpty() &&
-                                        resolved.runs.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null } &&
-                                        resolved.endDestinations.isEmpty() && resolved.contents == null && resolved.listLabel == null
-                                    resolved.copy(format = resolved.format.copy(keepLines = false, widowControl = false,
-                                        keepWithNext = resolved.format.keepWithNext && !neutralKeep))
-                                } else resolved
+                        // Explicit horizontal padding cannot place text inside a visible border's inner half.
+                        val leftInset = (cellBorders?.left?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
+                        val rightInset = (cellBorders?.right?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
+                        val physicalMargins = effectiveMargins.copy(
+                            left = if (independentPhysicalEdges || marginDeclarations.any { it.one("left") != null })
+                                maxOf(effectiveMargins.left, leftInset) else effectiveMargins.left,
+                            right = if (independentPhysicalEdges || marginDeclarations.any { it.one("right") != null })
+                                maxOf(effectiveMargins.right, rightInset) else effectiveMargins.right)
+                        val ownMargins = physicalMargins.takeUnless { it == padding }
+                        val alignment = cellProperties.mapNotNull { it.one("vAlign") }.lastOrNull()?.let { node ->
+                            attributes(node, setOf("val")); children(node, emptySet())
+                            when (node.value("val")) { "top" -> PdfVerticalAlignment.TOP; "center" -> PdfVerticalAlignment.CENTER; "bottom" -> PdfVerticalAlignment.BOTTOM; else -> reject("Unsupported cell vertical alignment") }
+                        } ?: PdfVerticalAlignment.TOP
+                        val cellWidth = cp.one("tcW")
+                        var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
+                        var keepContentUnbroken = false
+                        val protectPreferredWidth = cp.one("noWrap")?.let { node ->
+                            val enabled = WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
+                            if (!enabled || !automaticLayout) return@let false
+                            source.current = node
+                            if (cellWidth?.value("type") in setOf(null, "pct", "auto")) {
+                                check(depth == 0 && !fields && !naturalWidths && span == 1 && cp.one("vMerge") == null &&
+                                    position == null && modernTableAlignment && cell.elements().all { it.name.localPart in setOf("tcPr", "p") },
+                                    "Unbroken percentage and automatic cell content requires a top-level unmerged body cell")
+                                keepContentUnbroken = true
+                                return@let false
                             }
-                            "tbl" -> readTable(child, partRelations, fields, depth + 1)
-                            else -> reject("Unsupported cell block")
-                        }
-                    }.let { content ->
-                        // Word's required empty cell-end paragraph after a nested table is a terminator,
-                        // rather than another visible exact-height text line in this trial profile.
-                        val last = content.lastOrNull()
-                        if (content.size >= 2 && content[content.lastIndex - 1] is PdfTable && last is PdfParagraph &&
-                            last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
-                    }
-                    val merge = cp.one("vMerge")?.let { attributes(it, setOf("val")); it.value("val") ?: "continue" }
-                    var omittedEndMark: XmlElement? = null
-                    val printable = if (hideMark != null) {
-                        source.current = hideMark
-                        val end = blocks.lastOrNull() as? PdfParagraph ?: reject("Cell end marks require a final paragraph")
-                        val visible = end.runs.any { it is PdfTextRun && it.text.isNotBlank() }
-                        val terminalBreak = end.runs.last() is PdfLineBreak
-                        val ordinaryPrintedText = visible && !terminalBreak && end.format.textDirection == null
-                        val printedMergeOrigin = merge == "restart" && blocks.size == 1 && ordinaryPrintedText &&
-                            end.listLabel == null && end.runs.all { it is PdfTextRun }
-                        val plainEmptyContinuation = merge == "continue" && blocks.size == 1 && !visible &&
-                            end.runs.all { it is PdfTextRun && it.text.isBlank() } && end.endDestinations.isEmpty() &&
-                            end.listLabel == null && end.contents == null && end.background == null &&
-                            end.borders == null && end.anchoredImages.isEmpty() && end.lines.isEmpty()
-                        check(depth == 0 && (merge == null || printedMergeOrigin || plainEmptyContinuation),
-                            "Omitting cell end marks in nested or unqualified vertically merged cells is unsupported")
-                        val simpleLabel = end.listLabel == null || ordinaryPrintedText && end.runs.all { it is PdfTextRun }
-                        check(simpleLabel && end.contents == null && end.runs.all {
-                            it is PdfTextRun || it is PdfLineBreak || it is PdfTab && visible && it.navigation == null ||
-                                it is PdfNoteCall && ordinaryPrintedText && end.listLabel == null && it.navigation == null
-                        } && (!terminalBreak || visible && end.endDestinations.isEmpty()),
-                            "Omitting the end mark of this cell paragraph is not qualified")
-                        if (merge == null && end.runs.all { it is PdfTextRun && it.text.all { c -> c == ' ' } }) omittedEndMark = hideMark
-                        // An explicit final soft break creates an empty line for the paragraph mark.
-                        // An omitted mark removes that last line while earlier explicit breaks remain.
-                        val content = if (terminalBreak) end.copy(runs = end.runs.dropLast(1)) else end
-                        blocks.dropLast(1) + content.withMinimumLineStyle(null).withParagraphMarkStyle(null)
-                    } else blocks
-                    when (merge) {
-                        "continue" -> {
-                            source.current = cp.one("vMerge") ?: cp
-                            val origin = previous[column] ?: reject("Vertical continuation has no origin")
-                            check(origin.span == span, "Inconsistent vertical continuation span")
-                            // Word paints the originating cell's fill over the merged rectangle.
-                            val originSuppliesFill = depth == 0 && !fields && modernTableAlignment && position == null && !regions.active
-                            if (!originSuppliesFill) {
-                                source.current = cp.one("shd") ?: cp
-                                check(origin.background == background, "Inconsistent vertical continuation shading")
+                            val physical = preferredCellWidth?.points
+                            check(depth == 0 && cp.one("vMerge") == null && physical != null && physical > 0f,
+                                "Cell no-wrap in automatic tables requires a positive physical width and a top-level unmerged row")
+                            if (span == 1) true else {
+                                check((preferredTableWidth?.points ?: 0f) > 0f,
+                                    "Spanning cell no-wrap requires a physically preferred table")
+                                if (span < widths.size) {
+                                    check(!fields && modernTableAlignment && position == null,
+                                        "Partially spanning no-wrap requires an ordinary modern body table")
+                                    return@let true
+                                }
+                                tableWidthFloor = maxOf(tableWidthFloor ?: 0f, requireNotNull(physical))
+                                // The span protects the table as a whole; do not distribute its preference again.
+                                preferredCellWidth = null
+                                false
                             }
-                            source.current = cp.one("vMerge") ?: cp
-                            val marker = blocks.singleOrNull() as? PdfParagraph
-                            val passiveContinuationAlignment = uniformSparseGrid && marker != null &&
-                                marker.runs.all { it is PdfTextRun && it.text.isBlank() } && marker.background == null &&
-                                marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty()
-                            check(cp.one("vAlign") == null || origin.alignment == alignment || passiveContinuationAlignment,
-                                "Inconsistent vertical continuation alignment")
-                            val initialBorders = origin.borders
-                            val inheritedTop = initialBorders?.top?.border
-                            val continuationTop = cellBorders?.top?.border
-                            val boundedContinuation = depth == 0 && !fields && modernTableAlignment && automaticLayout &&
-                                preferredTableWidth?.percent == 100f && widths.size == 1 && rowNodes.size == 2 && rowIndex == 1 &&
-                                marker != null && hideMark == null && origin.alignment == PdfVerticalAlignment.TOP &&
-                                origin.blocks.all { it is PdfParagraph } && headerFlags.none { it } &&
-                                marker.endDestinations.isEmpty() && marker.listLabel == null && marker.contents == null &&
-                                marker.background == null && marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty() &&
-                                inheritedTop != null && continuationTop != null && inheritedTop.color == continuationTop.color &&
-                                continuationTop.width >= inheritedTop.width && (continuationTop.width > inheritedTop.width || position != null) &&
-                                cellBorders.copy(top = initialBorders.top) == initialBorders
-                            val printedEdges = listOfNotNull(initialBorders?.top, initialBorders?.left, initialBorders?.right,
-                                cellBorders?.bottom, cellBorders?.left, cellBorders?.right)
-                            val compatibleSavedWidths = !automaticLayout || printedEdges.map { it.border }.distinct().size <= 1 ||
-                                preferredTableWidth?.points != null && origin.preferredWidth?.points != null && preferredCellWidth?.points != null
-                            val directExterior = originSuppliesFill && (border == null || compoundTable) && !sparseBorders && compatibleSavedWidths &&
-                                initialBorders != null && cellBorders != null && origin.sourceMargins == effectiveMargins
-                            // Interior edges cannot interrupt a merged cell. The final bottom edge still prints.
-                            val continuationEdges = cp.one("tcBorders")?.elements().orEmpty()
-                            val uniformContinuationEdges = originSuppliesFill && !sparseBorders && !compoundTable &&
-                                border != null && origin.sourceMargins == effectiveMargins &&
-                                continuationEdges.isNotEmpty() && continuationEdges.all { edge ->
-                                    edge.name.localPart in setOf("top", "bottom") &&
-                                        (edge.value("val") == "nil" || edge.name.localPart == "bottom" &&
-                                            cellBorders?.bottom?.border == border)
-                                } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
-                                (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
-                            val sparseExterior = uniformSparseGrid && initialBorders != null && cellBorders != null &&
-                                origin.sourceMargins == effectiveMargins && initialBorders.left == cellBorders.left &&
-                                initialBorders.right == cellBorders.right
-                            check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
-                                directExterior || uniformContinuationEdges || sparseExterior, "Inconsistent vertical continuation borders")
-                            val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior)) {
-                                val last = requireNotNull(cellBorders)
-                                // Only the first top edge and last bottom edge bound the merged cell.
-                                origin.borders = (initialBorders ?: fallbackBorders).copy(bottom = last.bottom)
-                                last
-                            } else initialBorders
-                            check(origin.declaredMargins == ownMargins || directExterior || uniformContinuationEdges || sparseExterior,
-                                "Inconsistent vertical continuation margins")
-                            origin.continuationSideBorders += PdfCellBorders(left = exterior?.left, right = exterior?.right)
-                            check(blocks.all { it is PdfParagraph && it.runs.all { run -> run is PdfTextRun && run.text.isBlank() } }, "Continuation cells must not contain additional content")
-                            if (boundedContinuation) continuations[rowIndex] = requireNotNull(marker) to requireNotNull(continuationTop).width
-                            origin.rows++
-                            active[column] = origin
+                        } ?: false
+                        if (naturalWidths) automaticDimension(cellWidth ?: reject("Missing cell width"))
+                        else if (!automaticLayout && cellWidth == null) {
+                            val savedWidth = savedFixedWidths && span == 1 && cp.one("vMerge") == null
+                            check(independentPhysicalEdges || fixedNestedMargins || savedWidth, "Missing cell width")
+                        } else if (!automaticLayout) {
+                            val preferred = dimension(requireNotNull(cellWidth))
+                            val declared = widths.subList(column, column + span).sum()
+                            val difference = declared - preferred
+                            // Word retains the fixed outer edge when the last cell's preferred width is slightly smaller.
+                            val roundedFinalCell = depth == 0 && !fields && trailing == 0 &&
+                                tableWidth?.value("type") == "dxa" && column + span == widths.size &&
+                                difference > 0f && difference <= 3f / 20f + .001f
+                            // A last row spanning the complete established fixed grid cannot shrink that grid.
+                            val narrowerFullSpan = difference > 0f && rowIndex == rowNodes.lastIndex &&
+                                span == widths.size && cp.one("vMerge") == null && establishedFixedGrid
+                            check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedStoredGrid || narrowerFullSpan || proportionalFixedGrid,
+                                "Inconsistent cell width")
                         }
-                        null, "restart" -> {
-                            val spec = CellSpec(printable, background, span, alignment, cellBorders, preferredCellWidth, protectPreferredWidth,
-                                keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark)
-                            cells += spec
-                            if (merge == "restart") active[column] = spec
+                        val background = cellProperties.mapNotNull { it.one("shd") }.lastOrNull()?.let(themeColors::cellFill)
+                        val hideMark = cp.one("hideMark")?.takeIf { node ->
+                            WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
                         }
-                        else -> reject("Invalid vertical merge")
+                        val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 && column == 0 &&
+                            span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP
+                        val blocks = cell.elements().filter { it.name.localPart != "tcPr" }.map { child ->
+                            when (child.name.localPart) {
+                                "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
+                                    else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, bodyCell = true,
+                                        mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
+                                            it.value("val") in setOf(null, "continue")
+                                        } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
+                                    val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
+                                    val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
+                                        properties.one("tblInd") != null && preferredTableWidth?.points?.let {
+                                            kotlin.math.abs(it - widths.sum()) <= 2f
+                                        } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
+                                    val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
+                                    val resolved = paragraph.withLongWordBreaking(depth == 0 && (fixedWrapping || savedGridWrapping))
+                                    if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
+                                        // The first cell controls row keep-with-next. A single empty paragraph in a
+                                        // later cell of an indivisible row has no successor within its own cell.
+                                        val neutralKeep = !allowSplit && column > leading &&
+                                            cell.elements().count { it.name.localPart != "tcPr" } == 1 &&
+                                            resolved.anchoredImages.isEmpty() && resolved.lines.isEmpty() &&
+                                            resolved.runs.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null } &&
+                                            resolved.endDestinations.isEmpty() && resolved.contents == null && resolved.listLabel == null
+                                        resolved.copy(format = resolved.format.copy(keepLines = false, widowControl = false,
+                                            keepWithNext = resolved.format.keepWithNext && !neutralKeep))
+                                    } else resolved
+                                }
+                                "tbl" -> readTable(child, partRelations, fields, depth + 1)
+                                else -> reject("Unsupported cell block")
+                            }
+                        }.let { content ->
+                            // Word's required empty cell-end paragraph after a nested table is a terminator,
+                            // rather than another visible exact-height text line in this trial profile.
+                            val last = content.lastOrNull()
+                            if (content.size >= 2 && content[content.lastIndex - 1] is PdfTable && last is PdfParagraph &&
+                                last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
+                        }
+                        val merge = cp.one("vMerge")?.let { attributes(it, setOf("val")); it.value("val") ?: "continue" }
+                        var omittedEndMark: XmlElement? = null
+                        val printable = if (hideMark != null) {
+                            source.current = hideMark
+                            val end = blocks.lastOrNull() as? PdfParagraph ?: reject("Cell end marks require a final paragraph")
+                            val visible = end.runs.any { it is PdfTextRun && it.text.isNotBlank() }
+                            val terminalBreak = end.runs.last() is PdfLineBreak
+                            val ordinaryPrintedText = visible && !terminalBreak && end.format.textDirection == null
+                            val printedMergeOrigin = merge == "restart" && blocks.size == 1 && ordinaryPrintedText &&
+                                end.listLabel == null && end.runs.all { it is PdfTextRun }
+                            val plainEmptyContinuation = merge == "continue" && blocks.size == 1 && !visible &&
+                                end.runs.all { it is PdfTextRun && it.text.isBlank() } && end.endDestinations.isEmpty() &&
+                                end.listLabel == null && end.contents == null && end.background == null &&
+                                end.borders == null && end.anchoredImages.isEmpty() && end.lines.isEmpty()
+                            check(depth == 0 && (merge == null || printedMergeOrigin || plainEmptyContinuation),
+                                "Omitting cell end marks in nested or unqualified vertically merged cells is unsupported")
+                            val simpleLabel = end.listLabel == null || ordinaryPrintedText && end.runs.all { it is PdfTextRun }
+                            check(simpleLabel && end.contents == null && end.runs.all {
+                                it is PdfTextRun || it is PdfLineBreak || it is PdfTab && visible && it.navigation == null ||
+                                    it is PdfNoteCall && ordinaryPrintedText && end.listLabel == null && it.navigation == null
+                            } && (!terminalBreak || visible && end.endDestinations.isEmpty()),
+                                "Omitting the end mark of this cell paragraph is not qualified")
+                            if (merge == null && end.runs.all { it is PdfTextRun && it.text.all { c -> c == ' ' } }) omittedEndMark = hideMark
+                            // An explicit final soft break creates an empty line for the paragraph mark.
+                            // An omitted mark removes that last line while earlier explicit breaks remain.
+                            val content = if (terminalBreak) end.copy(runs = end.runs.dropLast(1)) else end
+                            blocks.dropLast(1) + content.withMinimumLineStyle(null).withParagraphMarkStyle(null)
+                        } else blocks
+                        when (merge) {
+                            "continue" -> {
+                                source.current = cp.one("vMerge") ?: cp
+                                val origin = previous[column] ?: reject("Vertical continuation has no origin")
+                                check(origin.span == span, "Inconsistent vertical continuation span")
+                                // Word paints the originating cell's fill over the merged rectangle.
+                                val originSuppliesFill = depth == 0 && !fields && modernTableAlignment && position == null && !regions.active
+                                if (!originSuppliesFill) {
+                                    source.current = cp.one("shd") ?: cp
+                                    check(origin.background == background, "Inconsistent vertical continuation shading")
+                                }
+                                source.current = cp.one("vMerge") ?: cp
+                                val marker = blocks.singleOrNull() as? PdfParagraph
+                                val passiveContinuationAlignment = uniformSparseGrid && marker != null &&
+                                    marker.runs.all { it is PdfTextRun && it.text.isBlank() } && marker.background == null &&
+                                    marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty()
+                                check(cp.one("vAlign") == null || origin.alignment == alignment || passiveContinuationAlignment,
+                                    "Inconsistent vertical continuation alignment")
+                                val initialBorders = origin.borders
+                                val inheritedTop = initialBorders?.top?.border
+                                val continuationTop = cellBorders?.top?.border
+                                val boundedContinuation = depth == 0 && !fields && modernTableAlignment && automaticLayout &&
+                                    preferredTableWidth?.percent == 100f && widths.size == 1 && rowNodes.size == 2 && rowIndex == 1 &&
+                                    marker != null && hideMark == null && origin.alignment == PdfVerticalAlignment.TOP &&
+                                    origin.blocks.all { it is PdfParagraph } && headerFlags.none { it } &&
+                                    marker.endDestinations.isEmpty() && marker.listLabel == null && marker.contents == null &&
+                                    marker.background == null && marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty() &&
+                                    inheritedTop != null && continuationTop != null && inheritedTop.color == continuationTop.color &&
+                                    continuationTop.width >= inheritedTop.width && (continuationTop.width > inheritedTop.width || position != null) &&
+                                    cellBorders.copy(top = initialBorders.top) == initialBorders
+                                val printedEdges = listOfNotNull(initialBorders?.top, initialBorders?.left, initialBorders?.right,
+                                    cellBorders?.bottom, cellBorders?.left, cellBorders?.right)
+                                val compatibleSavedWidths = !automaticLayout || printedEdges.map { it.border }.distinct().size <= 1 ||
+                                    preferredTableWidth?.points != null && origin.preferredWidth?.points != null && preferredCellWidth?.points != null
+                                val directExterior = originSuppliesFill && (border == null || compoundTable) && !sparseBorders && compatibleSavedWidths &&
+                                    initialBorders != null && cellBorders != null && origin.sourceMargins == effectiveMargins
+                                // Interior edges cannot interrupt a merged cell. The final bottom edge still prints.
+                                val continuationEdges = cp.one("tcBorders")?.elements().orEmpty()
+                                val uniformContinuationEdges = originSuppliesFill && !sparseBorders && !compoundTable &&
+                                    border != null && origin.sourceMargins == effectiveMargins &&
+                                    continuationEdges.isNotEmpty() && continuationEdges.all { edge ->
+                                        edge.name.localPart in setOf("top", "bottom") &&
+                                            (edge.value("val") == "nil" || edge.name.localPart == "bottom" &&
+                                                cellBorders?.bottom?.border == border)
+                                    } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
+                                    (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
+                                val sparseExterior = uniformSparseGrid && initialBorders != null && cellBorders != null &&
+                                    origin.sourceMargins == effectiveMargins && initialBorders.left == cellBorders.left &&
+                                    initialBorders.right == cellBorders.right
+                                check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
+                                    directExterior || uniformContinuationEdges || sparseExterior, "Inconsistent vertical continuation borders")
+                                val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior)) {
+                                    val last = requireNotNull(cellBorders)
+                                    // Only the first top edge and last bottom edge bound the merged cell.
+                                    origin.borders = (initialBorders ?: fallbackBorders).copy(bottom = last.bottom)
+                                    last
+                                } else initialBorders
+                                check(origin.declaredMargins == ownMargins || directExterior || uniformContinuationEdges || sparseExterior,
+                                    "Inconsistent vertical continuation margins")
+                                origin.continuationSideBorders += PdfCellBorders(left = exterior?.left, right = exterior?.right)
+                                check(blocks.all { it is PdfParagraph && it.runs.all { run -> run is PdfTextRun && run.text.isBlank() } }, "Continuation cells must not contain additional content")
+                                if (boundedContinuation) continuations[rowIndex] = requireNotNull(marker) to requireNotNull(continuationTop).width
+                                origin.rows++
+                                active[column] = origin
+                            }
+                            null, "restart" -> {
+                                val spec = CellSpec(printable, background, span, alignment, cellBorders, preferredCellWidth, protectPreferredWidth,
+                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark)
+                                cells += spec
+                                if (merge == "restart") active[column] = spec
+                            }
+                            else -> reject("Invalid vertical merge")
+                        }
+                        column += span
                     }
-                    column += span
+                    check(column == lastColumn, "Incomplete table row")
+                    // Word shares the greatest vertical padding across the row; the neutral model stays physical.
+                    val topPadding = marginInputs.maxOf { it.top }
+                    val bottomPadding = marginInputs.maxOf { it.bottom }
+                    rowPaddings += topPadding to bottomPadding
+                    for (cell in cells) {
+                        cell.margins = (cell.declaredMargins ?: padding).copy(top = topPadding, bottom = bottomPadding).takeUnless { it == padding }
+                    }
+                    for (cell in active.values.distinct().filter { it !in cells }) {
+                        cell.margins = (cell.margins ?: padding).copy(bottom = bottomPadding).takeUnless { it == padding }
+                    }
+                    specs += cells to allowSplit
+                    previous = active
                 }
-                check(column == lastColumn, "Incomplete table row")
-                // Word shares the greatest vertical padding across the row; the neutral model stays physical.
-                val topPadding = marginInputs.maxOf { it.top }
-                val bottomPadding = marginInputs.maxOf { it.bottom }
-                rowPaddings += topPadding to bottomPadding
-                for (cell in cells) {
-                    cell.margins = (cell.declaredMargins ?: padding).copy(top = topPadding, bottom = bottomPadding).takeUnless { it == padding }
-                }
-                for (cell in active.values.distinct().filter { it !in cells }) {
-                    cell.margins = (cell.margins ?: padding).copy(bottom = bottomPadding).takeUnless { it == padding }
-                }
-                specs += cells to allowSplit
-                previous = active
+                bookmarksBefore()
             }
-            bookmarksBefore()
+
+            readSourceRows()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
                 !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
