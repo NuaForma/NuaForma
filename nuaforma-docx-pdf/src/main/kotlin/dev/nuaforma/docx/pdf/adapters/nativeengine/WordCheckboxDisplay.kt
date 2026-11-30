@@ -12,7 +12,7 @@ internal object WordCheckboxDisplay {
     private val hexCode = Regex("[0-9A-Fa-f]{4}")
     private val qualifiedGlyphs = setOf('\u2610', '\u2612')
 
-    fun preserveGlyph(checkbox: XmlElement, run: XmlElement): Boolean {
+    fun preserveGlyph(checkbox: XmlElement, run: XmlElement, requireMatchingState: Boolean = false): Boolean {
         if (checkbox.attributes.isNotEmpty() || !whitespace(checkbox)) return false
         val policy = checkbox.elements()
         val expected = setOf("checked", "checkedState", "uncheckedState")
@@ -21,14 +21,19 @@ internal object WordCheckboxDisplay {
         val checked = policy.single { it.name.localPart == "checked" }
         if (checked.attributes.keys.any { it != QName(word14, "val") } || checked.attribute(word14, "val") !in booleanValues)
             return false
-        val codes = policy.filter { it !== checked }.map { state ->
+        val codes = policy.filter { it !== checked }.associate { state ->
             if (state.attributes.keys.any { it.namespaceURI != word14 || it.localPart !in setOf("val", "font") }) return false
             if (state.attribute(word14, "font")?.let(::isTypeface) != true) return false
-            state.attribute(word14, "val")?.takeIf(hexCode::matches)?.toInt(16)?.toChar() ?: return false
+            val glyph = state.attribute(word14, "val")?.takeIf(hexCode::matches)?.toInt(16)?.toChar() ?: return false
+            state.name.localPart to glyph
         }
         val text = run.one("t") ?: return false
         val glyph = text.children.singleOrNull().let { it as? XmlText }?.text?.singleOrNull() ?: return false
-        if (glyph !in codes || codes.any { it !in qualifiedGlyphs }) return false
+        if (glyph !in codes.values || codes.values.any { it !in qualifiedGlyphs }) return false
+        if (requireMatchingState) {
+            val state = if (checked.attribute(word14, "val") in setOf("0", "false", "off")) "uncheckedState" else "checkedState"
+            if (glyph != codes[state]) return false
+        }
         val fonts = run.one("rPr")?.one("rFonts") ?: return false
         if (fonts.elements().isNotEmpty() || !whitespace(fonts) || fonts.attributes.keys.any {
                 it.namespaceURI != word || it.localPart !in setOf("ascii", "hAnsi", "eastAsia", "cs", "hint")

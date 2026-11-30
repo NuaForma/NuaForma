@@ -5,19 +5,28 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import javax.xml.namespace.QName
 
-/** Retain the saved printable runs of qualified, unbound inline Word controls. */
+/** Retain the saved printable contents of qualified, unbound Word controls. */
 internal object WordInlineContentControls {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val checkboxName = QName(word14, "checkbox")
     private val flags = setOf(null, "0", "1", "false", "true", "off", "on")
     private val revisionIdentifier = Regex("[0-9A-Fa-f]{8}")
+    private val paragraphRevisions = setOf("rsidR", "rsidRPr", "rsidRDefault", "rsidP", "rsidDel")
     private val themeFonts = setOf(null, "majorAscii", "minorAscii", "majorHAnsi", "minorHAnsi",
         "majorEastAsia", "minorEastAsia", "majorBidi", "minorBidi")
 
     fun normalizeSource(root: XmlElement, context: GenerationContext): Boolean {
         if (!root.word("document")) return false
         var changed = false
+        for (row in root.descendants().filter { it.word("tr") }) {
+            context.checkActive()
+            for (control in row.elements().filter { it.word("sdt") }) {
+                val cell = printableCheckboxCell(control) ?: continue
+                row.children[row.children.indexOf(control)] = cell
+                changed = true
+            }
+        }
         for (paragraph in root.descendants().filter { it.word("p") }) {
             context.checkActive()
             for (control in paragraph.elements().filter { it.word("sdt") }) {
@@ -29,6 +38,33 @@ internal object WordInlineContentControls {
             }
         }
         return changed
+    }
+
+    private fun printableCheckboxCell(control: XmlElement): XmlElement? {
+        if (!container(control, setOf("sdtPr", "sdtEndPr", "sdtContent"))) return null
+        val props = control.one("sdtPr") ?: return null
+        if (!container(props, setOf("id", "rPr"), extension = checkboxName)) return null
+        val checkbox = props.elements().singleOrNull { it.name == checkboxName } ?: return null
+        val id = props.one("id") ?: return null
+        if (!leaf(id, setOf("val")) || id.attribute(word, "val")?.toIntOrNull() == null) return null
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckboxCell = true)) return null }
+        control.one("sdtEndPr")?.let { if (!leaf(it, emptySet())) return null }
+        val content = control.one("sdtContent") ?: return null
+        if (!container(content, setOf("tc"))) return null
+        val cell = content.one("tc") ?: return null
+        if (!container(cell, setOf("tcPr", "p"))) return null
+        val paragraph = cell.one("p") ?: return null
+        val run = paragraph.one("r") ?: return null
+        val children = paragraph.elements()
+        if (!printableRun(run) || !whitespace(paragraph) || children.size > 2 ||
+            children.any { !it.word("pPr") && it !== run } || paragraph.attributes.any { (name, value) ->
+                !revisionIdentifier.matches(value) || when (name.namespaceURI) {
+                    word -> name.localPart !in paragraphRevisions
+                    word14 -> name.localPart !in setOf("paraId", "textId")
+                    else -> true
+                }
+            }) return null
+        return cell.takeIf { WordCheckboxDisplay.preserveGlyph(checkbox, run, requireMatchingState = true) }
     }
 
     private fun printableRuns(control: XmlElement): List<XmlElement>? {
@@ -48,15 +84,16 @@ internal object WordInlineContentControls {
         val body = control.one("sdtContent") ?: return null
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
         val runs = body.elements()
-        if (runs.size !in 1..64 || runs.any { run ->
-                !run.word("r") || !container(run, setOf("rPr", "t"), setOf("rsidR", "rsidRPr")) ||
-                    run.attributes.values.any { !revisionIdentifier.matches(it) } || run.one("t") == null
-            }) return null
+        if (runs.size !in 1..64 || runs.any { !printableRun(it) }) return null
         if (combo != null && !validChoices(combo)) return null
         if (checkbox != null && (props.one("showingPlcHdr") != null ||
                 !WordCheckboxDisplay.preserveGlyph(checkbox, runs.singleOrNull() ?: return null))) return null
         return runs
     }
+
+    private fun printableRun(run: XmlElement): Boolean = run.word("r") &&
+        container(run, setOf("rPr", "t"), setOf("rsidR", "rsidRPr")) &&
+        run.attributes.values.all(revisionIdentifier::matches) && run.one("t") != null
 
     private fun validChoices(combo: XmlElement): Boolean {
         if (!attributes(combo, setOf("lastValue")) || !whitespace(combo) ||
@@ -70,7 +107,10 @@ internal object WordInlineContentControls {
     }
 
     fun insertionStyle(node: XmlElement, savedBodyMetadata: Boolean = false): Boolean =
-        container(node, setOf("rFonts", "sz", "szCs", "color", "lang")) &&
+        validInsertionStyle(node, savedBodyMetadata, savedCheckboxCell = false)
+
+    private fun validInsertionStyle(node: XmlElement, savedBodyMetadata: Boolean, savedCheckboxCell: Boolean): Boolean =
+        container(node, setOf("rFonts", "sz", "szCs", "color", "lang") + if (savedCheckboxCell) setOf("bCs") else emptySet()) &&
         node.elements().all { child ->
             if (child.word("rFonts")) leaf(child, setOf("ascii", "hAnsi", "eastAsia", "cs", "cstheme")) &&
                 child.attributes.isNotEmpty() && child.attributes.values.all { it.isNotBlank() && bounded(it) } &&
@@ -82,6 +122,7 @@ internal object WordInlineContentControls {
                 "lang" -> leaf(child, setOf("val", "eastAsia", "bidi")) && child.attributes.values.all { value ->
                     value.matches(Regex("[A-Za-z0-9-]{1,35}")) || savedBodyMetadata && value == "es-ES_tradnl"
                 }
+                "bCs" -> leaf(child, setOf("val")) && child.attribute(word, "val") in flags
                 else -> leaf(child, setOf("val")) && child.attribute(word, "val")?.toIntOrNull() in 1..1638
             }
         }

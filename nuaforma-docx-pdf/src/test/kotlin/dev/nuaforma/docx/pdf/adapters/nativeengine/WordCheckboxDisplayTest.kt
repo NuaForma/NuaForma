@@ -41,6 +41,46 @@ class WordCheckboxDisplayTest {
         }
     }
 
+    @Test
+    fun `a matching saved checkbox preserves one whole cell and its paragraph formatting`() {
+        val source = checkboxCell()
+        val context = GenerationContext()
+        val input = ConversionXml(context).read(source.toByteArray())
+        assertTrue(WordInlineContentControls.normalizeSource(input, context))
+        val cell = input.descendants().single { it.name.localPart == "tr" }.elements().single()
+        assertEquals("tc", cell.name.localPart)
+        assertEquals("1600", cell.descendants().single { it.name.localPart == "tcW" }.attribute(word, "w"))
+        assertEquals("center", cell.descendants().single { it.name.localPart == "jc" }.attribute(word, "val"))
+        assertEquals("\u2610", cell.descendants().single { it.name.localPart == "t" }.children.filterIsInstance<XmlText>().single().text)
+        assertEquals("MS Gothic", cell.descendants().single { it.name.localPart == "rFonts" }.attribute(word, "ascii"))
+        val checked = source.replace("\u2610", "\u2612").replace("""checked w14:val="0""", """checked w14:val="1""")
+        assertTrue(WordInlineContentControls.normalizeSource(ConversionXml(context).read(checked.toByteArray()), context))
+    }
+
+    @Test
+    fun `conflicting or complex saved checkbox cells remain available for precise rejection`() {
+        val source = checkboxCell()
+        val invalidSources = listOf(source.replace("\u2610", "\u2612"),
+            source.replace("</w:p></w:tc>", "</w:p><w:p/></w:tc>"),
+            source.replace("</w:r>", "</w:r><w:r><w:t>extra</w:t></w:r>"),
+            source.replace("<w14:checkbox>", """<w:dataBinding w:xpath="/root"/><w14:checkbox>"""))
+        for ((index, invalid) in invalidSources.withIndex()) {
+            assertFalse(source == invalid, "Control $index must change the source")
+            val context = GenerationContext()
+            val input = ConversionXml(context).read(invalid.toByteArray())
+            assertFalse(WordInlineContentControls.normalizeSource(input, context), "Control $index must remain unsupported")
+            assertTrue(input.descendants().any { it.name.localPart == "sdt" })
+        }
+    }
+
+    private fun checkboxCell(): String = checkbox(hint = "eastAsia", glyph = "\u2610")
+        .replace("<w:p><w:sdt>", "<w:tbl><w:tr><w:sdt>")
+        .replace("<w:sdtPr>", """<w:sdtPr><w:rPr><w:bCs/><w:szCs w:val="24"/></w:rPr>""")
+        .replace("</w:sdtPr><w:sdtContent>", """</w:sdtPr><w:sdtEndPr/><w:sdtContent><w:tc>
+            <w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr><w:p w14:paraId="37159A01" w:rsidR="37159A01">
+            <w:pPr><w:jc w:val="center"/></w:pPr>""")
+        .replace("</w:sdtContent></w:sdt></w:p>", "</w:p></w:tc></w:sdtContent></w:sdt></w:tr></w:tbl>")
+
     private fun checkbox(hint: String = "", glyph: String = "\u2612"): String {
         val fontHint = if (hint.isEmpty()) "" else "w:hint=\"$hint\""
         return """<w:document xmlns:w="$word" xmlns:w14="$word14"><w:body><w:p><w:sdt><w:sdtPr>

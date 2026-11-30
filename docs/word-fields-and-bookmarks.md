@@ -139,3 +139,10 @@ qualified run properties for future editing. Those properties are validated
 as insertion metadata, and the saved paragraphs retain their own formatting.
 A Word control covering 47 pages rendered identically when only that
 block wrapper was removed. Inline controls follow their own rendering rules.
+
+
+A saved Word checkbox may also wrap one complete table cell. The qualified
+cell contains one paragraph and one text run with the glyph for the saved
+checked state. The adapter preserves the cell, paragraph and glyph layout,
+including the selected font slot. A four-page Word control retained the same
+appearance when the saved cells were lifted out of their control wrappers.
