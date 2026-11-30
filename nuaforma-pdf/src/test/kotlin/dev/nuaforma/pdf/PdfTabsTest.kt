@@ -59,7 +59,7 @@ class PdfTabsTest {
     }
 
     @Test
-    fun `a default leading tab participates in centered and right aligned line width`() {
+    fun `default leading tabs participate in centered and right aligned line width`() {
         val engine = PdfEngine()
         val mark = PdfTextRun("Body", style)
         fun start(block: PdfParagraph): Float = Loader.loadPDF(engine.render(PdfDocument(page, listOf(block)), fonts)).use {
@@ -70,12 +70,17 @@ class PdfTabsTest {
                 val control = p(listOf(mark), PdfTabSettings(defaultInterval = interval))
                 val format = control.format.copy(alignment = alignment, leftIndent = 7.2f)
                 val plain = control.copy(format = format)
-                val prefixed = plain.copy(runs = listOf(PdfTab(style), mark))
-                val extra = if (alignment == PdfAlignment.CENTER) (interval - 7.2f) / 2f else 0f
-                assertEquals(start(plain) + extra, start(prefixed), .02f)
-                val nonleading = plain.copy(runs = listOf(PdfTextRun("First", style), PdfTab(style), mark))
-                val error = assertThrows(PdfRenderException::class.java) { start(nonleading) }
-                assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+                for (count in 1..3) {
+                    val prefixed = plain.copy(runs = List(count) { PdfTab(style) } + mark)
+                    val extra = if (alignment == PdfAlignment.CENTER) (interval * count - 7.2f) / 2f else 0f
+                    assertEquals(start(plain) + extra, start(prefixed), .02f)
+                }
+                val nonleading = listOf(PdfTextRun("First", style), PdfTab(style), mark)
+                val decorated = listOf(PdfTab(style), PdfTab(style.copy(underline = true)), mark)
+                for (runs in listOf(nonleading, decorated)) {
+                    val error = assertThrows(PdfRenderException::class.java) { start(plain.copy(runs = runs)) }
+                    assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+                }
             }
         }
     }

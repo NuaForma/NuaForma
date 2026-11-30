@@ -182,12 +182,15 @@ internal object PageLayouter {
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
                         format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT)
-                    val leadingTab = block.runs.firstOrNull() as? PdfTab
                     val alignedLeadingTab = format.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) &&
                         format.textDirection == null && label == null && lineArea == null && format.tabs?.stops.isNullOrEmpty() &&
-                        leadingTab != null && leadingTab.navigation == null && !leadingTab.style.underline &&
-                        !leadingTab.style.strikethrough && leadingTab.style.background == null &&
-                        block.runs.size > 1 && block.runs.drop(1).all { it is PdfTextRun }
+                        block.runs.firstOrNull() is PdfTab && run {
+                            val leadingTabs = block.runs.takeWhile { it is PdfTab }.filterIsInstance<PdfTab>()
+                            leadingTabs.size < block.runs.size && block.runs.drop(leadingTabs.size).all { it is PdfTextRun } &&
+                                leadingTabs.all { tab ->
+                                    tab.navigation == null && !tab.style.underline && !tab.style.strikethrough && tab.style.background == null
+                                }
+                        }
                     var rightFieldIndex = 0
                     val plainTrailingTabs = format.alignment == PdfAlignment.LEFT && block.runs.any { it is PdfTab } &&
                         format.tabs?.stops.orEmpty().all { stop ->
