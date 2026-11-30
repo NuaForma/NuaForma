@@ -1722,10 +1722,12 @@ internal class NativeDocxReader(
                     it.attributes == inheritedTop.attributes
                 }
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
-            val compoundEdges = rowNodes.flatMap { row ->
+            val directEdges = rowNodes.flatMap { row ->
                 row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
                     .flatMap { it.one("tcPr")?.one("tcBorders")?.elements().orEmpty() }
-            }.filter { WordTableBorders.compoundStyle(it) != null }
+            }
+            val compoundEdges = directEdges.filter { WordTableBorders.compoundStyle(it) != null }
+            val dashedEdges = directEdges.filter { it.value("val") == "dashed" }.toSet()
             val compoundTable = compoundEdges.isNotEmpty()
             if (compoundTable) {
                 source.current = compoundEdges.first()
@@ -1767,11 +1769,17 @@ internal class NativeDocxReader(
             }
             val independentPhysicalEdges = borderValues.filterNotNull().size > 1 && modernTableAlignment && depth == 0 &&
                 !fields && (!automaticLayout || savedAutoEdgeGrid) && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
-            val directCellEdgeGrid = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
+            val bodyCellEdgeGrid = modernTableAlignment && depth == 0 && !fields &&
                 position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
-                (!automaticLayout || savedAutoEdgeGrid) && tableWidth?.value("type") == "dxa" &&
-                declarations.values.all { it.value("val") in setOf("single", "nil", "none") } &&
-                WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
+                tableWidth?.value("type") == "dxa" &&
+                declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
+            val exactPhysicalGrid by lazy { WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths) }
+            val directCellEdgeGrid = sparseBorders && bodyCellEdgeGrid && (!automaticLayout || savedAutoEdgeGrid) && exactPhysicalGrid
+            val savedLeadingDashGrid = dashedEdges.isNotEmpty() && bodyCellEdgeGrid && !naturalWidths &&
+                tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - widths.sum()) <= .01f } == true &&
+                WordTableWidths.matchesSavedLeadingOmission(rowNodes, widths)
+            val dashedTable = dashedEdges.isNotEmpty() && !compoundTable && bodyCellEdgeGrid &&
+                (savedLeadingDashGrid || (!automaticLayout || savedAutoEdgeGrid) && exactPhysicalGrid)
 
             val uniformSparseGrid = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
                 position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
@@ -1797,7 +1805,7 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || uniformSparseGrid,
+                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || dashedTable || uniformSparseGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -1835,7 +1843,7 @@ internal class NativeDocxReader(
                 check(units == units.toInt().toFloat(), "Cell-border fallback must use integral eighth points")
                 val c = value.color
                 val borderNumber = WordTableBorders.borderNumber(declaration)
-                val weight = units.toLong() * borderNumber
+                val weight = if (declaration?.value("val") == "dashed") 1L else units.toLong() * borderNumber
                 val priority = ((weight * 32 + borderNumber) shl 32) or ((1020 - c.red - c.blue - 2 * c.green).toLong() shl 22) or
                     ((765 - c.blue - 2 * c.green).toLong() shl 12) or (255 - c.green).toLong()
                 return PdfEdgeStroke(value, priority)
@@ -1917,6 +1925,12 @@ internal class NativeDocxReader(
 
                 fun stroke(name: String): PdfEdgeStroke? {
                     val edge = node.one(name) ?: return when (name) { "top" -> inherited.top; "right" -> inherited.right; "bottom" -> inherited.bottom; else -> inherited.left }
+                    if (edge.value("val") == "dashed") {
+                        source.current = edge
+                        check(dashedTable && edge in dashedEdges, "Dashed borders require direct cells whose widths match the saved table grid")
+                        val fitted = WordTableBorders.dashedCell(edge) { origin, message -> source.current = origin; reject(message) }
+                        return ranked(fitted, edge, requireNotNull(edge.value("sz")).toInt() / 8f).withLineStyle(PdfLineStyle.DASHED)
+                    }
                     WordTableBorders.compoundStyle(edge)?.let { style ->
                         source.current = edge
                         check(compoundTable, "Compound named borders are supported only on direct body cells")
@@ -2073,10 +2087,10 @@ internal class NativeDocxReader(
                                 (edge.name.localPart == "top" && edge.value("val") == "single" ||
                                     edge.name.localPart == "bottom" && edge.value("val") == "nil")
                             }
-                        val independentStroke = directCellEdgeGrid && direct != null &&
+                        val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
                             edgePolicies.size == 1 && edgePolicies.single() === direct &&
                             direct.elements().all { edge ->
-                                edge.value("val") in setOf("single", "nil") ||
+                                edge.value("val") in setOf("single", "dashed", "nil") ||
                                     edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
                             }
 
@@ -2451,7 +2465,7 @@ internal class NativeDocxReader(
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline || directCellEdgeGrid ||
+                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     "Mixed cell-border widths require a fixed flat body table with one solid color")
@@ -3712,7 +3726,7 @@ internal class NativeDocxReader(
         val innerWidth = transformedExtent.attribute("", "cx")
         val innerHeight = transformedExtent.attribute("", "cy")
         val sameExtent = innerWidth == expectedWidth && innerHeight == expectedHeight
-        val fit = if (!sameExtent && containTransform && target.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in setOf("png", "jpg", "jpeg", "emf"))
+        val fit = if (!sameExtent && containTransform && target.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in setOf("png", "jpg", "jpeg", "emf", "wmf"))
             WordPictureTransform.fit(expectedWidth, expectedHeight, innerWidth, innerHeight) else null
         at(transformedExtent, sameExtent || fit != null ||
             uniformCellPictureExtent && WordCellPictureExtent.isUniform(expectedWidth, expectedHeight, innerWidth, innerHeight),

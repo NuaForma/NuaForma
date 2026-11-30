@@ -118,11 +118,30 @@ internal object WordTableBorders {
     }
 
     fun borderNumber(node: XmlElement?): Int = when (node?.attribute(word, "val")) {
+        "dashed" -> 7
         "thinThickSmallGap" -> 11
         "thickThinSmallGap" -> 12
         "outset" -> 26
         "inset" -> 27
         else -> 1
+    }
+
+    fun dashedCell(node: XmlElement, reject: (XmlElement, String) -> Nothing): PdfBorder {
+        if (node.name.namespaceURI != word || node.name.localPart !in setOf("top", "right", "bottom", "left") ||
+            node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+            node.attributes.keys.any { it.namespaceURI != word || it.localPart !in setOf("val", "sz", "color", "space") } ||
+            node.attribute(word, "space") !in setOf(null, "0")) reject(node, "Unsupported dashed cell border structure")
+        val width = when (node.attribute(word, "sz")) {
+            "4" -> .48f
+            "6" -> .72f
+            else -> reject(node, "Dashed cell border requires a qualified half- or three-quarter-point width")
+        }
+        val rgb = when (val color = node.attribute(word, "color")) {
+            "auto" -> 0
+            else -> color?.takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) }?.toInt(16)
+                ?: reject(node, "Invalid dashed cell border color")
+        }
+        return PdfBorder(width, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
     }
 
     fun compoundStyle(node: XmlElement): PdfLineStyle? = when (node.attribute(word, "val")) {

@@ -233,3 +233,12 @@ span both columns. The saved table width, first cell width, spanning cell
 widths and omitted width must agree with the grid. The leading omission
 remains visible and retains the eligible cell rules. Word controls on A4
 and US Letter produce identical output with the same grid explicitly fixed.
+
+
+Modern body tables with a corroborated physical grid can use direct dashed
+cell edges at the qualified half- and three-quarter-point source widths.
+The PDF uses the stroke widths and dash patterns observed in Word on A4
+and US Letter. On those controls the endpoints of long horizontal strokes
+differed from Word by up to 1.32 points. The engine keeps separate dash runs
+at adjacent cell boundaries and applies Word's low conflict weight for
+dashed edges. [Microsoft's cell border precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)

@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfLineStyle
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableAlignment
 import dev.nuaforma.pdf.PdfTableWidthPolicy
@@ -86,6 +87,27 @@ class NativeIndependentTableEdgesTest {
             assertEquals(.5f, second.borders?.top?.border?.width)
             assertEquals(PdfColor(34, 85, 136), first.borders?.bottom?.border?.color)
             assertEquals(first.borders?.bottom, second.borders?.bottom)
+        }
+    }
+
+    @Test
+    fun `direct dashed cell edges retain the Word stroke and distinct precedence`() {
+        val original = partialDirectBorders("fixed")
+        val solid = """<w:top w:val="single" w:sz="4"""
+        for ((size, expected) in listOf(4 to .48f, 6 to .72f)) {
+            val table = readTable(original.replace(solid, """<w:top w:val="dashed" w:sz="$size"""), 15)
+            val (first, second) = table.rows.single().cells
+            val edge = requireNotNull(second.borders?.top)
+            assertEquals(PdfLineStyle.DASHED, edge.lineStyle)
+            assertEquals(expected, edge.border.width)
+            assertEquals(PdfColor(0, 0, 0), edge.border.color)
+            check(edge.priority < requireNotNull(first.borders?.bottom).priority)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(original.replace(solid, """<w:top w:val="dashed" w:sz="8"""), 15)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(original.replace(solid, """<w:top w:val="dashed" w:sz="4" w:space="1"""), 15)
         }
     }
 
@@ -190,6 +212,9 @@ class NativeIndependentTableEdgesTest {
         assertEquals(listOf(1, 0, 0), table.rows.map { it.omittedLeadingColumns })
         assertEquals(listOf(1, 2, 2), table.rows.map { it.cells.single().columnSpan })
         assertEquals(.5f, table.rows.first().cells.single().borders?.top?.border?.width)
+        val dashed = readTable(fixture().replace("""w:val="single""", """w:val="dashed"""), 15)
+        assertEquals(PdfLineStyle.DASHED, dashed.rows.first().cells.single().borders?.top?.lineStyle)
+        assertEquals(.48f, dashed.rows.first().cells.single().borders?.top?.border?.width)
         for (negative in listOf(fixture(omitted = 20), fixture(firstWidth = 3970),
             fixture(followingWidth = 3980), fixture(resumedOmission = true))) {
             assertThrows(NativeDocxReadException::class.java) { readTable(negative, 15) }

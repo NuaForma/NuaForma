@@ -468,7 +468,7 @@ internal object PdfBoxWriter {
                                 }
                             }
                         }
-                        val tableBorders = TableBorderLayouter.rectangles(elements, canvasWidth, canvasHeight)
+                        val tableBorders = TableBorderLayouter.paintElements(elements, canvasWidth, canvasHeight)
                         if (tableBorders.isNotEmpty()) paint(tableBorders, canvasHeight, canvasWidth, originX, originTop)
                     }
 

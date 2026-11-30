@@ -1,5 +1,6 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.PositionedRectangle
 import dev.nuaforma.pdf.internal.PositionedTableBorder
 import dev.nuaforma.pdf.internal.TableBorderLayouter
 import org.junit.jupiter.api.Assertions.*
@@ -161,7 +162,7 @@ class PdfTableLayoutOptionsTest {
         assertEquals(14L, first.component2())
         for ((horizontal, edge) in listOf(false to first, true to last)) {
             val positioned = PositionedTableBorder(20f, 22f, 40f, horizontal, edge, Any())
-            val actual = TableBorderLayouter.rectangles(listOf(positioned), 100f, 100f)
+            val actual = TableBorderLayouter.paintElements(listOf(positioned), 100f, 100f).filterIsInstance<PositionedRectangle>()
             if (horizontal) {
                 assertEquals(listOf(.75f, 3f), actual.map { it.height })
                 assertEquals(listOf(22f, 23.5f), actual.map { it.top })

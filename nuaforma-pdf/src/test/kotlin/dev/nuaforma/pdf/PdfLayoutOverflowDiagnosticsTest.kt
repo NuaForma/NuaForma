@@ -169,7 +169,7 @@ class PdfLayoutOverflowDiagnosticsTest {
         assertEquals(anchor, text.navigation)
         val shade = elements.filterIsInstance<PositionedRectangle>().single { it.fill == sky }
         assertEquals(160f, shade.x + shade.width, .002f)
-        val rules = TableBorderLayouter.rectangles(elements, largePage.width, largePage.height)
+        val rules = TableBorderLayouter.paintElements(elements, largePage.width, largePage.height).filterIsInstance<PositionedRectangle>()
         assertEquals(160f, rules.maxOf { it.x + it.width }, .002f)
 
         failure("Page-band bookmark falls outside the physical page", 160.5f, 160f) {
