@@ -119,3 +119,11 @@ contains actual Word text-box content and its nonvisual properties are empty.
 Zero line, fill and effect references with an empty minor-font reference
 are accepted as inactive. Word comparisons verified these two omissions
 independently across 47 pages. Active style references still require support.
+
+
+A footer containing only one page-absolute floating text box can use a very
+short, empty automatic line as its Word anchor. The adapter retains the
+box and leaves the unused host line out of the footer flow. The qualification
+requires page-relative positions on both axes and no painted content,
+spacing or pagination effect in the host. Changing that line to ordinary
+spacing in Word produced identical output on both pages of the control.

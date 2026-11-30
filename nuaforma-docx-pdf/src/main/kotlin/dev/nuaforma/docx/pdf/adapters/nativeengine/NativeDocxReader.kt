@@ -3109,14 +3109,16 @@ internal class NativeDocxReader(
                             boxes.isNotEmpty() && images.isEmpty() && boxes.all { it.name.localPart == "drawing" } &&
                             unprintedBand(listOf(paragraph)) && paragraph.background == null &&
                             paragraph.lines.isEmpty() && paragraph.borders == null
-                        boxes.map { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
+                        val placedBoxes = boxes.map { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
                             else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() && paragraph.spaceBefore == 0f &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
-                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner) } +
-                            paragraph.copy(anchoredImages = images.map {
-                                readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture)
-                            })
+                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner) }
+                        if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
+                            isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
+                        placedBoxes + paragraph.copy(anchoredImages = images.map {
+                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture)
+                        })
                     }
                     "tbl" -> listOf(readTable(block, partRelations, fields))
                     else -> reject("Unsupported block")
@@ -3815,6 +3817,20 @@ internal class NativeDocxReader(
             paragraph.format.leftIndent == 0f && paragraph.format.rightIndent == 0f && paragraph.format.firstLineIndent == 0f &&
             paragraph.pageOffset == null && paragraph.background == null && unprintedBand(listOf(paragraph)) &&
             paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
+
+    private fun isShortAbsoluteFooterHost(paragraph: PdfParagraph, frame: XmlElement): Boolean {
+        val format = paragraph.format
+        val multiplier = format.automaticLineSpacing?.multiple ?: return false
+        if (multiplier !in 1f / 240f..14f / 240f || paragraph.minimumLineHeight != null ||
+            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f || paragraph.endDestinations.isNotEmpty() ||
+            paragraph.pageOffset != null || format.pageBreakBefore || format.keepWithNext || format.keepLines ||
+            paragraph.runs.any { (it as? PdfTextRun)?.style?.background != null }) return false
+        val anchor = frame.elements().singleOrNull()?.takeIf { it.name.namespaceURI == wp && it.name.localPart == "anchor" } ?: return false
+        return listOf("positionH", "positionV").all { axis ->
+            anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == axis }
+                ?.attribute("", "relativeFrom") == "page"
+        }
+    }
 
     private val trashItem = Regex("\\[trash]/[0-9A-Fa-f]{4}\\.dat")
 
