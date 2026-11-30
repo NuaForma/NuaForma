@@ -2439,7 +2439,11 @@ internal class NativeDocxReader(
             } ?: resolvedTableWidth ?: savedCompoundTableWidth?.let(PdfPreferredWidth::points)
             val positionedIndent = physicalIndent + (floatingMarginOffset
                 ?: if (centeredFloating) (contentWidth - savedWidth) / 2f else 0f)
-            val savedGridOverflow = if (savedOverhangingGrid && (hasProtectedSpan || fixedOverhangingGrid)) savedGridOverhang else 0f
+            // An explicitly bordered complete column retains its saved width when Word places it
+            // inside the physical page but beyond the text margin.
+            val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
+            val savedGridOverflow = if (savedOverhangingGrid &&
+                (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
             return PdfTable(widths, rows, padding, border.takeUnless { compoundTable }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS

@@ -161,6 +161,8 @@ Other cell-border combinations retain the existing qualification.
 
 In a modern, flat, left-aligned body table with matching explicit column and cell widths, a cell can replace an individual table edge with its own solid stroke or suppress it with an explicit absent stroke. The remaining edges inherit the table's strokes. This applies to fixed tables and automatic tables whose saved physical grid is corroborated by the cell widths.
 
+A complete, explicitly outlined automatic single-column table with matching physical table, grid and cell widths can retain its saved width into the right margin when its left edge is slightly offset into the left margin. The table must remain within the physical page.
+
 ## Cached table condition flags
 
 Word print rendering uses the actual table regions and look settings. Qualified
