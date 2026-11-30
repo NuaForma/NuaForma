@@ -1581,7 +1581,6 @@ internal class NativeDocxReader(
             } ?: PdfTableAlignment.LEFT
             val layout = regions.property("tblLayout")?.value("type")
             check(layout in setOf(null, "fixed", "autofit"), "Unsupported table layout")
-            val automaticLayout = layout != "fixed"
             val naturalWidths = layout == "autofit" && regions.property("tblW")?.let {
                 it.value("type") == "auto" && it.value("w") == "0"
             } == true && rowNodes.flatMap { it.elements().filter { cell -> cell.name.localPart == "tc" } }.all { cell ->
@@ -1593,6 +1592,12 @@ internal class NativeDocxReader(
             val savedWidths = grid.elements().map { twips(it.value("w")) }
             check(savedWidths.size in 1..16, "Invalid table grid")
             val tableWidth = regions.property("tblW")
+            val savedTrailingGrid = layout != "fixed" && depth == 0 && !fields && position == null && modernTableAlignment &&
+                alignment == PdfTableAlignment.LEFT && regions.supportsOmittedColumns(0, 1) &&
+                tableWidth?.value("type") == "dxa" && tableWidth.value("w")?.toIntOrNull()?.let {
+                    kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f
+                } == true && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, savedWidths)
+            val automaticLayout = layout != "fixed" && !savedTrailingGrid
             val explicitRows = if (!automaticLayout && !fields && depth == 0 && !regions.active && position == null &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)

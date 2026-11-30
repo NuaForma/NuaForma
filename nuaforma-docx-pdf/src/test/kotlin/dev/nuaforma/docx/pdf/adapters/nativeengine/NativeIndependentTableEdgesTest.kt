@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableAlignment
+import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -136,6 +137,32 @@ class NativeIndependentTableEdgesTest {
             verticalMerge(sparse = true, continuationText = "Unexpected content"),
         )) {
             assertThrows(NativeDocxReadException::class.java) { readTable(source, mode = 15) }
+        }
+    }
+
+    @Test
+    fun `automatic physical trailing omissions retain their saved grid when each row agrees`() {
+        fun fixture(remainingWidth: Int = 1900, remaining: String = "80", resumeFullRows: Boolean = false): String {
+            fun cell(width: Int, span: Int = 1) = """
+                <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>${if (span == 1) "" else "<w:gridSpan w:val=\"$span\"/>"}</w:tcPr>
+                <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+            """.trimIndent()
+            val filled = "<w:tr>${cell(2000)}${cell(1980, 2)}</w:tr>"
+            val omitted = """
+                <w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="$remaining" w:type="dxa"/></w:trPr>
+                   ${cell(2000)}${cell(remainingWidth)}</w:tr>
+            """.trimIndent()
+            return """<w:tbl><w:tblPr><w:tblW w:w="3980" w:type="dxa"/></w:tblPr><w:tblGrid>
+                <w:gridCol w:w="2000"/><w:gridCol w:w="1900"/><w:gridCol w:w="80"/></w:tblGrid>
+                $filled$omitted${if (resumeFullRows) filled else omitted}</w:tbl>"""
+        }
+
+        val table = readTable(fixture(), mode = 15)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(listOf(100f, 95f, 4f), table.columnWidths)
+        assertEquals(listOf(0, 1, 1), table.rows.map { it.omittedTrailingColumns })
+        for (invalid in listOf(fixture(remainingWidth = 1880), fixture(remaining = "85"), fixture(resumeFullRows = true))) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
         }
     }
 

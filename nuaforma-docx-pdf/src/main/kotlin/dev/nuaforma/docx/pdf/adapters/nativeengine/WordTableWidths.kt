@@ -163,6 +163,28 @@ internal object WordTableWidths {
         }
     }
 
+    fun matchesSavedTrailingOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 2 || widths.size < 2 || widths.last() !in .05f..6f) return false
+        var omitted = false
+        for ((index, row) in rows.withIndex()) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridBefore") != null || properties?.child("wBefore") != null) return false
+            val count = properties?.child("gridAfter")
+            val width = properties?.child("wAfter")
+            val trailing = if (count == null && width == null) {
+                if (omitted) return false
+                0
+            } else {
+                if (index == 0 || count?.attribute(word, "val") != "1" || width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.last()) return false
+                omitted = true
+                1
+            }
+            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = false)) return false
+        }
+        return omitted
+    }
+
     fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
         rows.isNotEmpty() && rows.all { row ->
             row.child("trPr")?.elements().orEmpty().none {

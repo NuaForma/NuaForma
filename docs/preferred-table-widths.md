@@ -219,3 +219,9 @@ A flat page-band table with a single top rule can repeat the same stroke
 on its cells. The inherited and direct widths and colors must match. The
 existing bottom-edge policy remains in effect, including an explicit
 bottom suppression.
+
+Word can retain a complete physical grid in an automatic table whose final
+rows omit one narrow trailing column. The adapter uses that grid only when the
+overall and spanning cell widths agree with it and every omitted width matches
+the saved column. A4 and US Letter Word controls agree with explicitly fixed
+tables, including ordinary wrapping inside a cell.
