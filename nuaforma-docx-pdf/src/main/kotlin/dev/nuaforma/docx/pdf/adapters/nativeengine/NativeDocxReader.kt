@@ -2444,7 +2444,10 @@ internal class NativeDocxReader(
             if (position != null) {
                 source.current = position
                 val spareWidth = contentWidth - widths.sum()
-                val ordinaryBody = depth == 0 && !fields && ranges.size == 1 && table in body.elements() &&
+                val floating = body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
+                val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
+                    ranges.any { (_, blocks) -> table in blocks }
+                val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
                     modernTableAlignment && alignment == PdfTableAlignment.LEFT && indent == 0f
                 val widthFits = when {
                     centeredFloating -> spareWidth in 0f..24f || spareWidth in 24f..72f &&
@@ -2466,7 +2469,6 @@ internal class NativeDocxReader(
                 check(ordinaryBody && (fixedWidth || exactPercentage),
                     if (floatingOffset == null) "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
                     else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
-                val floating = body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
                 val otherObjects = floatingOffset == null && body.descendants().any {
                     it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
                 }

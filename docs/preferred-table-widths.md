@@ -209,3 +209,8 @@ In a qualified flat physical grid, a direct cell edge explicitly set to
 none with zero width suppresses that edge just like a nil declaration.
 It still differs from an omitted cell edge, which may inherit the table
 stroke. A4 and US Letter Word controls verify the two explicit spellings.
+
+A single near-full-width centered floating table can reserve its height in its
+own paginated section, even when a later section uses different paper geometry.
+A4 and US Letter Word controls include a following landscape section and
+document-wide footnotes before or after the table.

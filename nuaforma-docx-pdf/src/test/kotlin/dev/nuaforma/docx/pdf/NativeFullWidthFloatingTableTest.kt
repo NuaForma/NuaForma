@@ -188,6 +188,43 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `one centered floating table stays in its first page sequence before a landscape section`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 460))
+        val xml = parts.getValue(part).decodeToString()
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+        val paper = Regex("""<w:pgSz w:w="([0-9]+)" w:h="([0-9]+)"[^>]*/>""")
+        val landscape = section.replace(paper) { size ->
+            """<w:pgSz w:w="${size.groupValues[2]}" w:h="${size.groupValues[1]}" w:orient="landscape"/>"""
+        }
+        assertTrue(landscape != section)
+        val multiple = xml.replace(section, paragraph("LANDSCAPE_SECTION") + landscape)
+            .replace(paragraph("AFTER_TABLE"), paragraph("AFTER_TABLE").replace("</w:pPr>", "$section</w:pPr>"))
+        val centered = multiple.replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="124"""")
+        fun bytes(source: String) = PdfFixture.zip(parts + (part to source.toByteArray()))
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes(centered))
+        val table = model.pageSequences.first().blocks.filterIsInstance<PdfTable>().single()
+        assertTrue(table.reserveAnchoredTableSpace)
+        assertEquals(6.15f, table.textRelativeTopOffset)
+        assertTrue(model.pageSequences.last().blocks.none { it is PdfTable })
+        Loader.loadPDF(support.generate(bytes(centered), "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val portrait = pdf.getPage(0).mediaBox
+            val rotated = pdf.getPage(1).mediaBox
+            assertEquals(portrait.width, rotated.height, .01f)
+            assertEquals(portrait.height, rotated.width, .01f)
+            val markers = support.positions(pdf, Regex("FIRST_CELL|LANDSCAPE_SECTION"))
+            assertEquals(1, markers.getValue("1:FIRST_CELL").page)
+            assertEquals(2, markers.getValue("2:LANDSCAPE_SECTION").page)
+        }
+        val uncentered = centered.replace(""" w:tblpXSpec="center"""", "")
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes(uncentered))
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
