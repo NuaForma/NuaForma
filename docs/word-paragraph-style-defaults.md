@@ -26,3 +26,12 @@ can likewise name an omitted DefaultParagraphFont parent. With document font
 defaults present and no competing default style, the reader starts from the
 existing document defaults and then applies the child style. Other missing
 parents still produce a source diagnostic.
+
+
+## Implicit font family in themed documents
+
+When the document supplies both paragraph and run defaults but omits the family
+from its run defaults, the reader requests Times New Roman, as in the measured
+Word export. An embedded theme still resolves explicit references to its fonts.
+Run and style font declarations keep their precedence. The requested face must
+pass the same availability, glyph coverage and embedding checks as other fonts.

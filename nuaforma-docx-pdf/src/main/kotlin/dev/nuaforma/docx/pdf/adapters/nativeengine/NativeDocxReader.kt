@@ -460,7 +460,6 @@ internal class NativeDocxReader(
             }
         } ?: emptyMap()
 
-        val implicitFontFamily = if (theme == null) "Times New Roman" else null
         val themeColors = WordThemeColors(theme) { node, message ->
             source.current = node
             throw source.failure(message, provenance[node] ?: activePart)
@@ -517,6 +516,9 @@ internal class NativeDocxReader(
         defaults?.one("pPrDefault")?.let { children(it, setOf("pPr")) }
         val defaultRun = defaults?.one("rPrDefault")?.one("rPr")
         val defaultParagraph = defaults?.one("pPrDefault")?.one("pPr")
+        // A saved theme supplies colors and named fonts, but is not a default font declaration.
+        val implicitFontFamily = if (theme == null ||
+            defaultParagraph != null && defaultRun != null && defaultRun.one("rFonts") == null) "Times New Roman" else null
         val styles = stylesRoot.elements().filter { it.name.localPart == "style" }.associateBy { it.value("styleId") ?: reject("Style without ID") }
         check(styles.size == stylesRoot.elements().count { it.name.localPart == "style" }, "Duplicate style ID")
         val normalStyle = WordParagraphStyleDefaults(context).select(styles.values) { node, message ->

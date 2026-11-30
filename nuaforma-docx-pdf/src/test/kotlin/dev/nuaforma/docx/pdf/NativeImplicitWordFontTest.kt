@@ -32,4 +32,32 @@ class NativeImplicitWordFontTest {
         assertEquals("FONT_MARKER", contents.text)
         assertEquals(setOf("Times New Roman"), fontRequests)
     }
+    @Test
+    fun `an embedded theme does not change the implicit family of complete document defaults`() {
+        val themePart = "word/theme/theme1.xml"
+        val themed = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
+        for ((fontDefaults, expected) in listOf(true to "DejaVu Sans", false to "Times New Roman")) {
+            val parts = PdfFixture.parts()
+            parts[themePart] = PdfFixture.unzip(themed).getValue(themePart)
+            val types = "[Content_Types].xml"
+            val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray()
+            val relationships = "word/_rels/document.xml.rels"
+            val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
+            parts[relationships] = parts.getValue(relationships).decodeToString()
+                .replace("</Relationships>", "$link</Relationships>").toByteArray()
+            val styles = "word/styles.xml"
+            val withoutFamily = Regex("""<w:rFonts\b[^>]*/>""")
+            val explicit = parts.getValue(styles).decodeToString()
+                .replace("</w:docDefaults>", "<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>")
+            parts[styles] = (if (fontDefaults) explicit else explicit.replace(withoutFamily, "")).toByteArray()
+
+            val fontRequests = mutableSetOf<String>()
+            NativeDocxReader(GenerationContext()) { font, _, _ ->
+                fontRequests += font
+                "font"
+            }.read(PdfFixture.zip(parts))
+            assertEquals(setOf(expected), fontRequests)
+        }
+    }
 }
