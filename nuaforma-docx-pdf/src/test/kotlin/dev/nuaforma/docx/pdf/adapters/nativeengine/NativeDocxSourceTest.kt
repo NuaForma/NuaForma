@@ -40,6 +40,31 @@ class NativeDocxSourceTest {
         assertNull(error.documentLocation)
     }
 
+    @Test
+    fun `numbering 3D text effects identify the rejected element in the numbering part`() {
+        val context = GenerationContext(dev.nuaforma.contracts.GenerationLogging(dev.nuaforma.contracts.LoggingMode.DEVELOPMENT))
+        val xml = ConversionXml(context).read("""
+            <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:foreign="urn:foreign">
+                <w:abstractNum><w:lvl><w:rPr><w14:scene3d/><w14:props3d/><foreign:scene3d/></w:rPr></w:lvl></w:abstractNum>
+            </w:numbering>
+        """.trimIndent().toByteArray())
+        val source = NativeDocxSource(context)
+        val part = "word/numbering.xml"
+        source.index(xml, part)
+        val generic = "Unsupported document feature"
+        val effects = xml.descendants().filter { it.name.localPart in setOf("scene3d", "props3d") }.toList()
+        for (effect in effects.take(2)) {
+            source.current = effect
+            val error = source.failure(generic, "package")
+            assertEquals(part, error.part)
+            assertEquals("Word list numbering uses an unsupported 3D text effect", error.sourceContext.explanation)
+            assertTrue(error.sourceContext.path.orEmpty().endsWith("/w:rPr[1]/x:${effect.name.localPart}[1]"))
+        }
+        source.current = effects.last()
+        assertEquals(generic, source.failure(generic, "package").sourceContext.explanation)
+    }
+
     @Test fun `nested table row cell and header coordinates identify actual nodes`() {
         for (part in listOf("word/document.xml", "word/header1.xml", "word/footer1.xml")) {
             val context = GenerationContext(dev.nuaforma.contracts.GenerationLogging(dev.nuaforma.contracts.LoggingMode.DEVELOPMENT))
