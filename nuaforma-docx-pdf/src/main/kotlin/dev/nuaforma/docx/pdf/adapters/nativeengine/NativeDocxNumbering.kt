@@ -7,10 +7,19 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /** Source order owns counters; unused validated definitions do not require render qualification. */
-internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private val focus: (XmlElement) -> Unit = {}, styles: (XmlElement) -> List<XmlElement>) {
+internal class NativeDocxNumbering(
+    root: XmlElement?,
+    body: XmlElement,
+    private val focus: (XmlElement) -> Unit = {},
+    private val isNumberingStyle: (String) -> Boolean = { false },
+    styles: (XmlElement) -> List<XmlElement>,
+) {
     data class Entry(val level: XmlElement, val value: PdfListValue, val alignment: PdfAlignment, val suffix: PdfListSuffix)
-    private data class AbstractList(val levels: List<XmlElement>, val restartAfterSection: Boolean)
-    private data class Instance(val levels: List<XmlElement>, val abstractId: String, val starts: Map<Int, Int>, val restartAfterSection: Boolean)
+    private data class AbstractList(val levels: List<XmlElement>, val restartAfterSection: Boolean, val styleLink: XmlElement?)
+    private data class Instance(
+        val levels: List<XmlElement>, val abstractId: String, val starts: Map<Int, Int>,
+        val restartAfterSection: Boolean, val styleLink: XmlElement?,
+    )
     private data class Story(val frame: Boolean, val section: Int? = null)
     private val entries = IdentityHashMap<XmlElement, Entry>()
     private val inheritedLevelHints = Collections.newSetFromMap(IdentityHashMap<XmlElement, Boolean>())
@@ -58,6 +67,10 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
             val inFrame = p in frames
             require(!inFrame || p in drawingFrames) { "Numbering in legacy text frames is outside the qualified source profile" }
             val instance = requireNotNull(instances[id]) { "Unknown numbering instance" }
+            instance.styleLink?.let { link ->
+                focus(link)
+                throw IllegalArgumentException("Active numbering style links are outside the qualified profile")
+            }
             val level = direct?.second ?: inheritedLevel ?: 0
             require(level in instance.levels.indices) { "Unknown numbering level" }
             require(selectedCount++ < 2_000) { "Source list step budget exceeded" }
@@ -130,7 +143,7 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
         require(nums.size <= 128) { "Numbering instance budget exceeded" }
         for (abstract in root.elements().filter { it.name.localPart == "abstractNum" }) {
             attrs(abstract, setOf("abstractNumId"), allowSectionRestart = true)
-            children(abstract, setOf("nsid", "tmpl", "multiLevelType", "lvl"))
+            children(abstract, setOf("nsid", "tmpl", "multiLevelType", "lvl", "numStyleLink"))
             val restart = when (abstract.attribute(WORD_2012, "restartNumberingAfterBreak")) {
                 null, "0", "false", "off" -> false
                 "1", "true", "on" -> true
@@ -140,10 +153,20 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
             for (meta in abstract.elements().filter { it.name.localPart != "lvl" }) { attrs(meta, setOf("val")); require(meta.elements().isEmpty()) }
             abstract.one("multiLevelType")?.let { require(it.value("val") in setOf("singleLevel", "multilevel", "hybridMultilevel")) }
             val levels = abstract.elements().filter { it.name.localPart == "lvl" }.sortedBy { integer(it.value("ilvl")) }
-            require(levels.size in 1..9 && levels.withIndex().all { (index, level) -> integer(level.value("ilvl")) == index }) { "Noncontiguous numbering levels" }
+            val styleLink = abstract.one("numStyleLink")
+            if (styleLink != null) {
+                focus(styleLink)
+                val name = styleLink.value("val")
+                require(name != null && name.isNotBlank() && name.length <= 253 && isNumberingStyle(name)) { "Unknown numbering style link" }
+                require(levels.isEmpty()) { "Numbering style links with explicit levels are outside the qualified profile" }
+            } else {
+                require(levels.size in 1..9 && levels.withIndex().all { (index, level) -> integer(level.value("ilvl")) == index }) {
+                    "Noncontiguous numbering levels"
+                }
+            }
             levels.forEach(::validateLevel)
             focus(abstract)
-            require(abstracts.put(id(abstract.value("abstractNumId")), AbstractList(levels, restart)) == null) { "Duplicate abstract numbering" }
+            require(abstracts.put(id(abstract.value("abstractNumId")), AbstractList(levels, restart, styleLink)) == null) { "Duplicate abstract numbering" }
         }
         val result = linkedMapOf<String, Instance>()
         for (num in nums) {
@@ -166,7 +189,7 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
                 override.one("startOverride")?.let { attrs(it, setOf("val")); children(it, emptySet()); starts[index] = integer(it.value("val")) }
             }
             focus(num)
-            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap(), definition.restartAfterSection)) == null) { "Duplicate numbering instance" }
+            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap(), definition.restartAfterSection, definition.styleLink)) == null) { "Duplicate numbering instance" }
         }
         return result
     }

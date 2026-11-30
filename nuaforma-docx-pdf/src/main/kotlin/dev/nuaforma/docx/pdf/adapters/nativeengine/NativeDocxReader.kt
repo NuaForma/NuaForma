@@ -546,7 +546,9 @@ internal class NativeDocxReader(
         val numbering = try {
             NativeDocxNumbering(parts["word/numbering.xml"]?.let { parse(it, "word/numbering.xml") }, body, focus = { node ->
                 context.checkActive(); source.current = node; activePart = provenance[node] ?: activePart
-            }) { paragraph -> chain(paragraph.one("pPr")?.one("pStyle")?.value("val") ?: normal, "paragraph") }
+            }, isNumberingStyle = { id -> styles[id]?.value("type") == "numbering" }) { paragraph ->
+                chain(paragraph.one("pPr")?.one("pStyle")?.value("val") ?: normal, "paragraph")
+            }
         } catch (error: NativeDocxReadException) {
             throw error
         } catch (error: IllegalArgumentException) {

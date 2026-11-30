@@ -105,6 +105,31 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `unused numbering style references retain other lists and active references remain unsupported`() {
+        val link = """<w:numStyleLink w:val="NumberingStyle"/>"""
+        val abstract = """<w:abstractNum w:abstractNumId="9">$link</w:abstractNum>"""
+        val instance = """<w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
+        val styles = { name: String -> name == "NumberingStyle" }
+        val plain = body(paragraph() + paragraph())
+        val numbers = NativeDocxNumbering(root(abstract + instance), plain, isNumberingStyle = styles) { emptyList() }
+        assertEquals(listOf("1.", "2."), plain.elements().map { requireNotNull(numbers.entry(it)).value.text })
+
+        var focused: XmlElement? = null
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxNumbering(root(abstract + instance), body(paragraph(9)), { focused = it }, styles) { emptyList() }
+        }
+        assertTrue(failure.message.orEmpty().startsWith("Active numbering style links"))
+        assertEquals("numStyleLink", focused?.name?.localPart)
+
+        for (invalid in listOf(abstract.replace("NumberingStyle", "Unknown"), abstract.replace(link, link + link),
+            abstract.replace(link, link + level(0)), abstract.replace(link, link.replace("/>", " bad=\"1\"/>")))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                NativeDocxNumbering(root(invalid + instance), plain, isNumberingStyle = styles) { emptyList() }
+            }
+        }
+    }
+
+    @Test
     fun `resolver failures identify the first failing paragraph rather than the last style or later step`() {
         val p = body(paragraph() + paragraph() + paragraph() + paragraph())
         var focused: XmlElement? = null

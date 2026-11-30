@@ -56,3 +56,7 @@ its unused Word list gallery. A selected ordinal list still reports an
 unsupported numbering format until its locale-dependent suffixes are qualified.
 
 [WordprocessingML numbering formats](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.numberformatvalues?view=openxml-3.0.1)
+
+An unused, level-free Word numbering proxy may reference an existing
+numbering style. The source reader validates the reference, and a list that
+actually selects the proxy still reports an unsupported numbering style link.

@@ -55,7 +55,7 @@ internal class WordNumberingMetadata(private val context: GenerationContext) {
     fun validateDefinitionNamesSource(root: XmlElement, failure: (XmlElement) -> NativeDocxReadException) {
         if (root.name.namespaceURI != word || root.name.localPart != "numbering") throw failure(root)
         for (definition in root.elements().filter { it.name.localPart == "abstractNum" }) {
-            val names = definition.elements().filter { it.name.localPart in setOf("styleLink", "name") }
+            val names = definition.elements().filter { it.name.localPart in setOf("styleLink", "numStyleLink", "name") }
             val duplicate = names.groupBy { it.name.localPart }.values.firstOrNull { it.size > 1 }
             if (duplicate != null) throw failure(duplicate[1])
             for (node in names) {

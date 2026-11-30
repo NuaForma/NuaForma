@@ -103,4 +103,20 @@ class WordNumberingMetadataTest {
         assertTrue(root.elements().all { it.attributes.isNotEmpty() })
     }
 
+
+    @Test
+    fun `numbering style proxy stays available and malformed raw proxy markup is rejected`() {
+        val reference = """<w:numStyleLink w:val="NumberingStyle"/>"""
+        fun abstract(content: String) = """<w:abstractNum w:abstractNumId="8">$content</w:abstractNum>"""
+        val retained = normalize(abstract(reference)).elements().single().elements().single()
+        assertEquals("numStyleLink", retained.name.localPart)
+        assertEquals("NumberingStyle", retained.attribute(word, "val"))
+
+        for (bad in listOf(reference + reference, reference.replace("/>", """>template</w:numStyleLink>"""),
+            reference.replace("""w:val="NumberingStyle"""", """w:val=" """"),
+            reference.replace("/>", """ extra="1"/>"""))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(abstract(bad)) }
+        }
+    }
+
 }
