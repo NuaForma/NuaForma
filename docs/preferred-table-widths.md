@@ -242,3 +242,10 @@ and US Letter. On those controls the endpoints of long horizontal strokes
 differed from Word by up to 1.32 points. The engine keeps separate dash runs
 at adjacent cell boundaries and applies Word's low conflict weight for
 dashed edges. [Microsoft's cell border precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+
+
+A fixed body table saved with a percentage preference can retain a trailing
+omission expressed as a percentage. The saved percentage must agree, within
+half its source unit, with the omitted portion of the physical grid. A
+25-page Word control retained the same appearance when the two qualified
+omissions used the corresponding explicit twip widths.

@@ -1978,7 +1978,8 @@ internal class NativeDocxReader(
                 val rowProperties = row.one("trPr")
                 rowProperties?.let { children(it, setOf("cantSplit", "tblHeader", "trHeight", "jc",
                     "gridBefore", "gridAfter", "wBefore", "wAfter")) }
-                val (leading, trailing) = WordTableOmittedGrid.read(rowProperties, widths) { origin, message ->
+                val (leading, trailing) = WordTableOmittedGrid.read(rowProperties, widths,
+                    allowTrailingPercentage = !automaticLayout && depth == 0 && !fields && tableWidth?.value("type") == "pct") { origin, message ->
                     source.current = origin
                     reject(message)
                 }
