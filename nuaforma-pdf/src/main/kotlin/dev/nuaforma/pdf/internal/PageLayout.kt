@@ -56,7 +56,7 @@ internal object PageLayouter {
     private val unshapedForbiddenTypes = setOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(), Character.UNASSIGNED.toInt(), Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> Pair<Float, Float>)? = null, measurement: Boolean = false,
-        permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f): PageLayout {
+        permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -121,13 +121,22 @@ internal object PageLayouter {
                     val marginMarker = permitMarginOverflow && lineArea == null && format.textDirection == null &&
                         format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label?.alignment == PdfAlignment.LEFT &&
                         label.suffix == PdfListSuffix.TAB && markerLeft < -.001f && markerEnd <= format.leftIndent + .001f
-                    if (label != null && markerLeft < -.001f && !marginMarker)
-                        overflow("List marker exceeds left boundary", -markerLeft, 0f)
+                    val paddedMarker = leftMarkerAllowance > 0f && markerLeft < -.001f && lineArea == null &&
+                        format.textDirection == null && format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        label != null && label.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) &&
+                        label.suffix == PdfListSuffix.TAB && label.tabStop == null &&
+                        !label.style.underline && !label.style.strikethrough && label.style.background == null &&
+                        measurer.ink(label.value.text, label.style).let { ink ->
+                            markerLeft + minOf(0f, ink.inkLeft) >= -leftMarkerAllowance - .001f &&
+                                markerLeft + maxOf(ink.width, ink.inkRight) <= format.leftIndent + .001f
+                        }
+                    if (label != null && markerLeft < -.001f && !marginMarker && !paddedMarker)
+                        overflow("List marker exceeds left boundary", -markerLeft, leftMarkerAllowance)
                     if (label != null && markerEnd > width - format.rightIndent + .001f) overflow("List marker exceeds right boundary", markerEnd, width - format.rightIndent)
                     val firstTextLeft = if (label == null) format.leftIndent + format.firstLineIndent else when (label.suffix) {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
-                        PdfListSuffix.TAB -> if (marginMarker) format.leftIndent else label.tabStop?.takeIf { it > markerEnd + .001f }
+                        PdfListSuffix.TAB -> if (marginMarker || paddedMarker) format.leftIndent else label.tabStop?.takeIf { it > markerEnd + .001f }
                             ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
                     }
                     top += ParagraphSpacing.before(block, previousAfter, top <= page.margins.top + .001f)
@@ -248,7 +257,7 @@ internal object PageLayouter {
                         val remaining = availableWidth() - lineWidth
                         val prefix = (label?.value?.text?.length ?: 0) + if (label == null || label.suffix == PdfListSuffix.NOTHING) 0 else 1
                         if (firstLine && label != null && !deferredListLabel) elements += PositionedText(label.value.text, label.style, page.margins.left + area().first + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
-                            physicalLeftOverhang = (-markerLeft).takeIf { marginMarker })
+                            physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
                         var x = page.margins.left + lineLeft() + when (format.alignment) {
                             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
                             PdfAlignment.CENTER -> remaining / 2

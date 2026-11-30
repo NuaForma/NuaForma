@@ -90,6 +90,44 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `centered and right aligned cell list markers may occupy verified padding`() {
+        val label = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, PdfAlignment.CENTER, PdfListSuffix.TAB)
+        val format = PdfParagraphFormat(leftIndent = 25f, firstLineIndent = -25f, exactLineHeight = 10f)
+
+        fun cell(marker: PdfListLabel, padding: Float): PdfTable = PdfTable(
+            listOf(70f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("a", format, marker)))))),
+            cellMargins = PdfMargins(0f, 0f, 0f, padding), border = PdfBorder(.5f, PdfColor(0, 0, 0)),
+        )
+
+        for ((marker, padding, overlap) in listOf(
+            Triple(label, 11f, 10f),
+            Triple(label.copy(alignment = PdfAlignment.RIGHT), 21f, 20f),
+        )) {
+            val result = DocumentLayouter.plain(PdfDocument(page, listOf(cell(marker, padding)), PdfFlow()), measurer, PdfRenderControl())
+            val text = result.pages.single().elements.filterIsInstance<PositionedText>()
+            assertEquals(10f + padding - overlap, text.single { it.text == "1." }.x, .002f)
+            assertEquals(10f + padding + 25f, text.single { it.text == "a" }.x, .002f)
+        }
+
+        failure("List marker exceeds left boundary", 10f, 8.75f) {
+            TableLayouter.measure(cell(label, 9f), measurer, 80f)
+        }
+        failure("List marker exceeds left boundary", 10f, 10.75f) {
+            TableLayouter.measure(cell(label.copy(tabStop = 28f), 11f), measurer, 80f)
+        }
+
+        val thin = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val thick = PdfEdgeStroke(PdfBorder(2f, PdfColor(0, 0, 0)), priority = 1)
+        val neighbor = PdfTableCell(listOf(paragraph("b")), borders = PdfCellBorders(right = thick))
+        val numbered = PdfTableCell(listOf(paragraph("a", format, label)), borders = PdfCellBorders(left = thin))
+        val adjacent = PdfTable(listOf(30f, 50f), listOf(PdfTableRow(listOf(neighbor, numbered))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 10.5f))
+        failure("List marker exceeds left boundary", 10f, 9.5f) {
+            TableLayouter.measure(adjacent, measurer, 80f)
+        }
+    }
+
+    @Test
     fun `tables report which edge exceeds the available geometry`() {
         fun table(width: Float, indent: Float = 0f, border: PdfBorder? = null) =
             PdfTable(listOf(width), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph()))))),

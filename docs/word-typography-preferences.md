@@ -184,3 +184,11 @@ advance. The line spans the full gap when a tab has leader dots or sits at
 the end of the line. Ordinary trailing spaces still follow their own
 compatibility setting. The underline follows the tab position after
 template replacement.
+
+## Hanging list markers in table cells
+
+A centered or right-aligned list marker in an ordinary body table cell may
+extend into the left padding when its measured advance and ink clear the
+border and the start of the text. The first line begins at the paragraph's
+continuation indent. A4 and US Letter Word exports cover both alignments.
+The layout checks still reject markers that exceed the available padding.

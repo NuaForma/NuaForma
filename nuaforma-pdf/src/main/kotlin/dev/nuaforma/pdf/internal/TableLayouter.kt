@@ -108,9 +108,13 @@ internal object TableLayouter {
             }
         }
         val frame = table.cellMargins.top + table.cellMargins.bottom + (table.border?.width ?: 0f)
+        val paddedMarkers = depth == 0 && !band
+        // Retain clearance even when a wider neighboring stroke wins edge resolution.
+        val markerClearance = if (paddedMarkers) (styles.maxOfOrNull { it.width } ?: 0f) / 2f else 0f
         val cells = table.placements().map { placement ->
             PageLayouter.checkCancellation()
             val margins = placement.cell.margins ?: table.cellMargins
+            val leftMarkerAllowance = if (paddedMarkers) (margins.left - markerClearance).coerceAtLeast(0f) else 0f
             val adjustment = savedGrid?.lineWidthAdjustments?.get(placement.row to placement.column) ?: 0f
             val width = table.columnWidths.subList(placement.column, placement.column + placement.cell.columnSpan).sum() -
                 margins.left - margins.right + adjustment
@@ -147,7 +151,8 @@ internal object TableLayouter {
                             else -> shapeFree
                         }
                         val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
-                            next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true)
+                            next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
+                            leftMarkerAllowance = leftMarkerAllowance)
                         if (p.lines.size > 1 && block.format.keepLines && (!canKeepParagraphs || placement.cell.columnSpan != 1))
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
