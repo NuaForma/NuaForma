@@ -111,6 +111,52 @@ class NativeThemedTableBorderTest {
         }
     }
 
+    @Test
+    fun `a horizontal merge keeps a row style shared by all its columns`() {
+        val support = NativeWordFeatureSupport(temporary)
+        fun image(source: ByteArray) = Loader.loadPDF(support.generate(source, "standard"))
+            .use { PDFRenderer(it).renderImageWithDPI(0, 96f) }
+
+        assertImagesMatch(image(conditionalSpan(support, styled = false)), image(conditionalSpan(support, styled = true))) {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        val conflicting = conditionalSpan(support, styled = true, incompatible = true)
+        val failure = assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }.read(conflicting)
+        }
+        org.junit.jupiter.api.Assertions.assertEquals("Merged conditional table regions are not qualified", failure.message)
+    }
+
+    private fun conditionalSpan(support: NativeWordFeatureSupport, styled: Boolean, incompatible: Boolean = false): ByteArray {
+        val parts = PdfFixture.unzip(support.bytes("/floating-drawings/control/a4/source.docx")).toMutableMap()
+        val styles = "word/styles.xml"
+        val shading = """<w:shd w:val="clear" w:color="auto" w:fill="DCEEFA"/>"""
+        val row = """<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr><w:tcPr>$shading</w:tcPr></w:tblStylePr>"""
+        val edge = """<w:tblStylePr w:type="firstCol"><w:tcPr><w:shd w:val="clear" w:fill="D83E21"/></w:tcPr></w:tblStylePr>"""
+        val regions = row.takeIf { styled }.orEmpty() + edge.takeIf { incompatible }.orEmpty()
+        val style = """<w:style w:type="table" w:styleId="RowTint"><w:name w:val="Row tint"/>$regions</w:style>"""
+        parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", "$style</w:styles>").toByteArray()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("""<w:compatSetting[^>]*w:name="compatibilityMode"[^>]*/>"""), "")
+            .let { xml -> if ("</w:compat>" in xml) xml.replace("</w:compat>", "$mode</w:compat>") else xml.replace("</w:settings>", "<w:compat>$mode</w:compat></w:settings>") }.toByteArray()
+        val doc = parts.getValue(part).decodeToString()
+        val directFill = shading.takeUnless { styled }.orEmpty()
+        val directBold = "<w:rPr><w:b/></w:rPr>".takeUnless { styled }.orEmpty()
+        val cell = """<w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>CELL</w:t></w:r></w:p></w:tc>"""
+        val body = """
+            <w:body><w:tbl><w:tblPr><w:tblStyle w:val="RowTint"/><w:tblW w:w="5200" w:type="dxa"/>
+            <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2600"/><w:gridCol w:w="2600"/></w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="5200" w:type="dxa"/><w:gridSpan w:val="2"/>$directFill</w:tcPr>
+            <w:p><w:r>$directBold<w:t>MERGED_HEADER</w:t></w:r></w:p></w:tc></w:tr><w:tr>$cell$cell</w:tr></w:tbl>
+        """.trimIndent()
+        parts[part] = (doc.substringBefore("<w:body>") + body + "<w:sectPr>" + doc.substringAfter("<w:sectPr>")).toByteArray()
+        return PdfFixture.zip(parts)
+    }
     private fun sharedEdge(xml: String, left: String, right: String): String {
         val original = fixture(xml, false, """w:color="000000"""")
         val leftEdge = """<w:tcBorders><w:right $left/></w:tcBorders>"""

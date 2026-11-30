@@ -1930,9 +1930,14 @@ internal class NativeDocxReader(
                     children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark"))
                     val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
                     check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
-                    check(!regions.active || cp.one("vMerge") == null && (span == 1 || bottomOnly && regions.supportsHorizontalSpans()),
-                        "Merged conditional table regions are not qualified")
                     val cellStyles = regions.layers(rowIndex, column, span)
+                    val uniformHorizontalRegion = regions.active && span > 1 && depth == 0 && !fields &&
+                        position == null && modernTableAlignment && (column until column + span).all { slot ->
+                            regions.layers(rowIndex, slot) == cellStyles
+                        }
+                    check(!regions.active || cp.one("vMerge") == null &&
+                        (span == 1 || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
+                        "Merged conditional table regions are not qualified")
                     val cellProperties = cellStyles.mapNotNull { it.one("tcPr") } + cp
                     val marginDeclarations = cellProperties.mapNotNull { it.one("tcMar") }
                     val effectiveMargins = WordCellMargins.resolve(marginDeclarations, padding) { origin, message ->

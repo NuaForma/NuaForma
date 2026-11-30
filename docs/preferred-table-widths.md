@@ -190,3 +190,11 @@ use top, center or bottom alignment within that fragment. Content split across
 fragments starts at the top of each fragment. The available height includes
 the row frame, and cell content keeps its existing clipping bounds. Word
 exports on A4 and US Letter cover each alignment with a shorter sibling cell.
+
+## Uniform conditional styles across a column span
+
+A horizontal span in a modern body table can retain its conditional formatting
+when each covered grid slot resolves to the same table-style layers. A span
+whose slots select different layers retains its diagnostic. A4 and US Letter
+Word exports confirm the shared row fill and text formatting against a directly
+formatted control.
