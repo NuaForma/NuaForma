@@ -80,16 +80,32 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
         for (cell in cells) {
             context.checkActive()
             val content = cell.elements().dropWhile { isWord(it, "tcPr") }
-            val ends = content.takeWhile { isWord(it, "bookmarkEnd") }
-            focus(cell.elements().first { it.name.localPart == "bookmarkEnd" })
-            val paragraph = content.getOrNull(ends.size)?.takeIf { isWord(it, "p") }
-                ?: reject("Cell bookmark ends require an adjacent leading paragraph")
-            if (ends.isEmpty() || content.drop(ends.size).any { it.name.localPart == "bookmarkEnd" })
-                reject("Cell bookmark ends must precede the first paragraph")
-            val properties = paragraph.elements().firstOrNull()?.takeIf { isWord(it, "pPr") }
-            val index = properties?.let { paragraph.children.indexOf(it) + 1 } ?: 0
-            cell.children.removeAll(ends.toSet())
-            paragraph.children.addAll(index, ends)
+            val moved = mutableSetOf<XmlElement>()
+            var cursor = 0
+            while (cursor < content.size) {
+                context.checkActive()
+                if (!isWord(content[cursor], "bookmarkEnd")) {
+                    cursor++
+                    continue
+                }
+                val previous = content.getOrNull(cursor - 1)
+                val start = cursor
+                while (cursor < content.size && isWord(content[cursor], "bookmarkEnd")) cursor++
+                val ends = content.subList(start, cursor)
+                focus(ends.first())
+                val next = content.getOrNull(cursor)?.takeIf { isWord(it, "p") }
+                    ?: reject("Cell bookmark ends require an adjacent following paragraph")
+                if (previous == null) {
+                    val properties = next.elements().firstOrNull()?.takeIf { isWord(it, "pPr") }
+                    val index = properties?.let { next.children.indexOf(it) + 1 } ?: 0
+                    next.children.addAll(index, ends)
+                } else {
+                    if (!isWord(previous, "p")) reject("Interior cell bookmark ends must follow a paragraph")
+                    previous.children.addAll(ends)
+                }
+                moved.addAll(ends)
+            }
+            cell.children.removeAll(moved)
         }
         for (body in bodies) normalizeBody(body, focus, reject)
         return blockEndedRanges

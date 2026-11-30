@@ -116,3 +116,8 @@ The private local corpus still produces 10 complete PDFs from 250 inputs; nine f
 Unreleased source #294 treats qualified ASCII Word SEQ identifiers case-insensitively across increments, repeats and restarts. Counter identity is resolved in the private DOCX adapter with a locale-independent comparison. Original field instructions and stored cache bytes remain intact during Playground cleanup. The shared PDF model retains its existing identifier semantics, and bookmark/property/template names retain their existing handling.
 
 Four exact-source A4/Letter Word exports cover mixed-case and canonical controls with the sequence values 1, 2, 2, 7, 8. The Word variants have identical pixels at 144 dpi; two initial native pages were visually reviewed. Provider regressions compare complete text, page dimensions, embedded fonts, Word marker geometry and immutable native pixels across all four PDF profiles on a representative case. Reproduce source parts with `python tools/pdf-evaluation/own-engine/build_sequence_identity_fixtures.py --base nuaforma-docx-pdf/src/test/resources --output build/sequence-identity-sources`. Combined qualification passed the normal full build with 1,781 tests, seven actual HTTP sequence cases and two actual Playground cleanup/reuse cases. The combined four-fix HTTP/Playground group retains sixty exact native golden pages and Word anchor differences below 0.21 points; source counter instructions remain unchanged.
+
+A bookmark end stored between two paragraphs in the same table cell closes at
+the preceding paragraph. The PDF keeps the existing text, paragraph count and
+link destination. Block-ended text-reference ranges still require separate
+support. A4 and US Letter Word exports match equivalent inline bookmark ends.
