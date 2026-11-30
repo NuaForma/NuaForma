@@ -29,3 +29,10 @@ Playground impact: the existing generation path benefits when callers supply the
 Source #261 measures nonprinting font metrics without encoding an ASCII space. A symbol font can therefore establish a natural or minimum line box even when its character map has no space. Printed spaces and list-space suffixes still require a real encodable glyph; missing fonts and glyphs remain explicit failures.
 
 The builder’s `--automatic-lines` option reproduces the `private-glyph-natural-lines` controls on A4 and Letter. The assigned-alias Word reference retains the expected physical font; original private Unicode text is preserved and its raster matches the assigned control exactly. The maximum measured glyph difference is 0.178 points horizontally, 0.058 vertically and 0.040 in width. Both full and subset embedding are exercised across all four PDF profiles.
+
+## Explicit symbols in page bands
+
+An explicit Word symbol in an ordinary header or footer uses the named physical
+font and retains its private-use character, matching the body symbol path.
+Linked symbol runs retain their diagnostic. A4 and US Letter Word controls
+compare the printed symbol with a literal glyph in both page bands.

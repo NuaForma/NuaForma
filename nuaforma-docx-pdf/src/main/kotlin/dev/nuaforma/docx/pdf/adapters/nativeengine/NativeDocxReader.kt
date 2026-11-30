@@ -870,7 +870,8 @@ internal class NativeDocxReader(
                     source.current = symbol
                     attributes(symbol, setOf("font", "char"))
                     children(symbol, emptySet())
-                    check(!fields && currentNoteKind == null && geometry.direction == null && runFace.rtl != true &&
+                    val ordinaryPageBand = fields && link == null && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml"))
+                    check((!fields || ordinaryPageBand) && currentNoteKind == null && geometry.direction == null && runFace.rtl != true &&
                         storedFormat == null && symbol.children.all { it is XmlText && it.text.isBlank() },
                         "Symbols require qualified ordinary text")
                     val family = symbol.value("font")?.takeIf { it.isNotBlank() && it.length <= 128 && it.none(Char::isISOControl) }

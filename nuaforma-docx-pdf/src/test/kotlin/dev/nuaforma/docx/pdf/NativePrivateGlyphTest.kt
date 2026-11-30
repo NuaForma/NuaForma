@@ -158,6 +158,60 @@ class NativePrivateGlyphTest {
     }
 
     @Test
+    fun `page-band table symbols keep their explicit named glyph`() {
+        val provider = configured(PdfFontEmbedding.SUBSET)
+        val effects = """<w:color w:val="336699"/>"""
+        val symbol = """<w:r><w:rPr>$effects</w:rPr><w:sym w:font="Font Awesome 6 Free Solid" w:char="F0A1"/></w:r>"""
+        val literal = """<w:r><w:rPr><w:rFonts w:ascii="Font Awesome 6 Free Solid" w:hAnsi="Font Awesome 6 Free Solid"/>
+            $effects</w:rPr><w:t>&#xF0A1;</w:t></w:r>"""
+        for (band in listOf("header", "footer")) {
+            val expected = generate(provider, pageBandSymbolFixture(band, literal), "standard")
+            val actual = generate(provider, pageBandSymbolFixture(band, symbol), "standard")
+            Loader.loadPDF(expected).use { pua ->
+                Loader.loadPDF(actual).use { wordSymbol ->
+                    assertEquals(1, glyphs(wordSymbol).count { it.unicode == "\uF0A1" })
+                    assertImagesMatch(PDFRenderer(pua).renderImageWithDPI(0, 96f),
+                        PDFRenderer(wordSymbol).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pageBandSymbolFixture(band: String, run: String): ByteArray {
+        val parts = PdfFixture.parts()
+        val styles = "word/styles.xml"
+        parts[styles] = parts.getValue(styles).decodeToString().replace("DejaVu Sans", "Liberation Sans").toByteArray()
+        val doc = "word/document.xml"
+        val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val reference = """<w:${band}Reference xmlns:r="$rel" w:type="default" r:id="rIdSymbolBand"/>"""
+        parts[doc] = parts.getValue(doc).decodeToString()
+            .replace("<w:t>Hello {name}</w:t>", "<w:t>Body text</w:t>")
+            .replace("<w:sectPr>", "<w:sectPr>$reference")
+            .replace("<w:pgMar ", """<w:pgMar w:header="720" w:footer="720" """).toByteArray()
+        val root = if (band == "header") "hdr" else "ftr"
+        val name = "${band}1.xml"
+        parts["word/$name"] = """
+            <w:$root xmlns:w="${PdfFixture.W}"><w:tbl><w:tblPr><w:tblW w:w="3200" w:type="dxa"/>
+            <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/></w:tcPr><w:p>$run</w:p></w:tc></w:tr>
+            </w:tbl></w:$root>
+        """.trimIndent().toByteArray()
+        val types = "[Content_Types].xml"
+        val override = """<Override PartName="/word/$name" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.$band+xml"/>"""
+        parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$override</Types>").toByteArray()
+        val relationships = "word/_rels/document.xml.rels"
+        val target = """<Relationship Id="rIdSymbolBand" Type="$rel/$band" Target="$name"/>"""
+        parts[relationships] = parts.getValue(relationships).decodeToString()
+            .replace("</Relationships>", "$target</Relationships>").toByteArray()
+        return PdfFixture.zip(parts)
+    }
+    @Test
     fun `a missing symbol family fails without publishing bytes instead of selecting another font`() {
         val output = ByteArrayOutputStream()
         val source = bytes("/private-glyphs/a4/source.docx")
