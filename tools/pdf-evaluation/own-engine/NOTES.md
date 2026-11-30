@@ -55,3 +55,11 @@ A Word footnote or endnote part with only separator and continuation
 policies may retain up to eight empty paragraphs after a qualified rule.
 A missing or malformed rule still reports a source diagnostic. Parts
 with actual note definitions retain the existing spacing rules.
+
+
+## Section restart with one referenced footnote
+
+If the whole document references just one footnote, the reader accepts a section-local
+`numRestart="eachSect"` policy. A restart cannot change the ordinal in this case.
+The document-wide starting value and number format still apply. Other section-local
+numbering overrides and cases with multiple referenced footnotes retain the existing checks.

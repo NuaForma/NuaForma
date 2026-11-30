@@ -177,6 +177,25 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
+    fun `a section restart preserves the only owning footnote in either section`() {
+        val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+        val sectionGeometry = """<w:pgSz w:w="11906" w:h="16838"/>
+            <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"""
+        val restart = """<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>"""
+        fun section(policy: String = "") = "<w:sectPr>$policy$sectionGeometry</w:sectPr>"
+        val call = """<w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"""
+        for (beforeBoundary in listOf(true, false)) {
+            val first = "<w:p><w:r><w:t>FIRST</w:t></w:r>" + call.takeIf { beforeBoundary }.orEmpty() + "</w:p>"
+            val second = "<w:p><w:r><w:t>SECOND</w:t></w:r>" + call.takeUnless { beforeBoundary }.orEmpty() + "</w:p>"
+            val content = first + "<w:p><w:pPr>${section()}</w:pPr></w:p>" + second + section(restart)
+            parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$content</w:body></w:document>""".toByteArray()
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            assertEquals(2, model.pageSequences.size)
+            assertEquals("1", model.notes.single().number.text)
+        }
+    }
+
+    @Test
     fun `active footnote restarts and section-specific policies remain explicit source failures`() {
         val original = PdfFixture.unzip(source(false, true)).toMutableMap()
         val xml = original.getValue("word/document.xml").decodeToString()

@@ -3132,7 +3132,11 @@ internal class NativeDocxReader(
             for ((section, _) in ranges) {
                 val policy = section.one("footnotePr") ?: continue
                 source.current = policy
-                reject("Multiple sections require the same document-wide footnote policy")
+                val restart = policy.one("numRestart")
+                // A restart cannot change the number of the only referenced footnote.
+                check(notes.size == 1 && restart?.value("val") == "eachSect" && policy.elements().singleOrNull() === restart,
+                    "Multiple sections require the same document-wide footnote policy")
+                NativeDocxNotes.properties(policy, PdfNoteKind.FOOTNOTE, noteNumbering.getValue(PdfNoteKind.FOOTNOTE), ::reject)
             }
             val restart = parsed["word/settings.xml"]?.one("footnotePr")?.one("numRestart")
             if (restart != null && restart.value("val") != "continuous") {
