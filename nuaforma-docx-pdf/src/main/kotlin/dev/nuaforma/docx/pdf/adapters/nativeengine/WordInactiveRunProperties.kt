@@ -17,6 +17,7 @@ internal object WordInactiveRunProperties {
             if (root.name == QName(word, "numbering")) {
                 val fills = properties.elements().filter { it.name == QName(word14, "textFill") }
                 if (fills.size > 1) reject(fills[1], "Duplicate original Word numbering text fill")
+                WordNumberingDisplayDefaults.validateSource(properties, reject)
                 val effects = properties.elements().filter { it.name.localPart == "effect" }
                 if (effects.size > 1) reject(effects[1], "Duplicate original Word numbering effect")
                 for (effect in effects) {
@@ -49,6 +50,7 @@ internal object WordInactiveRunProperties {
                 changed = true
             }
             if (root.name == QName(word, "numbering")) {
+                if (WordNumberingDisplayDefaults.normalize(properties)) changed = true
                 val effect = properties.elements().singleOrNull { it.name == QName(word, "effect") }
                 if (effect != null) {
                     properties.children.remove(effect)

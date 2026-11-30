@@ -201,3 +201,8 @@ and centered markers. Other tab intervals keep their existing rules.
 
 An explicit Word numbering text effect of none keeps ordinary marker paint.
 Malformed or active text effects retain their source diagnostic.
+
+Word list markers may carry saved defaults for an inactive glow, transparent
+reflection, ordinary digit forms and unused OpenType alternates. For the
+qualified structures the PDF keeps ordinary marker geometry. Visible effects
+and 3D scene properties retain their source diagnostics.

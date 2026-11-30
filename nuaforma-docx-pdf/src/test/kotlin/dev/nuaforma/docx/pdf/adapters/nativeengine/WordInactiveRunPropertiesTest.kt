@@ -176,4 +176,36 @@ class WordInactiveRunPropertiesTest {
         }
     }
 
+
+    @Test
+    fun `saved numbering display defaults retain visible effects and malformed duplicates for rejection`() {
+        val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        val glow = """<x:glow x:rad="0"><x:srgbClr x:val="000000"/></x:glow>"""
+        val reflection = """<x:reflection x:blurRad="0" x:stA="0" x:stPos="0" x:endA="0" x:endPos="0"
+            x:dist="0" x:dir="0" x:fadeDir="0" x:sx="0" x:sy="0" x:kx="0" x:ky="0" x:algn="none"/>"""
+        val scene = """<x:scene3d><x:camera x:prst="orthographicFront"/><x:lightRig x:rig="threePt" x:dir="t">
+            <x:rot x:lat="0" x:lon="0" x:rev="0"/></x:lightRig></x:scene3d>"""
+        val material = """<x:props3d x:extrusionH="0" x:contourW="0" x:prstMaterial="none"/>"""
+        val type = """<x:numForm x:val="default"/><x:numSpacing x:val="default"/><x:stylisticSets/><x:cntxtAlts x:val="0"/>"""
+        val exposed = """<w:specVanish w:val="0"/>"""
+        fun numbering(content: String) = xml.read("""
+            <w:numbering xmlns:w="$word" xmlns:x="$word14"><w:abstractNum><w:lvl><w:rPr>
+            $content</w:rPr></w:lvl></w:abstractNum></w:numbering>
+        """.trimIndent().toByteArray())
+        fun remaining(input: XmlElement) = input.descendants().single { it.name.localPart == "rPr" }.elements().map { it.name.localPart }
+
+        val input = numbering(glow + reflection + type + exposed)
+        assertTrue(WordInactiveRunProperties.normalizeSource(input, ::reject))
+        assertTrue(remaining(input).isEmpty())
+
+        val active = numbering(glow.replace("rad=\"0\"", "rad=\"50000\"") +
+            reflection.replace("stA=\"0\"", "stA=\"40000\"") + scene +
+            material.replace("extrusionH=\"0\"", "extrusionH=\"100\"") + type + exposed)
+        assertTrue(WordInactiveRunProperties.normalizeSource(active, ::reject))
+        assertEquals(listOf("glow", "reflection", "scene3d", "props3d"), remaining(active))
+        assertThrows(NativeDocxReadException::class.java) {
+            WordInactiveRunProperties.normalizeSource(numbering(glow + glow), ::reject)
+        }
+    }
+
 }
