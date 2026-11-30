@@ -192,3 +192,9 @@ extend into the left padding when its measured advance and ink clear the
 border and the start of the text. The first line begins at the paragraph's
 continuation indent. A4 and US Letter Word exports cover both alignments.
 The layout checks still reject markers that exceed the available padding.
+
+In a modern body table cell with the half-inch default tab interval, an
+ordinary hanging list without an explicit stop uses its paragraph indent for
+the first line if the measured marker ends before that indent. Otherwise it
+advances to the default tab grid. A4 and US Letter Word exports cover left
+and centered markers. Other tab intervals keep their existing rules.

@@ -1131,8 +1131,11 @@ internal class NativeDocxReader(
                 check(!(markerFace.capitals || markerFace.smallCaps) || entry.value.text.none(Char::isLowerCase), "Capitalized list markers are not qualified")
                 check(markerFace.highlight == null || entry.suffix != PdfListSuffix.SPACE || entry.alignment == PdfAlignment.LEFT,
                     "A highlighted space suffix with centered or right-aligned numbering is not qualified")
+                val implicitIndentTab = bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
+                    entry.suffix == PdfListSuffix.TAB &&
+                    geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
-                    highlightSuffix = markerFace.highlight != null)
+                    highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab)
             }
             val emptyBreakParagraph = label == null && contents == null &&
                 content.all { it is PdfLineBreak || it is PdfPageBreak }

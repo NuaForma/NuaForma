@@ -136,8 +136,11 @@ internal object PageLayouter {
                     val firstTextLeft = if (label == null) format.leftIndent + format.firstLineIndent else when (label.suffix) {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
-                        PdfListSuffix.TAB -> if (marginMarker || paddedMarker) format.leftIndent else label.tabStop?.takeIf { it > markerEnd + .001f }
-                            ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
+                        PdfListSuffix.TAB -> {
+                            val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab }
+                            if (marginMarker || paddedMarker) format.leftIndent else stop?.takeIf { it > markerEnd + .001f }
+                                ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
+                        }
                     }
                     top += ParagraphSpacing.before(block, previousAfter, top <= page.margins.top + .001f)
                     val frame = ParagraphLines.frame(block, document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph, document.blocks.getOrNull(blockIndex + 1) as? PdfParagraph)

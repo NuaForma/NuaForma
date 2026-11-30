@@ -114,6 +114,34 @@ class PdfNumberingTest {
         }
     }
 
+    @Test
+    fun `implicit indent tab is opt in and uses the measured marker before falling back to the grid`() {
+        val style = PdfTextStyle("regular", 10f)
+        val label = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, defaultTabInterval = 24f)
+        val page = PdfPage(200f, 150f, PdfMargins(20f, 20f, 20f, 20f))
+        val format = PdfParagraphFormat(leftIndent = 18f, firstLineIndent = -16f, exactLineHeight = 14f)
+        fun bodyLeft(marker: PdfListLabel): Float {
+            val paragraph = PdfParagraph(listOf(PdfTextRun("Body", style)), format = format, listLabel = marker)
+            return Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph)), FoundationLetter.fonts())).use { pdf ->
+                var left: Float? = null
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode == "B") left = text.xDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                requireNotNull(left)
+            }
+        }
+
+        assertEquals(44f, bodyLeft(label), .01f)
+        val implicit = label.copy(useIndentAsImplicitTab = true)
+        assertEquals(38f, bodyLeft(implicit), .01f)
+        assertEquals(48f, bodyLeft(implicit.copy(tabStop = 28f)), .01f)
+        val overrun = implicit.copy(value = implicit.value.copy(text = "4444."))
+        assertEquals(68f, bodyLeft(overrun), .01f)
+    }
+
     @Test fun `cancellation retains interrupt state and labels participate in aggregate text budgets`() {
         try {
             Thread.currentThread().interrupt()
