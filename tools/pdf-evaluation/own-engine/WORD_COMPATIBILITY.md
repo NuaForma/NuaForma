@@ -45,3 +45,18 @@ These are unaligned measurements, not a pixel-identity claim or a relaxed assert
 Playground impact: fewer unnecessary removals, focused image failures and original numeric values in cleanup explanations. No new production cleanup endpoint or permissive conversion mode is introduced.
 
 References: [paragraph marks](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.paragraphmarkrunproperties?view=openxml-3.0.1), [linked styles](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.linkedstyle?view=openxml-3.0.1), [style-pane filters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.stylepaneformatfilter?view=openxml-3.0.1), [EMF](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/).
+
+
+## Placeable WMF pictures
+
+The native adapter renders placeable WMF pictures with a matching anisotropic
+window, solid fills, null pens and filled polygon commands. Frame checksums,
+record sizes, object handles, points and cumulative raster size are validated
+before output. Unsupported records identify the media part for Playground
+cleanup. The raster uses the existing local PNG transport and shared image
+budgets. [Microsoft's WMF format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/ba5458c6-e885-41e6-b5d7-d54ef9e1065f)
+
+A4 and Letter controls cover the same shape in body and page bands in standard
+PDF and PDF/A-3b. The outer bounds of the painted areas differ from Word by at
+most one pixel at 96 dpi. Raster sampling inside the shape differs between
+renderers. An unknown drawing command fails in both profiles.
