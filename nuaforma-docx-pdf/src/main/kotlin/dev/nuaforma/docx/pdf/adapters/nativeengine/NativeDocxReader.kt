@@ -1713,6 +1713,12 @@ internal class NativeDocxReader(
             }
             val independentPhysicalEdges = borderValues.filterNotNull().size > 1 && modernTableAlignment && depth == 0 &&
                 !fields && (!automaticLayout || savedAutoEdgeGrid) && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
+            val directCellEdgeGrid = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
+                position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                (!automaticLayout || savedAutoEdgeGrid) && tableWidth?.value("type") == "dxa" &&
+                declarations.values.all { it.value("val") in setOf("single", "nil", "none") } &&
+                WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
+
             val legacyFixedOutline = compatibilityModes.singleOrNull()?.value("val") == "14" &&
                 !automaticLayout && !fields && depth == 0 &&
                 position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
@@ -1728,7 +1734,7 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline,
+                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -1974,8 +1980,13 @@ internal class NativeDocxReader(
                         val bandBottom = multiBandRule && edgePolicies.all { policy -> policy.elements().all { edge ->
                             edge.name.namespaceURI == word && edge.name.localPart == "bottom"
                         } }
+                        val direct = cp.one("tcBorders")
+                        val independentStroke = directCellEdgeGrid && direct != null &&
+                            edgePolicies.size == 1 && edgePolicies.single() === direct &&
+                            direct.elements().all { edge -> edge.value("val") in setOf("single", "nil") }
+
                         check(cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                            (horizontalEdges || matchingStyleOutline || bandBottom ||
+                            (horizontalEdges || matchingStyleOutline || bandBottom || independentStroke ||
                                 (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
                             "Independent table edges with merged, nested or custom-bordered cells are not qualified")
                         val inherited = tableCellEdges(rowIndex, column, span)
@@ -1989,9 +2000,12 @@ internal class NativeDocxReader(
                             }
                             else -> null
                         }
-                        if (overridingEdges == null) inherited else inherited.copy(
-                            top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom,
-                        )
+                        when {
+                            independentStroke -> readCellBorders(requireNotNull(direct), inherited)
+                            overridingEdges != null -> inherited.copy(
+                                top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
+                            else -> inherited
+                        }
                     } else declaredCellBorders?.takeUnless {
                         cellMargins == null && it == fallbackBorders && (suppressGrid || border == null ||
                             edgePolicies.none { policy -> policy.elements().any { it.value("val") == "none" } })
@@ -2202,7 +2216,7 @@ internal class NativeDocxReader(
             bookmarksBefore()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
-                !compoundTable && !rowExceptionBorders && !legacyFixedOutline) {
+                !compoundTable && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid) {
                 source.current = properties
                 val completeBodyMargins = modernTableAlignment && !fields && depth == 0 && position == null && completeDirectMargins
                 check(completeBodyMargins || fixedNestedMargins, "Explicit cell margins required for tables with cell borders")
@@ -2291,7 +2305,7 @@ internal class NativeDocxReader(
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline ||
+                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline || directCellEdgeGrid ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     "Mixed cell-border widths require a fixed flat body table with one solid color")

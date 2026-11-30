@@ -159,6 +159,8 @@ table, including the borderless default padding and width calculation.
 Identical cell and table strokes can also share the same implicit padding.
 Other cell-border combinations retain the existing qualification.
 
+In a modern, flat, left-aligned body table with matching explicit column and cell widths, a cell can replace an individual table edge with its own solid stroke or suppress it with an explicit absent stroke. The remaining edges inherit the table's strokes. This applies to fixed tables and automatic tables whose saved physical grid is corroborated by the cell widths.
+
 ## Cached table condition flags
 
 Word print rendering uses the actual table regions and look settings. Qualified

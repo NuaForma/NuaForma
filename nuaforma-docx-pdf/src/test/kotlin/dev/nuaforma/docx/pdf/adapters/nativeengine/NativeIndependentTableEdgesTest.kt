@@ -76,6 +76,40 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `partial direct borders replace or suppress independent saved table edges`() {
+        for (layout in listOf("fixed", "autofit")) {
+            val table = readTable(partialDirectBorders(layout), mode = 15)
+            val (first, second) = table.rows.single().cells
+            assertNull(first.borders?.top)
+            assertEquals(PdfColor(0, 0, 0), second.borders?.top?.border?.color)
+            assertEquals(.5f, second.borders?.top?.border?.width)
+            assertEquals(PdfColor(34, 85, 136), first.borders?.bottom?.border?.color)
+            assertEquals(first.borders?.bottom, second.borders?.bottom)
+        }
+    }
+
+    @Test
+    fun `partial direct borders require a flat complete matching physical grid`() {
+        for (table in listOf(
+            partialDirectBorders("autofit", firstWidth = 1980),
+            partialDirectBorders("fixed", merging = """<w:vMerge w:val="restart"/>"""),
+        )) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(table, mode = 15) }
+        }
+    }
+
+    private fun partialDirectBorders(layout: String, firstWidth: Int = 2000, merging: String = ""): String = """
+        <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/><w:tblLayout w:type="$layout"/>
+        <w:tblBorders><w:top w:val="single" w:sz="16" w:color="993333"/>
+        <w:bottom w:val="single" w:sz="8" w:color="225588"/></w:tblBorders></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>
+        <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$firstWidth"/>$merging<w:tcBorders>
+        <w:top w:val="nil"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2000"/><w:tcBorders><w:top w:val="single" w:sz="4"
+        w:color="000000"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    """.trimIndent()
+
+    @Test
     fun `a complete rounded legacy grid retains its centered horizontal rules`() {
         val table = read(width = 2001, mode = 14, horizontalRules = true)
         assertEquals(listOf(100f, 100f), table.columnWidths)
