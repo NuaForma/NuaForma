@@ -175,9 +175,9 @@ internal class NativeDocxNumbering(root: XmlElement?, body: XmlElement, private 
         attrs(level, setOf("ilvl")); children(level, setOf("start", "numFmt", "lvlText", "lvlRestart", "isLgl", "pStyle", "suff", "lvlJc", "pPr", "rPr", "legacy", "lvlPicBulletId"))
         for (leaf in level.elements().filter { it.name.localPart !in setOf("pPr", "rPr", "legacy") }) { attrs(leaf, setOf("val")); children(leaf, emptySet()) }
         focus(level)
-        // Word may retain ideographic gallery definitions that are never selected by a paragraph.
+        // Word may retain ordinal or ideographic gallery definitions unused by visible paragraphs.
         require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
-                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital")) { "Unsupported numbering format" }
+                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal")) { "Unsupported numbering format" }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }

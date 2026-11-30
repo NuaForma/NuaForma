@@ -87,6 +87,24 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `unused ordinal numbering definitions retain other labels and active ordinal numbering stays unsupported`() {
+        val ordinal = level(0, "ordinal", "%1)")
+        val extra = """<w:abstractNum w:abstractNumId="9">$ordinal</w:abstractNum>
+            <w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
+        val plain = body(paragraph() + paragraph())
+        val numbers = NativeDocxNumbering(root(extra), plain) { emptyList() }
+        assertEquals(listOf("1.", "2."), plain.elements().map { requireNotNull(numbers.entry(it)).value.text })
+
+        val active = body(paragraph(9))
+        var focus: XmlElement? = null
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxNumbering(root(extra), active, { focus = it }) { emptyList() }
+        }
+        assertEquals("Unsupported numbering format", failure.message)
+        assertEquals("lvl", focus?.name?.localPart)
+    }
+
+    @Test
     fun `resolver failures identify the first failing paragraph rather than the last style or later step`() {
         val p = body(paragraph() + paragraph() + paragraph() + paragraph())
         var focused: XmlElement? = null

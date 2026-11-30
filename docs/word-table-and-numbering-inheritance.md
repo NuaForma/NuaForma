@@ -50,3 +50,9 @@ level range. Word exports on A4 and US Letter cover both an omitted level and
 stored levels of 0, 12 and 99.
 
 See Microsoft's [numbering instance reference](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.numberingid?view=openxml-3.0.1).
+
+A document may retain a structurally valid ordinal numbering definition in
+its unused Word list gallery. A selected ordinal list still reports an
+unsupported numbering format until its locale-dependent suffixes are qualified.
+
+[WordprocessingML numbering formats](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.numberformatvalues?view=openxml-3.0.1)
