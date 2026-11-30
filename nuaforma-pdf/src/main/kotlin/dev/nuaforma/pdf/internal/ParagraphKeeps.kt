@@ -47,7 +47,12 @@ internal object ParagraphKeeps {
                     val row = block.rows[first]
                     val groupEnd = measured.keepGroupEnds[first]
                     if (groupEnd > first) return Group(full + measured.rowsHeight(first, groupEnd) + measured.closing, index)
-                    if (row.cells.any { it.rowSpan > 1 }) unsupported("Keep-with-next at a vertically merged first row is not qualified")
+                    if (row.cells.any { it.rowSpan > 1 }) {
+                        val atomicStart = first == 0 && allowSplitTableStart && !row.allowSplit && measured.consistentBorders &&
+                            row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } }
+                        if (!atomicStart) unsupported("Keep-with-next at a vertically merged first row is not qualified")
+                        // Word keeps the heading with the first row, even when a merged cell continues on the next page.
+                    }
                     val height = if (row.allowSplit) {
                         if (!allowSplitTableStart) {
                             val whole = measured.offsets[first + 1] + measured.closing

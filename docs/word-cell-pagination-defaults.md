@@ -6,6 +6,11 @@ Original flags are validated before typed binding and during direct source readi
 
 Unreleased source #298 also lets a naturally sized, splittable first table row use a legal fragment on the available page. Its existing neutral `allowSplit` policy already governs later rows. Repeated headers, insufficient first-fragment space, active minimum-height floors, non-splitting rows and the existing border/span/alignment restrictions remain authoritative.
 
+A kept body paragraph can reserve the first non-splitting row of an ordinary table
+when the row contains a vertical merge of up to four rows. The reservation follows
+Word and covers the first row. A merged cell can continue across a later page
+boundary under the existing row layout rules.
+
 ## Independent fixtures
 
 Sixteen maintained exact-source Word exports cover A4 and Letter, natural wrapping, one or five available line slots, ordinary flags, and effective keep-next rejection cases. Eight wrapped Word variant/control comparisons covering sixteen pages have identical pixels at 144 dpi. Four initial native controls covering eight pages match complete Word text, page assignments, paper dimensions and embedded fonts; the largest measured anchor difference is 0.21 points. Initial native pages were visually reviewed. No existing protected golden file was replaced.

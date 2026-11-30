@@ -136,8 +136,32 @@ class PdfParagraphPaginationTest {
         assertEquals("Keep-with-next requires matching line grids when the first row needs to split", error.message)
     }
 
-    @Test fun `keeps reject vertically spanning first rows and frames`() {
-        val merged = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 2))), PdfTableRow(emptyList())))
+    @Test fun `a kept heading reserves the first atomic row of a vertically merged table`() {
+        val table = PdfTable(
+            listOf(45f, 45f),
+            listOf(
+                PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 3), PdfTableCell(listOf(p("FIRST")))), minimumHeight = 20f),
+                PdfTableRow(listOf(PdfTableCell(listOf(p("SECOND")))), minimumHeight = 20f),
+                PdfTableRow(listOf(PdfTableCell(listOf(p("THIRD")))), minimumHeight = 20f),
+            ),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f),
+            border = null,
+        )
+        val heading = p("Heading", next = true)
+        val partial = pages(fillers(3) + heading + table)
+        assertEquals(2, partial.size)
+        assertTrue(listOf("Heading", "Merged", "FIRST").all { it in partial[0] })
+        assertTrue(listOf("SECOND", "THIRD").all { it in partial[1] })
+        assertFalse("Merged" in partial[1] || "SECOND" in partial[0])
+        val moved = pages(fillers(4) + heading + table)
+        assertEquals(2, moved.size)
+        assertFalse("Heading" in moved[0] || "FIRST" in moved[0])
+        assertTrue(listOf("Heading", "Merged", "FIRST", "SECOND", "THIRD").all { it in moved[1] })
+    }
+
+    @Test fun `keeps reject first rows that span more than four rows and frames`() {
+        val merged = PdfTable(listOf(90f),
+            listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 5)))) + List(4) { PdfTableRow(emptyList()) })
         val frame = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")), anchor = PdfBoxAnchor.PAGE)
         for (target in listOf(merged, frame)) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
