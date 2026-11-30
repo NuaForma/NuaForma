@@ -48,6 +48,32 @@ class NativeAutomaticCellTabsTest {
     }
 
     @Test
+    fun `ordinary default tab text wraps within the saved automatic cell width`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val longField = "TAB_PAYLOAD " + "wide ordinary words ".repeat(9)
+        val markers = Regex("START_WIDE_FIELD|TAB_PAYLOAD|CONTINUATION|OTHER_CELL|BELOW_TABLE")
+        for (softBreak in listOf("", "<w:br/>")) {
+            val suffix = terminalTab + """<w:r><w:t xml:space="preserve">$longField</w:t>$softBreak
+                <w:t>CONTINUATION</w:t></w:r>"""
+            val fixed = support.generate(template(support, suffix, width = 200, layout = "fixed"), "standard")
+            val automatic = support.generate(template(support, suffix, width = 200), "standard")
+            Loader.loadPDF(fixed).use { control ->
+                Loader.loadPDF(automatic).use { rendered ->
+                    val expected = support.positions(control, markers)
+                    assertEquals(5, expected.size)
+                    assertTrue(expected.getValue("CONTINUATION").y > expected.getValue("TAB_PAYLOAD").y)
+                    assertEquals(expected, support.positions(rendered, markers))
+                    assertImagesMatch(PDFRenderer(control).renderImageWithDPI(0, 96f),
+                        PDFRenderer(rendered).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
+    @Test
     fun `an explicit dotted stop still rejects in an automatic table cell`() {
         val support = NativeWordFeatureSupport(temporary)
         val suffix = terminalTab + "<w:r><w:t>AFTER_TAB</w:t></w:r>"

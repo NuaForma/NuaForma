@@ -729,7 +729,7 @@ internal object PageLayouter {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with tabs or floating images are not qualified")
         val tabIndex = paragraph.runs.indexOfFirst { it is PdfTab }
         if (tabIndex >= 0) {
-            simpleInteriorTabWidth(paragraph, tabIndex, measurer)?.let { return IntrinsicWidths(it, it, 0f) }
+            simpleInteriorTabWidths(paragraph, tabIndex, measurer)?.let { return it }
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
         val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping)
@@ -782,7 +782,7 @@ internal object PageLayouter {
     private fun nextDefaultTab(cursor: Float, interval: Float): Float =
         (kotlin.math.floor((cursor + .001f) / interval) + 1) * interval
 
-    private fun simpleInteriorTabWidth(paragraph: PdfParagraph, index: Int, measurer: TextMeasurer): Float? {
+    private fun simpleInteriorTabWidths(paragraph: PdfParagraph, index: Int, measurer: TextMeasurer): IntrinsicWidths? {
         val runs = paragraph.runs
         if (index !in 1 until runs.lastIndex || paragraph.eastAsianCharacterWrapping) return null
         val format = paragraph.format
@@ -794,12 +794,43 @@ internal object PageLayouter {
             tab.style.background != null) return null
         val prefix = runs.subList(0, index)
         val suffix = runs.subList(index + 1, runs.size)
-        if ((prefix + suffix).any { it !is PdfTextRun || it.navigation != null || it.semantics != null || softHyphen in it.text } ||
-            listOf(prefix, suffix).any { half -> half.none { (it as PdfTextRun).text.isNotBlank() } }) return null
-        val firstWidth = maximumLineWidth(words(prefix, measurer, bidi = false, eastAsianWrap = false))
-        val secondWidth = maximumLineWidth(words(suffix, measurer, bidi = false, eastAsianWrap = false))
-        // Keep the two plain fields on their measured tab grid while choosing the automatic cell width.
-        return nextDefaultTab(left + firstWidth, settings.defaultInterval) + secondWidth + format.rightIndent
+        val tabField = suffix.takeWhile { it !is PdfLineBreak }
+        val remainingLines = suffix.drop(tabField.size)
+
+        fun isPlainField(runs: List<PdfInline>): Boolean = runs.all {
+            it is PdfTextRun && it.navigation == null && it.semantics == null && softHyphen !in it.text
+        } && runs.any { (it as PdfTextRun).text.isNotBlank() }
+
+        if (!isPlainField(prefix) || !isPlainField(tabField) || remainingLines.isNotEmpty() &&
+            (format.leftIndent < 0f || !isPlainField(remainingLines.filterNot { it is PdfLineBreak }))) return null
+
+        fun groups(runs: List<PdfInline>): List<List<Fragment>> =
+            words(runs, measurer, bidi = false, eastAsianWrap = false)
+
+        val tabStart = nextDefaultTab(left + maximumLineWidth(groups(prefix)), settings.defaultInterval)
+        val fieldGroups = groups(tabField)
+        val tabbedWidth = tabStart + maximumLineWidth(fieldGroups)
+        if (format.leftIndent < 0f) {
+            val width = tabbedWidth + format.rightIndent
+            return IntrinsicWidths(width, width, 0f)
+        }
+        val continuedGroups = groups(remainingLines)
+        // After the tab, ordinary text can wrap at word boundaries and keep the continuation indent.
+        fun advance(group: List<Fragment>): Float = group.sumOf { it.metrics.width.toDouble() }.toFloat()
+
+        val firstPrintable = fieldGroups.indexOfFirst { group -> group.any { fragment -> fragment.text.isNotBlank() } }
+        val firstWord = fieldGroups.take(firstPrintable + 1).sumOf { advance(it).toDouble() }.toFloat()
+        fun widestWord(groups: List<List<Fragment>>): Float = groups
+            .filter { group -> group.any { fragment -> fragment.text.isNotBlank() } }
+            .maxOfOrNull(::advance) ?: 0f
+
+        val afterTab = fieldGroups.drop(firstPrintable + 1)
+        val minimumTabbed = minOf(tabbedWidth, maxOf(tabStart + firstWord, format.leftIndent + widestWord(afterTab)))
+        val minimumContinued = if (continuedGroups.isEmpty()) 0f else format.leftIndent + widestWord(continuedGroups)
+        val maximumContinued = if (continuedGroups.isEmpty()) 0f else format.leftIndent + maximumLineWidth(continuedGroups)
+        val minimum = maxOf(minimumTabbed, minimumContinued)
+        val maximum = maxOf(tabbedWidth, maximumContinued)
+        return IntrinsicWidths(minimum + format.rightIndent, maximum + format.rightIndent, 0f)
     }
 
     private fun automaticTableTextRuns(paragraph: PdfParagraph): List<PdfInline> {

@@ -43,6 +43,20 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
+    fun `automatic tabs measure wrapping and continuation lines independently`() {
+        val style = PdfTextStyle("regular", 10f)
+        val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f)
+        val tabbed = listOf(PdfTextRun("A", style), PdfTab(style), PdfTextRun("one two three", style))
+        val singleField = PageLayouter.intrinsicWidths(PdfParagraph(tabbed, format = format), measurer)
+        assertEquals(51f, singleField.minimum)
+        assertEquals(101f, singleField.maximum)
+
+        val continued = tabbed + listOf(PdfLineBreak(style), PdfTextRun("continuation continued tail", style))
+        val twoLines = PageLayouter.intrinsicWidths(PdfParagraph(continued, format = format), measurer)
+        assertEquals(80f, twoLines.minimum)
+        assertEquals(155f, twoLines.maximum)
+    }
+    @Test
     fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
         val source = table(listOf(cell("\u00ADsection\u00ADbreak\u00ADworks\u00AD", PdfPreferredWidth.points(54f)),
             cell("DONE", PdfPreferredWidth.points(44f))))

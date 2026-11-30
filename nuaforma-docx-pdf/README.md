@@ -321,7 +321,7 @@ A fixed left-aligned page-band table in current Word layout mode can extend into
 
 Qualified names can contain an ordinary colon or curly apostrophe. A closed same-paragraph bookmark can retain zero-valued column metadata.
 
-An isolated qualified two-column automatic table can fall back to its saved grid when its styled contents need word wrapping. Automatic cell widths can measure one undecorated default tab between two ordinary text fields using the final field text.
+An isolated qualified two-column automatic table can fall back to its saved grid when its styled contents need word wrapping. Automatic cell widths can measure one undecorated default tab between two ordinary text fields using the final field text. Text after the tab can wrap at word boundaries, and a subsequent soft line break resets measurement to the paragraph's continuation indent.
 
 A plain white source background without children retains the default physical page appearance.
 
