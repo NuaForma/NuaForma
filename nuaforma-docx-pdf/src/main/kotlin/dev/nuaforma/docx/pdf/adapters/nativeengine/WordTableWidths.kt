@@ -23,6 +23,17 @@ internal object WordTableWidths {
                 } else reject(matches[1], "Duplicate table width property")
             }
         }
+        for (exception in root.descendants().filter { it.name == QName(word, "tblPrEx") }) {
+            val alignments = exception.elements().filter { it.name.localPart == "jc" }
+            if (alignments.size > 1) reject(alignments[1], "Duplicate original row justification")
+            for (alignment in alignments) {
+                if (alignment.name.namespaceURI != word) reject(alignment, "Invalid row justification namespace")
+                validate(alignment, setOf("val"), reject)
+                if (alignment.attribute(word, "val") !in setOf("left", "center", "right")) {
+                    reject(alignment, "Invalid original row justification")
+                }
+            }
+        }
         for (node in root.descendants()) if (node.name.localPart in setOf("tblW", "tcW", "tblLayout", "noWrap", "hideMark")) {
             if (node.name.namespaceURI != word) reject(node, "Unsupported table width namespace")
             when (node.name.localPart) {

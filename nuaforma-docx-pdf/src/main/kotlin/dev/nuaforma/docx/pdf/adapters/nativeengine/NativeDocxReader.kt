@@ -1793,6 +1793,11 @@ internal class NativeDocxReader(
                 return PdfEdgeStroke(value, priority)
             }
 
+            val sharedCenteredRowGrid by lazy {
+                depth == 0 && !fields && position == null && modernTableAlignment && automaticLayout && !naturalWidths &&
+                    alignment == PdfTableAlignment.CENTER && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                    WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
+            }
             val rowBorderOverrides = rowNodes.map { row ->
                 val exceptions = row.elements().filter { it.name == javax.xml.namespace.QName(word, "tblPrEx") }
                 source.current = exceptions.getOrNull(1) ?: row
@@ -1800,6 +1805,16 @@ internal class NativeDocxReader(
                 val options = exceptions.singleOrNull() ?: return@map null
                 source.current = options
                 attributes(options, emptySet())
+                if (options.one("jc") != null) {
+                    children(options, setOf("jc"))
+                    val justification = requireNotNull(options.one("jc"))
+                    source.current = justification
+                    attributes(justification, setOf("val"))
+                    children(justification, emptySet())
+                    check(justification.value("val") == "left" && sharedCenteredRowGrid,
+                        "Row justification requires one complete centered automatic grid")
+                    return@map null
+                }
                 children(options, setOf("tblBorders"))
                 val edges = options.one("tblBorders") ?: reject("A table row exception needs a border declaration")
                 attributes(edges, emptySet())

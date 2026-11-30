@@ -198,3 +198,9 @@ when each covered grid slot resolves to the same table-style layers. A span
 whose slots select different layers retains its diagnostic. A4 and US Letter
 Word exports confirm the shared row fill and text formatting against a directly
 formatted control.
+
+A centered automatic table with a complete shared physical grid keeps its
+alignment when a row records a left-justification exception. The reader
+requires matching widths in every row. Other row justification exceptions
+retain a diagnostic. A4, US Letter and a multipage Word report corroborate
+the common table placement.
