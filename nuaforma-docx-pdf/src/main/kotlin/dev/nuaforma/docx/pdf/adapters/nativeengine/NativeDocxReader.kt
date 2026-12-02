@@ -2703,6 +2703,7 @@ internal class NativeDocxReader(
                 }
             }
             var mergedMonoEdges = false
+            var savedFullWidthBorderGrid = false
             if (customBorders) {
                 val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                     val edges = cell.borders!!
@@ -2728,6 +2729,20 @@ internal class NativeDocxReader(
                     rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
                     rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
                         row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } } }
+                // A full-width saved grid can keep its column boundaries when only horizontal rule widths differ.
+                savedFullWidthBorderGrid = border != null && !uniformEdgeWidth && automaticLayout && !naturalWidths &&
+                    modernTableAlignment && depth == 0 && !fields && position == null && !regions.active &&
+                    alignment == PdfTableAlignment.LEFT && preferredTableWidth?.percent == 100f &&
+                    resolvedTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .051f } == true &&
+                    !hasRaisedCellBorders && declarations.values.all { it.value("val") == "single" } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
+                    styles.all { it.color == border.color && it.width in border.width..(2 * border.width) } &&
+                    !hasVerticalMerges && headerFlags.none { it } && rows.size > 1 &&
+                    rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                        cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
+                            edges.top != null && edges.bottom != null } == true && cell.blocks.all { it is PdfParagraph }
+                    } } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -2738,7 +2753,7 @@ internal class NativeDocxReader(
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    mergedMonoEdges || horizontalMergedColorEdges || rankedCellBorders || compoundTable || rowExceptionBorders ||
+                    mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                     legacyFixedOutline || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
@@ -2873,7 +2888,7 @@ internal class NativeDocxReader(
             }
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid || overwidePercent != null
+            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid || savedFullWidthBorderGrid || overwidePercent != null
             if (overwidePercent != null) {
                 source.current = tableWidth
                 check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
@@ -2905,10 +2920,26 @@ internal class NativeDocxReader(
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
             val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
                 savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
-            return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
+            val layoutRows = if (savedFullWidthBorderGrid) {
+                val defaultWidth = requireNotNull(border).width
+                rows.mapIndexed { index, row ->
+                    val floor = row.minimumHeight
+                    val topWidth = row.cells.maxOf { it.borders?.top?.border?.width ?: defaultWidth }
+                    val previousBottom = rows.getOrNull(index - 1)?.cells?.maxOf { it.borders?.bottom?.border?.width ?: defaultWidth }
+                    // The Word row minimum includes the winning stroke shared with the previous row.
+                    if (floor != null && previousBottom != null && previousBottom > topWidth) {
+                        source.current = rowNodes[index].one("trPr")?.one("trHeight") ?: rowNodes[index]
+                        val height = floor + (previousBottom - topWidth)
+                        check(height <= 14_400f, "Minimum row height exceeds the physical layout limit")
+                        PdfTableRow(row.cells, row.allowSplit, row.splitOversized, height)
+                    } else row
+                }
+            } else rows
+            return PdfTable(widths, layoutRows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
-                    automaticLayout && overwidePercent == null && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid && !fixedIndentedGrid ->
+                    automaticLayout && overwidePercent == null && !singleBandRule && !savedCenteredWidth &&
+                        !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid ->
                         PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },

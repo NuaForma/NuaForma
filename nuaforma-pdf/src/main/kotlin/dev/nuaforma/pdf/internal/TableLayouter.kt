@@ -66,9 +66,20 @@ internal object TableLayouter {
         } else null
         val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
         val horizontalBorders = horizontalEdgesOnly(table, depth, styles)
+        val savedFullWidthBorderGrid = !consistentBorders && complex && table.border?.let { outline ->
+            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.alignment == PdfTableAlignment.LEFT &&
+                source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
+                styles.all { it.color == outline.color && it.width in outline.width..(2 * outline.width) } &&
+                table.rows.all { row -> row.cells.all { cell ->
+                    cell.borders?.let { edges ->
+                        edges.left?.border == outline && edges.right?.border == outline &&
+                            listOf(edges.top, edges.bottom, edges.left, edges.right).all { it?.lineStyle == PdfLineStyle.SOLID }
+                    } == true
+                } }
+        } == true
         val separatedHorizontalRows = customBorders && complex && !consistentBorders && depth == 0 && !band &&
             !mergedMonoEdges && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS && source.repeatedHeaderRows == 0 &&
-            !horizontalBorders && table.rows.size > 1 && (savedOmittedGrid || shorterFullSpanGrid ||
+            !horizontalBorders && table.rows.size > 1 && (savedOmittedGrid || shorterFullSpanGrid || savedFullWidthBorderGrid ||
                 source.border != null && table.rows.any { row ->
                     val edges = row.cells.firstOrNull()?.borders
                     val stroke = edges?.top
