@@ -622,7 +622,8 @@ class PdfParagraph private constructor(
         val underlineTrailingSpaces: Boolean? = null, val paragraphMarkStyle: PdfTextStyle? = null,
         val breakLongWords: Boolean = false, val background: PdfColor? = null,
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
-        val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false)
+        val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
+        val requiresSingleLine: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -666,6 +667,12 @@ class PdfParagraph private constructor(
 
     fun withEastAsianCharacterWrapping(enabled: Boolean): PdfParagraph =
         if (enabled == eastAsianCharacterWrapping) this else withDecoration(decoration.copy(eastAsianCharacterWrapping = enabled))
+
+    /** Require the content to fit on one line, including any resolved page fields. */
+    val requiresSingleLine: Boolean = decoration.requiresSingleLine
+
+    fun withSingleLineRequired(required: Boolean): PdfParagraph =
+        if (required == requiresSingleLine) this else withDecoration(decoration.copy(requiresSingleLine = required))
 
     private fun withDecoration(value: Decoration): PdfParagraph =
         PdfParagraph(runs, spaceBefore, spaceAfter, format, listLabel, anchoredImages, semantics, contents, value)

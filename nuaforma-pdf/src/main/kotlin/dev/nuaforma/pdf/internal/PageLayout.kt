@@ -236,6 +236,8 @@ internal object PageLayouter {
 
                     fun flush(justify: Boolean = false, terminal: Boolean = false) {
                         if (line.isEmpty()) return
+                        if (block.requiresSingleLine && !terminal)
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Text that must fit on one line requires wrapping")
                         if (rightTabFields && !terminal)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require a single line")
                         val deferredListLabel = label != null && line.all { it.lineBreak != null } && line.any { it.pageBreak }

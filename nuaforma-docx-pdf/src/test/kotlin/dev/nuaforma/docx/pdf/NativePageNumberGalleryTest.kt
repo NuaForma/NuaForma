@@ -78,6 +78,43 @@ class NativePageNumberGalleryTest {
     }
 
     @Test
+    fun `automatic hyphenation in a page band is qualified only while its final text fits on one line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(template(support, wrapped = true))
+        val settings = "word/settings.xml"
+        val body = "word/document.xml"
+        val footer = "word/footer1.xml"
+        val suppressedBody = parts.getValue(body).decodeToString()
+            .replace("</w:pPr>", "<w:suppressAutoHyphens/></w:pPr>")
+        fun input(prefix: String, active: Boolean): ByteArray {
+            val base = parts + (body to suppressedBody.toByteArray()) +
+                (footer to parts.getValue(footer).decodeToString().replace("FOOTER_PAGE", prefix).toByteArray())
+            if (!active) return PdfFixture.zip(base)
+            val options = base.getValue(settings).decodeToString().replace("</w:settings>", "<w:autoHyphenation/></w:settings>")
+            return PdfFixture.zip(base + (settings to options.toByteArray()))
+        }
+        Loader.loadPDF(support.generate(input("FOOTER_PAGE", false), "standard")).use { expected ->
+            Loader.loadPDF(support.generate(input("FOOTER_PAGE", true), "standard")).use { actual ->
+                assertEquals(2, actual.numberOfPages)
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                for (index in 0 until actual.numberOfPages) {
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(index, 96f), PDFRenderer(actual).renderImageWithDPI(index, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+        val failure = assertThrows(dev.nuaforma.contracts.GenerationException::class.java) {
+            support.generate(input("Word ".repeat(90).trimEnd(), true), "standard")
+        }
+        assertTrue(failure.diagnostics.any { it.sourceContext?.explanation.orEmpty().contains("must fit on one line") }) {
+            failure.diagnostics.joinToString { it.sourceContext?.explanation ?: it.message }
+        }
+    }
+
+    @Test
     fun `data bindings and unrelated control galleries do not flatten`() {
         val support = NativeWordFeatureSupport(temporary)
         support.rejectChanged(source, "word/footer1.xml", "sdt") {

@@ -1206,8 +1206,13 @@ internal class NativeDocxReader(
                 PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
                     highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab)
             }
-            if (formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
-                couldRequireAutomaticHyphenation(content, label, contents)) {
+            val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
+                couldRequireAutomaticHyphenation(content, label, contents)
+            val checkSingleLine = activeHyphenation && fields &&
+                activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) &&
+                geometry.direction == null && label == null && contents == null && lineDrawings.isEmpty() &&
+                content.all { it is PdfTextRun || it is PdfPageField }
+            if (activeHyphenation && !checkSingleLine) {
                 source.current = requireNotNull(automaticHyphenationSource)
                 activePart = "word/settings.xml"
                 reject("Active automatic hyphenation is not yet qualified")
@@ -1337,6 +1342,7 @@ internal class NativeDocxReader(
                 .withLineGridPitch(gridPitch)
                 .withSoftLineBreakJustification(alignment != PdfAlignment.JUSTIFY || formatting.justifySoftLineBreaks)
                 .withEastAsianCharacterWrapping(eastAsian)
+                .withSingleLineRequired(checkSingleLine)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,

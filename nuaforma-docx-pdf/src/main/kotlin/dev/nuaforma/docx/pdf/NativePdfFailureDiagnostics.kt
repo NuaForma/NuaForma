@@ -85,6 +85,7 @@ internal object NativePdfFailureDiagnostics {
 
     // Add only fixed application-owned explanations. Unknown/new reasons retain their code, never raw text.
     private val explanations = setOf(
+        "Text that must fit on one line requires wrapping",
         "Inline page breaks require body pagination",
         "Inline page breaks inside page bands are not qualified",
         "Inline page breaks inside frames are not qualified",
