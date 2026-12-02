@@ -103,6 +103,59 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
+    fun `short footnotes preserve their labels with automatic hyphenation enabled`() {
+        val provider = provider()
+        fun sourceWithHyphenation(long: Boolean, manual: Boolean = false, enabled: Boolean = true): ByteArray {
+            val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+            val settings = "word/settings.xml"
+            val body = "word/document.xml"
+            val footnotes = "word/footnotes.xml"
+            val suppress = "<w:suppressAutoHyphens/>"
+            parts[settings] = parts.getValue(settings).decodeToString()
+                .replace("</w:settings>", if (enabled) "<w:autoHyphenation/></w:settings>" else "</w:settings>").toByteArray()
+            parts[body] = parts.getValue(body).decodeToString()
+                .replace("</w:pPr>", "$suppress</w:pPr>")
+                .replace("<w:p><w:r>", "<w:p><w:pPr>$suppress</w:pPr><w:r>").toByteArray()
+            val first = if (long) "analysis ".repeat(80).trimEnd() else "NOTE01 preserved."
+            val note = if (manual) "$first</w:t><w:br/><w:t>Second saved line." else first
+            parts[footnotes] = parts.getValue(footnotes).decodeToString().replace("NOTE01 preserved.", note).toByteArray()
+            return PdfFixture.zip(parts)
+        }
+        Loader.loadPDF(pdf(provider, source(false, true), "standard")).use { expected ->
+            Loader.loadPDF(pdf(provider, sourceWithHyphenation(false), "standard")).use { actual ->
+                assertEquals(expected.numberOfPages, actual.numberOfPages)
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                for (page in 0 until actual.numberOfPages) assertImagesMatch(
+                    PDFRenderer(expected).renderImageWithDPI(page, 96f), PDFRenderer(actual).renderImageWithDPI(page, 96f),
+                ) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        Loader.loadPDF(pdf(provider, sourceWithHyphenation(false, manual = true, enabled = false), "standard")).use { expected ->
+            Loader.loadPDF(pdf(provider, sourceWithHyphenation(false, manual = true), "standard")).use { actual ->
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        for (manual in listOf(false, true)) {
+            val failure = assertThrows(AssertionError::class.java) {
+                pdf(provider, sourceWithHyphenation(true, manual = manual), "standard")
+            }.cause as GenerationException
+            val expected = if (manual) "wrapping between its explicit line breaks" else "must fit on one line"
+            assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains(expected)) {
+                failure.diagnostics.joinToString { it.sourceContext?.explanation ?: it.message }
+            }
+        }
+    }
+
+    @Test
     fun `section note restart keeps numbering across physical pages in one section`() {
         val provider = provider()
         val directory = Files.createDirectories(Path.of("build/231-section-note-restarts"))

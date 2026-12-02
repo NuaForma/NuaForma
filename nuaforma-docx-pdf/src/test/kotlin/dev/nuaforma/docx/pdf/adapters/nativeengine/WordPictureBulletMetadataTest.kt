@@ -33,10 +33,11 @@ class WordPictureBulletMetadataTest {
 
     private val relation = """<Relationship Id="rId1" Type="$r/image" Target="media/bullet.png"/>"""
 
-    private fun normalize(definition: String = source, links: String = relation, image: ByteArray = png): XmlElement {
+    private fun normalize(definition: String = source, links: String? = relation, image: ByteArray = png): XmlElement {
         val numbering = xml.read(definition.toByteArray())
-        val relationships = xml.read("""<Relationships xmlns="$packageRelationships">$links</Relationships>""".toByteArray())
-        WordPictureBulletMetadata(context).normalize(mapOf(numberingPart to numbering, relsPart to relationships),
+        val roots = mutableMapOf(numberingPart to numbering)
+        if (links != null) roots[relsPart] = xml.read("""<Relationships xmlns="$packageRelationships">$links</Relationships>""".toByteArray())
+        WordPictureBulletMetadata(context).normalize(roots,
             mapOf(imagePart to image)) { part, _, message -> throw IllegalArgumentException("$part $message") }
         return numbering
     }
@@ -53,6 +54,24 @@ class WordPictureBulletMetadataTest {
             NativeDocxNumbering(numbering, active) { emptyList() }
         }
         assertEquals("Visible picture bullets are outside the qualified profile", failure.message)
+    }
+
+    @Test
+    fun `an unused image-free placeholder keeps its reference without requiring media`() {
+        val empty = source.replace(Regex("<v:imagedata[^>]*/><o:lock[^>]*/>"), "")
+            .replace("width:21.6pt;height:21.6pt;visibility:visible;mso-wrap-style:square", "width:3in;height:3in")
+        val numbering = normalize(empty, links = null)
+        val unused = xml.read("""<w:body xmlns:w="$w"><w:p/></w:body>""".toByteArray())
+        assertNotNull(NativeDocxNumbering(numbering, unused) { emptyList() })
+        val active = xml.read("""<w:body xmlns:w="$w"><w:p><w:pPr><w:numPr><w:numId w:val="20"/>
+            </w:numPr></w:pPr></w:p></w:body>""".toByteArray())
+        val unsupported = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxNumbering(numbering, active) { emptyList() }
+        }
+        assertEquals("Visible picture bullets are outside the qualified profile", unsupported.message)
+        for (invalid in listOf(empty.replace("</v:shape>", "<v:textbox/></v:shape>"), empty.replace("height:3in", "height:999in"), source)) {
+            assertThrows(IllegalArgumentException::class.java) { normalize(invalid, links = null) }
+        }
     }
 
     @Test

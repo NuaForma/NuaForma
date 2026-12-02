@@ -3,7 +3,7 @@ package dev.nuaforma.pdf.internal
 import dev.nuaforma.pdf.*
 
 internal data class DocumentLayout(
-    val pages: List<PageLayout>, val displayNumbers: List<Int>,
+    val pages: List<PageLayout>, val displayNumbers: List<Int>, val displayLabels: List<String>,
     val structure: PdfLogicalStructure? = null, val identities: List<List<String>> = emptyList(),
     val fieldValues: Map<String, String> = emptyMap(),
     val sequenceCounts: Map<String, Int> = emptyMap(),
@@ -33,6 +33,7 @@ internal object DocumentLayouter {
     private fun plainPass(document: PdfDocument, measurer: TextMeasurer, control: PdfRenderControl, estimate: DocumentLayout?): Pass {
         val layouts = mutableListOf<PageLayout>()
         val displayNumbers = mutableListOf<Int>()
+        val displayLabels = mutableListOf<String>()
         val sequences = mutableListOf<Triple<Int, Int, Int>>()
         var next = 1
         for ((sequenceIndex, sequence) in document.pageSequences.withIndex()) {
@@ -41,6 +42,7 @@ internal object DocumentLayouter {
             if (sequences.isNotEmpty() && sequence.numbering.alignParity && start % 2 != next % 2) {
                 layouts += PageLayout(sequence.page, emptyList())
                 displayNumbers += 0
+                displayLabels += "0"
             }
             val remaining = document.maxPages - layouts.size
             if (remaining <= 0) limit("Document page budget exceeded")
@@ -60,9 +62,10 @@ internal object DocumentLayouter {
             sequences += Triple(layouts.size, pages.size, start)
             layouts += pages
             displayNumbers += pages.indices.map { start + it }
+            displayLabels += pages.indices.map { sequence.numbering.label(start + it) }
             next = start + pages.size
         }
-        return Pass(DocumentLayout(layouts, displayNumbers,
+        return Pass(DocumentLayout(layouts, displayNumbers, displayLabels,
             sequenceCounts = sequences.withIndex().associate { (index, entry) -> "sequence$index" to entry.second }), sequences)
     }
 
@@ -71,7 +74,8 @@ internal object DocumentLayouter {
         for ((index, sequence) in document.pageSequences.withIndex()) {
             val (offset, count, start) = pass.sequences[index]
             sequence.flow?.let { policy ->
-                val decorated = FlowLayouter.decorate(layouts.subList(offset, offset + count), policy, start, layouts.size, measurer)
+                val decorated = FlowLayouter.decorate(layouts.subList(offset, offset + count), policy, start, layouts.size, measurer,
+                    sequence.numbering)
                 for ((local, layout) in decorated.withIndex()) layouts[offset + local] = layout
             }
             sequence.pageFrame?.let { frame ->
@@ -94,10 +98,10 @@ internal object DocumentLayouter {
         when (it) { is PositionedText -> sequenceOf(it); is PositionedBox -> texts(it.elements); else -> emptySequence() }
     }
 
-    fun placedTargets(layout: DocumentLayout): Map<String, Int> {
-        val result = linkedMapOf<String, Int>()
+    fun placedTargets(layout: DocumentLayout): Map<String, String> {
+        val result = linkedMapOf<String, String>()
         for ((index, page) in layout.pages.withIndex()) {
-            val number = layout.displayNumbers[index]
+            val number = layout.displayLabels[index]
             for (text in texts(page.elements)) if (text.text.isNotBlank()) {
                 text.logicalOwner?.let { result.putIfAbsent(it, number) }
                 text.span?.let { result.putIfAbsent(it.id, number) }

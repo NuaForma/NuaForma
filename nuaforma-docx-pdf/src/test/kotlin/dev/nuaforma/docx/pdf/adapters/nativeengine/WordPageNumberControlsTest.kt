@@ -35,6 +35,21 @@ class WordPageNumberControlsTest {
     }
 
     @Test
+    fun `legacy insertion font theme does not change retained footer fields`() {
+        val plain = gallery("<w:p>$field</w:p>", "Page Numbers (Bottom of Page)")
+        val oldWord = plain.replaceFirst("""w:ascii="Liberation Sans"""", """w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cstheme="minorHAnsi"""")
+        val footer = story(oldWord, "ftr")
+        val page = footer.descendants().single { it.name.localPart == "fldSimple" }
+        assertTrue(WordPageNumberControls.normalizeSource(footer))
+        assertSame(page, footer.elements().single().elements().single())
+        for (invalid in listOf(oldWord.replace("minorHAnsi", "majorHAnsi"),
+            oldWord.replace("w:hAnsi=\"Liberation Sans\"", "w:hAnsi=\"Different\""),
+            oldWord.replace(" w:hAnsi=\"Liberation Sans\"", ""))) {
+            assertFalse(WordPageNumberControls.normalizeSource(story(invalid, "ftr")))
+        }
+    }
+
+    @Test
     fun `unqualified control structures and editing properties are left intact for source diagnostics`() {
         val control = gallery("<w:p>$field</w:p>")
         val invalid = listOf(

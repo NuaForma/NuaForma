@@ -140,11 +140,16 @@ internal object WordPageNumberControls {
 
     private fun runMetadata(node: XmlElement, endMarker: Boolean = false) {
         val insertionProperties = setOf("rFonts", "rStyle", "sz", "szCs", "noProof", "lang")
-        children(node, if (endMarker) insertionProperties + setOf("color", "b") else insertionProperties)
+        children(node, insertionProperties + if (endMarker) setOf("color", "b") else setOf("color"))
         for (property in node.elements()) when (property.name.localPart) {
             "rFonts" -> {
-                leaf(property, if (endMarker) setOf("ascii", "hAnsi", "eastAsiaTheme", "cstheme") else setOf("ascii", "hAnsi"))
+                leaf(property, if (endMarker) setOf("ascii", "hAnsi", "eastAsiaTheme", "cstheme") else setOf("ascii", "hAnsi", "cstheme"))
                 if (property.attributes.isEmpty() || property.attributes.values.any { it.isBlank() || it.length > 128 })
+                    throw Unqualified()
+                val scriptTheme = property.attribute(WORD, "cstheme")
+                // Word can save this role for the insertion caret even when every retained run has its own formatting.
+                if (!endMarker && scriptTheme != null && (scriptTheme != "minorHAnsi" ||
+                        property.attribute(WORD, "ascii") == null || property.attribute(WORD, "ascii") != property.attribute(WORD, "hAnsi")))
                     throw Unqualified()
                 if (endMarker && (property.attribute(WORD, "eastAsiaTheme") !in setOf(null, "majorHAnsi", "minorHAnsi", "majorEastAsia", "minorEastAsia") ||
                         property.attribute(WORD, "cstheme") !in setOf(null, "majorBidi", "minorBidi")))
@@ -154,8 +159,10 @@ internal object WordPageNumberControls {
                 leaf(property, setOf("val", "themeColor"))
                 val color = property.attribute(WORD, "val").orEmpty()
                 val theme = property.attribute(WORD, "themeColor")
-                if (color != "auto" && !hexColor.matches(color) ||
-                    theme != null && theme !in themeColors) throw Unqualified()
+                if (endMarker) {
+                    if (color != "auto" && !hexColor.matches(color) || theme != null && theme !in themeColors)
+                        throw Unqualified()
+                } else if (!hexColor.matches(color) || theme != null) throw Unqualified()
             }
             "lang" -> {
                 leaf(property, setOf("val", "eastAsia", "bidi"))

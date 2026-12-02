@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -29,6 +32,40 @@ class NativeHorizontalSectionTest {
             "<w:textDirection w:val=\"lrTb\"/><w:textDirection w:val=\"lrTb\"/>")) {
             support.rejectChanged("/horizontal-section-flow/a4/source.docx", "word/document.xml", "textDirection") {
                 it.replace("<w:textDirection w:val=\"lrTb\"/>", replacement)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `one physical column retains layout with or without a section bidi flag`(paper: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = support.bytes("/horizontal-section-flow/$paper/source.docx")
+        val part = "word/document.xml"
+        Loader.loadPDF(support.generate(source, "standard")).use { before ->
+            val expected = PDFRenderer(before).renderImageWithDPI(0, 96f)
+            for (flag in listOf("<w:bidi/>", """<w:bidi w:val="false"/>""")) {
+                val parts = PdfFixture.unzip(source).toMutableMap()
+                parts[part] = parts.getValue(part).decodeToString().replace("</w:sectPr>", "$flag</w:sectPr>").toByteArray()
+                Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { actual ->
+                    assertEquals(1, actual.numberOfPages)
+                    assertImagesMatch(expected, PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `malformed bidi and active section numbering combinations retain precise diagnostics`() {
+        val support = NativeWordFeatureSupport(temporary)
+        for (extra in listOf("""<w:bidi w:val="maybe"/>""", "<w:bidi/><w:bidi/>",
+            """<w:pgNumType w:start="2"/><w:bidi/>""")) {
+            support.rejectChanged("/horizontal-section-flow/a4/source.docx", "word/document.xml", "bidi") {
+                it.replace("</w:sectPr>", "$extra</w:sectPr>")
             }
         }
     }

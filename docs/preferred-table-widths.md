@@ -18,6 +18,8 @@ Unknown units, malformed dimensions, unsupported structures and dimensions beyon
 
 Microsoft documents table widths as preferences that can be overridden by shared-grid and content requirements: [table width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidth), [cell width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellwidth), [units](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidthunitvalues). The source qualification is bounded; it is not a claim of implementing every Word automatic-layout behavior.
 
+A modern, left-aligned body table can retain a stored grid wider than the text area when the total agrees with its declared table percentage and every saved cell or span agrees with its own proportion. This case uses the resolved grid and can enter the page margins. Both physical page edges remain bounds. Cell percentages retain the existing 100 percent maximum.
+
 ## Qualification
 
 `PdfAutoTableWidthsTest` exercises real wrapping, physical/percentage context, merged cells, immutable reconstruction, embedded fonts and explicit overflow. `JavaPdfEngineTest` exercises the Java factories and constructors. `NativePreferredTableModelTest` checks DOCX translation and invalid source values. `NativePreferredTableTest` exercises actual generation and independent validation for all four supported PDF profiles.
@@ -257,3 +259,15 @@ spacing. Each cell width and any horizontal span must agree with the saved
 physical grid. Word exports of three samples and both A4 and Letter controls
 were pixel-identical after making that grid explicitly fixed. The two
 renderers both paint .48-point bands in the paper controls.
+
+## Saved column widths past the right text margin
+
+A positively indented, left-aligned Word table can retain its automatic layout declaration and place its saved physical grid partly into the right margin. For a qualified plain body table, the declared table width and every direct cell width must agree with the grid. The table still has to fit on the physical page. A seven-page Word counterfactual retained the same pixels and text when the measured automatic table was explicitly marked fixed.
+
+## Bottom-to-top cell text
+
+A fixed body table can use `w:textDirection` values `btLr` or `lr` for a single top-aligned text paragraph. Paragraph alignment applies along the rotated reading direction. The cell margins, grid, shading and borders remain in the page coordinate system. Merged cells keep the origin's direction and the rotated text stays on one page. Other vertical writing modes and rotated content requiring wrapping remain unqualified. [Word table text directions](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ad8ec7f9-73a3-41aa-b193-562caeda1103)
+
+In ordinary flat body tables, fixed row heights can retain visible text when all content fits the saved physical row. The formatter reports the required and available heights when the text would otherwise be clipped.
+
+A page-band table with a uniform inherited grid can suppress that grid when each row has all four cell borders explicitly set to `nil` or a complete row exception suppresses all six edges. A full-span cell can use the second form. Mixed visible edges remain outside this qualification.

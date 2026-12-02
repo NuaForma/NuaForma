@@ -3,6 +3,8 @@ package dev.nuaforma.pdf
 import java.net.URI
 import java.util.Collections
 
+private val telephoneLink = Regex("\\+?[0-9][0-9().-]*(?:;ext=[0-9]+)?", RegexOption.IGNORE_CASE)
+
 /** Inert navigation only: rendering never opens a URI or retrieves linked resources. */
 sealed interface PdfLink {
     data class External(val uri: String) : PdfLink {
@@ -10,8 +12,14 @@ sealed interface PdfLink {
         init {
             require(uri.length in 1..2_048 && uri.none { it.isWhitespace() || it.isISOControl() }) { "Invalid link URI" }
             val parsed = try { URI(uri) } catch (_: java.net.URISyntaxException) { throw IllegalArgumentException("Invalid link URI") }
-            require(parsed.scheme?.lowercase() in setOf("https", "http", "mailto")) { "Unsupported link scheme" }
-            require(parsed.rawUserInfo == null && (parsed.scheme.equals("mailto", true) || !parsed.host.isNullOrEmpty())) { "Invalid link authority" }
+            when (parsed.scheme?.lowercase()) {
+                "https", "http", "mailto" -> require(parsed.rawUserInfo == null &&
+                    (parsed.scheme.equals("mailto", true) || !parsed.host.isNullOrEmpty())) { "Invalid link authority" }
+                "tel" -> require(parsed.isOpaque && parsed.rawFragment == null && telephoneLink.matches(parsed.rawSchemeSpecificPart)) {
+                    "Invalid telephone link"
+                }
+                else -> throw IllegalArgumentException("Unsupported link scheme")
+            }
             encodedUri = parsed.toASCIIString()
             require(encodedUri.length <= 2_048) { "Encoded link URI exceeds the limit" }
         }

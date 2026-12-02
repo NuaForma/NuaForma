@@ -28,6 +28,10 @@ SET and legacy checkbox fields occupy one paragraph. Source #229 additionally qu
 
 Only actual document stories define SET values; properties, settings and style metadata cannot activate field instructions. A nonprinting literal SET field may omit its cached result and separator. Empty property values emit nothing and do not require a font used solely by their stale cache.
 
+## Unique paragraph-style references in page bands
+
+`STYLEREF "Caption Style"` can repeat the visible text of one directly styled body paragraph in a header or footer. The paragraph style must have exactly one qualified occurrence, including in documents where that paragraph starts on a later page. The field uses its own stored result formatting with the body text, excluding outer whitespace. Missing or multiple occurrences and other reference switches remain unsupported.
+
 ## Multi-paragraph properties (source #229)
 
 Actual property strings may contain CR or CRLF paragraph separators, including Word's `_x000d_` escape followed by LF. Office `_xHHHH_` escapes are decoded once; an escaped underscore does not activate a second escape. Bare LF is a distinct Word text construct and remains unqualified. Invalid control characters, unpaired surrogates and excessive values reject explicitly.
@@ -65,6 +69,10 @@ Synthetic A4/Letter references under `table-bookmark-ends` place three closures 
 Regression coverage checks geometry, text, destinations, original/cleanup bytes, ordinary paragraph references and strict rejection of future-before-start marker order or affected text REF. Rebuild using `python tools/pdf-evaluation/own-engine/build_table_bookmark_fixture.py --base nuaforma-docx-pdf/src/test/resources --output build/table-bookmark-sources`; it writes `control/{a4,letter}` and `interleaved/{a4,letter}` sources. Export independently with Word and the exact fixture fonts; tests never generate references. Run `./gradlew :nuaforma-docx-pdf:test --tests 'dev.nuaforma.docx.pdf.NativeTableBookmarkEndsTest'` and the normal full build.
 
 Microsoft documents matching bookmark IDs and includes tables among the permitted [BookmarkEnd parents](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.bookmarkend?view=openxml-3.0.1). NuaForma's bounded qualification above remains distinct from complete support for every bookmark position or structured text-reference result.
+
+## Headings that contain pictures
+
+An inline picture or vector remains in the rendered page. The shared PDF engine uses the heading's textual content for the generated outline title. An image-only heading produces no automatic bookmark, matching Word's export with heading bookmarks enabled. Explicit source bookmarks keep their own destinations.
 
 ## Empty Word editing bookmarks (source #256)
 
@@ -146,3 +154,7 @@ cell contains one paragraph and one text run with the glyph for the saved
 checked state. The adapter preserves the cell, paragraph and glyph layout,
 including the selected font slot. A four-page Word control retained the same
 appearance when the saved cells were lifted out of their control wrappers.
+
+## Saved mail merge fields
+
+A qualified Word `MERGEFIELD` prints its saved text runs, retaining each run's formatting. The engine requires an actual stored display value. Mail merge data connections and switches that change the displayed result remain outside the profile. A two-page Word export matched the same document with only the saved runs retained.

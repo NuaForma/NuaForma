@@ -205,6 +205,14 @@ internal class NativeDocxReader(
         if (compatibilityModes.size > 1) throw NativeDocxReadException("Ambiguous document compatibility mode", "word/settings.xml")
         val modernTableAlignment = compatibilityModes.singleOrNull()?.value("val") == "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
+        val hasHebrew = complexText && parsed.values.any { part ->
+            part.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "t" && node.children.filterIsInstance<XmlText>().any {
+                    it.text.codePoints().anyMatch { point -> Character.UnicodeScript.of(point) == Character.UnicodeScript.HEBREW }
+                }
+            }
+        }
         val settings = parsed["word/settings.xml"]
         fun themeLanguages(validateBaseLocale: Boolean = false) = WordThemeScriptFonts.languages(settings, validateBaseLocale) { node, message ->
             source.current = node
@@ -304,7 +312,7 @@ internal class NativeDocxReader(
                 "SET" -> instruction.literal
                 else -> null
             }
-        }) { part, node, message ->
+        }, hasEastAsianPunctuationLanguage) { part, node, message ->
             source.current = node
             source.failure(message, part)
         }
@@ -341,6 +349,7 @@ internal class NativeDocxReader(
         }
         val document = part("word/document.xml")
         check(document.name.namespaceURI == word && document.name.localPart == "document", "Unsupported DOCX root")
+        val minimalPackage = parts.keys == setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml")
         children(document, setOf("body"))
         val body = document.one("body") ?: reject("Missing document body")
         children(body, setOf("p", "tbl", "sectPr"))
@@ -368,7 +377,7 @@ internal class NativeDocxReader(
         fun readGeometry(section: XmlElement): Pair<PdfPage, XmlElement> {
             source.current = section
             attributes(section, emptySet())
-            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid"))
+            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter", "bidi"))
             pageNumbering(section) { chapterStyles }
             section.one("titlePg")?.let(::pageToggle)
             for (kind in listOf("headerReference", "footerReference")) {
@@ -391,20 +400,31 @@ internal class NativeDocxReader(
                 "landscape" -> check(pageWidth >= pageHeight, "Page orientation conflicts with physical dimensions")
                 else -> reject("Unsupported page orientation")
             }
+            val gutterOnRight = section.one("rtlGutter")?.let(::pageToggle) ?: false
             val margins = section.one("pgMar") ?: reject("Missing page margins")
             attributes(margins, setOf("top", "right", "bottom", "left", "header", "footer", "gutter"))
-            check((margins.value("gutter") ?: "0") == "0", "Page gutters are unsupported")
-            val resolved = PdfPage(pageWidth, pageHeight,
-                PdfMargins(kotlin.math.abs(verticalPageMargin(margins, "top")), twips(margins.value("right")),
-                    kotlin.math.abs(verticalPageMargin(margins, "bottom")), twips(margins.value("left"))))
+            val gutter = twips(margins.value("gutter") ?: "0")
+            section.one("bidi")?.let { direction ->
+                // The qualified section is single-column; paragraph and run direction are interpreted independently.
+                if (pageToggle(direction)) check(gutter == 0f &&
+                    listOf("pgNumType", "pgBorders", "footnotePr", "endnotePr").none { section.one(it) != null },
+                    "Right-to-left sections require ordinary single-column page geometry")
+            }
+            val top = verticalPageMargin(margins, "top")
+            check(gutter == 0f || !formatting.gutterAtTop || !gutterOnRight && top >= 0f,
+                "A top page gutter requires an ordinary top margin and no active right gutter")
+            val leftMargin = twips(margins.value("left")) + if (!formatting.gutterAtTop && !gutterOnRight) gutter else 0f
+            val rightMargin = twips(margins.value("right")) + if (gutterOnRight) gutter else 0f
+            val topMargin = kotlin.math.abs(top) + if (formatting.gutterAtTop) gutter else 0f
+            val bottomMargin = kotlin.math.abs(verticalPageMargin(margins, "bottom"))
+            check(gutter == 0f || leftMargin + rightMargin < pageWidth && topMargin + bottomMargin < pageHeight,
+                "Page gutter leaves no content area")
+            val resolved = PdfPage(pageWidth, pageHeight, PdfMargins(topMargin, rightMargin, bottomMargin, leftMargin))
             return resolved to margins
         }
 
         var (page, margins) = readGeometry(ranges.first().first)
         var sectionGrid: XmlElement? = null
-        val relationRoot = part("word/_rels/document.xml.rels")
-        requireRelationships(relationRoot)
-
         fun readRelations(root: XmlElement): Map<String, String> {
             requireRelationships(root)
             val result = root.elements().associate { element ->
@@ -417,7 +437,8 @@ internal class NativeDocxReader(
                         PdfLink.External(target)
                     } catch (invalid: IllegalArgumentException) {
                         val detail = when (invalid.message) {
-                            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS or mailto"
+                            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS, mailto or tel"
+                            "Invalid telephone link" -> "Invalid telephone hyperlink"
                             "Invalid link authority" -> "Invalid hyperlink authority"
                             "Encoded link URI exceeds the limit" -> "Encoded hyperlink exceeds the length limit"
                             else -> "Invalid hyperlink URI"
@@ -438,7 +459,7 @@ internal class NativeDocxReader(
             return result
         }
 
-        val relations = readRelations(relationRoot)
+        val relations = if (minimalPackage) emptyMap() else readRelations(part("word/_rels/document.xml.rels"))
         check(("word/settings.xml" in parts) == relations.values.contains("settings.xml"), "Settings relationship/part mismatch")
         check(("word/theme/theme1.xml" in parts) == relations.values.contains("theme/theme1.xml"), "Theme relationship/part mismatch")
         val theme = parts["word/theme/theme1.xml"]?.let { parse(it, "word/theme/theme1.xml") }
@@ -460,7 +481,7 @@ internal class NativeDocxReader(
                     }
                 }
             }
-        } ?: emptyMap()
+        } ?: if (complexText) emptyMap() else mapOf("major" to "Aptos Display", "minor" to "Aptos")
 
         val themeColors = WordThemeColors(theme) { node, message ->
             source.current = node
@@ -469,7 +490,7 @@ internal class NativeDocxReader(
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
             basicLatinOnly: Boolean = false) =
-            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly)
+            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew)
 
         val neighbors = java.util.IdentityHashMap<XmlElement, Pair<XmlElement?, XmlElement?>>()
 
@@ -509,20 +530,26 @@ internal class NativeDocxReader(
             settings.one("defaultTabStop")?.let { node -> attributes(node, setOf("val")); twips(node.value("val")) }
         } ?: 36f
         check(defaultTabInterval in 1f..14_400f, "Invalid default tab interval")
-        val stylesRoot = part("word/styles.xml")
-        check(stylesRoot.name.namespaceURI == word && stylesRoot.name.localPart == "styles", "Unsupported styles root")
-        children(stylesRoot, setOf("docDefaults", "style"))
-        val defaults = stylesRoot.one("docDefaults")
+        val stylesRoot = if (minimalPackage) null else part("word/styles.xml")
+        stylesRoot?.let {
+            check(it.name.namespaceURI == word && it.name.localPart == "styles", "Unsupported styles root")
+            children(it, setOf("docDefaults", "style"))
+        }
+        val defaults = stylesRoot?.one("docDefaults")
         defaults?.let { children(it, setOf("rPrDefault", "pPrDefault")) }
         defaults?.one("rPrDefault")?.let { children(it, setOf("rPr")) }
         defaults?.one("pPrDefault")?.let { children(it, setOf("pPr")) }
         val defaultRun = defaults?.one("rPrDefault")?.one("rPr")
         val defaultParagraph = defaults?.one("pPrDefault")?.one("pPr")
         // A saved theme supplies colors and named fonts, but is not a default font declaration.
-        val implicitFontFamily = if (theme == null ||
-            defaultParagraph != null && defaultRun != null && defaultRun.one("rFonts") == null) "Times New Roman" else null
-        val styles = stylesRoot.elements().filter { it.name.localPart == "style" }.associateBy { it.value("styleId") ?: reject("Style without ID") }
-        check(styles.size == stylesRoot.elements().count { it.name.localPart == "style" }, "Duplicate style ID")
+        val implicitFontFamily = when {
+            minimalPackage -> "Aptos"
+            theme == null || defaultParagraph != null && defaultRun != null && defaultRun.one("rFonts") == null -> "Times New Roman"
+            else -> null
+        }
+        val styleElements = stylesRoot?.elements().orEmpty().filter { it.name.localPart == "style" }
+        val styles = styleElements.associateBy { it.value("styleId") ?: reject("Style without ID") }
+        check(styles.size == styleElements.size, "Duplicate style ID")
         val normalStyle = WordParagraphStyleDefaults(context).select(styles.values) { node, message ->
             source.current = node
             activePart = "word/styles.xml"
@@ -530,7 +557,8 @@ internal class NativeDocxReader(
         }
         val normal = normalStyle?.value("styleId")
 
-        val defaultTables = styles.values.filter { it.value("type") == "table" && it.value("default") in setOf("1", "true", "on") }
+        val definedTableStyles = styles.values.filter { it.value("type") == "table" }
+        val defaultTables = definedTableStyles.filter { it.value("default") in setOf("1", "true", "on") }
         check(defaultTables.size <= 1, "Multiple default table styles are not qualified")
         val defaultTable = defaultTables.singleOrNull()?.value("styleId")
         val hasDefaultCharacterStyle by lazy {
@@ -561,6 +589,21 @@ internal class NativeDocxReader(
                 return listOf(style)
             }
             return (parent?.let { chain(it, type, seen + id) } ?: emptyList()) + style
+        }
+
+        val styleReferences = mutableMapOf<String, String>()
+        fun staticStyleReference(name: String, field: XmlElement): String = styleReferences.getOrPut(name.lowercase(java.util.Locale.ROOT)) {
+            check(styleReferences.size < 32, "Too many style references")
+            val candidates = styles.filterValues { it.value("type") == "paragraph" &&
+                it.one("name")?.value("val")?.equals(name, ignoreCase = true) == true }
+            val id = candidates.keys.singleOrNull()?.takeUnless { it == normal }
+                ?: reject("Style reference does not identify one named paragraph style")
+            check((listOfNotNull(defaultRun) + chain(id, "paragraph").mapNotNull { it.one("rPr") }).none { run ->
+                run.one("caps") != null || run.one("smallCaps") != null || run.one("rtl") != null
+            }, "Style reference requires ordinary paragraph style formatting")
+            source.current = field
+            activePart = provenance[field] ?: activePart
+            NativeDocxFields.singleStyledParagraphText(body, id, context, ::reject)
         }
 
         check(defaultParagraph?.one("numPr") == null, "Numbering in document defaults is outside the proof")
@@ -595,9 +638,18 @@ internal class NativeDocxReader(
         val textReferences = mutableSetOf<String>()
         val textReferenceSources = mutableMapOf<String, XmlElement>()
         val missingContentsStyles = mutableListOf<Pair<XmlElement, Set<Int>>>()
-        data class ContentsSelection(val field: XmlElement, val styles: Map<String, Int>, val outline: IntRange?)
+        data class ContentsSelection(val field: XmlElement, val styles: Map<String, Int>, val outline: IntRange?,
+            val distinguishDirectOutlines: Boolean, val includeDirectOutlines: Boolean)
         val customContents = mutableMapOf<String, ContentsSelection>()
         val paragraphStyles = mutableMapOf<String, String>()
+        val styleOutlines = mutableMapOf<String, Int>()
+        val directOutlines = mutableMapOf<String, Int>()
+        val hasDirectOutlines by lazy {
+            body.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "p" && node.one("pPr")?.one("outlineLvl") != null
+            }
+        }
         var paragraphCounter = 0
         var fieldCounter = 0
         var linkCounter = 0
@@ -616,8 +668,9 @@ internal class NativeDocxReader(
         }
 
         fun readParagraph(paragraph: XmlElement, partRelations: Map<String, String>, fields: Boolean = false, tableStyles: List<XmlElement> = emptyList(), uniformFonts: Boolean = false, allowPageBreak: Boolean = true, measureMark: Boolean = true,
-            bodyCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
+            tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
             lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false): PdfParagraph {
+            val bodyCell = tableCell && !fields
             source.current = paragraph
             context.checkActive()
             crossParagraphBookmarks += openBookmarks.mapNotNull { bookmarkNames[it] }
@@ -629,6 +682,12 @@ internal class NativeDocxReader(
             val paragraphStyle = direct?.one("pStyle")?.value("val") ?: normal
             if (paragraphStyle != null && !uniformFonts) paragraphStyles[logicalId] = paragraphStyle
             val styleChain = chain(paragraphStyle, "paragraph")
+            if (!uniformFonts && hasDirectOutlines) {
+                styleChain.asReversed().firstNotNullOfOrNull { it.one("pPr")?.one("outlineLvl") }
+                    ?.value("val")?.toIntOrNull()?.takeIf { it in 0..8 }?.let { styleOutlines[logicalId] = it }
+                direct?.one("outlineLvl")?.value("val")?.toIntOrNull()?.takeIf { it in 0..8 }
+                    ?.let { directOutlines[logicalId] = it }
+            }
             val listEntry = numbering.entry(paragraph)
             val sourceProperties = styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
             if (listEntry == null && !numbering.hasInheritedLevelHint(paragraph) && sourceProperties.any { it.one("numPr") != null }) {
@@ -644,7 +703,8 @@ internal class NativeDocxReader(
             val tableJustification = tableStyles.any { it.one("pPr")?.one("jc") != null }
             // Word supplies its continuation paragraph defaults only when there is no inherited spacing.
             val implicitContinuationSpacing = mergedContinuation && paragraphChain.none { it !== direct && it.one("spacing") != null }
-            val initialGeometry = if (implicitContinuationSpacing)
+            // Contemporary Word supplies Normal paragraph defaults even when the three-part package has no styles.
+            val initialGeometry = if (minimalPackage || implicitContinuationSpacing)
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val resolved = paragraphProperties(property, result, themeColors, property !== direct && property in sourceProperties)
@@ -655,20 +715,16 @@ internal class NativeDocxReader(
             val automaticAfter = geometry.autoAfter && !formatting.additiveParagraphSpacing
             geometry = geometry.copy(before = if (automaticBefore) 14f else geometry.beforeLines ?: geometry.before,
                 after = if (automaticAfter) 14f else geometry.afterLines ?: geometry.after)
-            if (geometry.contextual) {
+            // The legacy Word switch preserves cell spacing. Modern Word still applies the style's contextual policy.
+            if (geometry.contextual && !(tableCell && !modernTableAlignment && formatting.preserveSameStyleSpacingInTables)) {
 
                 fun same(node: XmlElement?) = node != null && (node.one("pPr")?.one("pStyle")?.value("val") ?: normal) == (direct?.one("pStyle")?.value("val") ?: normal)
 
                 val (previous, next) = neighbors[paragraph] ?: (null to null)
                 geometry = geometry.copy(before = if (same(previous)) 0f else geometry.before, after = if (same(next)) 0f else geometry.after)
             }
-            if (formatting.automaticHyphenation && !geometry.suppressAutoHyphens) {
-                source.current = requireNotNull(automaticHyphenationSource)
-                activePart = "word/settings.xml"
-                reject("Active automatic hyphenation is not yet qualified")
-            }
             val tableSize = tableStyles.any { it.one("rPr")?.one("sz") != null }
-            val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = 10f,
+            val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = if (minimalPackage) 12f else 10f,
                 openType = modernTableAlignment || formatting.openTypeFeatures, paragraphBackground = geometry.background))) { result, style ->
                 val resolved = resolveRun(style.one("rPr"), result)
                 if (legacyTableHierarchy && tableSize && style === normalStyle && style.one("rPr")?.one("sz") != null &&
@@ -690,7 +746,15 @@ internal class NativeDocxReader(
             val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
             var markerBaseHighlight = base.highlight
             val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
-                val metrics = WordParagraphMark.metricProperties(property) { node, valid ->
+                val directHebrewText = hasHebrew && property === direct?.one("rPr") &&
+                    geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && paragraph.elements()
+                        .filter { it.name.namespaceURI == word && it.name.localPart == "r" }
+                        .any { run -> run.elements().any { item -> item.name.namespaceURI == word && item.name.localPart == "t" &&
+                            item.children.filterIsInstance<XmlText>().any { text -> text.text.codePoints().anyMatch {
+                                Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW && Character.isLetter(it)
+                            } }
+                        } }
+                val metrics = WordParagraphMark.metricProperties(property, directHebrewText) { node, valid ->
                     source.current = node
                     check(valid, "Invalid paragraph-mark highlight")
                     markerBaseHighlight = WordRunBackground.highlight(node) { origin, message ->
@@ -782,6 +846,14 @@ internal class NativeDocxReader(
                             "Text input field requires a stored current display value")
                         return run.elements().flatMap { readRun(it, link, logicalLink) }
                     }
+                    if (instruction.kind == "MERGEFIELD") {
+                        check(link == null, "Word merge fields inside hyperlinks are outside this profile")
+                        run.elements().forEach { children(it, setOf("rPr", "t")) }
+                        check(run.elements().any { child -> child.elements().any { it.name.localPart == "t" &&
+                            it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotEmpty() } } },
+                            "Word merge field requires a stored display value")
+                        return run.elements().flatMap { readRun(it) }
+                    }
                     if (instruction.kind == "SET") {
                         run.elements().forEach { children(it, setOf("rPr", "t")) }
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on SET assignments is outside this profile")
@@ -790,9 +862,7 @@ internal class NativeDocxReader(
                     if (instruction.kind == "TOC") {
                         check(!fields && currentNoteKind == null && link == null && pendingDestinations.isEmpty() && contents == null, "Invalid contents location")
                         val outline = (instruction.firstLevel..instruction.lastLevel).takeIf { instruction.contentsOutline }
-                        check(outline == null || instruction.directOutlineLevels || body.descendants().none { it.name.namespaceURI == word &&
-                            it.name.localPart == "p" && it.one("pPr")?.one("outlineLvl") != null },
-                            "Contents for directly assigned outline levels require the explicit outline switch")
+                        val distinguishDirectOutlines = outline != null && hasDirectOutlines
                         val explicit = instruction.contentsStyles.mapKeys { (name, _) ->
                             val candidates = styles.entries.filter { (_, style) ->
                                 style.value("type") == "paragraph" && style.one("name")?.value("val")?.lowercase(java.util.Locale.ROOT) == name
@@ -818,8 +888,9 @@ internal class NativeDocxReader(
                         }
                         check(levels.isNotEmpty(), "Explicit contents paragraph styles are required")
                         val missing = requested.toSet() - levels.map { it.level }.toSet()
-                        if (explicit.isNotEmpty()) customContents[logicalId] = ContentsSelection(run, explicit, outline)
-                        else if (missing.isNotEmpty()) missingContentsStyles += run to missing
+                        if (explicit.isNotEmpty() || distinguishDirectOutlines) {
+                            customContents[logicalId] = ContentsSelection(run, explicit, outline, distinguishDirectOutlines, instruction.directOutlineLevels)
+                        } else if (missing.isNotEmpty()) missingContentsStyles += run to missing
                         contents = PdfContents(levels, instruction.linked)
                         return emptyList()
                     }
@@ -829,8 +900,9 @@ internal class NativeDocxReader(
                     val useCode = complexCount && (!instruction.mergeFormat || cached.isEmpty())
                     check(cached.isNotEmpty() || useCode, "A field needs an explicit formatting sample")
                     cached.forEach { children(it, setOf("rPr", "t")) }
-                    val cachedFace = cached.firstOrNull()?.let { faceFor(it.one("rPr")) }
-                    check(useCode || cached.all { faceFor(it.one("rPr")) == cachedFace }, "Mixed field-result formatting is not qualified")
+                    fun cachedLatinFace(run: XmlElement) = faceFor(run.one("rPr")).copy(hebrewFace = HebrewFace())
+                    val cachedFace = cached.firstOrNull()?.let(::cachedLatinFace)
+                    check(useCode || cached.all { cachedLatinFace(it) == cachedFace }, "Mixed field-result formatting is not qualified")
                     source.current = run
                     activePart = provenance[run] ?: activePart
                     if (instruction.charFormat) check(fieldCodeStyles.containsKey(run), "CHARFORMAT requires a qualified complex sequence code")
@@ -842,7 +914,11 @@ internal class NativeDocxReader(
                         "A page-reference field and its surrounding hyperlink must target the same bookmark")
                     source.current = run
                     activePart = provenance[run] ?: activePart
-                    val staticValue = staticFields.resolve(instruction)
+                    val staticValue = if (instruction.kind == "STYLEREF") {
+                        check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),
+                            "Style references require a page band")
+                        staticStyleReference(requireNotNull(instruction.argument), run)
+                    } else staticFields.resolve(instruction)
                     if (staticValue == "") return emptyList()
                     val style = textStyle(face)
                     staticValue?.let { value ->
@@ -853,7 +929,7 @@ internal class NativeDocxReader(
                     }
                     if (fields) {
                         check(repeatedCount, "Only page counts in page bands are qualified")
-                        check(complexCount || face.copy(languageTag = base.languageTag, rtl = base.rtl) == base,
+                        check(complexCount || face.copy(languageTag = base.languageTag, rtl = base.rtl, hebrewFace = base.hebrewFace) == base,
                             "Page-field cache formatting must match its paragraph style")
                         check(pendingDestinations.isEmpty(), "Navigation on repeated page fields is not qualified")
                         return listOf(when (instruction.kind) { "PAGE" -> PdfPageNumber(style); "NUMPAGES" -> PdfPageCount(style); else -> PdfSequencePageCount(style) })
@@ -970,14 +1046,17 @@ internal class NativeDocxReader(
                         check(face.rtl != true || hebrew, "Only Hebrew text may force complex-script reading order in this proof")
                         if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
-                        if (hebrew) {
-                            val explicit = run.one("rPr") ?: reject("Explicit complex-script properties are required")
-                            check(explicit.one("rFonts")?.value("cs") == face.family && explicit.one("szCs")?.value("val")?.let { number(it) / 2 } == face.size &&
-                                explicit.one("bCs") != null && explicit.one("iCs") != null, "Hebrew proof runs must pin all matching complex-script face properties")
-                        }
+                        val printableFace = if (hebrew) {
+                            val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
+                            val scriptSize = face.hebrewFace.size ?: reject("Hebrew text requires a resolved complex-script size")
+                            check(face.bold == face.hebrewFace.bold && face.italic == face.hebrewFace.italic,
+                                "Hebrew and Latin font weight and slant must match in this profile")
+                            face.copy(family = family, highAnsiFamily = family, size = scriptSize,
+                                languageTag = face.hebrewLanguageTag ?: face.languageTag)
+                        } else face
                         val destinations = if (text.isNotBlank()) pendingDestinations.toList().also { pendingDestinations.clear() } else emptyList()
                         val navigation = if (link != null || destinations.isNotEmpty()) PdfTextNavigation(link, destinations, logicalLink) else null
-                        PdfTextRun(text, textStyle(face), navigation)
+                        PdfTextRun(text, textStyle(printableFace), navigation)
                     }
                     "tab" -> {
                         attributes(item, emptySet())
@@ -1011,7 +1090,15 @@ internal class NativeDocxReader(
                     }
                     "pict", "drawing" -> {
                         check(face.highlight == null && face.shading == null, "Run backgrounds on drawing objects are not qualified")
-                        if (vectorReader.isVector(item)) {
+                        if (WordInlineRectangle.matches(item)) {
+                            check(!fields && currentNoteKind == null && geometry.direction == null && link == null &&
+                                pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
+                                "Inline rectangles require ordinary left-to-right text without navigation or text decorations")
+                            WordInlineRectangle.read(item, theme, themeColors) { origin, message ->
+                                source.current = origin
+                                throw source.failure(message, provenance[origin] ?: activePart)
+                            }
+                        } else if (vectorReader.isVector(item)) {
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
                             "Navigation or text decorations on inline vectors are not qualified")
                         vectorReader.read(item)
@@ -1132,7 +1219,29 @@ internal class NativeDocxReader(
                     "Paragraph-end bookmarks require ordinary body text")
             }
             val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null || runs.isEmpty()) }?.let(::textStyle)
-            val content = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
+            val firstText = runs.firstOrNull() as? PdfTextRun
+            // A same-size paragraph mark does not mix its font metrics into ordinary single-face body text.
+            val usesPrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
+                geometry.direction == null && geometry.automatic != null && geometry.minimum == null && firstText != null &&
+                markStyle?.size == firstText.style.size && markStyle.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
+                runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
+                    it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
+            val minimumMarkStyle = markStyle.takeUnless { usesPrintedMetrics }
+            val printedRuns = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
+            val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
+                geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
+                geometry.automatic?.multiple == 1f && geometry.minimum == null && lineDrawings.isEmpty() &&
+                contents == null && listEntry == null && printedRuns.size in 2..3 &&
+                printedRuns.take(2).all { it is PdfImageRun } && printedRuns.drop(2).all {
+                    it is PdfTextRun && it.text == " " && it.navigation == null && !it.style.underline &&
+                        !it.style.strikethrough && it.style.background == null && it.style.baselineShift == 0f &&
+                        markStyle != null && markStyle.baselineShift == 0f && it.style.fontId == markStyle.fontId &&
+                        it.style.additionalLineLeading == markStyle.additionalLineLeading
+                }
+            val content = if (twoFooterPictures) printedRuns.take(2) else printedRuns
+            // A trailing unpainted space has no horizontal advance here, but its font can set a taller line.
+            val pictureLineStyle = if (twoFooterPictures) listOfNotNull(markStyle, (printedRuns.getOrNull(2) as? PdfTextRun)?.style)
+                .maxByOrNull { it.size } ?: textStyle(base) else null
             val pictureWithTerminalBreak = allowPictureWithTerminalBreak && content.size == 2 &&
                 content.first() is PdfImageRun && content.last() is PdfLineBreak
             val plainBodyPicture = allowPageBreak && !fields && !bodyCell && currentNoteKind == null &&
@@ -1152,7 +1261,8 @@ internal class NativeDocxReader(
                 content.dropLast(1).all {
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
                 }
-            check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak || ordinaryInlinePictureWithText || fitsTabbedPicture,
+            check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak ||
+                ordinaryInlinePictureWithText || fitsTabbedPicture || twoFooterPictures,
                 "Mixed image/text paragraphs are outside the proof profile")
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
@@ -1164,11 +1274,31 @@ internal class NativeDocxReader(
                 check(!(markerFace.capitals || markerFace.smallCaps) || entry.value.text.none(Char::isLowerCase), "Capitalized list markers are not qualified")
                 check(markerFace.highlight == null || entry.suffix != PdfListSuffix.SPACE || entry.alignment == PdfAlignment.LEFT,
                     "A highlighted space suffix with centered or right-aligned numbering is not qualified")
+                // In compatibility mode 15 Word ignores this legacy switch. In older modes it
+                // uses the explicit numbering stop or the default grid when the switch is on.
+                val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment
                 val implicitIndentTab = bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
-                    highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab)
+                    highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab,
+                    ignoreIndentTab = ignoreIndentTab)
+            }
+            val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
+                couldRequireAutomaticHyphenation(content, label, contents)
+            val useExplicitLineBreaksOnly = activeHyphenation && geometry.direction == null && label == null &&
+                contents == null && lineDrawings.isEmpty() && when {
+                    currentNoteKind != null -> content.all {
+                        it is PdfTextRun || it is PdfNoteLabel || it is PdfTab || it is PdfLineBreak
+                    }
+                    fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) ->
+                        content.all { it is PdfTextRun || it is PdfPageField }
+                    else -> false
+                }
+            if (activeHyphenation && !useExplicitLineBreaksOnly) {
+                source.current = requireNotNull(automaticHyphenationSource)
+                activePart = "word/settings.xml"
+                reject("Active automatic hyphenation is not yet qualified")
             }
             val emptyBreakParagraph = label == null && contents == null &&
                 content.all { it is PdfLineBreak || it is PdfPageBreak }
@@ -1176,7 +1306,7 @@ internal class NativeDocxReader(
                 val normalText = content.all {
                     when (it) {
                         is PdfTextRun -> supportsOrdinaryPunctuation(it.text, it.style.languageTag)
-                        is PdfLineBreak, is PdfTab, is PdfPageBreak, is PdfImageRun, is PdfVectorRun -> true
+                        is PdfLineBreak, is PdfTab, is PdfPageBreak, is PdfImageRun, is PdfInlineVector -> true
                         else -> false
                     }
                 }
@@ -1192,7 +1322,14 @@ internal class NativeDocxReader(
             val alignment = if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT) when (geometry.alignment) {
                 PdfAlignment.LEFT -> PdfAlignment.RIGHT; PdfAlignment.RIGHT -> PdfAlignment.LEFT; PdfAlignment.CENTER -> PdfAlignment.CENTER; PdfAlignment.JUSTIFY -> PdfAlignment.JUSTIFY
             } else geometry.alignment
-            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || geometry.left == 0f && geometry.right == 0f, "RTL source indentation is not qualified")
+            val rtlList = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null &&
+                !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
+            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || geometry.left == 0f && geometry.right == 0f,
+                "RTL source indentation is not qualified")
+            if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null)
+                check(rtlList, "RTL lists require ordinary body text")
+            val leftIndent = if (rtlList) geometry.right else geometry.left
+            val rightIndent = if (rtlList) geometry.left else geometry.right
             val pageOffset = if (geometry.mirror) {
                 check(label == null && content.none { it is PdfTab } && contents == null && geometry.direction != PdfTextDirection.RIGHT_TO_LEFT,
                     "Mirrored lists, tab stops, contents and RTL indentation are not qualified")
@@ -1265,7 +1402,7 @@ internal class NativeDocxReader(
                     .withDecimalPolicy(PdfDecimalTabPolicy.FIRST_NUMBER, if (decimalSeparator == ",") "." else ",")
                 else -> null
             }
-            return PdfParagraph(content, geometry.before, geometry.after, PdfParagraphFormat(alignment, geometry.left, geometry.right,
+            return PdfParagraph(content, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
                 tabs, geometry.automatic, geometry.direction), label,
@@ -1279,8 +1416,8 @@ internal class NativeDocxReader(
                 .withPageOffset(pageOffset)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
-                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else markStyle ?: if (geometry.automatic != null &&
-                    (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfVectorRun)) textStyle(base) else null)
+                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
+                    (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
                 .withBackground(geometry.background)
@@ -1288,10 +1425,11 @@ internal class NativeDocxReader(
                 .withLineGridPitch(gridPitch)
                 .withSoftLineBreakJustification(alignment != PdfAlignment.JUSTIFY || formatting.justifySoftLineBreaks)
                 .withEastAsianCharacterWrapping(eastAsian)
+                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
-            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false): PdfAnchoredImage {
+            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1332,9 +1470,13 @@ internal class NativeDocxReader(
                 val position = one(name)
                 check(position.attributes.size == 1 && position.elements().size == 1, "Unsupported anchor position")
                 val relative = position.attribute("", "relativeFrom")
-                check(relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")), "Unsupported image reference area")
                 val value = position.elements().single()
                 check(value.name.namespaceURI == wp && value.attributes.isEmpty() && value.elements().isEmpty(), "Invalid anchor offset")
+                val unwrapped = anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" }
+                val bandTopMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
+                    relative == "topMargin" && value.name.localPart == "posOffset"
+                check(bandTopMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
+                    "Unsupported image reference area")
                 val text = value.children.filterIsInstance<XmlText>().joinToString("") { it.text }
                 if (cellRelative) {
                     check(relative == (if (horizontal) "column" else "page") && value.name.localPart == "posOffset",
@@ -1349,8 +1491,8 @@ internal class NativeDocxReader(
                         when (text) { "left" -> 0f; "right" -> available - imageWidth; "center" -> (available - imageWidth) / 2; else -> reject("Unsupported image alignment") }
                     } else {
                         source.current = value
-                        check(relative == "page" && !pageBand && renderedSize == null &&
-                            anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" },
+                        val bandBackdrop = text == "top" && sourceOrder.layer == PdfDrawingLayer.BACKGROUND
+                        check(relative == "page" && (!pageBand || bandBackdrop) && renderedSize == null && unwrapped,
                             "Vertical image alignment requires an unwrapped picture aligned to the physical page")
                         val effect = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "effectExtent" }
                             ?.let { extent -> WordInlineImagePadding.read(extent) { origin, message -> source.current = origin; reject(message) } }
@@ -1374,14 +1516,24 @@ internal class NativeDocxReader(
             check(wraps.size == 1, "Unsupported image wrapping geometry")
             val wrap = wraps.single()
             source.current = wrap
-            val headerContour = wrap.name.localPart == "wrapTight"
-            check(headerContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
+            val tightContour = wrap.name.localPart == "wrapTight"
+            val throughContour = wrap.name.localPart == "wrapThrough"
+            val bodyContour = (tightContour || throughContour) && !pageBand && singleBodyPicture &&
+                vertical.second == PdfBoxAnchor.PARAGRAPH
+            val wrapInsets = if (bodyContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+                source.current = origin; reject(message)
+            } else null
+            check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
             val policy = when (wrap.name.localPart) {
-                "wrapTight" -> {
+                "wrapThrough" -> {
+                    check(bodyContour, "Through wrapping requires one rectangular picture anchored to a body paragraph")
+                    PdfImageWrap.BOTH
+                }
+                "wrapTight" -> if (bodyContour) PdfImageWrap.BOTH else {
                     check(isolatedHeaderPicture && vertical.second == PdfBoxAnchor.PAGE &&
                         sourceOrder.layer == PdfDrawingLayer.BACKGROUND,
                         "Tight image wrapping requires a behind-text picture in an otherwise empty header")
-                    val edge = WordHeaderWrapContour.bottom(wrap) { origin, message -> source.current = origin; reject(message) }
+                    val edge = WordImageWrapContour.bottom(wrap) { origin, message -> source.current = origin; reject(message) }
                     val height = number(extent.attribute("", "cy")) / 12700
                     val distance = number(anchor.attribute("", "distB") ?: "0") / 12700
                     check(vertical.first + height * edge + distance <= page.margins.top + .001f,
@@ -1417,7 +1569,13 @@ internal class NativeDocxReader(
                 source.current = effect
                 val tinyBottom = policy == PdfImageWrap.BOTH && !pageBand &&
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.05f
-                if (policy != PdfImageWrap.NONE && !tinyBottom && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                val contourRounding = bodyContour && padding.left == 0f && padding.top == 0f &&
+                    padding.right in 0f..0.25f && padding.bottom == 0f
+                // A plain picture can save its right/bottom contour inset a second time as an effect extent.
+                val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
+                    wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
+                    kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
+                if (policy != PdfImageWrap.NONE && !tinyBottom && !contourRounding && !repeatedContourInset && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
@@ -1425,7 +1583,7 @@ internal class NativeDocxReader(
             } ?: 0f
             check(!pageBand || policy == PdfImageWrap.NONE, "Only unwrapped floating images are qualified in page bands")
             // Square wrapping is drawn in front of the text layer even if Word saved a behind-text editing flag.
-            val order = if (wrap.name.localPart == "wrapSquare") sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
+            val order = if (wrap.name.localPart == "wrapSquare" || bodyContour) sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
             check(order.layer != PdfDrawingLayer.BACKGROUND || policy == PdfImageWrap.NONE, "Wrapped background pictures are not qualified")
             val properties = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart == "docPr" }
             val docPr = properties.singleOrNull()
@@ -1455,7 +1613,7 @@ internal class NativeDocxReader(
                 renderedSize = renderedSize, containTransform = fitStoredPicture).image
             if (cellRelative) {
                 source.current = anchor
-                check(pageBand && policy == PdfImageWrap.NONE && link == null && !headerContour,
+                check(pageBand && policy == PdfImageWrap.NONE && link == null && !tightContour,
                     "Only unwrapped inert cell-relative pictures are qualified in page bands")
                 return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order)
             }
@@ -1482,7 +1640,7 @@ internal class NativeDocxReader(
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
                 PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700, number(anchor.attribute("", "distR") ?: "0") / 12700,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
-                    number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
+                    number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link).withWrapInsets(wrapInsets)
         }
 
         fun readBandCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
@@ -1494,7 +1652,7 @@ internal class NativeDocxReader(
                 }
             }
             if (runs.isEmpty()) return readParagraph(paragraph, partRelations, true, cellStyles, allowPageBreak = false,
-                allowPictureWithTerminalBreak = true)
+                tableCell = true, allowPictureWithTerminalBreak = true)
             val drawings = runs.map { run ->
                 source.current = run
                 check(run.elements().size in 1..2 && run.elements().all {
@@ -1507,10 +1665,26 @@ internal class NativeDocxReader(
             }
             numbering.alias(paragraph, plain)
             neighbors[plain] = neighbors[paragraph] ?: (null to null)
-            val text = readParagraph(plain, partRelations, true, cellStyles, allowPageBreak = false)
+            val text = readParagraph(plain, partRelations, true, cellStyles, allowPageBreak = false, tableCell = true)
             return text.copy(anchoredImages = drawings.map {
                 readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true)
             })
+        }
+
+        fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
+                                  allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?): PdfParagraph {
+            val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }
+            val drawing = run?.let(WordCellRectangle::drawingFrom)
+            if (drawing == null) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
+                tableCell = true, mergedContinuation = mergedContinuation, lineGrid = lineGrid)
+            val shape = WordCellRectangle.read(drawing, theme, themeColors) { origin, message -> source.current = origin; reject(message) }
+            val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
+                it.children.addAll(paragraph.children.filterNot { child -> child === run })
+            }
+            numbering.alias(paragraph, plain)
+            neighbors[plain] = neighbors[paragraph] ?: (null to null)
+            return readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false, tableCell = true,
+                lineGrid = lineGrid).withCellRectangle(shape)
         }
 
         fun blankFlowToPageBreak(table: XmlElement): Boolean {
@@ -1593,12 +1767,28 @@ internal class NativeDocxReader(
             properties.one("shd")?.let {
                 WordThemeColors.validateTableShading(it) { origin, message -> source.current = origin; reject(message) }
             }
-            val tableStyleId = properties.one("tblStyle")?.let { it.value("val") ?: reject("Missing table style") } ?: defaultTable
-            val tableStyles = tableStyleId?.let { chain(it, "table") } ?: emptyList()
+            val styleReference = properties.one("tblStyle")
+            val tableStyleId = styleReference?.let { it.value("val") ?: reject("Missing table style") } ?: defaultTable
+            val tableStyles = if (styleReference != null && tableStyleId == "TableGrid" &&
+                tableStyleId !in styles && definedTableStyles.isEmpty()) {
+                attributes(styleReference, setOf("val"))
+                children(styleReference, emptySet())
+                check(styleReference.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid table style reference")
+                emptyList()
+            } else tableStyleId?.let { chain(it, "table") }.orEmpty()
             val rowNodes = table.elements().filter { it.name.localPart == "tr" }
             val headerCount = rowNodes.takeWhile { row -> row.one("trPr")?.one("tblHeader")?.let { it.value("val") in setOf(null, "1", "true", "on") } == true }.size
+            val grid = table.one("tblGrid")
+            val savedWidths = if (grid != null) {
+                check(grid.elements().all { it.name.namespaceURI == word && it.name.localPart == "gridCol" }, "Unsupported table grid")
+                grid.elements().map { twips(it.value("w")) }
+            } else {
+                if (!minimalPackage || depth != 0 || fields || position != null) reject("Missing table grid")
+                WordTableWidths.gridFromPhysicalRows(rowNodes) ?: reject("A missing table grid requires consistent physical cell widths")
+            }
+            check(savedWidths.size in 1..16, "Invalid table grid")
             val regions = NativeDocxTableStyles(tableStyles, properties, rowNodes.size,
-                table.one("tblGrid")?.elements()?.size ?: 0, headerCount, context) { node, message -> source.current = node; reject(message) }
+                savedWidths.size, headerCount, context) { node, message -> source.current = node; reject(message) }
             val alignment = regions.property("jc")?.let { property ->
                 WordTableAlignment.read(property) { origin, message -> source.current = origin; reject(message) }
             } ?: PdfTableAlignment.LEFT
@@ -1610,10 +1800,6 @@ internal class NativeDocxReader(
                 cell.one("tcPr")?.one("tcW")?.let { it.value("type") == "auto" && it.value("w") == "0" } == true
             }
             check(!naturalWidths || depth == 0, "Natural widths in nested tables are not qualified")
-            val grid = table.one("tblGrid") ?: reject("Missing table grid")
-            check(grid.elements().all { it.name.namespaceURI == word && it.name.localPart == "gridCol" }, "Unsupported table grid")
-            val savedWidths = grid.elements().map { twips(it.value("w")) }
-            check(savedWidths.size in 1..16, "Invalid table grid")
             val tableWidth = regions.property("tblW")
             val savedOmissionGrid = layout != "fixed" && depth == 0 && !fields && position == null && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
@@ -1664,12 +1850,45 @@ internal class NativeDocxReader(
                     tableWidth?.value("type") == "auto" && widths.size > 1 &&
                     WordTableWidths.matchesExactPhysicalGrid(rowNodes.dropLast(1), widths)
             }
-            val preferredTableWidth = if (automaticLayout) preferredWidth(tableWidth) else null
+            val fixedBandGridConfirmedBySpanningRow by lazy {
+                fields && layout == "fixed" && grid != null && depth == 0 && position == null && !regions.active &&
+                    modernTableAlignment && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                    widths.size > 1 && rowNodes.size == 2 &&
+                    rowNodes.last().elements().count { it.name.localPart == "tc" } == 1 &&
+                    WordTableWidths.matchesExactSpanningGrid(rowNodes.takeLast(1), widths)
+            }
+            val overwidePercent = WordTableWidths.overwidePercentage(tableWidth) { origin, message ->
+                source.current = origin; reject(message)
+            }
+            if (overwidePercent != null) {
+                source.current = tableWidth
+                val textWidth = page.width - page.margins.left - page.margins.right
+                // Word retains the saved grid when the cell proportions agree with it. Rounding
+                // before saving can shift the preferred overall size by a little over a point.
+                check(automaticLayout && depth == 0 && !fields && modernTableAlignment && position == null &&
+                    alignment == PdfTableAlignment.LEFT && tableWidth === properties.one("tblW") &&
+                    kotlin.math.abs(textWidth * overwidePercent / 100f - widths.sum()) <= 1.5f &&
+                    WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths),
+                    "An overwide table percentage requires a qualified saved grid")
+            }
+            val preferredTableWidth = if (automaticLayout && overwidePercent == null) preferredWidth(tableWidth) else null
             if (naturalWidths) automaticDimension(requireNotNull(tableWidth))
             else if (!automaticLayout) {
                 val fixedWidth = tableWidth ?: reject("Missing table width")
                 if (fixedWidth.value("type") == "auto") automaticDimension(fixedWidth)
-                else {
+                else if (fixedWidth.value("type") == "pct") {
+                    source.current = fixedWidth
+                    val percent = requireNotNull(preferredWidth(fixedWidth)?.percent)
+                    val textWidth = page.width - page.margins.left - page.margins.right
+                    val indentation = regions.indentation()
+                    check(modernTableAlignment && depth == 0 && !fields && position == null &&
+                        alignment == PdfTableAlignment.LEFT &&
+                        (indentation == null || indentation.value("type") == "dxa" && indentation.value("w") == "0") &&
+                        rowNodes.none { it.one("tblPrEx") != null } &&
+                        kotlin.math.abs(textWidth * percent / 100f - widths.sum()) < .01f &&
+                        WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths),
+                        "A fixed percentage table requires a complete grid matching its physical text width")
+                } else {
                     val preferred = dimension(fixedWidth)
                     val deficit = preferred - widths.sum()
                     // Word truncates individual fractional columns. The summed grid can lose one twip per boundary.
@@ -1718,7 +1937,7 @@ internal class NativeDocxReader(
             val completeBodyCellOutlines = modernTableAlignment && depth == 0 && !fields && !regions.active &&
                 position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) < .01f && completeDirectMargins &&
-                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context)
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context)
             val directOverriddenOutline = completeBodyCellOutlines && borderLayers.size == 1 &&
                 borderLayers.single() === properties.one("tblBorders") &&
                 (tableBorders.keys == marginSides || tableBorders.keys == setOf("bottom")) &&
@@ -1730,7 +1949,7 @@ internal class NativeDocxReader(
                 borderLayers.size == 1 && properties.one("tblBorders") == null &&
                 declarations.keys == marginSides + "insideH" && inheritedTop?.value("val") == "single" &&
                 declarations.values.all { it.attributes == inheritedTop.attributes } &&
-                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
                     it.attributes == inheritedTop.attributes
                 }
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
@@ -1751,11 +1970,14 @@ internal class NativeDocxReader(
                 tableBorders.entries.none { (side, stroke) -> side != "bottom" && stroke != null }
             val bandCells = rowNodes.singleOrNull()?.elements()?.filter { it.name.localPart == "tc" }.orEmpty()
             val bandCellWidth = bandCells.singleOrNull()?.one("tcPr")?.one("tcW")
+            val savedSingleBandWidth = fields && widths.size == 1 && automaticLayout && tableWidth?.value("type") == "dxa" &&
+                preferredTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .01f } == true &&
+                WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
             val singleBandRule = fields && modernTableAlignment && depth == 0 && widths.size == 1 &&
                 !regions.active && position == null && alignment == PdfTableAlignment.LEFT &&
                 tableBorders["top"] != null && tableBorders.none { (side, stroke) -> side != "top" && stroke != null } &&
-                bandCellWidth?.value("type") == "dxa" && bandCellWidth.value("w") == grid.elements().single().value("w") &&
-                (tableWidth?.value("type") == "dxa" && !automaticLayout ||
+                bandCellWidth?.value("type") == "dxa" && bandCellWidth.value("w") == grid?.elements()?.single()?.value("w") &&
+                (savedSingleBandWidth || tableWidth?.value("type") == "dxa" && !automaticLayout ||
                     tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0")
             val multiBandRule = fields && modernTableAlignment && depth == 0 && widths.size in 2..8 &&
                 bandCells.size == widths.size && position == null && alignment == PdfTableAlignment.LEFT &&
@@ -1786,6 +2008,13 @@ internal class NativeDocxReader(
                 tableWidth?.value("type") == "dxa" &&
                 declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val exactPhysicalGrid by lazy { WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths) }
+            val fixedBandBorderGrid = fields && modernTableAlignment && depth == 0 && !automaticLayout &&
+                position == null && alignment == PdfTableAlignment.LEFT && widths.size in 2..8 && bandCells.size == widths.size &&
+                tableWidth?.value("type") == "dxa" && cellMargins != null && exactPhysicalGrid &&
+                rowNodes.single().one("tblPrEx") == null && tableBorders["left"] == null && tableBorders["right"] == null &&
+                listOf("top", "bottom", "insideV").all { tableBorders[it] != null } &&
+                tableBorders.values.filterNotNull().distinct().size == 1 &&
+                declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val directCellEdgeGrid = sparseBorders && bodyCellEdgeGrid && (!automaticLayout || savedAutoEdgeGrid) && exactPhysicalGrid
             val savedLeadingDashGrid = dashedEdges.isNotEmpty() && bodyCellEdgeGrid && !naturalWidths &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - widths.sum()) <= .01f } == true &&
@@ -1809,6 +2038,41 @@ internal class NativeDocxReader(
                 tableBorders.values.all { it != null } && tableBorders.values.filterNotNull().map { it.width }.distinct().size == 1 &&
                 marginSides.map(tableBorders::get).distinct().size == 1 && tableBorders["insideH"] == tableBorders["insideV"] &&
                 properties.one("tblInd")?.value("w") == "108" && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths)
+            val legacyAutomaticOutline = compatibilityModes.singleOrNull()?.value("val") == "14" && automaticLayout && tableBorders["top"]?.let { outer ->
+                val inner = tableBorders["insideH"]
+                val indent = regions.indentation()
+                // Word 2010 includes the two physical cell paddings in this saved full-width grid.
+                val legacyWidth = page.width - page.margins.left - page.margins.right + 10.8f
+                !naturalWidths && !fields && depth == 0 && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                    tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                    indent?.value("type") == "dxa" && indent.value("w") == "0" &&
+                    listOf("left", "right").all { side -> regions.margin(side)?.let {
+                        it.value("type") == "dxa" && it.value("w") == "108"
+                    } == true } && kotlin.math.abs(widths.sum() - legacyWidth) <= .051f &&
+                    minOf(page.margins.left, page.margins.right) >= 5.4f + outer.width / 2 &&
+                    outer.width == 1.5f && inner?.width == .5f && inner.color == outer.color &&
+                    marginSides.all { tableBorders[it] == outer } && tableBorders["insideV"] == inner &&
+                    declarations.values.all { it.value("val") == "single" } &&
+                    rowNodes.none { it.one("tblPrEx") != null || it.one("trPr")?.one("tblHeader") != null } &&
+                    WordTableWidths.matchesExactSpanningGrid(rowNodes, widths)
+            } == true
+            val legacyOutlineGrid = legacyFixedOutline || legacyAutomaticOutline
+            val legacyStoredLeftGrid = compatibilityModes.singleOrNull()?.value("val") == "14" &&
+                !fields && depth == 0 && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } == true &&
+                listOf("left", "right").all { side -> regions.margin(side)?.let {
+                    it.value("type") == "dxa" && it.value("w") == "108"
+                } == true } && minOf(page.margins.left, page.margins.right) >= 6.15f &&
+                widths.sum() - 5.4f + .75f <= page.width - page.margins.left + .001f
+            val legacyMixedFixedGrid = legacyStoredLeftGrid &&
+                !automaticLayout && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                tableBorders["top"]?.let { outer ->
+                    val inner = tableBorders["insideH"]
+                    outer.width == 1.5f && inner?.width == .5f && inner.color == outer.color &&
+                        marginSides.all { side -> tableBorders[side] == outer } && tableBorders["insideV"] == inner
+                } == true && declarations.values.all { it.value("val") == "single" } &&
+                rowNodes.none { it.one("trPr")?.one("tblHeader") != null } &&
+                WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
             if (sparseBorders) {
                 source.current = borderLayers.last()
                 val ordinaryBodyEdges = borderValues.filterNotNull().size == 1 && modernTableAlignment && depth == 0 &&
@@ -1817,7 +2081,8 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || dashedTable || uniformSparseGrid,
+                check(ordinaryBodyEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
+                    legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -1825,14 +2090,21 @@ internal class NativeDocxReader(
                 depth == 0 && !fields && !regions.active && properties.one("tblpPr") == null &&
                 regions.property("jc")?.value("val") in setOf(null, "left") &&
                 WordTableBorders.allCellsSuppressGrid(rowNodes, context)
-            val border = if (sparseBorders || suppressGrid || overriddenOutline) null else borderValues.single()
+            val suppressedBandRows = if (fields && depth == 0 && modernTableAlignment && position == null && !regions.active &&
+                alignment == PdfTableAlignment.LEFT && borderValues.singleOrNull() != null && tableStyles.none { layer ->
+                    layer.descendants().any { it.name.namespaceURI == word && it.name.localPart == "tcBorders" }
+                }) rowNodes.filter(WordTableBorders::suppressesCompleteRow).toSet() else emptySet()
+            val suppressBandGrid = suppressedBandRows.isNotEmpty() && rowNodes.all { row ->
+                row in suppressedBandRows || WordTableBorders.allCellsSuppressGrid(listOf(row), context, onlyNil = true)
+            }
+            val border = if (sparseBorders || suppressGrid || suppressBandGrid || overriddenOutline) null else borderValues.single()
             val padding = if (cellMargins == null) {
                 source.current = properties
                 check(modernTableAlignment && depth == 0 && !fields || singleBandRule || multiBandRule ||
-                    fixedNestedMargins || legacyFixedOutline, "Explicit cell margins required for this table")
+                    fixedNestedMargins || legacyFixedOutline || legacyMixedFixedGrid || grid == null, "Explicit cell margins required for this table")
                 val clearance = when {
                     multiBandRule -> 0f
-                    singleBandRule || legacyFixedOutline -> 5.4f
+                    singleBandRule || legacyFixedOutline || legacyMixedFixedGrid -> 5.4f
                     else -> maxOf(.5f, (border?.width ?: 0f) / 2f)
                 }
                 PdfMargins(0f, clearance, 0f, clearance)
@@ -1888,6 +2160,16 @@ internal class NativeDocxReader(
                 attributes(edges, emptySet())
                 children(edges, borderNames.toSet())
                 source.current = edges
+                if (suppressBandGrid && row in suppressedBandRows) {
+                    edges.elements().forEach { edge ->
+                        WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) }
+                    }
+                    return@map null
+                }
+                if (legacyMixedFixedGrid && WordTableBorders.legacyRowExceptionIsRedundant(edges, row,
+                        row === rowNodes.first(), row === rowNodes.last(), requireNotNull(tableBorders["insideH"]),
+                        requireNotNull(tableBorders["top"]), themeColors) { origin, message -> source.current = origin; reject(message) })
+                    return@map null
                 check(depth == 0 && !fields && position == null && !naturalWidths && border != null &&
                     edges.elements().map { it.name.localPart }.toSet() == borderNames.toSet() &&
                     edges.elements().size == borderNames.size && edges.elements().all { it.value("val") == "single" },
@@ -1933,8 +2215,15 @@ internal class NativeDocxReader(
             } }
             val fallbackBorders by lazy { PdfCellBorders(fallbackStroke, fallbackStroke, fallbackStroke, fallbackStroke) }
 
+            val unmergedBandRows by lazy {
+                rowNodes.none { row -> row.elements().filter { it.name == javax.xml.namespace.QName(word, "tc") }
+                    .any { cell -> cell.one("tcPr")?.one("vMerge") != null } }
+            }
+
             fun readCellBorders(node: XmlElement, inherited: PdfCellBorders = fallbackBorders): PdfCellBorders {
-                attributes(node, emptySet()); children(node, setOf("top", "right", "bottom", "left"))
+                val perimeter = setOf("top", "right", "bottom", "left")
+                val inactiveInside = depth == 0 && regions.hasInactiveInsideHorizontalBorder(node) && unmergedBandRows
+                attributes(node, emptySet()); children(node, if (inactiveInside) perimeter + "insideH" else perimeter)
 
                 fun stroke(name: String): PdfEdgeStroke? {
                     val edge = node.one(name) ?: return when (name) { "top" -> inherited.top; "right" -> inherited.right; "bottom" -> inherited.bottom; else -> inherited.left }
@@ -1970,6 +2259,7 @@ internal class NativeDocxReader(
                 var borders: PdfCellBorders?, val preferredWidth: PdfPreferredWidth?, val protectPreferredWidth: Boolean,
                 val keepContentUnbroken: Boolean,
                 val sourceMargins: PdfMargins, val declaredMargins: PdfMargins?, val omittedEndMark: XmlElement?,
+                val direction: PdfCellTextDirection,
                 var margins: PdfMargins? = declaredMargins, var rows: Int = 1,
                 val continuationSideBorders: MutableList<PdfCellBorders> = mutableListOf(),
             )
@@ -2026,7 +2316,20 @@ internal class NativeDocxReader(
                     for (cell in row.elements().filter { it.name.localPart == "tc" }) {
                         children(cell, setOf("tcPr", "p", "tbl"))
                         val cp = cell.one("tcPr") ?: reject("Explicit cell properties required")
-                        children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark"))
+                        children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark", "textDirection"))
+                        val direction = cp.one("textDirection")?.let { control ->
+                            attributes(control, setOf("val")); children(control, emptySet())
+                            check(control.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid table cell text direction")
+                            when (control.value("val")) {
+                                "lrTb", "tb" -> PdfCellTextDirection.HORIZONTAL
+                                "btLr", "lr" -> {
+                                    check(!fields && depth == 0 && !automaticLayout && position == null,
+                                        "Rotated table cells require a fixed ordinary body table")
+                                    PdfCellTextDirection.BOTTOM_TO_TOP
+                                }
+                                else -> reject("Unsupported table cell text direction")
+                            }
+                        } ?: PdfCellTextDirection.HORIZONTAL
                         val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
                         check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
                         val cellStyles = regions.layers(rowIndex, column, span)
@@ -2070,7 +2373,7 @@ internal class NativeDocxReader(
                         val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
                             edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
                         val rowStroke = rowBorderOverrides[rowIndex]
-                        val cellBorders = if (doubleTableBorder != null) {
+                        val cellBorders = if (suppressBandGrid) null else if (doubleTableBorder != null) {
                             source.current = cell
                             check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
                             fallbackBorders
@@ -2122,9 +2425,18 @@ internal class NativeDocxReader(
                                 }
                             val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
                                 cp.one("vMerge") == null && uniformDirectHorizontal)
-                            check(uniformMergedCell || cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
+                            val legacyDirectEdges = legacyMixedFixedGrid && direct != null && edgePolicies.size == 1 &&
+                                edgePolicies.single() === direct && direct.elements().all {
+                                    it.name.namespaceURI == word && it.name.localPart in outlineSides && it.value("val") == "single"
+                                } && declaredCellBorders?.let { edges ->
+                                    listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all {
+                                        it.border.color == tableBorders["top"]?.color && it.border.width in .5f..1.5f
+                                    }
+                                } == true
+                            check(uniformMergedCell || legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
+                                cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
                                 (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
-                                    (legacyFixedOutline || cp.one("gridSpan") == null) && declaredCellBorders == null),
+                                    (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
                                 "Independent table edges with merged, nested or custom-bordered cells are not qualified")
                             val inherited = tableCellEdges(rowIndex, column, span)
                             val overridingEdges = when {
@@ -2138,7 +2450,7 @@ internal class NativeDocxReader(
                                 else -> null
                             }
                             when {
-                                independentStroke || uniformDirectHorizontal -> readCellBorders(requireNotNull(direct), inherited)
+                                independentStroke || uniformDirectHorizontal || legacyDirectEdges -> readCellBorders(requireNotNull(direct), inherited)
                                 overridingEdges != null -> inherited.copy(
                                     top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
                                 else -> inherited
@@ -2203,10 +2515,15 @@ internal class NativeDocxReader(
                             val roundedFinalCell = depth == 0 && !fields && trailing == 0 &&
                                 tableWidth?.value("type") == "dxa" && column + span == widths.size &&
                                 difference > 0f && difference <= 3f / 20f + .001f
+                            // An exact full-width row also establishes the outer edge of a fixed page-band grid.
+                            val roundedBandEnd = rowIndex == 0 && leading == 0 && trailing == 0 && span == 1 &&
+                                cp.one("vMerge") == null && column == widths.lastIndex &&
+                                difference > 0f && difference <= 3f / 20f + .001f && fixedBandGridConfirmedBySpanningRow
                             // A last row spanning the complete established fixed grid cannot shrink that grid.
                             val narrowerFullSpan = difference > 0f && rowIndex == rowNodes.lastIndex &&
                                 span == widths.size && cp.one("vMerge") == null && establishedFixedGrid
-                            check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedStoredGrid || narrowerFullSpan || proportionalFixedGrid,
+                            check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedBandEnd || roundedStoredGrid ||
+                                narrowerFullSpan || proportionalFixedGrid,
                                 "Inconsistent cell width")
                         }
                         val background = cellProperties.mapNotNull { it.one("shd") }.lastOrNull()?.let(themeColors::cellFill)
@@ -2215,10 +2532,14 @@ internal class NativeDocxReader(
                         }
                         val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 && column == 0 &&
                             span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP
-                        val blocks = cell.elements().filter { it.name.localPart != "tcPr" }.map { child ->
+                        val allowCellRectangle = !fields && depth == 0 && position == null && span == 1 && cp.one("vMerge") == null &&
+                            alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
+                        val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
+                        val blocks = sourceBlocks.map { child ->
                             when (child.name.localPart) {
                                 "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
-                                    else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, bodyCell = true,
+                                    else readBodyCellParagraph(child, partRelations, cellStyles,
+                                        allowRectangle = allowCellRectangle,
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
@@ -2249,7 +2570,7 @@ internal class NativeDocxReader(
                             // rather than another visible exact-height text line in this trial profile.
                             val last = content.lastOrNull()
                             if (content.size >= 2 && content[content.lastIndex - 1] is PdfTable && last is PdfParagraph &&
-                                last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
+                                last.cellRectangle == null && last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
                         }
                         val merge = cp.one("vMerge")?.let { attributes(it, setOf("val")); it.value("val") ?: "continue" }
                         var omittedEndMark: XmlElement? = null
@@ -2284,6 +2605,8 @@ internal class NativeDocxReader(
                                 source.current = cp.one("vMerge") ?: cp
                                 val origin = previous[column] ?: reject("Vertical continuation has no origin")
                                 check(origin.span == span, "Inconsistent vertical continuation span")
+                                check(cp.one("textDirection") == null || origin.direction == direction,
+                                    "Inconsistent text direction across vertically merged cells")
                                 // Word paints the originating cell's fill over the merged rectangle.
                                 val originSuppliesFill = depth == 0 && !fields && modernTableAlignment && position == null && !regions.active
                                 if (!originSuppliesFill) {
@@ -2325,9 +2648,9 @@ internal class NativeDocxReader(
                                                 cellBorders?.bottom?.border == border)
                                     } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
                                     (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
-                                val sparseExterior = uniformSparseGrid && initialBorders != null && cellBorders != null &&
-                                    origin.sourceMargins == effectiveMargins && initialBorders.left == cellBorders.left &&
-                                    initialBorders.right == cellBorders.right
+                                val sparseExterior = (uniformSparseGrid || legacyMixedFixedGrid) && initialBorders != null && cellBorders != null &&
+                                    origin.sourceMargins == effectiveMargins && (legacyMixedFixedGrid ||
+                                        initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right)
                                 check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
                                     directExterior || uniformContinuationEdges || sparseExterior, "Inconsistent vertical continuation borders")
                                 val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior)) {
@@ -2346,7 +2669,7 @@ internal class NativeDocxReader(
                             }
                             null, "restart" -> {
                                 val spec = CellSpec(printable, background, span, alignment, cellBorders, preferredCellWidth, protectPreferredWidth,
-                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark)
+                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark, direction)
                                 cells += spec
                                 if (merge == "restart") active[column] = spec
                             }
@@ -2374,7 +2697,8 @@ internal class NativeDocxReader(
             readSourceRows()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
-                !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !directCellEdgeGrid && !uniformSparseGrid) {
+                !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !legacyMixedFixedGrid &&
+                !directCellEdgeGrid && !uniformSparseGrid) {
                 source.current = properties
                 val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
                 val completeBodyMargins = bodyMargins && completeDirectMargins
@@ -2406,6 +2730,7 @@ internal class NativeDocxReader(
                         if (customBorders) cell.borders ?: fallbackBorders else null, cell.preferredWidth, cell.margins)
                         .withProtectedPreferredWidth(cell.protectPreferredWidth)
                         .withUnbrokenContent(cell.keepContentUnbroken)
+                        .withTextDirection(cell.direction)
                     val sides = cell.continuationSideBorders.takeIf { continuations ->
                         continuations.any { it.left != cell.borders?.left || it.right != cell.borders?.right }
                     }.orEmpty()
@@ -2437,19 +2762,25 @@ internal class NativeDocxReader(
                     check(!fields && depth == 0 && position == null && !hasVerticalMerges && leading == 0 && trailing == 0,
                         "Exact row heights require a flat body table")
                     resolved.map { cell ->
-                        val blank = cell.blocks.singleOrNull() as? PdfParagraph
-                        check(cell.columnSpan == 1 && blank != null && blank.runs.all { it is PdfTextRun && it.text.all { character -> character == ' ' } } &&
-                            blank.endDestinations.isEmpty() && !blank.format.keepWithNext,
-                            "Exact row heights require plain empty cells")
-                        try {
+                        val paragraph = cell.blocks.singleOrNull() as? PdfParagraph
+                        check(cell.columnSpan == 1 && paragraph != null && paragraph.runs.all { it is PdfTextRun && it.navigation == null } &&
+                            paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
+                            paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null,
+                            "Exact row heights require one ordinary text paragraph per cell")
+                        if (requireNotNull(paragraph).runs.any { (it as PdfTextRun).text.any { character -> character != ' ' } }) cell
+                        else try {
                             cell.withOmittedTrailingEmptyParagraph(true)
                         } catch (_: IllegalArgumentException) {
                             reject("Exact row heights require plain empty cells")
                         }
                     }
                 } else resolved
-                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges, splitOversized = !exact, minimumHeight = minimum)
+                val rotatedCells = printable.any { it.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP }
+                val floatingRectangles = printable.any { cell -> cell.blocks.any { it is PdfParagraph && it.cellRectangle != null } }
+                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells && !floatingRectangles,
+                    splitOversized = !exact && !rotatedCells && !floatingRectangles, minimumHeight = minimum)
                     .withOmittedColumns(leading, trailing)
+                    .withExactHeight(minimum.takeIf { exact })
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row
             }
             val firstSplittableRow = rows.indexOfFirst { it.allowSplit }
@@ -2464,20 +2795,66 @@ internal class NativeDocxReader(
                 }
             }
             var mergedMonoEdges = false
+            var savedFullWidthBorderGrid = false
+            var legacySavedMergedBorderGrid = false
             if (customBorders) {
-                val styles = rows.flatMap { it.cells }.flatMap { cell ->
+                val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                     val edges = cell.borders!!
                     listOfNotNull(edges.top, edges.right, edges.bottom, edges.left) +
                         cell.continuationSideBorders.flatMap { listOfNotNull(it.left, it.right) }
-                }.map { it.border }.distinct()
+                }
+                val styles = cellEdges.map { it.border }.distinct()
+                val uniformEdgeWidth = styles.map { it.width }.distinct().size == 1
                 // The shared border resolver can choose a winner for competing collinear strokes.
                 val flatBodyEdges = depth == 0 && !fields && !naturalWidths &&
                     rows.all { row -> row.cells.all { cell ->
                         cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
                     } }
                 val uniformWidths = bottomOnly && styles.all { it.width == tableBorders["bottom"]?.width }
-                val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && styles.map { it.width }.distinct().size == 1
+                val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && uniformEdgeWidth
                 val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
+                // Equal-width single rules use the same color precedence on each overlapping grid segment.
+                val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
+                    !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
+                    (modernTableAlignment || compatibilityModes.singleOrNull()?.value("val") == "14") &&
+                    !hasRaisedCellBorders && declarations.values.none { WordTableBorders.borderNumber(it) > 1 } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && !hasVerticalMerges && headerFlags.none { it } &&
+                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                        row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } } }
+                // A full-width saved grid can keep its column boundaries when only horizontal rule widths differ.
+                savedFullWidthBorderGrid = border != null && !uniformEdgeWidth && automaticLayout && !naturalWidths &&
+                    modernTableAlignment && depth == 0 && !fields && position == null && !regions.active &&
+                    alignment == PdfTableAlignment.LEFT && preferredTableWidth?.percent == 100f &&
+                    resolvedTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .051f } == true &&
+                    !hasRaisedCellBorders && declarations.values.all { it.value("val") == "single" } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
+                    styles.all { it.color == border.color && it.width in border.width..(2 * border.width) } &&
+                    headerFlags.none { it } && rows.size > 1 &&
+                    rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { row ->
+                        row.exactHeight == null && row.continuationParagraph == null && row.cells.isNotEmpty() && row.cells.all { cell ->
+                            cell.rowSpan <= 8 && cell.continuationSideBorders.isEmpty() && cell.blocks.all { it is PdfParagraph } &&
+                                cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
+                                    edges.top != null && edges.bottom != null } == true
+                        }
+                    } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
+                // Legacy Word retains the physical column widths when the table and every complete
+                // cell span have matching point preferences, even with automatic layout selected.
+                legacySavedMergedBorderGrid = legacyStoredLeftGrid && !naturalWidths && border?.width == .5f &&
+                    styles.size > 1 && !hasRaisedCellBorders && !rowExceptionBorders && !hasVerticalMerges && headerFlags.none { it } &&
+                    declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && styles.all { it.color == border.color && it.width in .5f..1.5f } &&
+                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { it.exactHeight == null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true) &&
+                    tableWidth?.let { requested ->
+                        when (requested.value("type")) {
+                            "dxa" -> kotlin.math.abs(dimension(requested) - widths.sum()) < .01f && rows.all(WordTableBorders::allCellBordersVisible)
+                            "auto" -> !automaticLayout && requested.value("w") == "0" &&
+                                (rows.all(WordTableBorders::allCellBordersVisible) || WordTableBorders.hasSharedOutlineOnFinalRows(rows))
+                            else -> false
+                        }
+                    } == true
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -2488,7 +2865,8 @@ internal class NativeDocxReader(
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline || directCellEdgeGrid || dashedTable ||
+                    mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
+                    legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     "Mixed cell-border widths require a fixed flat body table with one solid color")
@@ -2499,7 +2877,19 @@ internal class NativeDocxReader(
             check(depth == 0 || alignment == PdfTableAlignment.LEFT || fixedNestedMargins, "Aligned nested Word tables are not yet qualified")
             check(modernTableAlignment || alignment == PdfTableAlignment.LEFT || preferredTableWidth?.percent == null,
                 "Legacy aligned percentage tables are not yet qualified")
-            check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders,
+            val legacyRightCellStroke = if (!modernTableAlignment && alignment == PdfTableAlignment.RIGHT && customBorders &&
+                depth == 0 && !fields && position == null && !automaticLayout && !regions.active && cellMargins != null &&
+                borderLayers.isEmpty() && tableWidth?.value("type") == "dxa" && WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)) {
+                rows.first().cells.first().borders?.right?.border?.takeIf { candidate ->
+                    rows.all { row -> row.cells.all { cell ->
+                        val edges = cell.borders
+                        edges != null && listOf(edges.top, edges.right, edges.bottom, edges.left).all { stroke ->
+                            stroke != null && stroke.border == candidate && stroke.lineStyle == PdfLineStyle.SOLID
+                        }
+                    } }
+                }
+            } else null
+            check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders || legacyRightCellStroke != null,
                 "Legacy right-aligned tables with custom cell borders are not yet qualified")
             val declaredIndent = regions.indentation()
             val indent = declaredIndent?.let { node ->
@@ -2509,7 +2899,7 @@ internal class NativeDocxReader(
             val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
             val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
                 else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
-            val halfBorder = outerLeftBorder / 2
+            val halfBorder = (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
             val physicalIndent = when (alignment) {
                 PdfTableAlignment.CENTER -> 0f
                 PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f
@@ -2541,6 +2931,12 @@ internal class NativeDocxReader(
                         }
                     }
                 }
+            val fixedIndentedGrid = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
+                position == null && !regions.active && alignment == PdfTableAlignment.LEFT && physicalIndent > 0f &&
+                borderLayers.isEmpty() && !customBorders && widths.size in 2..8 &&
+                savedGridOverhang in .001f..page.margins.right && preferredTableWidth?.points?.let {
+                    kotlin.math.abs(it - savedWidth) <= .01f
+                } == true && exactPhysicalGrid
             val hasProtectedSpan = rows.any { row -> row.cells.any { it.protectPreferredWidth && it.columnSpan > 1 } }
             // For ordinary tabbed cells, the explicit point widths and matching grid give us a resolved
             // width without estimating the intrinsic widths of the tab fields.
@@ -2604,7 +3000,13 @@ internal class NativeDocxReader(
             }
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid
+            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid ||
+                savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null
+            if (overwidePercent != null) {
+                source.current = tableWidth
+                check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
+                    "An overwide table cannot extend beyond the physical page")
+            }
             val fixedOverflow = if (depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth))
                 (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f) else 0f
             val savedCompoundTableWidth = savedWidth.takeIf {
@@ -2627,15 +3029,44 @@ internal class NativeDocxReader(
             // An explicitly bordered complete column retains its saved width when Word places it
             // inside the physical page but beyond the text margin.
             val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
-            val savedGridOverflow = if (savedOverhangingGrid &&
+            val savedGridOverflow = if (fixedIndentedGrid || savedOverhangingGrid &&
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
-            return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
+            val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
+                savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
+            val layoutRows = if (savedFullWidthBorderGrid) {
+                val defaultWidth = requireNotNull(border).width
+                val bottomWidths = FloatArray(rows.size) { defaultWidth }
+                rows.forEachIndexed { index, row ->
+                    for (cell in row.cells) {
+                        val lastRow = index + cell.rowSpan - 1
+                        bottomWidths[lastRow] = maxOf(bottomWidths[lastRow], cell.borders?.bottom?.border?.width ?: defaultWidth)
+                    }
+                }
+                rows.mapIndexed { index, row ->
+                    val floor = row.minimumHeight
+                    val topWidth = row.cells.maxOf { it.borders?.top?.border?.width ?: defaultWidth }
+                    val previousBottom = bottomWidths.getOrNull(index - 1)
+                    // The Word row minimum includes the winning stroke shared with the previous row.
+                    if (floor != null && previousBottom != null && previousBottom > topWidth) {
+                        source.current = rowNodes[index].one("trPr")?.one("trHeight") ?: rowNodes[index]
+                        val height = floor + (previousBottom - topWidth)
+                        check(height <= 14_400f, "Minimum row height exceeds the physical layout limit")
+                        PdfTableRow(row.cells, row.allowSplit, row.splitOversized, height)
+                    } else row
+                }
+            } else rows
+            // These cells already carry their effective strokes, including explicitly absent shared edges.
+            val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
+            return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
-                    automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid -> PdfTableWidthPolicy.AUTO_FIT
+                    automaticLayout && overwidePercent == null && !singleBandRule && !savedCenteredWidth &&
+                        !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline && !legacySavedMergedBorderGrid ->
+                        PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },
-                preferredWidth = finalTableWidth).withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow)).withAlignment(alignment)
+                preferredWidth = finalTableWidth)
+                    .withRightOverflow(maxOf(maxOf(legacyOverflow, fixedOverflow), savedGridOverflow, pageBandOverflow)).withAlignment(alignment)
                     .withTextRelativeTopOffset(floatingOffset, centeredFloating)
         }
 
@@ -2688,7 +3119,7 @@ internal class NativeDocxReader(
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,
             firstBodyParagraph: Boolean = false, isolatedFooterFrames: Boolean = false,
             inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, firstHeaderFrame: Boolean = false,
-            bodyOwner: String? = null): PdfTextBox {
+            bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -2751,32 +3182,43 @@ internal class NativeDocxReader(
 
             val extent = one(anchor, wp, "extent")
             val paintProperties = setOf("extent", "effectExtent", "docPr", "cNvGraphicFramePr")
-            val allowed = if (inline) paintProperties else paintProperties + setOf("simplePos", "positionH", "positionV", "wrapNone", "wrapSquare")
+            val wrapKinds = setOf("wrapNone", "wrapSquare", "wrapTight", "wrapThrough")
+            val allowed = if (inline) paintProperties else paintProperties + setOf("simplePos", "positionH", "positionV") + wrapKinds
             check(anchor.elements().all { it.name.namespaceURI == wp && it.name.localPart in allowed ||
                 it.name.namespaceURI == drawing && it.name.localPart == "graphic" ||
                 !inline && it.name.namespaceURI == wp14 && it.name.localPart in setOf("sizeRelH", "sizeRelV") }, "Unsupported frame shape")
-            val square = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "wrapSquare" }
-            if (!inline && square == null) one(anchor, wp, "wrapNone")
+            val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart in wrapKinds }
+            check(inline || wrapping.size == 1, "A floating text frame requires one wrap policy")
+            val wrapped = wrapping.singleOrNull()?.takeUnless { it.name.localPart == "wrapNone" }
+            val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
+            val contour = wrapped?.takeUnless { it === square }
+            val marginFrame = square != null && footer && maySkipEmptyMarginFrame &&
+                one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (square != null) {
                 source.current = square
-                check(isolatedBodyFrame && !inline && !fields && square.attributes.size == 1 &&
+                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame) && square.attributes.size == 1 &&
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
-                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
-                    order?.layer == PdfDrawingLayer.FOREGROUND &&
-                    anchor.elements().none { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" },
+                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && order?.layer == PdfDrawingLayer.FOREGROUND,
                     "Square-wrapped frames require one ordinary body anchor")
+            }
+            val wrapInsets = contour?.let {
+                source.current = it
+                check(!fields && bodyOwner != null, "A shaped wrap contour requires one ordinary body frame")
+                val fractions = WordImageWrapContour.rectangle(it, 1f, 1f) { origin, message -> source.current = origin; reject(message) }
+                PdfRectangularWrapInsets(fractions.top, fractions.right, fractions.bottom, fractions.left)
             }
             val exterior = WordInlineImagePadding.read(one(anchor, wp, "effectExtent")) { origin, message -> source.current = origin; reject(message) }
             val graphic = one(one(anchor, drawing, "graphic"), drawing, "graphicData")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
-            val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND &&
-                WordHeaderBackdrop.isUnlabelledShape(shape)
-            val shapeChildren = if (plainBackdrop) setOf("cNvSpPr", "spPr", "style", "bodyPr")
+            val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)
+            val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND && unlabelled
+            val outlinedRectangle = square != null && bodyOwner != null && unlabelled
+            val shapeChildren = if (plainBackdrop || outlinedRectangle) setOf("cNvSpPr", "spPr", "style", "bodyPr")
                 else setOf("cNvSpPr", "spPr", "txbx", "bodyPr")
-            val inactiveStyle = if (plainBackdrop || inline) null else shape.elements()
+            val inactiveStyle = if (plainBackdrop || outlinedRectangle || inline) null else shape.elements()
                 .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                ?.takeIf(WordFramePaint::hasInactiveShapeStyle)
+                ?.takeIf { WordFramePaint.hasInactiveShapeStyle(it, shape) }
             val contentChildren = shape.elements().filterNot { it === inactiveStyle }
             check(contentChildren.size == shapeChildren.size &&
                 contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
@@ -2800,7 +3242,15 @@ internal class NativeDocxReader(
             val origin = one(transform, drawing, "off")
             check(origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0", "Unsupported local transform")
             val size = one(transform, drawing, "ext")
-            check(size.attributes == extent.attributes && one(props, drawing, "prstGeom").attribute("", "prst") == "rect", "Inconsistent frame geometry")
+            val geometry = one(props, drawing, "prstGeom")
+            check(size.attributes == extent.attributes && geometry.attribute("", "prst") == "rect", "Inconsistent frame geometry")
+            if (outlinedRectangle) {
+                source.current = geometry
+                val adjustments = one(geometry, drawing, "avLst")
+                check(geometry.attributes.size == 1 && geometry.elements().size == 1 && adjustments.attributes.isEmpty() &&
+                    adjustments.elements().isEmpty() && adjustments.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() },
+                    "A themed outline requires an unadjusted rectangle")
+            }
             val rotation = (transform.attribute("", "rot")?.let(::numeric) ?: 0f) / 60000
 
             val bodyProps = one(shape, wps, "bodyPr")
@@ -2820,15 +3270,33 @@ internal class NativeDocxReader(
                     reject(message)
                 }
             }
-            val content = if (plainBackdrop) null else one(one(shape, wps, "txbx"), word, "txbxContent")
+            val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
             content?.let { children(it, setOf("p")) }
             val strokes = props.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }
             check(strokes.size <= 1, "Duplicate shape border")
-            val border = strokes.singleOrNull()?.let { line ->
+            val explicitStroke = strokes.singleOrNull()
+            val border = if (outlinedRectangle) {
+                source.current = props
+                check(shape.attributes.isEmpty() && props.attributes.isEmpty() && props.elements().any {
+                    it.name.namespaceURI == drawing && it.name.localPart == "noFill"
+                }, "A themed outline requires an explicit transparent rectangle")
+                val reference = one(one(shape, wps, "style"), drawing, "lnRef")
+                WordFramePaint.outline(reference, explicitStroke, theme, themeColors) { origin, message ->
+                    source.current = origin
+                    throw source.failure(message, provenance[origin] ?: activePart)
+                }
+            } else explicitStroke?.let { line ->
                 WordFramePaint.stroke(line, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
             val paragraphs = content?.elements()?.map { readParagraph(it, partRelations, fields, allowPageBreak = false) }
-                ?: listOf(readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false))
+                ?: run {
+                    val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
+                    val placeholder = if (outlinedRectangle) {
+                        val font = blank.runs.filterIsInstance<PdfTextRun>().single().style.fontId
+                        PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(font, 1f))), 0f, 0f, PdfParagraphFormat(exactLineHeight = 3f))
+                    } else blank
+                    listOf(placeholder)
+                }
             val relativeSizes = anchor.elements().filter { it.name.namespaceURI == wp14 }.mapNotNull { element ->
                 source.current = element
                 WordAnchorMetadata.read(element, ::reject)
@@ -2848,10 +3316,34 @@ internal class NativeDocxReader(
             val width = relativeSizes.singleOrNull { it.horizontal }?.limit(page)?.toFloat() ?: storedWidth
             val height = relativeSizes.singleOrNull { !it.horizontal }?.limit(page)?.toFloat() ?: storedHeight
 
-            fun frame(left: Float, top: Float, placement: PdfBoxAnchor): PdfTextBox {
+            if (marginFrame) {
+                val positionH = one(anchor, wp, "positionH")
+                val positionV = one(anchor, wp, "positionV")
+                val alignment = positionH.elements().singleOrNull()
+                val clearance = (anchor.attribute("", "distR")?.let(::numeric) ?: 0f) / 12_700f
+                val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
+                source.current = square
+                // Nothing is painted and the exclusion cannot reach the footer text column.
+                check(rotation == 0f && relativeSizes.isEmpty() && border == null && fill == null &&
+                    props.elements().any { it.name.namespaceURI == drawing && it.name.localPart == "noFill" } &&
+                    positionH.attributes.size == 1 && alignment?.name == javax.xml.namespace.QName(wp, "align") &&
+                    alignment.attributes.isEmpty() && alignment.elements().isEmpty() &&
+                    alignment.children.filterIsInstance<XmlText>().joinToString("") { it.text } == "left" &&
+                    positionV.attributes.size == 1 && positionV.attribute("", "relativeFrom") == "paragraph" &&
+                    positionV.elements().size == 1 && offset(positionV) in 0f..72f && width > 0f && height > 0f &&
+                    width + exterior.right + clearance <= page.margins.left + .001f && unprintedBand(paragraphs) &&
+                    paragraphs.all { it.background == null && it.endDestinations.isEmpty() &&
+                        it.runs.filterIsInstance<PdfTextRun>().all { run -> run.style.background == null } },
+                    "A wrapped footer margin frame must be empty and outside the text column")
+                return null
+            }
+
+            fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
+                wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
                 source.current = node
-                val padding = PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
-                    numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
+                val padding = if (outlinedRectangle) PdfMargins(0f, 0f, 0f, 0f)
+                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
+                        numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
                 val vertical = when (bodyProps.attribute("", "anchor")) {
                     null, "t" -> PdfVerticalAlignment.TOP
                     "ctr" -> PdfVerticalAlignment.CENTER
@@ -2859,8 +3351,9 @@ internal class NativeDocxReader(
                     else -> reject("Unsupported vertical alignment")
                 }
                 val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
-                val wrap = if (square == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM
-                return PdfTextBox(left, top, width, height, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
+                // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
+                val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
+                return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
             }
 
             if (inlineHost != null) {
@@ -2873,6 +3366,16 @@ internal class NativeDocxReader(
             }
 
             val (left, horizontalPageAlignment) = horizontal(width)
+            fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
+            val wrapPadding = wrapped?.let {
+                PdfMargins(clearance("distT"), clearance("distR") + exterior.right,
+                    clearance("distB") + exterior.bottom, clearance("distL") + exterior.left)
+            }
+            val wrapLeft = left + width * (wrapInsets?.left ?: 0f) - (wrapPadding?.left ?: 0f)
+            val wrapRight = left + width * (1f - (wrapInsets?.right ?: 0f)) + (wrapPadding?.right ?: 0f)
+            val remainingRight = page.width - page.margins.right - wrapRight
+            val rightWrap = wrapped != null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
+                remainingRight <= 18.001f
             if (autoFit == PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && horizontalPageAlignment == null) {
                 val coordinate = one(anchor, wp, "positionH").elements().single()
                 source.current = coordinate
@@ -2883,10 +3386,10 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
-            val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && square == null && rotation == 0f &&
-                autoFit == null && relativeSizes.isEmpty() }
+            val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && (wrapped == null || rightWrap) && rotation == 0f &&
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
-                (reference == "page" || reference == "paragraph" && (firstBodyParagraph || square != null || owner != null ||
+                (reference == "page" || reference == "paragraph" && (firstBodyParagraph || wrapped != null || owner != null ||
                     firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
                 "Paragraph-relative frames require an ordinary body paragraph or a fixed frame in the first header paragraph")
             val verticalCoordinate = vertical.elements().single()
@@ -2912,25 +3415,36 @@ internal class NativeDocxReader(
                 check(reference == "page" && rotation == 0f, "Physical page alignment requires an unrotated page frame")
                 PdfTextBoxPageAlignment(horizontalPageAlignment, verticalPageAlignment)
             } else null
-            val frame = frame(left, top, placement).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
+            fun positioned(wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox =
+                frame(left, top, placement, wrap).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
+            if (wrapped != null) {
+                source.current = wrapped
+                val fullWidth = square != null && isolatedBodyFrame && wrapLeft <= page.margins.left + .01f &&
+                    wrapRight >= page.width - page.margins.right - .01f
+                val fitsHeight = autoFit == null || rightWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
+                check(rotation == 0f && fitsHeight && reference == "paragraph" && relativeSizes.isEmpty() &&
+                    horizontalPageAlignment == null && exterior.top == 0f &&
+                    maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || rightWrap),
+                    if (square != null) "Square-wrapped text frames must cover the entire text area or reach its right margin"
+                        else "Wrapped text frame contour must reach the right margin")
+                val padding = requireNotNull(wrapPadding)
+                if (rightWrap) {
+                    val flowPadding = if (square != null && remainingRight > 0f) padding.copy(right = padding.right + remainingRight)
+                        else padding
+                    return positioned(PdfBoxWrap.BOTH).withWrapPadding(flowPadding)
+                        .withWrapInsets(wrapInsets).withAnchorParagraph(requireNotNull(owner))
+                }
+                val frame = positioned(PdfBoxWrap.TOP_BOTTOM)
+                return frame.withWrapPadding(padding.copy(left = 0f, right = 0f))
+                    .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)
+            }
+            val frame = positioned()
             if (plainBackdrop) {
                 source.current = node
-                check(frame.fill != null && border == null && relativeSizes.isEmpty() && square == null &&
+                check(frame.fill != null && border == null && relativeSizes.isEmpty() &&
                     rotation == 0f && placement == PdfBoxAnchor.PARAGRAPH && horizontalPageAlignment == null &&
                     left in -72f..0f && left + width in (page.width - .001f)..(page.width + 72f) && top < 0f,
                     "Header backdrop requires a fixed solid rectangle spanning the page")
-            }
-            if (square != null) {
-                source.current = square
-                fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
-                check(rotation == 0f && autoFit == null && reference == "paragraph" && relativeSizes.isEmpty() &&
-                    horizontalPageAlignment == null && exterior.top == 0f &&
-                    maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f &&
-                    left - clearance("distL") - exterior.left <= page.margins.left + .01f &&
-                    left + width + clearance("distR") + exterior.right >= page.width - page.margins.right - .01f,
-                    "Square-wrapped text frames must cover the entire text area")
-                return frame.withWrapPadding(PdfMargins(clearance("distT"), 0f, clearance("distB") + exterior.bottom, 0f))
-                    .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)
             }
             return frame.withVisibleTextOverflow((!fields || isolatedFooterFrames && placement == PdfBoxAnchor.PAGE) &&
                     autoFit == null && rotation == 0f && bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
@@ -3058,7 +3572,7 @@ internal class NativeDocxReader(
                         val drawingNode = ownerRun?.elements()?.singleOrNull { it.name.namespaceURI == word && it.name.localPart == "drawing" }
                         val inlineFrame = drawingNode?.elements()?.singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "inline" }
                         if (!fields && inlineFrame?.descendants()?.any { it.name.namespaceURI == frameNamespace && it.name.localPart == "wsp" } == true &&
-                            !vectorReader.isVector(requireNotNull(drawingNode))) {
+                            !vectorReader.isVector(requireNotNull(drawingNode)) && !WordInlineRectangle.matches(drawingNode)) {
                             source.current = requireNotNull(drawingNode)
                             check(block.elements().all { it === ownerRun || it.name.namespaceURI == word && it.name.localPart == "pPr" } &&
                                 ownerRun.elements().all { it === drawingNode || it.name.namespaceURI == word && it.name.localPart == "rPr" },
@@ -3068,7 +3582,7 @@ internal class NativeDocxReader(
                             numbering.alias(block, placeholder)
                             neighbors[placeholder] = neighbors[block] ?: (null to null)
                             val host = readParagraph(placeholder, partRelations)
-                            return@flatMapIndexed listOf(readDrawingBox(drawingNode, partRelations, inlineHost = host))
+                            return@flatMapIndexed listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host))
                         }
                         val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { it.elements().filter { node -> node.name.namespaceURI == word && !lineReader.isLine(node) && (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any { it.name.namespaceURI == wp && it.name.localPart == "anchor" }) } }
                         source.current = block
@@ -3114,15 +3628,26 @@ internal class NativeDocxReader(
                             boxes.isNotEmpty() && images.isEmpty() && boxes.all { it.name.localPart == "drawing" } &&
                             unprintedBand(listOf(paragraph)) && paragraph.background == null &&
                             paragraph.lines.isEmpty() && paragraph.borders == null
-                        val placedBoxes = boxes.map { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
+                        val maySkipEmptyMarginFrame = fields && root.name.localPart == "ftr" && index == 0 && frames.size == 1 &&
+                            paragraph.format.leftIndent >= 0f && paragraph.format.leftIndent + paragraph.format.firstLineIndent >= 0f &&
+                            paragraph.pageOffset == null && paragraph.background == null && paragraph.borders == null &&
+                            paragraph.lines.isEmpty() && root.elements().drop(1).all { remaining ->
+                                remaining.name == javax.xml.namespace.QName(word, "p") && remaining.elements().all {
+                                    it.name == javax.xml.namespace.QName(word, "pPr")
+                                }
+                            }
+                        val placedBoxes = boxes.mapNotNull { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
                             else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() && paragraph.spaceBefore == 0f &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
-                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner) }
+                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
+                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame) }
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
-                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture)
+                            val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
+                                paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
+                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
                         })
                     }
                     "tbl" -> listOf(readTable(block, partRelations, fields))
@@ -3151,6 +3676,12 @@ internal class NativeDocxReader(
             val offset = twips(margins.value(name))
             val extent = (if (name == "header") page.margins.top else page.margins.bottom) - offset
             if (extent <= 0 && unprintedBand(blocks)) return null
+            val blankFooter = (blocks.singleOrNull() as? PdfParagraph)?.takeIf {
+                name == "footer" && offset >= 0f && extent >= 1f && isShortFooterParagraph(it)
+            }
+            // A one-point unprinted footer mark stays inside an already reserved bottom margin.
+            if (blankFooter != null && blankFooter.minimumLineStyle?.size == 1f && blankFooter.background == null &&
+                unprintedBand(blocks) && blankFooter.runs.all { it is PdfTextRun && it.style.size == 1f }) return null
             val available = page.height - offset - (if (name == "header") page.margins.bottom else page.margins.top) - 1f
             check(offset >= 0 && available > 0, "Page-band offset exceeds physical page geometry")
             if (blocks.isEmpty()) return null
@@ -3310,9 +3841,17 @@ internal class NativeDocxReader(
                     source.current = selection.field
                     activePart = provenance[selection.field] ?: "word/document.xml"
                     fun level(paragraph: PdfParagraph): Int? {
-                        val outlineLevel = paragraph.semantics?.level
+                        // Word omits empty headings from the contents, including headings that only carry a break.
+                        if (paragraph.listLabel == null && paragraph.anchoredImages.isEmpty() && paragraph.runs.all { run ->
+                                run is PdfLineBreak || run is PdfPageBreak || run is PdfTextRun && run.text.isBlank()
+                            }) return null
+                        val paragraphId = paragraph.semantics?.id
+                        // Word uses the style's outline level in the TOC even when the paragraph overrides it.
+                        val outlineLevel = if (selection.distinguishDirectOutlines) {
+                            styleOutlines[paragraphId] ?: directOutlines[paragraphId].takeIf { selection.includeDirectOutlines }
+                        } else paragraph.semantics?.level
                         if (outlineLevel != null && selection.outline?.contains(outlineLevel) == true) return outlineLevel
-                        return selection.styles[paragraphStyles[paragraph.semantics?.id]]
+                        return selection.styles[paragraphStyles[paragraphId]]
                     }
                     check(nested.none { level(it) != null }, "Explicit contents entries in tables or frames are not qualified")
                     val entries = bodyParagraphs.mapNotNull { paragraph ->
@@ -3334,13 +3873,17 @@ internal class NativeDocxReader(
         return PdfDocument(printableSequences, if (sequences.size == 1) sequences.single().flow?.maxPages ?: 1 else 32, targets, notes)
     }
 
+    private data class HebrewFace(val family: String? = null, val size: Float? = null,
+                                  val bold: Boolean = false, val italic: Boolean = false)
+
     private data class Face(val family: String? = null, val size: Float? = null, val bold: Boolean = false,
         val italic: Boolean = false, val color: PdfColor = PdfColor(0, 0, 0), val languageTag: String? = null, val rtl: Boolean? = null, val underline: Boolean = false, val superscript: Boolean = false, val strikethrough: Boolean = false,
         val kerningThreshold: Float = 0f, val standardLigatures: Boolean = false, val openType: Boolean = false, val highAnsiFamily: String? = null, val characterSpacing: Float = 0f,
         val highlight: PdfColor? = null, val shading: PdfColor? = null, val automaticColor: Boolean = true,
         val paragraphBackground: PdfColor? = null, val horizontalScale: Float = 1f, val capitals: Boolean = false, val smallCaps: Boolean = false,
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
-        val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f)
+        val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
+        val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace())
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -3353,6 +3896,18 @@ internal class NativeDocxReader(
 
     private fun fontRunsBound(condition: Boolean) {
         check(condition, "Mixed font selection exceeds the paragraph run limit")
+    }
+
+    private fun couldRequireAutomaticHyphenation(content: List<PdfInline>, label: PdfListLabel?, contents: PdfContents?): Boolean {
+        fun hasLetters(text: String) = text.codePoints().anyMatch(Character::isLetter)
+        return contents != null || label?.value?.text?.let(::hasLetters) == true || content.any { element ->
+            when (element) {
+                is PdfTextRun -> hasLetters(element.text)
+                is PdfTab, is PdfLineBreak, is PdfPageBreak, is PdfImageRun, is PdfInlineVector,
+                is PdfPageField, is PdfNoteCall, is PdfNoteLabel -> false
+                else -> true
+            }
+        }
     }
 
     private fun mixedFonts(face: Face) = face.highAnsiFamily != null && !face.family.equals(face.highAnsiFamily, true)
@@ -3404,8 +3959,10 @@ internal class NativeDocxReader(
 
     private val underscoredLocale = Regex("[A-Za-z]{2,3}_[A-Za-z]{2}")
 
+    private fun isValidScriptFont(value: String): Boolean = value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
+
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
-        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean): Face {
+        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean, hasHebrew: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -3468,7 +4025,11 @@ internal class NativeDocxReader(
             val basicLatinHint = basicLatinOnly && hint in setOf("cs", "eastAsia") &&
                 initial.rtl != true && property.one("rtl") == null && !initial.capitals && !initial.smallCaps &&
                 property.one("caps") == null && property.one("smallCaps") == null
-            check(hint in setOf(null, "default") || basicLatinHint, "Non-default font hints require ordinary Basic Latin text")
+            val explicitComplexHint = hasHebrew && hint == "cs" && property.one("rtl")?.let { direction ->
+                direction.value("val") in setOf(null, "true", "1", "on")
+            } == true
+            check(hint in setOf(null, "default") || basicLatinHint || explicitComplexHint,
+                "Non-default font hints require ordinary Basic Latin text or an explicit Hebrew direction")
 
             fun family(name: String): String? = it.value(name + "Theme")?.let { key ->
                 val kind = when (key) {
@@ -3484,14 +4045,28 @@ internal class NativeDocxReader(
             val highAnsi = family("hAnsi") ?: reject("Explicit high-ANSI font required")
             check(family.isNotBlank() && highAnsi.isNotBlank(), "Empty Latin font family")
             if (!basicLatinHint) {
-                check(it.value("cs") == null || it.value("cs") == family, "Separate complex-script font faces are outside this proof")
+                val scriptFamily = it.value("cs")
+                check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
+                    "Separate complex-script font faces are outside this proof")
                 check(it.value("eastAsia") == null || it.value("eastAsia") == family, "Separate East Asian font faces are outside this profile")
             }
             result = result.copy(family = family, highAnsiFamily = highAnsi)
+            it.value("cs")?.takeIf { scriptFamily -> hasHebrew && isValidScriptFont(scriptFamily) }?.let { scriptFamily ->
+                result = result.copy(hebrewFace = result.hebrewFace.copy(family = scriptFamily))
+            }
         }
         property.one("lang")?.let {
-            attributes(it, setOf("val"))
+            attributes(it, if (hasHebrew) setOf("val", "bidi", "eastAsia") else setOf("val"))
             check(it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid run language")
+            it.value("bidi")?.let { language ->
+                check(language.equals("he", ignoreCase = true) || language.equals("he-IL", ignoreCase = true),
+                    "Only Hebrew complex-script language metadata is qualified")
+                result = result.copy(hebrewLanguageTag = if (language.length == 2) "he" else "he-IL")
+            }
+            it.value("eastAsia")?.let { language ->
+                check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true),
+                    "Separate East Asian run language metadata is outside this proof")
+            }
             it.value("val")?.let { language ->
                 // Word's no-proofing marker clears the inherited language and its casing rules.
                 val resolved = when {
@@ -3535,9 +4110,26 @@ internal class NativeDocxReader(
                 thickUnderline = kind == "thick",
                 underlinePattern = if (kind == "dotted") PdfUnderlinePattern.DOTTED else PdfUnderlinePattern.SOLID)
         }
-        property.one("szCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && number(it.value("val")) / 2 == result.size, "Separate complex-script sizes are not qualified") }
-        property.one("bCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.bold, "Separate complex-script weight is not qualified") }
-        property.one("iCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.italic, "Separate complex-script slant is not qualified") }
+        property.one("szCs")?.let {
+            attributes(it, setOf("val")); children(it, emptySet())
+            check(it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid complex-script font size")
+            val points = number(it.value("val")) / 2
+            check(points in 1f..200f, "Invalid complex-script font size")
+            check(hasHebrew || points == result.size, "Separate complex-script sizes are not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(size = points))
+        }
+        property.one("bCs")?.let {
+            attributes(it, setOf("val"))
+            val bold = enabled(it)
+            check(it.elements().isEmpty() && bold == result.bold, "Separate complex-script weight is not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(bold = bold))
+        }
+        property.one("iCs")?.let {
+            attributes(it, setOf("val"))
+            val italic = enabled(it)
+            check(it.elements().isEmpty() && italic == result.italic, "Separate complex-script slant is not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(italic = italic))
+        }
         property.one("color")?.let {
             result = result.copy(color = themeColors.resolve(it), automaticColor = it.value("val") == "auto" && it.value("themeColor") in setOf(null, "none"))
         }
@@ -3828,13 +4420,17 @@ internal class NativeDocxReader(
             paragraph.pageOffset == null && paragraph.background == null && unprintedBand(listOf(paragraph)) &&
             paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
 
-    private fun isShortAbsoluteFooterHost(paragraph: PdfParagraph, frame: XmlElement): Boolean {
+    private fun isShortFooterParagraph(paragraph: PdfParagraph): Boolean {
         val format = paragraph.format
         val multiplier = format.automaticLineSpacing?.multiple ?: return false
-        if (multiplier !in 1f / 240f..14f / 240f || paragraph.minimumLineHeight != null ||
-            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f || paragraph.endDestinations.isNotEmpty() ||
-            paragraph.pageOffset != null || format.pageBreakBefore || format.keepWithNext || format.keepLines ||
-            paragraph.runs.any { (it as? PdfTextRun)?.style?.background != null }) return false
+        return multiplier in 1f / 240f..14f / 240f && paragraph.minimumLineHeight == null &&
+            paragraph.spaceBefore == 0f && paragraph.spaceAfter == 0f && paragraph.endDestinations.isEmpty() &&
+            paragraph.pageOffset == null && !format.pageBreakBefore && !format.keepWithNext && !format.keepLines &&
+            paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
+    }
+
+    private fun isShortAbsoluteFooterHost(paragraph: PdfParagraph, frame: XmlElement): Boolean {
+        if (!isShortFooterParagraph(paragraph)) return false
         val anchor = frame.elements().singleOrNull()?.takeIf { it.name.namespaceURI == wp && it.name.localPart == "anchor" } ?: return false
         return listOf("positionH", "positionV").all { axis ->
             anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == axis }
@@ -3908,14 +4504,20 @@ internal class NativeDocxReader(
     private fun pageNumbering(section: XmlElement, possibleChapterLevels: () -> Set<Int>): PdfPageNumbering {
         val node = section.one("pgNumType") ?: return PdfPageNumbering()
         attributes(node, setOf("start", "fmt", "chapStyle", "chapSep")); children(node, emptySet())
-        check(node.value("fmt") in setOf(null, "decimal"), "Only decimal page numbering is qualified")
+        val format = when (node.value("fmt")) {
+            null, "decimal" -> PdfNumberFormat.DECIMAL
+            "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN
+            "upperRoman" -> PdfNumberFormat.UPPER_ROMAN
+            else -> reject("Unsupported page-number format")
+        }
         check(WordChapterPageMetadata.supportsSeparator(node.value("chapSep")), "Invalid page-number chapter separator")
         node.value("chapStyle")?.let { value ->
             val level = value.toIntOrNull()?.takeIf { it in 1..9 } ?: reject("Invalid page-number chapter heading level")
             check(level !in possibleChapterLevels(), "Active chapter prefixes in page numbers are unsupported")
         }
         val start = node.value("start")?.let { value -> value.toIntOrNull()?.takeIf { it in 0..9_999 } ?: reject("Invalid page-number start") }
-        return PdfPageNumbering(start)
+        check(format == PdfNumberFormat.DECIMAL || start == null || start in 1..3999, "Invalid Roman page-number start")
+        return PdfPageNumbering(start, format = format)
     }
 
     private fun pageToggle(node: XmlElement): Boolean {

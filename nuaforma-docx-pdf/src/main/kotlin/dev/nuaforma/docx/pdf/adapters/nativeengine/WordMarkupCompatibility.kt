@@ -7,10 +7,15 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlNode
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import java.util.zip.ZipException
+import javax.xml.namespace.QName
 
 /** Select one representation for this bounded print consumer, before interpreting its text. */
 internal class WordMarkupCompatibility(private val context: GenerationContext) {
     private val compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+    private val settings = QName("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "settings")
+    // The WPS namespace is matched as a literal QName. No connection is opened.
+    @Suppress("kotlin:S5332")
+    private val wpsLayoutVersion = QName("http://www.wps.cn/officeDocument/2013/wpsCustomData", "typoFeatureVersion")
     private val understood = setOf(
         "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
         "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -32,7 +37,9 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (child.name.namespaceURI == compatibility) {
                     if (child.name.localPart != "AlternateContent") throw failure(child, "Misplaced compatibility branch")
                     val wrapperScope = scope + child.namespaces
-                    val selected = select(child, wrapperScope, failure)
+                    val selected = select(child, wrapperScope, parent === root && root.name == settings, failure)
+                    changed = true
+                    if (selected == null) continue
                     val selectedScope = wrapperScope + selected.namespaces
                     visit(selected, wrapperScope)
                     for (node in selected.children) {
@@ -40,7 +47,6 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                             node.namespaces.putIfAbsent(prefix, namespace)
                         content += node
                     }
-                    changed = true
                 } else {
                     visit(child, scope)
                     content += child
@@ -54,7 +60,8 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
         return changed
     }
 
-    private fun select(wrapper: XmlElement, scope: Map<String, String>, failure: (XmlElement, String) -> NativeDocxReadException): XmlElement {
+    private fun select(wrapper: XmlElement, scope: Map<String, String>, documentSettings: Boolean,
+        failure: (XmlElement, String) -> NativeDocxReadException): XmlElement? {
         if (wrapper.attributes.isNotEmpty() || wrapper.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
             throw failure(wrapper, "Unsupported compatibility container policy")
         var chosen: XmlElement? = null
@@ -87,7 +94,19 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
             }
         }
         if (choices == 0) throw failure(wrapper, "Missing compatibility choice")
-        return chosen ?: fallback ?: throw failure(wrapper, "No qualified compatibility representation")
+        (chosen ?: fallback)?.let { return it }
+        if (documentSettings && passiveWpsLayoutVersion(wrapper, scope)) return null
+        throw failure(wrapper, "No qualified compatibility representation")
+    }
+
+    private fun passiveWpsLayoutVersion(wrapper: XmlElement, scope: Map<String, String>): Boolean {
+        val choice = wrapper.elements().singleOrNull() ?: return false
+        val prefix = choice.attribute("", "Requires")?.trim() ?: return false
+        if ((scope + choice.namespaces)[prefix] != wpsLayoutVersion.namespaceURI) return false
+        val version = choice.elements().singleOrNull() ?: return false
+        return version.name == wpsLayoutVersion && version.attributes.keys == setOf(QName("val")) &&
+            version.attribute("", "val") in setOf("0", "1") && version.elements().isEmpty() &&
+            version.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
     }
 
     companion object {

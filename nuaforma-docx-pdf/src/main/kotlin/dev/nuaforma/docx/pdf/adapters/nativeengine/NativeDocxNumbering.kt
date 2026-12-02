@@ -200,7 +200,7 @@ internal class NativeDocxNumbering(
         focus(level)
         // Word may retain ordinal or ideographic gallery definitions unused by visible paragraphs.
         require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
-                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal")) { "Unsupported numbering format" }
+                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal", "hebrew1", "hebrew2", "chosung")) { "Unsupported numbering format" }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }
@@ -226,11 +226,20 @@ internal class NativeDocxNumbering(
             "decimal" -> PdfNumberFormat.DECIMAL; "decimalZero" -> PdfNumberFormat.DECIMAL_ZERO
             "lowerLetter" -> PdfNumberFormat.LOWER_LETTER; "upperLetter" -> PdfNumberFormat.UPPER_LETTER
             "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN; "upperRoman" -> PdfNumberFormat.UPPER_ROMAN; "bullet" -> PdfNumberFormat.BULLET
+            "hebrew1" -> PdfNumberFormat.HEBREW_NUMERAL
             else -> throw IllegalArgumentException("Unsupported numbering format")
         }
         val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }
         val legal = level.one("isLgl")?.let { flag(it) } ?: false
-        return PdfListLevel(format, requireNotNull(level.one("lvlText")?.value("val")) { "Missing visible list pattern" },
+        val pattern = requireNotNull(level.one("lvlText")?.value("val")) { "Missing visible list pattern" }
+        val fonts = level.one("rPr")?.one("rFonts")
+        // Word displays this legacy Times New Roman marker as a printable bullet.
+        val visiblePattern = if (format == PdfNumberFormat.BULLET && pattern == "\u007f" &&
+            fonts != null && fonts.value("ascii").equals("Times New Roman", ignoreCase = true) &&
+            fonts.value("hAnsi").equals("Times New Roman", ignoreCase = true) &&
+            fonts.value("asciiTheme") == null && fonts.value("hAnsiTheme") == null
+        ) "\u2022" else pattern
+        return PdfListLevel(format, visiblePattern,
             start ?: level.one("start")?.let { integer(it.value("val")) } ?: 0,
             restart?.minus(1), legal)
     }

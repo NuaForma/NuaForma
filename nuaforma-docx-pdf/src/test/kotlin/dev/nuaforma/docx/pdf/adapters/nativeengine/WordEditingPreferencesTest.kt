@@ -24,7 +24,7 @@ class WordEditingPreferencesTest {
 
     @Test
     fun `malformed and duplicate original preferences cannot disappear during DOCX serialization`() {
-        for (name in listOf("doNotAutoCompressPictures", "trackRevisions", "removePersonalInformation")) {
+        for (name in listOf("doNotAutoCompressPictures", "trackRevisions", "removePersonalInformation", "printPostScriptOverText")) {
             for (content in listOf("<w:$name w:val=\"unknown\"/>", "<w:$name extra=\"1\"/>",
                 "<w:$name/><w:$name/>", "<x:$name/>", "<w:$name val=\"0\"/>", "<w:$name><w:b/></w:$name>")) {
                 assertThrows(IllegalArgumentException::class.java) {
@@ -32,6 +32,28 @@ class WordEditingPreferencesTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `the PostScript print preference is passive for documents without fields`() {
+        fun normalize(preference: String, run: String) {
+            val preferences = settings(preference)
+            val body = xml.read("""<w:document xmlns:w="$word"><w:body><w:p>$run</w:p></w:body></w:document>""".toByteArray())
+            val original = xml.write(body)
+            WordSettingsMetadata(context).normalize(mapOf("word/settings.xml" to preferences, "word/document.xml" to body)) { part, node ->
+                NativeDocxReadException(node.name.localPart, part)
+            }
+            assertTrue(preferences.elements().isEmpty())
+            assertArrayEquals(original, xml.write(body))
+        }
+        val plain = """<w:r><w:t>Document text</w:t></w:r>"""
+        val printField = """<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PRI</w:instrText></w:r>
+            <w:r><w:instrText>NT</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"""
+        normalize("<w:printPostScriptOverText/>", plain)
+        normalize("""<w:printPostScriptOverText w:val="false"/>""", printField)
+        assertEquals("printPostScriptOverText", assertThrows(NativeDocxReadException::class.java) {
+            normalize("<w:printPostScriptOverText/>", printField)
+        }.message)
     }
 
     @Test

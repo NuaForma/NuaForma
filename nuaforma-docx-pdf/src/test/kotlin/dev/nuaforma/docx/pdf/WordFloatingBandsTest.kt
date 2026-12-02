@@ -566,6 +566,35 @@ class WordFloatingBandsTest {
     }
 
     @Test
+    fun `fixed band pictures retain Word page-top alignment and top-margin offsets`() {
+        val entries = parts(source("a4"))
+        val part = "word/header1.xml"
+        val original = entries.getValue(part).decodeToString()
+        val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>""")
+        val effect = Regex("""(<wp:effectExtent\b[^>]*\bt=")(-?\d+)""")
+        assertEquals(1, position.findAll(original).count())
+        val top = effect.find(original)?.groupValues?.get(2) ?: "0"
+        fun image(reference: String, placement: String, behind: Boolean = true): PdfAnchoredImage {
+            val drawing = """<wp:positionV relativeFrom="$reference">$placement</wp:positionV>"""
+            entries[part] = original.replace(position, drawing).replace("""behindDoc="0"""",
+                """behindDoc="${if (behind) 1 else 0}"""").toByteArray()
+            return NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+                .flow!!.header!!.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+        fun samePicture(expected: PdfAnchoredImage, actual: PdfAnchoredImage) {
+            assertEquals(expected.anchor, actual.anchor)
+            assertEquals(expected.top, actual.top)
+            assertEquals(expected.left, actual.left)
+            assertEquals(expected.image.height, actual.image.height)
+            assertEquals(expected.image.crop, actual.image.crop)
+        }
+        samePicture(image("page", "<wp:posOffset>$top</wp:posOffset>"), image("page", "<wp:align>top</wp:align>"))
+        samePicture(image("page", "<wp:posOffset>-76200</wp:posOffset>"), image("topMargin", "<wp:posOffset>-76200</wp:posOffset>"))
+        assertThrows(NativeDocxReadException::class.java) { image("page", "<wp:align>center</wp:align>") }
+        assertThrows(NativeDocxReadException::class.java) { image("page", "<wp:align>top</wp:align>", behind = false) }
+    }
+
+    @Test
     fun `page band clips a partly visible picture but rejects off-page body art and invisible band art`() {
         val entries = parts(source("a4"))
         val footer = entries.getValue("word/footer1.xml").decodeToString()

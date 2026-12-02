@@ -75,6 +75,24 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `a fixed height survives normalization and refuses to clip text`() {
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Fixed")))))
+        val exact = table(listOf(row.withExactHeight(40f)))
+        val document = PdfDocument(PdfPage(200f, 240f, PdfMargins(20f, 20f, 20f, 20f)), listOf(exact), PdfFlow())
+        val normalized = DocumentTransforms.normalized(document).blocks.single() as PdfTable
+        assertEquals(40f, normalized.rows.single().exactHeight)
+        assertEquals(listOf(40f), TableLayouter.measure(normalized, measure, 160f).heights)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(listOf(row.withExactHeight(8f))), measure, 160f)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        assertTrue(failure.message.orEmpty().contains("required=14.0 pt; available=8.0 pt"))
+        assertThrows(IllegalArgumentException::class.java) {
+            PdfTableRow(row.cells, allowSplit = true).withExactHeight(20f)
+        }
+    }
+
+    @Test
     fun `natural content above a small floor retains all fragmented lines`() {
         val row = PdfTableRow(listOf(PdfTableCell((0 until 40).map { paragraph("L${it.toString().padStart(2, '0')}") })),
             allowSplit = true, minimumHeight = 30f)

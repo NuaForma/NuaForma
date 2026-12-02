@@ -92,6 +92,41 @@ class NativeUnboundCustomXmlTest {
     }
 
     @Test
+    fun `an explicitly empty schema namespace preserves passive data and the rendered page`() {
+        val provider = provider()
+        val source = resource("/unbound-custom-xml/a4/source.docx")
+        val part = "customXml/itemProps90.xml"
+        val empty = changed(source, part) {
+            it.replace("</ds:schemaRefs>", """<ds:schemaRef ds:uri=""/></ds:schemaRefs>""")
+        }
+        val cleaned = ByteArrayOutputStream()
+        assertTrue(provider.cleanTemplate(empty.inputStream(), cleaned,
+            GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))).changes.isEmpty())
+        assertArrayEquals(empty, cleaned.toByteArray())
+        for (profile in listOf("standard", "pdfa-3b")) {
+            val output = ByteArrayOutputStream()
+            provider.generate(request(empty, profile), output, GenerationContext())
+            Loader.loadPDF(output.toByteArray()).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                assertImagesMatch(ImageIO.read(resource("/typography-preferences/trailing-1/page-1.png").inputStream()),
+                    PDFRenderer(pdf).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                }
+            }
+        }
+        for (invalidReference in listOf("""<ds:schemaRef/>""", """<ds:schemaRef ds:uri=" "/>""")) {
+            val invalid = changed(empty, part) { it.replace("""<ds:schemaRef ds:uri=""/>""", invalidReference) }
+            val output = ByteArrayOutputStream()
+            val error = assertThrows(GenerationException::class.java) {
+                provider.generate(request(invalid), output, GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT)))
+            }
+            assertEquals(0, output.size())
+            assertEquals(part, error.diagnostics.single().part)
+            assertTrue(error.diagnostics.single().sourceContext?.path.orEmpty().endsWith("schemaRef[2]"))
+        }
+    }
+
+    @Test
     fun `active bound malformed and ambiguously owned data cannot produce partial output`() {
         val provider = provider()
         val source = resource("/unbound-custom-xml/a4/source.docx")

@@ -82,6 +82,20 @@ class PdfWebAddressWrappingTest {
     }
 
     @Test
+    fun `plain www addresses wrap without creating links or changing visible characters`() {
+        val first = "www.example.test/part-"
+        val rest = "012345678901234567890123456789012345#tail"
+        val result = layout(168f, listOf(PdfTextRun("Lead ", regular), PdfTextRun(first + rest.take(6), linkStyle),
+            PdfTextRun(rest.drop(6), tailStyle)))
+        assertEquals(listOf("Lead " + first, rest.take(28), rest.drop(28)), lines(result))
+        assertTrue(result.all { it.navigation?.link == null })
+        assertEquals(listOf(0, 4, 5, 5 + first.length, 5 + first.length + 6, 5 + first.length + 28), result.map { it.logicalOffset })
+        assertEquals(listOf(regular, regular, linkStyle, linkStyle, tailStyle, tailStyle), result.map { it.style })
+        val malformed = "www..test/" + rest
+        assertThrows(PdfRenderException::class.java) { layout(168f, listOf(PdfTextRun(malformed, regular))) }
+    }
+
+    @Test
     fun reportsOverflowWithoutAQualifiedBreak() {
         val ordinary = "non-url-word-with-visible-hyphen"
         val bad = "https://example.test/firstlongpath-last"

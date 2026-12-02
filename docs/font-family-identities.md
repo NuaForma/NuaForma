@@ -23,3 +23,8 @@ The local corpus retains fourteen successful conversions out of 250 unchanged so
 Maintained regressions cover standard and extended aliases, locale-specific style pairing, metadata boundaries, immutable results, input-byte retention, Java access, deployment conflicts and agreement between deployment and PDF declarations. Existing font permission tests and renderer goldens remain required. Private fonts and corpus files are not repository fixtures.
 
 The Playground uses the same deployment and conversion code without a separate option. The fix is not included in unchanged `0.5.0-alpha.3` artifacts.
+## Latin theme font references without a theme part
+
+When a Word package has no theme part, ordinary Latin theme references use the current Word defaults of Aptos Display for major text and Aptos for minor text. An explicit theme continues to determine its own fonts. Direct font names still apply to runs without a theme reference. The configured font catalog supplies the requested family and face.
+
+Word exported a one-page major/minor probe without a theme part identically to the same probe with the two families set explicitly. Script-specific theme roles still require a usable theme definition.

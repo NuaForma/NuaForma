@@ -50,8 +50,9 @@ class NativeListTabTest {
         val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
 
         for ((mode, explicit, tabTwips) in listOf(Triple(15, false, 720), Triple(15, true, 720),
-            Triple(14, false, 720), Triple(15, false, 708))) {
-            val compat = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/></w:compat>"""
+            Triple(14, false, 720), Triple(15, false, 708))) for (ignoreIndent in listOf(false, true)) {
+            val override = if (ignoreIndent) "<w:doNotUseIndentAsNumberingTabStop/>" else ""
+            val compat = """<w:compat>$override<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/></w:compat>"""
             val settings = originalSettings.replace(Regex("""<w:compat\b.*?</w:compat>""", RegexOption.DOT_MATCHES_ALL), "")
                 .replace(Regex("""<w:defaultTabStop[^>]*/>"""), "")
                 .replace("</w:settings>", """<w:defaultTabStop w:val="$tabTwips"/>$compat</w:settings>""")
@@ -67,6 +68,8 @@ class NativeListTabTest {
             val cell = (blocks[1] as PdfTable).rows.single().cells.single().blocks.single() as PdfParagraph
             val cellLabel = requireNotNull(cell.listLabel)
             assertEquals(false, bodyLabel.useIndentAsImplicitTab)
+            assertEquals(ignoreIndent && mode != 15, bodyLabel.ignoreIndentTab)
+            assertEquals(bodyLabel.ignoreIndentTab, cellLabel.ignoreIndentTab)
             assertEquals(mode == 15 && !explicit && tabTwips == 720, cellLabel.useIndentAsImplicitTab)
             assertEquals(if (explicit) 27f else null, cellLabel.tabStop)
         }

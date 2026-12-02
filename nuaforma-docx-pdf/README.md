@@ -439,7 +439,7 @@ A valid bookmark ending before a cell's first paragraph keeps its original text 
 
 A Word list marked to restart after section breaks restarts in the main story at the next section. A manual page break and separate text-box lists keep their respective numbering sequences.
 
-Validated internal PNG definitions for unused Word picture bullets leave printed numbering unchanged. Visible picture bullets remain outside the qualified profile.
+Unused Word picture-bullet definitions can retain either a validated internal PNG or a validated empty legacy VML placeholder without an image relationship. Visible picture bullets remain outside the qualified profile.
 
 Modern fixed and automatic flat tables can retain distinct border colors when the strokes share one width.
 

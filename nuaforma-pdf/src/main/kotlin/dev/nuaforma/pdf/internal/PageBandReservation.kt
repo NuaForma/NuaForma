@@ -20,11 +20,12 @@ internal object PageBandReservation {
                 else -> PdfPageBands(flow.header, flow.footer)
             }
             selected.header?.takeIf { it.reserveContentSpace }?.let {
-                val content = FlowLayouter.bandContent(it, sequence.page, start + local, total, count, measurer)
+                val content = FlowLayouter.bandContent(it, sequence.page, start + local, total, count, measurer, numbering = sequence.numbering)
                 top = maxOf(top, it.offset + content.second)
             }
             selected.footer?.takeIf { it.reserveContentSpace }?.let {
-                val content = FlowLayouter.bandContent(it, sequence.page, start + local, total, count, measurer, footer = true)
+                val content = FlowLayouter.bandContent(it, sequence.page, start + local, total, count, measurer,
+                    footer = true, numbering = sequence.numbering)
                 bottom = maxOf(bottom, it.offset + content.second)
             }
         }

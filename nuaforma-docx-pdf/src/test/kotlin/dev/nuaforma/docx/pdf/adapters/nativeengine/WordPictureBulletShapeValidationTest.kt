@@ -45,7 +45,11 @@ class WordPictureBulletShapeValidationTest {
 
     @Test
     fun `unused saved bitmap definitions allow the canonical VML type and preserve level references`() {
-        for (pict in listOf(shape, shapeType + shape, shapeType + shape.replace("</v:shape>", "$lock</v:shape>"))) {
+        val boundType = shapeType.replace("o:spt=\"75\"", "o:spt=\"75.0\"")
+        val savedByWord = shape.replace(";visibility:visible;mso-wrap-style:square", "")
+            .replace("o:title=\"\"", "o:title=\"Picture bullet outline\"")
+        for (pict in listOf(shape, shapeType + shape, boundType + shape, shapeType + savedByWord,
+            shapeType + shape.replace("</v:shape>", "$lock</v:shape>"))) {
             val root = read(bullet(pict) + reference).getValue(numbering)
             assertEquals(listOf("abstractNum"), root.elements().map { it.name.localPart })
             assertEquals(1, root.descendants().count { it.name.localPart == "lvlPicBulletId" })
@@ -105,7 +109,9 @@ class WordPictureBulletShapeValidationTest {
         val badShapes = listOf(shape.replace("type=", "x:type="), shape.replace("Bullet1", "1Invalid"), shape.replace("#_x0000_t75", "#bad"),
             shape.replace("o:bullet=\"t\"", "o:bullet=\"f\""), shape.replace("12.5pt", "12.5mm"),
             shape.replace("<v:imagedata", "text<v:imagedata"), shape.replace("v:imagedata", "v:other"),
-            shape.replace("o:title=\"\"", "o:title=\"visible\""), shape.replace("o:title=", "x:title="),
+            shape.replace("o:title=\"\"", "o:title=\"bad&#9;title\""), shape.replace("o:title=", "x:title="),
+            shape.replace("o:title=\"\"", "o:title=\"${"x".repeat(129)}\""),
+            shape.replace(";mso-wrap-style:square", ""),
             shape.replace("<v:imagedata r:id=\"rId1\" o:title=\"\"/>", ""),
             shape.replace("</v:shape>", "<o:lock unexpected=\"1\"/></v:shape>"),
             shape.replace("</v:shape>", "$lock$lock</v:shape>"))

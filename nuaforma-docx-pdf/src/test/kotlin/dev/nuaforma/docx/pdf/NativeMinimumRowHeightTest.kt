@@ -148,14 +148,14 @@ class NativeMinimumRowHeightTest {
     }.toByteArray()
 
     @Test
-    fun `malformed or exact row heights retain source diagnostics and publish no PDF`() {
+    fun `malformed row heights retain source diagnostics and publish no PDF`() {
         val provider = configured()
         val source = bytes("/minimum-row-heights/a4/source.docx")
         for (replacement in listOf("<w:trHeight/>", """<w:trHeight w:val="-1"/>""",
             """<w:trHeight w:val="288001"/>""", """<w:trHeight w:val="1.5"/>""",
             """<w:trHeight w:val="1" w:hRule="bad"/>""", """<w:trHeight val="1"/>""",
             """<w:trHeight w:val="1" extra="1"/>""", """<w:trHeight w:val="1"/><w:trHeight w:val="2"/>""",
-            """<w:trHeight w:val="1" w:hRule="auto"/>""", """<w:trHeight w:val="800" w:hRule="exact"/>""")) {
+            """<w:trHeight w:val="1" w:hRule="auto"/>""", """<w:trHeight w:val="1" w:hRule="exact"/>""")) {
             val output = ByteArrayOutputStream()
             val failure = assertThrows(GenerationException::class.java) { generate(provider, changed(source, replacement), "standard", output) }
             assertEquals(0, output.size())

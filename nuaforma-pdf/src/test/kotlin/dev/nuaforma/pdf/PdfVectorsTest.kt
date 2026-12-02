@@ -58,6 +58,28 @@ class PdfVectorsTest {
     }
 
     @Test
+    fun `rectangular inline outlines keep physical stroke separate from their flow clearance`() {
+        val rectangle = PdfRectangleRun(41.5f, 20.5f, PdfBorder(2f, PdfColor(28, 51, 78)), PdfMargins(0f, 2f, 2f, 0f))
+        val paragraph = PdfParagraph(listOf(rectangle), 0f, 0f, PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+        val metrics = TextMeasurer { _, _ -> error("A rectangle needs no text metrics") }
+        assertEquals(43.5f, PageLayouter.unwrappedTextWidth(paragraph, metrics))
+        assertEquals(22.5f to 22.5f, PageLayouter.automaticBox(paragraph, metrics))
+        val placed = PageLayouter.layout(PdfDocument(page, listOf(paragraph)), metrics).elements.filterIsInstance<PositionedVector>().single()
+        assertEquals(10f, placed.x)
+        assertEquals(10f, placed.top)
+        assertEquals(rectangle, placed.run)
+        fun render(run: PdfRectangleRun) = PdfEngine().render(PdfDocument(page, listOf(paragraph.copy(runs = listOf(run)))), emptyList())
+        for (box in listOf(rectangle, rectangle.copy(border = null))) {
+            Loader.loadPDF(render(box)).use { pdf ->
+                assertFalse(pdf.getPage(0).resources.xObjectNames.iterator().hasNext())
+                val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                assertEquals(if (box.border == null) 0xFFFFFF else 0x1C334E, image.getRGB(19, 50) and 0xFFFFFF)
+                assertEquals(0xFFFFFF, image.getRGB(30, 50) and 0xFFFFFF)
+            }
+        }
+    }
+
+    @Test
     fun `cumulative vector geometry and physical size are bounded before publication`() {
         assertThrows(IllegalArgumentException::class.java) { PdfVectorRun(vector, Float.NaN, 10f, run.color) }
         assertThrows(IllegalArgumentException::class.java) { PdfVectorRun(vector, 20f, 10f, run.color) }

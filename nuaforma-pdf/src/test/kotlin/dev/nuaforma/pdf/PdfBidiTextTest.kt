@@ -65,6 +65,26 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `a right-leading label and its mirrored punctuation retain the Word hanging tab`() {
+        val p = paragraph("שלום עולם")
+        val label = PdfListLabel(PdfListValue("rtl", 0, 15, "טו)"), style)
+        val listed = p.copy(format = p.format.copy(rightIndent = 36f, firstLineIndent = -18f), listLabel = label)
+        val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+        Loader.loadPDF(PdfEngine().render(document(listed), FoundationLetter.fonts())).use { pdf ->
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                    positions += text
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+        }
+        val marker = positions.filter { it.xDirAdj > 344f }.sortedBy { it.xDirAdj }
+        assertEquals(listOf("(", "ו", "ט"), marker.map { it.unicode })
+        assertEquals(362f, marker.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+        assertEquals(344f, positions.filterNot { it in marker }.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+        assertTrue(marker.all { it.yDirAdj == positions.last().yDirAdj })
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()

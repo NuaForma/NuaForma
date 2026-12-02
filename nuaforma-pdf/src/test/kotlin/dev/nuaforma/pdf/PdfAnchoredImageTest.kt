@@ -50,6 +50,84 @@ class PdfAnchoredImageTest {
         assertTrue(explicit.first().elements.none { it is PositionedImage })
     }
 
+    @Test fun `floating image flow reports the specific conflicting paragraph feature`() {
+        val anchor = PdfAnchoredImage(image(), 20f, 0f)
+        val text = PdfTextRun("anchor", style)
+        val base = paragraph(text.text, listOf(anchor))
+        val cases = listOf(
+            base.copy(format = PdfParagraphFormat(keepWithNext = true)) to "Keep with next beside a floating image is not qualified",
+            base.copy(format = PdfParagraphFormat(keepLines = true)) to "Keep lines together beside a floating image is not qualified",
+            base.copy(format = PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT)) to "Right-to-left text beside a floating image is not qualified",
+            base.copy(runs = listOf(PdfTab(style), text)) to "Tabs beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfLineBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfImageRun(image()), text)) to "Inline drawings beside a floating image are not qualified",
+        )
+        for ((paragraph, message) in cases) {
+            val error = assertThrows(PdfRenderException::class.java) { layout(listOf(paragraph)) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+            assertEquals(message, error.message)
+        }
+    }
+
+    @Test fun `a right-side image keeps an ordinary list marker and the suffix tab in the left region`() {
+        fun anchoredAt(left: Float) = paragraph("Owner", listOf(PdfAnchoredImage(image(), left, 0f, wrap = PdfImageWrap.BOTH)))
+        val ordinary = paragraph("list words one two three four five six seven eight nine", format =
+            PdfParagraphFormat(leftIndent = 16f, firstLineIndent = -8f, exactLineHeight = 14f))
+        val list = ordinary.copy(listLabel = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, tabStop = 24f))
+        val actual = layout(listOf(anchoredAt(130f), list)).single().elements.filterIsInstance<PositionedText>()
+        val marker = actual.single { it.text == "1." }
+        val firstText = actual.single { it.text == "list" }
+        assertEquals(28f, marker.x)
+        assertEquals(44f, firstText.x)
+        assertEquals(marker.baseline, firstText.baseline)
+        assertTrue(actual.count { it.baseline > marker.baseline } > 0)
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(anchoredAt(20f), list)) }
+        assertEquals("List label or suffix tab is outside the initial text region beside a floating image", error.message)
+    }
+
+    @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val frame = PdfTextBox(130f, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        fun thirdLineEnd(box: PdfTextBox): Float = layout(listOf(paragraph("Before"), box, owner)).single().elements
+            .filterIsInstance<PositionedText>().filter { it.logicalOwner == "owner" }.groupBy { it.baseline }
+            .values.elementAt(2).maxOf { it.x + it.text.length * 5f }
+        assertTrue(thirdLineEnd(frame) <= 130f)
+        assertTrue(thirdLineEnd(frame.withWrapInsets(PdfRectangularWrapInsets(0f, 0f, .5f, 0f))) > 130f)
+    }
+
+    @Test fun `a separated caption and picture can both flow beside an ordinary numbered item`() {
+        val host = paragraph("Owner", listOf(PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH)))
+        val item = paragraph("List words", format = PdfParagraphFormat(leftIndent = 24f, firstLineIndent = -16f, exactLineHeight = 14f))
+            .copy(listLabel = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, tabStop = 24f),
+                semantics = PdfBlockSemantics("item"))
+        fun frame(top: Float) = PdfTextBox(130f, top, 45f, 26f, listOf(paragraph("Caption")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 6f, 0f, 4f)).withAnchorParagraph("item")
+        val accepted = layout(listOf(host, frame(35f), item)).single().elements
+        assertEquals(1, accepted.count { it is PositionedImage })
+        assertEquals(1, accepted.count { it is PositionedBox })
+        assertEquals(28f, accepted.filterIsInstance<PositionedText>().single { it.text == "1." }.x)
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(host, frame(0f), item)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", error.message)
+    }
+
+    @Test fun `tight side flow uses a continuation region only for words that fit`() {
+        fun positioned(text: String, rightClearance: Float): List<PositionedText> {
+            val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),
+                padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+                .withWrapPadding(PdfMargins(0f, rightClearance, 0f, 4f)).withAnchorParagraph("owner")
+            val owner = paragraph(text).copy(semantics = PdfBlockSemantics("owner"))
+            return layout(listOf(frame, owner)).single().elements.filterIsInstance<PositionedText>()
+        }
+        val words = "alpha gamma delta ".repeat(12).trimEnd()
+        assertEquals(positioned(words, 7f), positioned(words, 0f))
+        val short = positioned("i ".repeat(41).trimEnd(), 0f)
+        assertTrue(short.any { it.text == "i" && it.x == 173f })
+        assertFalse(positioned("i ".repeat(41).trimEnd(), 7f).any { it.text == "i" && it.x == 173f })
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

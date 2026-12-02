@@ -20,7 +20,7 @@ internal class WordThemeColors(
         validateShape(node, reject)
         val role = node.attribute(W, "themeColor")
         if (role == null || role == "none") return if (node.attribute(W, "val") == "auto") PdfColor(0, 0, 0) else rgb(node, node.attribute(W, "val"))
-        return themed(node, role, node.attribute(W, "themeTint"), node.attribute(W, "themeShade"))
+        return themed(node, role, node.attribute(W, "themeTint"), node.attribute(W, "themeShade"), allowBuiltInPalette = true)
     }
 
     fun explicitUnderlineColor(node: XmlElement): PdfColor? =
@@ -32,7 +32,9 @@ internal class WordThemeColors(
         return themed(node, role, node.attribute(W, "themeTint"), node.attribute(W, "themeShade"))
     }
 
-    fun cellFill(node: XmlElement): PdfColor? {
+    fun cellFill(node: XmlElement): PdfColor? = fill(node, allowBuiltInPalette = true)
+
+    private fun fill(node: XmlElement, allowBuiltInPalette: Boolean): PdfColor? {
         validateCellFill(node, reject)
         val fillKind = node.attribute(W, "val")
         if (fillKind == "solid") return rgb(node, node.attribute(W, "color"))
@@ -45,13 +47,13 @@ internal class WordThemeColors(
         val role = node.attribute(W, "themeFill")
         if (role == "none") return null
         if (role == null) return node.attribute(W, "fill")?.takeUnless { it == "auto" }?.let { rgb(node, it) }
-        return themed(node, role, node.attribute(W, "themeFillTint"), node.attribute(W, "themeFillShade"))
+        return themed(node, role, node.attribute(W, "themeFillTint"), node.attribute(W, "themeFillShade"), allowBuiltInPalette)
     }
 
     fun runFill(node: XmlElement): PdfColor? {
         validateRunFill(node, reject)
         if (node.attribute(W, "val") == "nil") return null
-        return cellFill(if (isPaintedPattern(node)) node else normalizedRunFill(node))
+        return fill(if (isPaintedPattern(node)) node else normalizedRunFill(node), allowBuiltInPalette = false)
     }
 
     fun drawingColor(node: XmlElement, slot: String, modulation: Int, offset: Int): PdfColor {
@@ -60,9 +62,11 @@ internal class WordThemeColors(
         return adjustLuminance(original, { ((it * modulation + offset) / 100_000).coerceAtMost(1.0) }, Double::roundToInt)
     }
 
-    private fun themed(node: XmlElement, role: String, tintValue: String?, shadeValue: String?): PdfColor {
+    private fun themed(node: XmlElement, role: String, tintValue: String?, shadeValue: String?,
+        allowBuiltInPalette: Boolean = false): PdfColor {
         val slot = roles.getValue(role)
-        val original = resolved.getOrPut(slot) { palette(node, slot) }
+        val original = if (theme == null && allowBuiltInPalette) rgb(node, builtInPalette.getValue(slot))
+            else resolved.getOrPut(slot) { palette(node, slot) }
         val tint = tintValue?.toInt(16)
         val shade = shadeValue?.toInt(16)
         return if (tint != null) transform(original, tint, true)
@@ -86,10 +90,7 @@ internal class WordThemeColors(
                 rgb(value, value.attribute("", "val"))
             }
             "sysClr" -> {
-                val expected = when (value.attribute("", "val")) { "windowText" -> "000000"; "window" -> "FFFFFF"; else -> null }
-                if (expected == null || value.attribute("", "lastClr")?.uppercase() != expected ||
-                    value.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("val", "lastClr") })
-                    reject(value, "Only standard black and white system theme colors are qualified")
+                val expected = standardSystemRgb(value) ?: reject(value, "Only standard black and white system theme colors are qualified")
                 rgb(value, expected)
             }
             else -> reject(value, "Unsupported theme palette color")
@@ -149,10 +150,26 @@ internal class WordThemeColors(
         private val roles = mapOf("dark1" to "dk1", "light1" to "lt1", "dark2" to "dk2", "light2" to "lt2",
             "text1" to "dk1", "background1" to "lt1", "text2" to "dk2", "background2" to "lt2",
             "hyperlink" to "hlink", "followedHyperlink" to "folHlink") + (1..6).associate { "accent$it" to "accent$it" }
+        private val builtInPalette = mapOf(
+            "dk1" to "000000", "lt1" to "FFFFFF", "dk2" to "0E2841", "lt2" to "E8E8E8",
+            "accent1" to "156082", "accent2" to "E97132", "accent3" to "196B24", "accent4" to "0F9ED5",
+            "accent5" to "A02B93", "accent6" to "4EA72E", "hlink" to "467886", "folHlink" to "96607D",
+        )
         private val drawingAliases = mapOf("bg1" to "lt1", "bg2" to "lt2", "tx1" to "dk1", "tx2" to "dk2")
         private val cellPercentages = listOf(5, 10, 20, 25, 50, 75).associateBy { "pct$it" }
 
         fun drawingSlot(value: String): String? = drawingAliases[value] ?: value.takeIf { it in roles.values }
+
+        fun standardSystemRgb(node: XmlElement): String? {
+            if (node.name.namespaceURI != A || node.name.localPart != "sysClr" || node.attributes.size != 2 ||
+                node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) return null
+            val expected = when (node.attribute("", "val")) {
+                "windowText" -> "000000"
+                "window" -> "FFFFFF"
+                else -> return null
+            }
+            return expected.takeIf { node.attribute("", "lastClr")?.equals(it, ignoreCase = true) == true }
+        }
 
         fun supportsBorderRole(value: String): Boolean = value == "none" || value in roles
 

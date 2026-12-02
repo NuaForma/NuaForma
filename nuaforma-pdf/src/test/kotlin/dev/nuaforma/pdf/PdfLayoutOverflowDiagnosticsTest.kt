@@ -37,7 +37,7 @@ class PdfLayoutOverflowDiagnosticsTest {
     @Test
     fun `line geometry distinguishes width height ascent descent and border spacing`() {
         failure("Line start leaves no content width", 0f, 0f) {
-            PageLayouter.layout(PdfDocument(page, listOf(paragraph())), measurer, { 0f to 0f })
+            PageLayouter.layout(PdfDocument(page, listOf(paragraph())), measurer, { ParagraphLineArea(0f, 0f) })
         }
         failure("Paragraph indents leave no content width", 90f, 80f) {
             layout(paragraph(format = PdfParagraphFormat(leftIndent = 50f, rightIndent = 40f, firstLineIndent = -50f)))
