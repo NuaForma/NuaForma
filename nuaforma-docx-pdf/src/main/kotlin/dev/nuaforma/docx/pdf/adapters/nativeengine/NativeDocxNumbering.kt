@@ -231,7 +231,15 @@ internal class NativeDocxNumbering(
         }
         val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }
         val legal = level.one("isLgl")?.let { flag(it) } ?: false
-        return PdfListLevel(format, requireNotNull(level.one("lvlText")?.value("val")) { "Missing visible list pattern" },
+        val pattern = requireNotNull(level.one("lvlText")?.value("val")) { "Missing visible list pattern" }
+        val fonts = level.one("rPr")?.one("rFonts")
+        // Word displays this legacy Times New Roman marker as a printable bullet.
+        val visiblePattern = if (format == PdfNumberFormat.BULLET && pattern == "\u007f" &&
+            fonts != null && fonts.value("ascii").equals("Times New Roman", ignoreCase = true) &&
+            fonts.value("hAnsi").equals("Times New Roman", ignoreCase = true) &&
+            fonts.value("asciiTheme") == null && fonts.value("hAnsiTheme") == null
+        ) "\u2022" else pattern
+        return PdfListLevel(format, visiblePattern,
             start ?: level.one("start")?.let { integer(it.value("val")) } ?: 0,
             restart?.minus(1), legal)
     }

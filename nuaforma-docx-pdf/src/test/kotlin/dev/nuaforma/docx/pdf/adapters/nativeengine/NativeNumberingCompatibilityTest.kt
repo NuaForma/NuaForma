@@ -87,6 +87,22 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `legacy Times New Roman bullet uses the printable marker Word displays`() {
+        fun label(family: String, extra: String = "", pattern: String = "&#127;"): String {
+            val document = body(paragraph())
+            val fonts = """<w:rPr><w:rFonts w:ascii="$family" w:hAnsi="$family" $extra/></w:rPr>"""
+            val definition = root(first = level(0, "bullet", pattern, fonts))
+            val numbering = NativeDocxNumbering(definition, document) { emptyList() }
+            return requireNotNull(numbering.entry(document.elements().single())).value.text
+        }
+
+        assertEquals("\u2022", label("Times New Roman"))
+        assertEquals("\u007f", label("Arial"))
+        assertEquals("\u007f", label("Times New Roman", """w:asciiTheme="minorHAnsi""""))
+        assertEquals("\uf0ff", label("Symbol", pattern = "&#61695;"))
+    }
+
+    @Test
     fun `Hebrew numeral definitions resolve visible counters and preserve unused gallery formats`() {
         fun extra(format: String) = """<w:abstractNum w:abstractNumId="9">${level(0, format)}</w:abstractNum>
             <w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
