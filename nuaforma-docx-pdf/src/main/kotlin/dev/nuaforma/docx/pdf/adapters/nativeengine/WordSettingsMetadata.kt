@@ -19,7 +19,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
         "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
-        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign")
+        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign",
+        "printPostScriptOverText")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
 
@@ -226,6 +227,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     if (child.name.localPart == "gutterAtTop") gutterAtTop = enabled
                     if (child.name.localPart == "formsDesign" && enabled)
                         valid(!containsWordNode { it.name.localPart == "showingPlcHdr" })
+                    if (child.name.localPart == "printPostScriptOverText" && enabled)
+                        valid(!containsWordNode { it.name.localPart in setOf("fldSimple", "fldChar", "instrText", "delInstrText") })
                 } else {
                     leaf(child, setOf("val")) { throw failure(part, child) }
                     val value = child.attribute(word, "val")

@@ -42,6 +42,10 @@ On ordinary pages a positive `pgMar/gutter` enlarges the left margin, the right 
 
 An absent or zero width has no effect on page geometry. The source checks reject duplicates, unknown attributes, foreign names and nested payloads before binding. The flags do not select a paragraph's text direction. See Microsoft's definitions for [right-side gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutteronright) and [top-positioned gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutterattop).
 
+## PostScript printing preference
+
+A validated `settings/printPostScriptOverText` preference has no visual effect in a document without fields. Word exported the source and an otherwise identical file without the preference with identical pixels and text. A true preference with fields, including split field instructions, remains outside the qualified profile.
+
 ## Signed nested indentation
 
 Word's qualified nested-table layout clamps a negative table indent to zero while retaining positive indentation. The adapter validates the original signed value and applies that observed clamp only to nested print placement. Top-level signed indentation remains unchanged. Containing-cell and physical page bounds remain enforced; the shared renderer's existing restrictions are retained.
