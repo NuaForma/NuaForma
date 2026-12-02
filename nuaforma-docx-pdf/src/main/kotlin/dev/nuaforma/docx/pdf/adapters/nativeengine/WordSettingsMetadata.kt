@@ -10,7 +10,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val overrideNormalTableStyle: Boolean = false, val openTypeFeatures: Boolean = false,
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
-        val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false)
+        val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
+        val ignoreNumberingIndentTab: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -349,6 +350,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var suppressTopSpacing: XmlElement? = null
         var lineGridInTables = false
         var justifySoftLineBreaks = true
+        var ignoreNumberingIndentTab = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -356,7 +358,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
-                    "adjustLineHeightInTable", "doNotExpandShiftReturn")) {
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
@@ -365,6 +367,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "suppressBottomSpacing") suppressBottomSpacing = enabled
                 if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
+                if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
             } else if (setting.name.localPart == "useNormalStyleForList") {
@@ -393,7 +396,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         }
         return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
-            lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks)
+            lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
+            ignoreNumberingIndentTab = ignoreNumberingIndentTab)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

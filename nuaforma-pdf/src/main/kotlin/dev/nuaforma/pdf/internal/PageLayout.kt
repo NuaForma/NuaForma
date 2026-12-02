@@ -132,7 +132,7 @@ internal object PageLayouter {
                             format.leftIndent < 0f || format.firstLineIndent >= 0f || markerEnd > width + .001f)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list geometry is outside the qualified profile")
                         val markerDistance = width - markerLeft
-                        val stop = number.tabStop ?: format.rightIndent.takeIf { number.useIndentAsImplicitTab }
+                        val stop = number.tabStop ?: format.rightIndent.takeIf { number.useIndentAsImplicitTab && !number.ignoreIndentTab }
                         val indent = stop?.takeIf { it > markerDistance + .001f }
                             ?: ((kotlin.math.floor(markerDistance / number.defaultTabInterval) + 1) * number.defaultTabInterval)
                         width - indent
@@ -160,8 +160,8 @@ internal object PageLayouter {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
                         PdfListSuffix.TAB -> {
-                            val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab }
-                            if (marginMarker || paddedMarker) format.leftIndent else stop?.takeIf { it > markerEnd + .001f }
+                            val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab && !label.ignoreIndentTab }
+                            if ((marginMarker || paddedMarker) && !label.ignoreIndentTab) format.leftIndent else stop?.takeIf { it > markerEnd + .001f }
                                 ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
                         }
                     }
