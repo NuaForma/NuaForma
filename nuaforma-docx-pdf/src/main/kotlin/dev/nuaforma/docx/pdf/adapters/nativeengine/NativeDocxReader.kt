@@ -2899,7 +2899,7 @@ internal class NativeDocxReader(
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,
             firstBodyParagraph: Boolean = false, isolatedFooterFrames: Boolean = false,
             inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, firstHeaderFrame: Boolean = false,
-            bodyOwner: String? = null): PdfTextBox {
+            bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -2967,10 +2967,12 @@ internal class NativeDocxReader(
                 it.name.namespaceURI == drawing && it.name.localPart == "graphic" ||
                 !inline && it.name.namespaceURI == wp14 && it.name.localPart in setOf("sizeRelH", "sizeRelV") }, "Unsupported frame shape")
             val square = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "wrapSquare" }
+            val marginFrame = square != null && footer && maySkipEmptyMarginFrame &&
+                one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (!inline && square == null) one(anchor, wp, "wrapNone")
             if (square != null) {
                 source.current = square
-                check(isolatedBodyFrame && !inline && !fields && square.attributes.size == 1 &&
+                check((isolatedBodyFrame && !fields || marginFrame) && !inline && square.attributes.size == 1 &&
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
                     square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                     order?.layer == PdfDrawingLayer.FOREGROUND &&
@@ -3058,6 +3060,28 @@ internal class NativeDocxReader(
             val storedHeight = numeric(extent.attribute("", "cy")) / 12700
             val width = relativeSizes.singleOrNull { it.horizontal }?.limit(page)?.toFloat() ?: storedWidth
             val height = relativeSizes.singleOrNull { !it.horizontal }?.limit(page)?.toFloat() ?: storedHeight
+
+            if (marginFrame) {
+                val positionH = one(anchor, wp, "positionH")
+                val positionV = one(anchor, wp, "positionV")
+                val alignment = positionH.elements().singleOrNull()
+                val clearance = (anchor.attribute("", "distR")?.let(::numeric) ?: 0f) / 12_700f
+                val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
+                source.current = square
+                // Nothing is painted and the exclusion cannot reach the footer text column.
+                check(rotation == 0f && relativeSizes.isEmpty() && border == null && fill == null &&
+                    props.elements().any { it.name.namespaceURI == drawing && it.name.localPart == "noFill" } &&
+                    positionH.attributes.size == 1 && alignment?.name == javax.xml.namespace.QName(wp, "align") &&
+                    alignment.attributes.isEmpty() && alignment.elements().isEmpty() &&
+                    alignment.children.filterIsInstance<XmlText>().joinToString("") { it.text } == "left" &&
+                    positionV.attributes.size == 1 && positionV.attribute("", "relativeFrom") == "paragraph" &&
+                    positionV.elements().size == 1 && offset(positionV) in 0f..72f && width > 0f && height > 0f &&
+                    width + exterior.right + clearance <= page.margins.left + .001f && unprintedBand(paragraphs) &&
+                    paragraphs.all { it.background == null && it.endDestinations.isEmpty() &&
+                        it.runs.filterIsInstance<PdfTextRun>().all { run -> run.style.background == null } },
+                    "A wrapped footer margin frame must be empty and outside the text column")
+                return null
+            }
 
             fun frame(left: Float, top: Float, placement: PdfBoxAnchor): PdfTextBox {
                 source.current = node
@@ -3279,7 +3303,7 @@ internal class NativeDocxReader(
                             numbering.alias(block, placeholder)
                             neighbors[placeholder] = neighbors[block] ?: (null to null)
                             val host = readParagraph(placeholder, partRelations)
-                            return@flatMapIndexed listOf(readDrawingBox(drawingNode, partRelations, inlineHost = host))
+                            return@flatMapIndexed listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host))
                         }
                         val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { it.elements().filter { node -> node.name.namespaceURI == word && !lineReader.isLine(node) && (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any { it.name.namespaceURI == wp && it.name.localPart == "anchor" }) } }
                         source.current = block
@@ -3325,11 +3349,20 @@ internal class NativeDocxReader(
                             boxes.isNotEmpty() && images.isEmpty() && boxes.all { it.name.localPart == "drawing" } &&
                             unprintedBand(listOf(paragraph)) && paragraph.background == null &&
                             paragraph.lines.isEmpty() && paragraph.borders == null
-                        val placedBoxes = boxes.map { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
+                        val maySkipEmptyMarginFrame = fields && root.name.localPart == "ftr" && index == 0 && frames.size == 1 &&
+                            paragraph.format.leftIndent >= 0f && paragraph.format.leftIndent + paragraph.format.firstLineIndent >= 0f &&
+                            paragraph.pageOffset == null && paragraph.background == null && paragraph.borders == null &&
+                            paragraph.lines.isEmpty() && root.elements().drop(1).all { remaining ->
+                                remaining.name == javax.xml.namespace.QName(word, "p") && remaining.elements().all {
+                                    it.name == javax.xml.namespace.QName(word, "pPr")
+                                }
+                            }
+                        val placedBoxes = boxes.mapNotNull { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
                             else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() && paragraph.spaceBefore == 0f &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
-                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner) }
+                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
+                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame) }
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
