@@ -102,7 +102,7 @@ internal object ReferenceLayouter {
 
         fun heading(p: PdfParagraph, level: Int): Heading? {
             val semantic = requireNotNull(p.semantics)
-            val title = LogicalStructureBuilder.paragraphText(p, includeNoteCalls = false).orEmpty().replace(Regex("\\s+"), " ").trim()
+            val title = LogicalStructureBuilder.paragraphText(p, includeNoteCalls = false, includeObjects = false).orEmpty().replace(Regex("\\s+"), " ").trim()
             return title.takeIf { it.isNotEmpty() }?.let { Heading(p, semantic.id, level, it) }
         }
 

@@ -66,6 +66,10 @@ Regression coverage checks geometry, text, destinations, original/cleanup bytes,
 
 Microsoft documents matching bookmark IDs and includes tables among the permitted [BookmarkEnd parents](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.bookmarkend?view=openxml-3.0.1). NuaForma's bounded qualification above remains distinct from complete support for every bookmark position or structured text-reference result.
 
+## Headings that contain pictures
+
+An inline picture or vector remains in the rendered page. The shared PDF engine uses the heading's textual content for the generated outline title. An image-only heading produces no automatic bookmark, matching Word's export with heading bookmarks enabled. Explicit source bookmarks keep their own destinations.
+
 ## Empty Word editing bookmarks (source #256)
 
 Unreleased #256 omits an empty, unused `_GoBack` editing-position bookmark only from the private print model. The exact name, original balanced IDs and strict marker shape are checked before DOCX serialization. The removable pair must be adjacent within a supported paragraph or document body; all paragraphs, visible text and formatting remain intact. Original template and qualified cleanup bytes are preserved.

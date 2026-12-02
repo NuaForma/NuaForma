@@ -86,6 +86,23 @@ class PdfReferencesTest {
         }
     }
 
+    @Test fun `image-only headings retain their images without creating an outline title`() {
+        val image = PdfImageRun(PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 9f, 9f))
+        val pictureHeading = p(listOf(image), PdfBlockSemantics("picture-heading", PdfSemanticRole.HEADING, 0), level = 0)
+        val mixedHeading = p(listOf(image, PdfTextRun("Pictured heading", style)),
+            PdfBlockSemantics("mixed-heading", PdfSemanticRole.HEADING, 0), level = 0)
+        val document = PdfDocument(page, listOf(pictureHeading, mixedHeading), PdfFlow())
+        Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertTrue(pdf.getPage(0).resources.xObjectNames.any())
+            assertEquals("Pictured heading", pdf.documentCatalog.documentOutline.firstChild.title)
+            assertNull(pdf.documentCatalog.documentOutline.firstChild.nextSibling)
+            assertEquals(setOf("mixed-heading"), pdf.documentCatalog.names.dests.names.keys)
+            assertEquals("Pictured heading", PDFTextStripper().getText(pdf).trim())
+        }
+        assertEquals("\uFFFC", LogicalStructureBuilder.paragraphText(pictureHeading))
+    }
+
     @Test fun `decimal sequences support explicit restarts repeats and continued increments`() {
         val fields = listOf(PdfSequenceField("a", "example", style, restart = 4), PdfSequenceField("b", "example", style, repeat = true),
             PdfSequenceField("c", "example", style), PdfSequenceField("d", "example", style, restart = 0), PdfSequenceField("e", "example", style))
