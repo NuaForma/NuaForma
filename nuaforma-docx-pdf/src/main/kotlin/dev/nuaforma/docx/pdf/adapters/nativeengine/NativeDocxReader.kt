@@ -2073,6 +2073,7 @@ internal class NativeDocxReader(
                 var borders: PdfCellBorders?, val preferredWidth: PdfPreferredWidth?, val protectPreferredWidth: Boolean,
                 val keepContentUnbroken: Boolean,
                 val sourceMargins: PdfMargins, val declaredMargins: PdfMargins?, val omittedEndMark: XmlElement?,
+                val direction: PdfCellTextDirection,
                 var margins: PdfMargins? = declaredMargins, var rows: Int = 1,
                 val continuationSideBorders: MutableList<PdfCellBorders> = mutableListOf(),
             )
@@ -2129,7 +2130,20 @@ internal class NativeDocxReader(
                     for (cell in row.elements().filter { it.name.localPart == "tc" }) {
                         children(cell, setOf("tcPr", "p", "tbl"))
                         val cp = cell.one("tcPr") ?: reject("Explicit cell properties required")
-                        children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark"))
+                        children(cp, setOf("tcW", "shd", "gridSpan", "vMerge", "vAlign", "tcBorders", "tcMar", "noWrap", "hideMark", "textDirection"))
+                        val direction = cp.one("textDirection")?.let { control ->
+                            attributes(control, setOf("val")); children(control, emptySet())
+                            check(control.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid table cell text direction")
+                            when (control.value("val")) {
+                                "lrTb", "tb" -> PdfCellTextDirection.HORIZONTAL
+                                "btLr", "lr" -> {
+                                    check(!fields && depth == 0 && !automaticLayout && position == null,
+                                        "Rotated table cells require a fixed ordinary body table")
+                                    PdfCellTextDirection.BOTTOM_TO_TOP
+                                }
+                                else -> reject("Unsupported table cell text direction")
+                            }
+                        } ?: PdfCellTextDirection.HORIZONTAL
                         val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
                         check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
                         val cellStyles = regions.layers(rowIndex, column, span)
@@ -2387,6 +2401,8 @@ internal class NativeDocxReader(
                                 source.current = cp.one("vMerge") ?: cp
                                 val origin = previous[column] ?: reject("Vertical continuation has no origin")
                                 check(origin.span == span, "Inconsistent vertical continuation span")
+                                check(cp.one("textDirection") == null || origin.direction == direction,
+                                    "Inconsistent text direction across vertically merged cells")
                                 // Word paints the originating cell's fill over the merged rectangle.
                                 val originSuppliesFill = depth == 0 && !fields && modernTableAlignment && position == null && !regions.active
                                 if (!originSuppliesFill) {
@@ -2449,7 +2465,7 @@ internal class NativeDocxReader(
                             }
                             null, "restart" -> {
                                 val spec = CellSpec(printable, background, span, alignment, cellBorders, preferredCellWidth, protectPreferredWidth,
-                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark)
+                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark, direction)
                                 cells += spec
                                 if (merge == "restart") active[column] = spec
                             }
@@ -2509,6 +2525,7 @@ internal class NativeDocxReader(
                         if (customBorders) cell.borders ?: fallbackBorders else null, cell.preferredWidth, cell.margins)
                         .withProtectedPreferredWidth(cell.protectPreferredWidth)
                         .withUnbrokenContent(cell.keepContentUnbroken)
+                        .withTextDirection(cell.direction)
                     val sides = cell.continuationSideBorders.takeIf { continuations ->
                         continuations.any { it.left != cell.borders?.left || it.right != cell.borders?.right }
                     }.orEmpty()
@@ -2551,7 +2568,9 @@ internal class NativeDocxReader(
                         }
                     }
                 } else resolved
-                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges, splitOversized = !exact, minimumHeight = minimum)
+                val rotatedCells = printable.any { it.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP }
+                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells,
+                    splitOversized = !exact && !rotatedCells, minimumHeight = minimum)
                     .withOmittedColumns(leading, trailing)
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row
             }

@@ -67,6 +67,8 @@ internal object NativePdfFailureDiagnostics {
         "Inline image exceeds physical page width",
         "Word and leading spaces exceed line width",
         "Word width exceeds line width",
+        "Rotated cell text exceeds its available height",
+        "Rotated cell line exceeds its available width",
         "Cell content width is below the layout minimum",
         "Table exceeds its containing width",
         "Table exceeds its physical left boundary",
@@ -85,6 +87,10 @@ internal object NativePdfFailureDiagnostics {
 
     // Add only fixed application-owned explanations. Unknown/new reasons retain their code, never raw text.
     private val explanations = setOf(
+        "Rotated table cells require one ordinary text paragraph",
+        "Rotated table cell text requires a single line",
+        "Rotated table cells require a fixed ordinary body table",
+        "Rotated table cells cannot cross a page fragment",
         "Text that must fit on one line requires wrapping",
         "Inline page breaks require body pagination",
         "Inline page breaks inside page bands are not qualified",

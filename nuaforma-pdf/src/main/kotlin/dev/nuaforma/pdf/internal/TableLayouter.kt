@@ -6,7 +6,7 @@ internal object TableLayouter {
     data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>)
     private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
-        val widowRanges: List<ClosedFloatingPointRange<Float>>)
+        val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null)
     data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
@@ -121,6 +121,15 @@ internal object TableLayouter {
             val width = table.columnWidths.subList(placement.column, placement.column + placement.cell.columnSpan).sum() -
                 margins.left - margins.right + adjustment
             if (!width.isFinite() || width <= 0f) overflow("Cell margins leave no content width")
+            if (placement.cell.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP) {
+                if (band || depth != 0 || source.widthPolicy != PdfTableWidthPolicy.FIXED || source.textRelativeTopOffset != null)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells require a fixed ordinary body table")
+                val rotated = BottomToTopCellText.measure(placement.cell, width, measurer)
+                val length = rotated?.length ?: 0f
+                if (placement.cell.rowSpan == 1) heights[placement.row] = maxOf(heights[placement.row], length + margins.top +
+                    margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f))
+                return@map Cell(placement, emptyList(), length, margins, emptyList(), rotated)
+            }
             val pieces = mutableListOf<Piece>()
             val widowRanges = mutableListOf<ClosedFloatingPointRange<Float>>()
             var top = 0f
@@ -317,6 +326,12 @@ internal object TableLayouter {
                     if (b == layout.contentEnd || closeEnd && b == until) layout.closing else 0f, target,
                     continuationSegments(layout, cell.placement, a, b))
             } else target += PositionedRectangle(left, top + a - from + layout.closing / 2, width, b - a, cell.placement.cell.background, table.border)
+            cell.rotated?.let { rotated ->
+                if (a > start + .001f || b < end - .001f)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells cannot cross a page fragment")
+                target += rotated.place(left + cell.margins.left, top + end - from - cell.margins.bottom,
+                    end - start - layout.frameFor(cell))
+            }
             for (piece in cell.pieces) {
                 val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
                 val y = start + inset + cell.margins.top + shift + piece.top
@@ -352,7 +367,8 @@ internal object TableLayouter {
     }
 
     fun canFragmentRow(layout: Measured, row: Int): Boolean =
-        !layout.customBorders || layout.consistentBorders || canFragmentUniformRow(layout, row)
+        layout.rowCells(row).none { it.rotated != null } &&
+            (!layout.customBorders || layout.consistentBorders || canFragmentUniformRow(layout, row))
 
     private fun canFragmentUniformRow(layout: Measured, row: Int): Boolean {
         val cells = layout.rowCells(row)
@@ -429,6 +445,8 @@ internal object TableLayouter {
         val table = layout.table
         val height = until - from + layout.frameAt(row)
         for (cell in layout.rowCells(row)) {
+            if (cell.rotated != null)
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells cannot cross a page fragment")
             val left = x + table.columnWidths.take(cell.placement.column).sum()
             val width = table.columnWidths.subList(cell.placement.column, cell.placement.column + cell.placement.cell.columnSpan).sum()
             if (layout.customBorders) strokeFrame(layout, cell.placement.cell,

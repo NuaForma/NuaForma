@@ -188,6 +188,9 @@ data class PdfCellBorders @JvmOverloads constructor(
     val bottom: PdfEdgeStroke? = null, val left: PdfEdgeStroke? = null,
 )
 
+/** The direction of a cell's contents is independent of the physical table grid. */
+enum class PdfCellTextDirection { HORIZONTAL, BOTTOM_TO_TOP }
+
 class PdfTableCell private constructor(
     blocks: List<PdfBlock>, val background: PdfColor?, val columnSpan: Int, val rowSpan: Int,
     val verticalAlignment: PdfVerticalAlignment, val borders: PdfCellBorders?,
@@ -195,7 +198,8 @@ class PdfTableCell private constructor(
 ) {
     private data class CellLayoutOptions(val margins: PdfMargins?, val protectPreferredWidth: Boolean = false,
         val omitTrailingEmptyParagraph: Boolean = false, val keepContentUnbroken: Boolean = false,
-        val continuationSideBorders: List<PdfCellBorders> = emptyList())
+        val continuationSideBorders: List<PdfCellBorders> = emptyList(),
+        val textDirection: PdfCellTextDirection = PdfCellTextDirection.HORIZONTAL)
 
     @JvmOverloads constructor(blocks: List<PdfBlock>, background: PdfColor? = null, columnSpan: Int = 1, rowSpan: Int = 1,
         verticalAlignment: PdfVerticalAlignment = PdfVerticalAlignment.TOP, borders: PdfCellBorders? = null,
@@ -208,6 +212,12 @@ class PdfTableCell private constructor(
     ) : this(blocks, background, columnSpan, rowSpan, verticalAlignment, borders, preferredWidth, CellLayoutOptions(margins))
 
     val margins: PdfMargins? = layoutOptions.margins
+
+    val textDirection: PdfCellTextDirection = layoutOptions.textDirection
+
+    fun withTextDirection(direction: PdfCellTextDirection): PdfTableCell =
+        if (direction == textDirection) this else PdfTableCell(blocks, background, columnSpan, rowSpan, verticalAlignment,
+            borders, preferredWidth, layoutOptions.copy(textDirection = direction))
 
     /** Give this cell's physical preference priority when an automatic grid must shrink. */
     val protectPreferredWidth: Boolean = layoutOptions.protectPreferredWidth

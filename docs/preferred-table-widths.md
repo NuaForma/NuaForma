@@ -261,3 +261,7 @@ renderers both paint .48-point bands in the paper controls.
 ## Saved column widths past the right text margin
 
 A positively indented, left-aligned Word table can retain its automatic layout declaration and place its saved physical grid partly into the right margin. For a qualified plain body table, the declared table width and every direct cell width must agree with the grid. The table still has to fit on the physical page. A seven-page Word counterfactual retained the same pixels and text when the measured automatic table was explicitly marked fixed.
+
+## Bottom-to-top cell text
+
+A fixed body table can use `w:textDirection` values `btLr` or `lr` for a single top-aligned text paragraph. Paragraph alignment applies along the rotated reading direction. The cell margins, grid, shading and borders remain in the page coordinate system. Merged cells keep the origin's direction and the rotated text stays on one page. Other vertical writing modes and rotated content requiring wrapping remain unqualified. [Word table text directions](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ad8ec7f9-73a3-41aa-b193-562caeda1103)
