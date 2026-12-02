@@ -1776,6 +1776,13 @@ internal class NativeDocxReader(
                     tableWidth?.value("type") == "auto" && widths.size > 1 &&
                     WordTableWidths.matchesExactPhysicalGrid(rowNodes.dropLast(1), widths)
             }
+            val fixedBandGridConfirmedBySpanningRow by lazy {
+                fields && layout == "fixed" && grid != null && depth == 0 && position == null && !regions.active &&
+                    modernTableAlignment && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                    widths.size > 1 && rowNodes.size == 2 &&
+                    rowNodes.last().elements().count { it.name.localPart == "tc" } == 1 &&
+                    WordTableWidths.matchesExactSpanningGrid(rowNodes.takeLast(1), widths)
+            }
             val overwidePercent = WordTableWidths.overwidePercentage(tableWidth) { origin, message ->
                 source.current = origin; reject(message)
             }
@@ -2379,10 +2386,15 @@ internal class NativeDocxReader(
                             val roundedFinalCell = depth == 0 && !fields && trailing == 0 &&
                                 tableWidth?.value("type") == "dxa" && column + span == widths.size &&
                                 difference > 0f && difference <= 3f / 20f + .001f
+                            // An exact full-width row also establishes the outer edge of a fixed page-band grid.
+                            val roundedBandEnd = rowIndex == 0 && leading == 0 && trailing == 0 && span == 1 &&
+                                cp.one("vMerge") == null && column == widths.lastIndex &&
+                                difference > 0f && difference <= 3f / 20f + .001f && fixedBandGridConfirmedBySpanningRow
                             // A last row spanning the complete established fixed grid cannot shrink that grid.
                             val narrowerFullSpan = difference > 0f && rowIndex == rowNodes.lastIndex &&
                                 span == widths.size && cp.one("vMerge") == null && establishedFixedGrid
-                            check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedStoredGrid || narrowerFullSpan || proportionalFixedGrid,
+                            check(kotlin.math.abs(difference) < .01f || roundedFinalCell || roundedBandEnd || roundedStoredGrid ||
+                                narrowerFullSpan || proportionalFixedGrid,
                                 "Inconsistent cell width")
                         }
                         val background = cellProperties.mapNotNull { it.one("shd") }.lastOrNull()?.let(themeColors::cellFill)

@@ -96,8 +96,29 @@ class NativePageBandTableRuleTest {
         }
     }
 
+    @Test
+    fun `fixed page band retains saved final cell width corroborated by the full span`() {
+        val fullSpan = """<w:tr><w:tc><w:tcPr><w:tcW w:w="8600" w:type="dxa"/><w:gridSpan w:val="3"/></w:tcPr>
+            <w:p><w:r><w:t>Spanning footer cell</w:t></w:r></w:p></w:tc></w:tr>"""
+
+        for (finalWidth in listOf(3900, 3899, 3897)) {
+            val table = read("", listOf(4200, 500, finalWidth), extraRow = fullSpan, fixed = true)
+            assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+            assertEquals(listOf(210f, 25f, 195f), table.columnWidths)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("", listOf(4200, 500, 3896), extraRow = fullSpan, fixed = true)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("", listOf(4200, 499, 3900), extraRow = fullSpan, fixed = true)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("", listOf(4200, 500, 3899), fixed = true)
+        }
+    }
+
     private fun read(border: String, preferences: List<Int> = listOf(5040), marker: String = "",
-        directEdges: String = "", styleCellProperties: String = "", extraRow: String = "",
+        directEdges: String = "", styleCellProperties: String = "", extraRow: String = "", fixed: Boolean = false,
     ): PdfTable {
         val parts = PdfFixture.parts()
         val path = "word/document.xml"
@@ -128,8 +149,9 @@ class NativePageBandTableRuleTest {
                 <w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact" w:after="0"/></w:pPr>
                 <w:r><w:t>Footer</w:t></w:r>$after</w:p></w:tc>"""
         }.joinToString("")
+        val layout = if (fixed) """<w:tblLayout w:type="fixed"/>""" else ""
         parts["word/footer1.xml"] = """<w:ftr xmlns:w="$w"><w:tbl><w:tblPr><w:tblStyle w:val="FooterRule"/>
-            <w:tblW w:type="auto" w:w="0"/>
+            <w:tblW w:type="auto" w:w="0"/>$layout
             <w:tblCellMar><w:top w:type="dxa" w:w="0"/><w:left w:type="dxa" w:w="108"/>
             <w:bottom w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
             </w:tblPr><w:tblGrid>$grid</w:tblGrid><w:tr>$cells</w:tr>$extraRow</w:tbl></w:ftr>""".toByteArray()
