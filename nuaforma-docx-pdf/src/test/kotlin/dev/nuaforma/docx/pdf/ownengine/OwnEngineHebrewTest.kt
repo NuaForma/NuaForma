@@ -1,5 +1,7 @@
 package dev.nuaforma.docx.pdf.ownengine
 
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
@@ -51,7 +53,19 @@ class OwnEngineHebrewTest {
         assertEquals(PdfTextDirection.LEFT_TO_RIGHT, ps.single { text(it).startsWith("LA ") }.format.textDirection)
     }
 
-    @Test fun `separate complex faces sizes weights and run overrides reject explicitly`() {
+    @Test fun `explicit Hebrew runs select their own script family without replacing the Latin family`() {
+        val modified = mutate("word/document.xml") { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Hebrew Reference\"") }
+        val model = NativeDocxReader(GenerationContext()) { family, _, _ ->
+            when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+        }.read(modified)
+        val paragraphs = model.blocks.filterIsInstance<PdfParagraph>()
+        val runs = paragraphs.flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        assertTrue(runs.any { it.text.any { character -> character in '\u05d0'..'\u05ea' } && it.style.fontId == "hebrew" })
+        assertTrue(runs.filter { it.text.startsWith("L") }.all { it.style.fontId == "latin" })
+        assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
+    }
+
+    @Test fun `missing separate fonts and conflicting sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
             { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"24\"/>") },

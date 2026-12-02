@@ -205,6 +205,14 @@ internal class NativeDocxReader(
         if (compatibilityModes.size > 1) throw NativeDocxReadException("Ambiguous document compatibility mode", "word/settings.xml")
         val modernTableAlignment = compatibilityModes.singleOrNull()?.value("val") == "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
+        val hasHebrew = complexText && parsed.values.any { part ->
+            part.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "t" && node.children.filterIsInstance<XmlText>().any {
+                    it.text.codePoints().anyMatch { point -> Character.UnicodeScript.of(point) == Character.UnicodeScript.HEBREW }
+                }
+            }
+        }
         val settings = parsed["word/settings.xml"]
         fun themeLanguages(validateBaseLocale: Boolean = false) = WordThemeScriptFonts.languages(settings, validateBaseLocale) { node, message ->
             source.current = node
@@ -481,7 +489,7 @@ internal class NativeDocxReader(
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
             basicLatinOnly: Boolean = false) =
-            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly)
+            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew)
 
         val neighbors = java.util.IdentityHashMap<XmlElement, Pair<XmlElement?, XmlElement?>>()
 
@@ -998,14 +1006,17 @@ internal class NativeDocxReader(
                         check(face.rtl != true || hebrew, "Only Hebrew text may force complex-script reading order in this proof")
                         if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
-                        if (hebrew) {
+                        val printableFace = if (hebrew) {
                             val explicit = run.one("rPr") ?: reject("Explicit complex-script properties are required")
-                            check(explicit.one("rFonts")?.value("cs") == face.family && explicit.one("szCs")?.value("val")?.let { number(it) / 2 } == face.size &&
+                            val family = explicit.one("rFonts")?.value("cs")?.takeIf(::isValidScriptFont)
+                                ?: reject("Hebrew text requires an explicit complex-script font family")
+                            check(explicit.one("szCs")?.value("val")?.let { number(it) / 2 } == face.size &&
                                 explicit.one("bCs") != null && explicit.one("iCs") != null, "Hebrew proof runs must pin all matching complex-script face properties")
-                        }
+                            face.copy(family = family, highAnsiFamily = family)
+                        } else face
                         val destinations = if (text.isNotBlank()) pendingDestinations.toList().also { pendingDestinations.clear() } else emptyList()
                         val navigation = if (link != null || destinations.isNotEmpty()) PdfTextNavigation(link, destinations, logicalLink) else null
-                        PdfTextRun(text, textStyle(face), navigation)
+                        PdfTextRun(text, textStyle(printableFace), navigation)
                     }
                     "tab" -> {
                         attributes(item, emptySet())
@@ -3500,8 +3511,10 @@ internal class NativeDocxReader(
 
     private val underscoredLocale = Regex("[A-Za-z]{2,3}_[A-Za-z]{2}")
 
+    private fun isValidScriptFont(value: String): Boolean = value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
+
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
-        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean): Face {
+        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean, hasHebrew: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -3580,7 +3593,9 @@ internal class NativeDocxReader(
             val highAnsi = family("hAnsi") ?: reject("Explicit high-ANSI font required")
             check(family.isNotBlank() && highAnsi.isNotBlank(), "Empty Latin font family")
             if (!basicLatinHint) {
-                check(it.value("cs") == null || it.value("cs") == family, "Separate complex-script font faces are outside this proof")
+                val scriptFamily = it.value("cs")
+                check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
+                    "Separate complex-script font faces are outside this proof")
                 check(it.value("eastAsia") == null || it.value("eastAsia") == family, "Separate East Asian font faces are outside this profile")
             }
             result = result.copy(family = family, highAnsiFamily = highAnsi)
