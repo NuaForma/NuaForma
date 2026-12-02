@@ -92,6 +92,7 @@ internal object NativePdfFailureDiagnostics {
         "Rotated table cells require a fixed ordinary body table",
         "Rotated table cells cannot cross a page fragment",
         "Text that must fit on one line requires wrapping",
+        "Text requires wrapping between its explicit line breaks",
         "Inline page breaks require body pagination",
         "Inline page breaks inside page bands are not qualified",
         "Inline page breaks inside frames are not qualified",

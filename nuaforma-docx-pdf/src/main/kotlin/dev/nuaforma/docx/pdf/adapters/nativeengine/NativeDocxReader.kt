@@ -1208,14 +1208,16 @@ internal class NativeDocxReader(
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)
-            val checkSingleLine = activeHyphenation && geometry.direction == null && label == null &&
+            val useExplicitLineBreaksOnly = activeHyphenation && geometry.direction == null && label == null &&
                 contents == null && lineDrawings.isEmpty() && when {
-                    currentNoteKind != null -> content.all { it is PdfTextRun || it is PdfNoteLabel || it is PdfTab }
+                    currentNoteKind != null -> content.all {
+                        it is PdfTextRun || it is PdfNoteLabel || it is PdfTab || it is PdfLineBreak
+                    }
                     fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) ->
                         content.all { it is PdfTextRun || it is PdfPageField }
                     else -> false
                 }
-            if (activeHyphenation && !checkSingleLine) {
+            if (activeHyphenation && !useExplicitLineBreaksOnly) {
                 source.current = requireNotNull(automaticHyphenationSource)
                 activePart = "word/settings.xml"
                 reject("Active automatic hyphenation is not yet qualified")
@@ -1345,7 +1347,7 @@ internal class NativeDocxReader(
                 .withLineGridPitch(gridPitch)
                 .withSoftLineBreakJustification(alignment != PdfAlignment.JUSTIFY || formatting.justifySoftLineBreaks)
                 .withEastAsianCharacterWrapping(eastAsian)
-                .withSingleLineRequired(checkSingleLine)
+                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,

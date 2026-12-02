@@ -234,10 +234,13 @@ internal object PageLayouter {
                         java.text.Bidi(text, if (direction == PdfTextDirection.RIGHT_TO_LEFT) java.text.Bidi.DIRECTION_RIGHT_TO_LEFT else java.text.Bidi.DIRECTION_LEFT_TO_RIGHT)
                     }
 
-                    fun flush(justify: Boolean = false, terminal: Boolean = false) {
+                    fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false) {
                         if (line.isEmpty()) return
-                        if (block.requiresSingleLine && !terminal)
-                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Text that must fit on one line requires wrapping")
+                        if (block.explicitLineBreaksOnly && !terminal && !explicitBreak) {
+                            val message = if (block.runs.any { it is PdfLineBreak }) "Text requires wrapping between its explicit line breaks"
+                                else "Text that must fit on one line requires wrapping"
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+                        }
                         if (rightTabFields && !terminal)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require a single line")
                         val deferredListLabel = label != null && line.all { it.lineBreak != null } && line.any { it.pageBreak }
@@ -461,7 +464,7 @@ internal object PageLayouter {
                             lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             spaces.clear()
                             line += word
-                            flush(justify = !word.single().pageBreak && block.justifySoftLineBreaks)
+                            flush(justify = !word.single().pageBreak && block.justifySoftLineBreaks, explicitBreak = true)
                             continue
                         }
                         val control = word.singleOrNull()?.tab
