@@ -106,11 +106,25 @@ internal object WordAuthoringMetadata {
                         child.attributes.keys.any { it.namespaceURI != W || it.localPart != "type" } || child.children.isNotEmpty()) reject()
                     node.children.remove(child)
                 }
-                "rPr" -> runMetadata(node, complexText, node in styleRunProperties) { child -> current = child; reject() }
+                "rPr" -> {
+                    val ordinaryStyle = node in styleRunProperties
+                    if (ordinaryStyle) removeRedundantEastAsianHint(node)
+                    runMetadata(node, complexText, ordinaryStyle) { child -> current = child; reject() }
+                }
                 "rFonts" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("cs", "eastAsia", "cstheme", "eastAsiaTheme") }
                 "lang" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
                 "r" -> node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "lastRenderedPageBreak" }
             }
+        }
+    }
+
+    private fun removeRedundantEastAsianHint(properties: XmlElement) {
+        val fonts = properties.elements().singleOrNull { it.name.namespaceURI == W && it.name.localPart == "rFonts" } ?: return
+        if (fonts.attribute(W, "hint") != "eastAsia" || fonts.attributes.size != 5 || fonts.elements().isNotEmpty() ||
+            fonts.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) return
+        val family = fonts.attribute(W, "ascii")?.takeIf { it.isNotBlank() } ?: return
+        if (listOf("hAnsi", "eastAsia", "cs").all { fonts.attribute(W, it) == family }) {
+            fonts.attributes.keys.removeIf { it.namespaceURI == W && it.localPart == "hint" }
         }
     }
 

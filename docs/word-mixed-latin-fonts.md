@@ -18,6 +18,10 @@ Four initially reviewed engine images are new immutable goldens. All sixteen pro
 
 Rebuild sources using `python tools/pdf-evaluation/own-engine/build_mixed_latin_font_fixture.py --base nuaforma-docx-pdf/src/test/resources --output build/mixed-latin-font-sources`. Export with the exact fixture font files using the existing Word procedure. Run `./gradlew :nuaforma-docx-pdf:test --tests 'dev.nuaforma.docx.pdf.NativeMixedLatinFontTest'` and the normal full build. Reference generation remains disabled during tests.
 
+## An inherited East Asian hint with the same four direct font roles
+
+An ordinary style can retain an East Asian hint when its ASCII, high-ANSI, East Asian and complex-script roles explicitly name the same family. The hint then leaves the selected Latin face unchanged. Word exported all seven pages of a source identically with and without this hint, including its non-ASCII punctuation. Styles with distinct or themed font roles continue through the existing font-selection checks.
+
 ## Explicit default font hints (source #257)
 
 Unreleased #257 admits explicit `w:rFonts w:hint="default"` through the same qualified ASCII/high-ANSI selector as the omitted hint. Existing font-role inheritance, theme precedence, glyph segmentation and script bounds apply. Original run-font shape and hint enumeration are validated before DOCX serialization. Explicit East Asian/complex-script overrides and invalid hints remain rejected; this adds no fallback fonts, shaping modes or public contracts.
