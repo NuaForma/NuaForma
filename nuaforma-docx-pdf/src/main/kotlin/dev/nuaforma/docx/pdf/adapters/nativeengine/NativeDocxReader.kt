@@ -1219,6 +1219,14 @@ internal class NativeDocxReader(
                     "Paragraph-end bookmarks require ordinary body text")
             }
             val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null || runs.isEmpty()) }?.let(::textStyle)
+            val firstText = runs.firstOrNull() as? PdfTextRun
+            // A same-size paragraph mark does not mix its font metrics into ordinary single-face body text.
+            val usesPrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
+                geometry.direction == null && geometry.automatic != null && geometry.minimum == null && firstText != null &&
+                markStyle?.size == firstText.style.size && markStyle.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
+                runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
+                    it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
+            val minimumMarkStyle = markStyle.takeUnless { usesPrintedMetrics }
             val content = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
             val pictureWithTerminalBreak = allowPictureWithTerminalBreak && content.size == 2 &&
                 content.first() is PdfImageRun && content.last() is PdfLineBreak
@@ -1393,7 +1401,7 @@ internal class NativeDocxReader(
                 .withPageOffset(pageOffset)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
-                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else markStyle ?: if (geometry.automatic != null &&
+                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else minimumMarkStyle ?: if (geometry.automatic != null &&
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
