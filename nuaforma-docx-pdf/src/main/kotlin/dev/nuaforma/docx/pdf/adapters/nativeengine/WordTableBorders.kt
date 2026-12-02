@@ -7,6 +7,7 @@ import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfLineStroke
 import dev.nuaforma.pdf.PdfLineStyle
+import dev.nuaforma.pdf.PdfTableRow
 
 /** Bounded ordinary table borders, with original-XML validation before DOCX binding. */
 internal object WordTableBorders {
@@ -76,6 +77,28 @@ internal object WordTableBorders {
             ?.let { child(it, side) }?.let { strokeMatches(it, outer) } == true
         return covers(cells.first(), "left") && covers(cells.last(), "right") &&
             (!first || cells.all { covers(it, "top") }) && (!last || cells.all { covers(it, "bottom") })
+    }
+
+    fun allCellBordersVisible(row: PdfTableRow): Boolean = row.cells.all { cell ->
+        cell.borders?.let { it.top != null && it.right != null && it.bottom != null && it.left != null } == true
+    }
+
+    /** Two aligned final rows can share one outline when both cells on each inner edge suppress its stroke. */
+    fun hasSharedOutlineOnFinalRows(rows: List<PdfTableRow>): Boolean {
+        if (rows.size < 3 || !rows.dropLast(2).all(::allCellBordersVisible)) return false
+        val (above, below) = rows.takeLast(2)
+        if (above.cells.size != 2 || below.cells.size != 2 ||
+            above.cells.map { it.columnSpan } != below.cells.map { it.columnSpan }) return false
+
+        val topLeft = above.cells[0].borders ?: return false
+        val topRight = above.cells[1].borders ?: return false
+        val bottomLeft = below.cells[0].borders ?: return false
+        val bottomRight = below.cells[1].borders ?: return false
+        val outside = listOf(topLeft.top, topLeft.left, topRight.top, topRight.right,
+            bottomLeft.bottom, bottomLeft.left, bottomRight.bottom, bottomRight.right)
+        val inside = listOf(topLeft.bottom, topLeft.right, topRight.bottom, topRight.left,
+            bottomLeft.top, bottomLeft.right, bottomRight.top, bottomRight.left)
+        return inside.all { it == null } && outside.all { it?.border?.width == 1.5f }
     }
 
     /** A complete explicit cell grid takes precedence over an otherwise uniform table outline. */

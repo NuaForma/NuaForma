@@ -268,6 +268,58 @@ class NativeMergedCellBorderWidthsTest {
         assertEquals(0, output.size())
     }
 
+    @Test
+    fun `legacy fixed merged grid leaves paired interior borders unpainted`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(source(support, "a4", "fixed", false, compatibilityMode = 14))
+        val document = parts.getValue(part).decodeToString()
+        fun edge(side: String, units: Int) = """<w:$side w:val="single" w:sz="$units" w:color="000000"/>"""
+        fun cell(marker: String, span: Int, visible: List<String> = emptyList(), absent: List<String> = emptyList()): String {
+            val spanNode = if (span == 1) "" else """<w:gridSpan w:val="$span"/>"""
+            val sides = visible.joinToString("") { edge(it, 12) } + absent.joinToString("") { """<w:$it w:val="nil"/>""" }
+            val borders = if (sides.isEmpty()) "" else "<w:tcBorders>$sides</w:tcBorders>"
+            return """<w:tc><w:tcPr><w:tcW w:w="${1680 * span}" w:type="dxa"/>$spanNode$borders</w:tcPr><w:p>
+                <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+                <w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr>
+                <w:t>$marker</w:t></w:r></w:p></w:tc>"""
+        }
+        fun row(vararg cells: String) = """<w:tr><w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr>${cells.joinToString("")}</w:tr>"""
+        fun fixture(absentInner: Boolean, paired: Boolean = true): ByteArray {
+            fun omit(vararg sides: String) = if (absentInner) sides.toList() else emptyList()
+            val outer = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") { edge(it, 4) }
+            val top = row(cell("HEADER", 3))
+            val upper = row(cell("UPPERL", 2, listOf("top", "left"), if (paired) omit("bottom", "right") else omit("bottom")),
+                cell("UPPERR", 1, listOf("top", "right"), omit("bottom", "left")))
+            val lower = row(cell("LOWERL", 2, listOf("bottom", "left"), omit("top", "right")),
+                cell("LOWERR", 1, listOf("bottom", "right"), omit("top", "left")))
+            val xml = document.substringBefore("<w:body>") + """<w:body><w:tbl><w:tblPr>
+                <w:tblW w:w="0" w:type="auto"/><w:tblInd w:w="0" w:type="dxa"/><w:tblBorders>$outer</w:tblBorders>
+                <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+                </w:tblPr><w:tblGrid>${"""<w:gridCol w:w="1680"/>""".repeat(3)}</w:tblGrid>
+                $top$upper$lower</w:tbl><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
+                <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>
+                </w:sectPr></w:body></w:document>"""
+            return PdfFixture.zip(parts + (part to xml.toByteArray()))
+        }
+        fun render(open: Boolean) = Loader.loadPDF(support.generate(fixture(open), "standard")).use { pdf ->
+            assertEquals(5, support.positions(pdf, Regex("HEADER|UPPER[LR]|LOWER[LR]")).size)
+            PDFRenderer(pdf).renderImageWithDPI(0, 288f)
+        }
+        val enclosing = render(true)
+        val grid = render(false)
+        fun black(image: java.awt.image.BufferedImage, x: Int, y: Int) = (image.getRGB(x, y) and 255) < 70
+        assertTrue((788..800).any { black(grid, it, 328) })
+        assertFalse((788..800).any { black(enclosing, it, 328) })
+        assertTrue((381..408).any { black(grid, 420, it) })
+        assertFalse((381..408).any { black(enclosing, 420, it) })
+        assertTrue((117..129).any { black(enclosing, it, 328) })
+        val output = java.io.ByteArrayOutputStream()
+        assertThrows(GenerationException::class.java) { support.generate(fixture(absentInner = true, paired = false), "standard", output) }
+        assertEquals(0, output.size())
+    }
+
     private fun source(
         support: NativeWordFeatureSupport, paper: String, layout: String, absentBottom: Boolean, compatibilityMode: Int = 15,
     ): ByteArray {

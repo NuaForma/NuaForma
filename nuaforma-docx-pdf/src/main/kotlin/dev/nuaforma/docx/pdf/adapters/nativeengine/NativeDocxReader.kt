@@ -2828,13 +2828,18 @@ internal class NativeDocxReader(
                 // cell span have matching point preferences, even with automatic layout selected.
                 legacySavedMergedBorderGrid = legacyStoredLeftGrid && !naturalWidths && border?.width == .5f &&
                     styles.size > 1 && !hasRaisedCellBorders && !rowExceptionBorders && !hasVerticalMerges && headerFlags.none { it } &&
-                    tableWidth?.value("type") == "dxa" && kotlin.math.abs(dimension(tableWidth) - widths.sum()) < .01f &&
                     declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
                     cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && styles.all { it.color == border.color && it.width in .5f..1.5f } &&
                     rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
-                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
-                        cell.borders?.let { it.top != null && it.right != null && it.bottom != null && it.left != null } == true
-                    } } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true)
+                    rows.all { it.exactHeight == null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true) &&
+                    tableWidth?.let { requested ->
+                        when (requested.value("type")) {
+                            "dxa" -> kotlin.math.abs(dimension(requested) - widths.sum()) < .01f && rows.all(WordTableBorders::allCellBordersVisible)
+                            "auto" -> !automaticLayout && requested.value("w") == "0" &&
+                                (rows.all(WordTableBorders::allCellBordersVisible) || WordTableBorders.hasSharedOutlineOnFinalRows(rows))
+                            else -> false
+                        }
+                    } == true
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -3035,7 +3040,7 @@ internal class NativeDocxReader(
                     } else row
                 }
             } else rows
-            // These cells already carry the table's effective fallback strokes on all four sides.
+            // These cells already carry their effective strokes, including explicitly absent shared edges.
             val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
             return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
                 when {
