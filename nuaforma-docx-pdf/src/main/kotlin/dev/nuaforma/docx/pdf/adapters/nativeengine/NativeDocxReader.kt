@@ -637,9 +637,18 @@ internal class NativeDocxReader(
         val textReferences = mutableSetOf<String>()
         val textReferenceSources = mutableMapOf<String, XmlElement>()
         val missingContentsStyles = mutableListOf<Pair<XmlElement, Set<Int>>>()
-        data class ContentsSelection(val field: XmlElement, val styles: Map<String, Int>, val outline: IntRange?)
+        data class ContentsSelection(val field: XmlElement, val styles: Map<String, Int>, val outline: IntRange?,
+            val distinguishDirectOutlines: Boolean, val includeDirectOutlines: Boolean)
         val customContents = mutableMapOf<String, ContentsSelection>()
         val paragraphStyles = mutableMapOf<String, String>()
+        val styleOutlines = mutableMapOf<String, Int>()
+        val directOutlines = mutableMapOf<String, Int>()
+        val hasDirectOutlines by lazy {
+            body.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "p" && node.one("pPr")?.one("outlineLvl") != null
+            }
+        }
         var paragraphCounter = 0
         var fieldCounter = 0
         var linkCounter = 0
@@ -671,6 +680,12 @@ internal class NativeDocxReader(
             val paragraphStyle = direct?.one("pStyle")?.value("val") ?: normal
             if (paragraphStyle != null && !uniformFonts) paragraphStyles[logicalId] = paragraphStyle
             val styleChain = chain(paragraphStyle, "paragraph")
+            if (!uniformFonts && hasDirectOutlines) {
+                styleChain.asReversed().firstNotNullOfOrNull { it.one("pPr")?.one("outlineLvl") }
+                    ?.value("val")?.toIntOrNull()?.takeIf { it in 0..8 }?.let { styleOutlines[logicalId] = it }
+                direct?.one("outlineLvl")?.value("val")?.toIntOrNull()?.takeIf { it in 0..8 }
+                    ?.let { directOutlines[logicalId] = it }
+            }
             val listEntry = numbering.entry(paragraph)
             val sourceProperties = styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
             if (listEntry == null && !numbering.hasInheritedLevelHint(paragraph) && sourceProperties.any { it.one("numPr") != null }) {
@@ -844,9 +859,7 @@ internal class NativeDocxReader(
                     if (instruction.kind == "TOC") {
                         check(!fields && currentNoteKind == null && link == null && pendingDestinations.isEmpty() && contents == null, "Invalid contents location")
                         val outline = (instruction.firstLevel..instruction.lastLevel).takeIf { instruction.contentsOutline }
-                        check(outline == null || instruction.directOutlineLevels || body.descendants().none { it.name.namespaceURI == word &&
-                            it.name.localPart == "p" && it.one("pPr")?.one("outlineLvl") != null },
-                            "Contents for directly assigned outline levels require the explicit outline switch")
+                        val distinguishDirectOutlines = outline != null && hasDirectOutlines
                         val explicit = instruction.contentsStyles.mapKeys { (name, _) ->
                             val candidates = styles.entries.filter { (_, style) ->
                                 style.value("type") == "paragraph" && style.one("name")?.value("val")?.lowercase(java.util.Locale.ROOT) == name
@@ -872,8 +885,9 @@ internal class NativeDocxReader(
                         }
                         check(levels.isNotEmpty(), "Explicit contents paragraph styles are required")
                         val missing = requested.toSet() - levels.map { it.level }.toSet()
-                        if (explicit.isNotEmpty()) customContents[logicalId] = ContentsSelection(run, explicit, outline)
-                        else if (missing.isNotEmpty()) missingContentsStyles += run to missing
+                        if (explicit.isNotEmpty() || distinguishDirectOutlines) {
+                            customContents[logicalId] = ContentsSelection(run, explicit, outline, distinguishDirectOutlines, instruction.directOutlineLevels)
+                        } else if (missing.isNotEmpty()) missingContentsStyles += run to missing
                         contents = PdfContents(levels, instruction.linked)
                         return emptyList()
                     }
@@ -3568,9 +3582,13 @@ internal class NativeDocxReader(
                     source.current = selection.field
                     activePart = provenance[selection.field] ?: "word/document.xml"
                     fun level(paragraph: PdfParagraph): Int? {
-                        val outlineLevel = paragraph.semantics?.level
+                        val paragraphId = paragraph.semantics?.id
+                        // Word uses the style's outline level in the TOC even when the paragraph overrides it.
+                        val outlineLevel = if (selection.distinguishDirectOutlines) {
+                            styleOutlines[paragraphId] ?: directOutlines[paragraphId].takeIf { selection.includeDirectOutlines }
+                        } else paragraph.semantics?.level
                         if (outlineLevel != null && selection.outline?.contains(outlineLevel) == true) return outlineLevel
-                        return selection.styles[paragraphStyles[paragraph.semantics?.id]]
+                        return selection.styles[paragraphStyles[paragraphId]]
                     }
                     check(nested.none { level(it) != null }, "Explicit contents entries in tables or frames are not qualified")
                     val entries = bodyParagraphs.mapNotNull { paragraph ->

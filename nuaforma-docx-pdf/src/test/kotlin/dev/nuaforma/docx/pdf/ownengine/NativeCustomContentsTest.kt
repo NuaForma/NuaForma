@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class NativeCustomContentsTest {
-    private fun source(paper: String, selector: String): ByteArray {
+    private fun source(paper: String, selector: String, additionalBody: String = ""): ByteArray {
         val original = requireNotNull(javaClass.getResourceAsStream("/own-engine-references/$paper/source.docx")).use { it.readBytes() }
         val parts = PdfFixture.unzip(original).toMutableMap()
         val document = "word/document.xml"
@@ -21,7 +21,7 @@ class NativeCustomContentsTest {
         val first = """<w:p><w:pPr><w:pStyle w:val="OtherDetail"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Custom Entry</w:t></w:r></w:p>"""
         val inherited = """<w:p><w:pPr><w:pStyle w:val="DerivedDetail"/></w:pPr><w:r><w:t>Derived Detail</w:t></w:r></w:p>"""
         val marker = """<w:p><w:fldSimple w:instr="$selector"><w:r><w:t>STALE TABLE</w:t></w:r></w:fldSimple></w:p>"""
-        parts[document] = (xml.substringBefore("<w:body>") + "<w:body>" + marker + first + inherited + heading +
+        parts[document] = (xml.substringBefore("<w:body>") + "<w:body>" + marker + first + inherited + heading + additionalBody +
             "<w:sectPr>" + xml.substringAfter("<w:sectPr>")).toByteArray()
         val styles = "word/styles.xml"
         val custom = """<w:style w:type="paragraph" w:styleId="OtherDetail"><w:name w:val="Other Detail"/><w:basedOn w:val="Normal"/></w:style>"""
@@ -59,6 +59,31 @@ class NativeCustomContentsTest {
                 assertEquals("Ordinary Heading", pdf.documentCatalog.documentOutline.firstChild.title)
                 assertTrue(pdf.getPage(0).annotations.isNotEmpty())
             }
+        }
+    }
+
+    @Test
+    fun `contents use style levels before direct outlines and honor the direct outline switch`() {
+        fun outlined(text: String, style: String = "", level: Int? = null): String {
+            val outline = level?.let { """<w:outlineLvl w:val="$it"/>""" }.orEmpty()
+            val declared = style.takeIf { it.isNotEmpty() }?.let { """<w:pStyle w:val="$it"/>""" }.orEmpty()
+            return """<w:p><w:pPr>$declared$outline</w:pPr><w:r><w:t>$text</w:t></w:r></w:p>"""
+        }
+        val body = outlined("Direct One", level = 0) + outlined("Style Two Direct One", "Heading2", 0) +
+            outlined("Direct Two", level = 1)
+        val reader = OwnEngineDocxReader()
+        for (maximum in 1..2) for (includeDirect in listOf(false, true)) {
+            val directSwitch = if (includeDirect) """\u""" else ""
+            val model = reader.read(source("a4", """TOC \o &quot;1-$maximum&quot; \h $directSwitch""", body))
+            val paragraphs = model.blocks.filterIsInstance<PdfParagraph>()
+            val expected = buildMap {
+                put(requireNotNull(paragraphs[3].semantics).id, 0)
+                if (includeDirect) put(requireNotNull(paragraphs[4].semantics).id, 0)
+                if (maximum == 2) put(requireNotNull(paragraphs[5].semantics).id, 1)
+                if (maximum == 2 && includeDirect) put(requireNotNull(paragraphs[6].semantics).id, 1)
+            }
+            assertEquals(expected, requireNotNull(paragraphs.first().contents).entryLevels)
+            assertEquals(0, paragraphs[5].semantics?.level)
         }
     }
 
