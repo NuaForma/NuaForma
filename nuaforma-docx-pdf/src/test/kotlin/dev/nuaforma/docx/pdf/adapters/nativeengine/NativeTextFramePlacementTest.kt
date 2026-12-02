@@ -31,39 +31,51 @@ class NativeTextFramePlacementTest {
         assertEquals(part, error.part)
     }
 
+    private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {
+        val attributes = document.substringAfter("<w:document").substringBefore(">")
+        val parts = source.toMutableMap()
+        val types = "[Content_Types].xml"
+        val declared = """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"""
+        parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$declared</Types>").toByteArray()
+        val relationships = "word/_rels/document.xml.rels"
+        val link = """<Relationship Id="shortFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"""
+        parts[relationships] = parts.getValue(relationships).decodeToString()
+            .replace("</Relationships>", "$link</Relationships>").toByteArray()
+        val reference = """<w:footerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            w:type="default" r:id="shortFooter"/>"""
+        val section = requireNotNull(Regex("""<w:sectPr\b[^>]*>""").find(document)).value
+        parts[part] = document.replaceFirst(section, section + reference)
+            .replaceFirst("<w:pgMar ", """<w:pgMar w:footer="$footerOffset" """).toByteArray()
+        parts["word/footer1.xml"] = "<w:ftr$attributes>$footer</w:ftr>".toByteArray()
+        return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(parts)).flow?.footer
+    }
+
     @Test
     fun `a very short blank footer host does not move its one page-absolute text frame`() {
-        fun footer(line: Int): PdfPageBand {
-            val attributes = document.substringAfter("<w:document").substringBefore(">")
-            val frame = floating.replace(Regex("(<wp:position[HV] relativeFrom=)\"[^\"]+\""), "\$1\"page\"")
-            val footer = """<w:ftr$attributes><w:p><w:pPr><w:spacing w:line="$line" w:lineRule="auto"
-                w:before="0" w:after="0"/></w:pPr><w:r><w:drawing>$frame</w:drawing></w:r></w:p></w:ftr>"""
-            val parts = source.toMutableMap()
-            val types = "[Content_Types].xml"
-            val declared = """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"""
-            parts[types] = parts.getValue(types).decodeToString().replace("</Types>", "$declared</Types>").toByteArray()
-            val relationships = "word/_rels/document.xml.rels"
-            val link = """<Relationship Id="shortFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"""
-            parts[relationships] = parts.getValue(relationships).decodeToString()
-                .replace("</Relationships>", "$link</Relationships>").toByteArray()
-            val reference = """<w:footerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-                w:type="default" r:id="shortFooter"/>"""
-            val section = requireNotNull(Regex("<w:sectPr\\b[^>]*>").find(document)).value
-            parts[part] = document.replaceFirst(section, section + reference)
-                .replaceFirst("<w:pgMar ", """<w:pgMar w:footer="420" """).toByteArray()
-            parts["word/footer1.xml"] = footer.toByteArray()
-            return requireNotNull(NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-                .read(PdfFixture.zip(parts)).flow?.footer)
-        }
+        val frame = floating.replace(Regex("""(<wp:position[HV] relativeFrom=)"[^"]+""""), """${'$'}1"page"""")
+        fun footer(line: Int): PdfPageBand = requireNotNull(readFooter("""<w:p><w:pPr><w:spacing w:line="$line"
+            w:lineRule="auto" w:before="0" w:after="0"/></w:pPr><w:r><w:drawing>$frame</w:drawing></w:r></w:p>"""))
 
         val short = footer(14).blocks.single() as PdfTextBox
         val normal = footer(240).blocks
-        val frame = normal.filterIsInstance<PdfTextBox>().single()
+        val ordinaryFrame = normal.filterIsInstance<PdfTextBox>().single()
         assertEquals(PdfBoxAnchor.PAGE, short.anchor)
-        assertEquals(frame.left, short.left)
-        assertEquals(frame.top, short.top)
-        assertEquals(frame.paragraphs.map { it.runs }, short.paragraphs.map { it.runs })
+        assertEquals(ordinaryFrame.left, short.left)
+        assertEquals(ordinaryFrame.top, short.top)
+        assertEquals(ordinaryFrame.paragraphs.map { it.runs }, short.paragraphs.map { it.runs })
         assertEquals(1, normal.filterIsInstance<PdfParagraph>().size)
+    }
+
+    @Test
+    fun `an unprinted one-point footer inside the bottom margin needs no layout box`() {
+        fun paragraph(text: String = "", shade: String = "", size: Int = 2) = """<w:p><w:pPr>
+            <w:spacing w:line="14" w:lineRule="auto" w:before="0" w:after="0"/>$shade
+            <w:rPr><w:sz w:val="$size"/></w:rPr></w:pPr>$text</w:p>"""
+        assertNull(readFooter(paragraph()))
+        assertNotNull(readFooter(paragraph(text = "<w:r><w:t>Visible footer</w:t></w:r>")))
+        assertNotNull(readFooter(paragraph(shade = """<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>""")))
+        assertNotNull(readFooter(paragraph(size = 22)))
     }
 
     @Test

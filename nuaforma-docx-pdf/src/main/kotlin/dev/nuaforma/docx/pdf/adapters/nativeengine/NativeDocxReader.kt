@@ -3511,6 +3511,12 @@ internal class NativeDocxReader(
             val offset = twips(margins.value(name))
             val extent = (if (name == "header") page.margins.top else page.margins.bottom) - offset
             if (extent <= 0 && unprintedBand(blocks)) return null
+            val blankFooter = (blocks.singleOrNull() as? PdfParagraph)?.takeIf {
+                name == "footer" && offset >= 0f && extent >= 1f && isShortFooterParagraph(it)
+            }
+            // A one-point unprinted footer mark stays inside an already reserved bottom margin.
+            if (blankFooter != null && blankFooter.minimumLineStyle?.size == 1f && blankFooter.background == null &&
+                unprintedBand(blocks) && blankFooter.runs.all { it is PdfTextRun && it.style.size == 1f }) return null
             val available = page.height - offset - (if (name == "header") page.margins.bottom else page.margins.top) - 1f
             check(offset >= 0 && available > 0, "Page-band offset exceeds physical page geometry")
             if (blocks.isEmpty()) return null
@@ -4249,13 +4255,17 @@ internal class NativeDocxReader(
             paragraph.pageOffset == null && paragraph.background == null && unprintedBand(listOf(paragraph)) &&
             paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
 
-    private fun isShortAbsoluteFooterHost(paragraph: PdfParagraph, frame: XmlElement): Boolean {
+    private fun isShortFooterParagraph(paragraph: PdfParagraph): Boolean {
         val format = paragraph.format
         val multiplier = format.automaticLineSpacing?.multiple ?: return false
-        if (multiplier !in 1f / 240f..14f / 240f || paragraph.minimumLineHeight != null ||
-            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f || paragraph.endDestinations.isNotEmpty() ||
-            paragraph.pageOffset != null || format.pageBreakBefore || format.keepWithNext || format.keepLines ||
-            paragraph.runs.any { (it as? PdfTextRun)?.style?.background != null }) return false
+        return multiplier in 1f / 240f..14f / 240f && paragraph.minimumLineHeight == null &&
+            paragraph.spaceBefore == 0f && paragraph.spaceAfter == 0f && paragraph.endDestinations.isEmpty() &&
+            paragraph.pageOffset == null && !format.pageBreakBefore && !format.keepWithNext && !format.keepLines &&
+            paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
+    }
+
+    private fun isShortAbsoluteFooterHost(paragraph: PdfParagraph, frame: XmlElement): Boolean {
+        if (!isShortFooterParagraph(paragraph)) return false
         val anchor = frame.elements().singleOrNull()?.takeIf { it.name.namespaceURI == wp && it.name.localPart == "anchor" } ?: return false
         return listOf("positionH", "positionV").all { axis ->
             anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == axis }
