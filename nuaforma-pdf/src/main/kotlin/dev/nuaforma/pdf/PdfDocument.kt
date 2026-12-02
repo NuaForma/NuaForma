@@ -104,10 +104,22 @@ class PdfPageSequence private constructor(
 /** Null start continues preceding display numbers. Optional padding matches the preceding numbering parity.
  * Padding uses the new sequence's page geometry and has no bands or sequence-page contribution.
  */
-data class PdfPageNumbering @JvmOverloads constructor(val start: Int? = null, val alignParity: Boolean = false) {
+data class PdfPageNumbering @JvmOverloads constructor(
+    val start: Int? = null, val alignParity: Boolean = false, val format: PdfNumberFormat = PdfNumberFormat.DECIMAL,
+) {
     init {
         require(start == null || start in 0..9_999) { "Invalid page-number start" }
         require(!alignParity || start != null) { "Parity alignment requires an explicit start" }
+        require(format in setOf(PdfNumberFormat.DECIMAL, PdfNumberFormat.LOWER_ROMAN, PdfNumberFormat.UPPER_ROMAN)) {
+            "Unsupported page-number format"
+        }
+        require(format == PdfNumberFormat.DECIMAL || start == null || start in 1..3999) { "Invalid Roman page-number start" }
+    }
+
+    internal fun label(number: Int): String {
+        if (format != PdfNumberFormat.DECIMAL && number !in 1..3999)
+            throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Roman page-number range exceeded")
+        return PdfNumbering.format(number, format)
     }
 }
 

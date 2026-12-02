@@ -93,7 +93,7 @@ object PdfNumbering {
         })
     }
 
-    private fun format(value: Int, format: PdfNumberFormat): String = when (format) {
+    internal fun format(value: Int, format: PdfNumberFormat): String = when (format) {
         PdfNumberFormat.DECIMAL -> value.toString()
         PdfNumberFormat.DECIMAL_ZERO -> value.toString().padStart(2, '0')
         PdfNumberFormat.LOWER_LETTER, PdfNumberFormat.UPPER_LETTER -> {

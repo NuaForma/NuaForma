@@ -34,7 +34,7 @@ internal object ReferenceLayouter {
         val evaluator = ReferenceValues(normalized)
         val fields = normalized.allParagraphs().flatMap { it.runs.filterIsInstance<PdfReferenceField>() }
         val containers = normalized.allParagraphs().filter { it.contents != null }.associate { p -> requireNotNull(p.semantics).let { it.id to it } }
-        var positions = emptyMap<String, Int>()
+        var positions = emptyMap<String, String>()
         var pageCount = 1
         var sequenceCounts = emptyMap<String, Int>()
         val snapshots = mutableListOf<List<String>>()
@@ -75,7 +75,7 @@ internal object ReferenceLayouter {
     private data class Prepared(val document: PdfDocument, val values: Map<String, String>)
     private data class Heading(val paragraph: PdfParagraph, val id: String, val level: Int, val title: String)
 
-    private fun prepare(document: PdfDocument, fields: List<PdfReferenceField>, values: Map<String, String>, positions: Map<String, Int>): Prepared {
+    private fun prepare(document: PdfDocument, fields: List<PdfReferenceField>, values: Map<String, String>, positions: Map<String, String>): Prepared {
         val expanded = values.toMutableMap()
 
         fun navigation(original: PdfTextNavigation?, link: PdfLink?, id: String): PdfTextNavigation? {
@@ -169,7 +169,7 @@ internal object ReferenceLayouter {
                     val level = contents.levels.single { it.level == heading.level }
                     val id = semanticChildId(parent, "entry-${heading.id}")
                     val reference = semanticChildId(id, "reference")
-                    val page = (positions[heading.id] ?: 1).toString()
+                    val page = positions[heading.id] ?: "1"
                     expanded[reference] = page
                     val nav = if (contents.linked) PdfTextNavigation(PdfLink.Internal(heading.id), logicalId = semanticChildId(reference, "link")) else null
                     val span = PdfSpanSemantics(reference, PdfSemanticRole.REFERENCE, heading.id)

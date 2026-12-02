@@ -4219,14 +4219,20 @@ internal class NativeDocxReader(
     private fun pageNumbering(section: XmlElement, possibleChapterLevels: () -> Set<Int>): PdfPageNumbering {
         val node = section.one("pgNumType") ?: return PdfPageNumbering()
         attributes(node, setOf("start", "fmt", "chapStyle", "chapSep")); children(node, emptySet())
-        check(node.value("fmt") in setOf(null, "decimal"), "Only decimal page numbering is qualified")
+        val format = when (node.value("fmt")) {
+            null, "decimal" -> PdfNumberFormat.DECIMAL
+            "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN
+            "upperRoman" -> PdfNumberFormat.UPPER_ROMAN
+            else -> reject("Unsupported page-number format")
+        }
         check(WordChapterPageMetadata.supportsSeparator(node.value("chapSep")), "Invalid page-number chapter separator")
         node.value("chapStyle")?.let { value ->
             val level = value.toIntOrNull()?.takeIf { it in 1..9 } ?: reject("Invalid page-number chapter heading level")
             check(level !in possibleChapterLevels(), "Active chapter prefixes in page numbers are unsupported")
         }
         val start = node.value("start")?.let { value -> value.toIntOrNull()?.takeIf { it in 0..9_999 } ?: reject("Invalid page-number start") }
-        return PdfPageNumbering(start)
+        check(format == PdfNumberFormat.DECIMAL || start == null || start in 1..3999, "Invalid Roman page-number start")
+        return PdfPageNumbering(start, format = format)
     }
 
     private fun pageToggle(node: XmlElement): Boolean {

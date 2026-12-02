@@ -26,7 +26,7 @@ internal class ReferenceValues(private val document: PdfDocument) {
         }
     }
 
-    fun evaluate(positions: Map<String, Int>, pageCount: Int, sequenceCounts: Map<String, Int>): Map<String, String> {
+    fun evaluate(positions: Map<String, String>, pageCount: Int, sequenceCounts: Map<String, Int>): Map<String, String> {
         val result = sequences.toMutableMap()
         val active = mutableSetOf<String>()
         val cachedTargets = mutableMapOf<String, String>()
@@ -51,8 +51,8 @@ internal class ReferenceValues(private val document: PdfDocument) {
             }
             val value = when (definition.kind) {
                 PdfReferenceKind.TEXT -> text(requireNotNull(definition.target))
-                PdfReferenceKind.PAGE -> (positions[requireNotNull(definition.target)] ?: 1).toString()
-                PdfReferenceKind.CURRENT_PAGE -> (positions[definition.id] ?: 1).toString()
+                PdfReferenceKind.PAGE -> positions[requireNotNull(definition.target)] ?: "1"
+                PdfReferenceKind.CURRENT_PAGE -> positions[definition.id] ?: "1"
                 PdfReferenceKind.TOTAL_PAGES -> pageCount.toString()
                 PdfReferenceKind.SEQUENCE_PAGES -> (sequenceCounts[requireNotNull(definition.target)] ?: 1).toString()
             }

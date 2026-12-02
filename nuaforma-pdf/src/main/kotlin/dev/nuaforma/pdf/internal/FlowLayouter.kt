@@ -473,7 +473,8 @@ internal object FlowLayouter {
         return pages.map { PageLayout(page, ParagraphLines.connect(it)) }
     }
 
-    fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer): List<PageLayout> {
+    fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer,
+        numbering: PdfPageNumbering = PdfPageNumbering()): List<PageLayout> {
         require(totalPages in 1..32 && firstPageNumber >= 0 && firstPageNumber + layouts.size - 1 <= 9_999 && layouts.size <= totalPages)
         return layouts.mapIndexed { index, layout ->
             PageLayouter.checkCancellation()
@@ -485,8 +486,8 @@ internal object FlowLayouter {
                 number % 2 == 0 && policy.evenPageBands != null -> policy.evenPageBands
                 else -> PdfPageBands(policy.header, policy.footer)
             }
-            selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated) }
-            selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated) }
+            selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
+            selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             decorated += layout.elements
             PageLayout(page, decorated.toList())
         }
@@ -541,10 +542,11 @@ internal object FlowLayouter {
             .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet())
     }
 
-    private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int, measurer: TextMeasurer, target: MutableList<PositionedElement>) {
+    private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
+        measurer: TextMeasurer, target: MutableList<PositionedElement>, numbering: PdfPageNumbering) {
         val margin = if (band.fixedBodyMargin) page.height else if (footer) page.margins.bottom else page.margins.top
         if (!band.reserveContentSpace && !band.fixedBodyMargin && band.offset + band.maxHeight > margin + 0.001f) overflow()
-        val content = bandContent(band, page, number, totalPages, sequencePages, measurer, footer)
+        val content = bandContent(band, page, number, totalPages, sequencePages, measurer, footer, numbering)
         val (elements, height) = content
         val required = if (band.reserveContentSpace) band.offset + height else PageBandObjects.occupied(band, footer, page, content)
         if (required > margin + .001f) overflow()
@@ -552,14 +554,15 @@ internal object FlowLayouter {
         target += ParagraphLines.connect(elements).map { translate(it, 0f, offset) }
     }
 
-    internal fun bandContent(band: PdfPageBand, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int, measurer: TextMeasurer, footer: Boolean = false): Pair<List<PositionedElement>, Float> {
+    internal fun bandContent(band: PdfPageBand, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
+        measurer: TextMeasurer, footer: Boolean = false, numbering: PdfPageNumbering = PdfPageNumbering()): Pair<List<PositionedElement>, Float> {
         val width = page.width - page.margins.left - page.margins.right
         val elements = mutableListOf<PositionedElement>()
         var top = 0f
         var after = 0f
 
         fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.map { when (it) {
-            is PdfPageNumber -> PdfTextRun(number.toString(), it.style)
+            is PdfPageNumber -> PdfTextRun(numbering.label(number), it.style)
             is PdfPageCount -> PdfTextRun(totalPages.toString(), it.style)
             is PdfSequencePageCount -> PdfTextRun(sequencePages.toString(), it.style)
             else -> it
