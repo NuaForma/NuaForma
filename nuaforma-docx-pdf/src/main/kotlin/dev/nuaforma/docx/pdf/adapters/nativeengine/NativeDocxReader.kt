@@ -3022,8 +3022,7 @@ internal class NativeDocxReader(
             }
             val wrapInsets = contour?.let {
                 source.current = it
-                check(!fields && bodyOwner != null && order?.layer == PdfDrawingLayer.FOREGROUND,
-                    "A shaped wrap contour requires one foreground body frame")
+                check(!fields && bodyOwner != null, "A shaped wrap contour requires one ordinary body frame")
                 val fractions = WordImageWrapContour.rectangle(it, 1f, 1f) { origin, message -> source.current = origin; reject(message) }
                 PdfRectangularWrapInsets(fractions.top, fractions.right, fractions.bottom, fractions.left)
             }

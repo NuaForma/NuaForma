@@ -193,21 +193,30 @@ class NativeTextFramePlacementTest {
             <wp:lineTo x="0" y="10800"/><wp:lineTo x="21600" y="10800"/><wp:lineTo x="21600" y="0"/>
             <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
         val cutout = automatic.replace("""<wp:wrapSquare wrapText="bothSides"/>""", contour)
+        val behind = cutout.replace("""behindDoc="0"""", """behindDoc="1"""")
+        assertNotEquals(cutout, behind)
         val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
-        for (box in listOf(fixed, automatic, cutout)) {
+        for (box in listOf(fixed, automatic, cutout, behind)) {
             val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
                 .read(PdfFixture.zip(source + (part to payloadFor(box).toByteArray())))
             val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
             assertEquals(390f, frame.left, .001f)
             assertEquals(PdfBoxWrap.BOTH, frame.wrap)
             assertEquals(if (box == fixed) null else PdfTextBoxAutoFit.HEIGHT, frame.autoFit)
-            assertEquals(if (box == cutout) PdfRectangularWrapInsets(0f, 0f, .5f, 0f) else null, frame.wrapInsets)
+            val shaped = box == cutout || box == behind
+            assertEquals(if (shaped) PdfRectangularWrapInsets(0f, 0f, .5f, 0f) else null, frame.wrapInsets)
+            assertEquals(if (box == behind) PdfDrawingLayer.BACKGROUND else PdfDrawingLayer.FOREGROUND, frame.drawingOrder?.layer)
             assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == frame.anchorParagraphId })
             Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
                 assertEquals(1, pdf.numberOfPages)
                 val text = PDFTextStripper().getText(pdf)
                 assertTrue(text.contains("PRECEDING_LINE"))
                 assertTrue(text.contains("FRAME_CONTENT"))
+                if (shaped) {
+                    val preceding = text.indexOf("PRECEDING_LINE")
+                    val caption = text.indexOf("FRAME_CONTENT")
+                    assertEquals(box == behind, caption < preceding)
+                }
             }
         }
         rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
