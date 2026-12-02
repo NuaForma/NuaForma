@@ -179,12 +179,20 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         fun containsText(node: XmlElement, predicate: (Char) -> Boolean): Boolean =
             node.children.filterIsInstance<XmlText>().any { text -> text.text.any(predicate) }
 
+        fun hasEastAsianPunctuation(node: XmlElement): Boolean = containsText(node) {
+            it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
+        }
+
+        fun eastAsianLanguage(tag: String?): Boolean {
+            val subtags = tag.orEmpty().lowercase().split('-', '_')
+            return subtags.first() in setOf("ja", "zh", "ko", "yue", "wuu", "nan", "hak", "cmn") ||
+                subtags.drop(1).any { it in setOf("hans", "hant", "jpan", "kore", "hang", "hani") }
+        }
+
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
             "balanceSingleByteDoubleByteWidth" -> {
                 val previousLatinProfile = !complexText && !containsWordNode { node ->
-                    node.name.localPart == "t" && containsText(node) {
-                        it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
-                    }
+                    node.name.localPart == "t" && hasEastAsianPunctuation(node)
                 }
                 previousLatinProfile || parts.values.none { root ->
                     root.descendants().any { node ->
@@ -198,6 +206,16 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             "doNotLeaveBackslashAlone" -> !containsWordNode { node ->
                 node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
                     node.name.localPart == "t" && containsText(node) { it == '\\' }
+            }
+            "useAltKinsokuLineBreakRules" -> !complexText && !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "lang", "themeFontLang" -> eastAsianLanguage(node.attribute(word, "val")) ||
+                        eastAsianLanguage(node.attribute(word, "eastAsia"))
+                    "t" -> hasEastAsianPunctuation(node)
+                    "kinsoku" -> node.attribute(word, "val") !in setOf("0", "false", "off")
+                    "noLineBreaksAfter", "noLineBreaksBefore", "sym" -> true
+                    else -> false
+                }
             }
             else -> error("Unknown legacy compatibility property")
         }
@@ -375,7 +393,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 toggle(setting, word, ::reject)
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
-            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone")) {
+            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone", "useAltKinsokuLineBreakRules")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)

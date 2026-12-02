@@ -134,6 +134,24 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
+        val flag = "useAltKinsokuLineBreakRules"
+        val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""
+        val setting = "<w:compat><w:$flag/></w:compat>"
+        assertTrue(normalize(setting, western).elements().single().elements().isEmpty())
+        for (content in listOf(western.replace("en-GB", "zh-TW"), western.replace("en-GB", "und-Hans"),
+            western.replace("30%", "30％"), western.replace("Text", "漢字"),
+            western.replace("<w:p>", "<w:p><w:pPr><w:kinsoku/></w:pPr>"))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(setting, content) }
+            val disabled = """<w:compat><w:$flag w:val="off"/></w:compat>"""
+            assertTrue(normalize(disabled, content).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", western) }
+        }
+    }
+
     @Test fun `table precedence and identifier-only header defaults survive while visible defaults still reject`() {
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification", "0")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
