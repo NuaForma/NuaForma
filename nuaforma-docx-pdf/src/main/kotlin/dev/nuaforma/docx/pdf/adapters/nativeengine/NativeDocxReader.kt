@@ -1090,7 +1090,15 @@ internal class NativeDocxReader(
                     }
                     "pict", "drawing" -> {
                         check(face.highlight == null && face.shading == null, "Run backgrounds on drawing objects are not qualified")
-                        if (vectorReader.isVector(item)) {
+                        if (WordInlineRectangle.matches(item)) {
+                            check(!fields && currentNoteKind == null && geometry.direction == null && link == null &&
+                                pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
+                                "Inline rectangles require ordinary left-to-right text without navigation or text decorations")
+                            WordInlineRectangle.read(item, theme, themeColors) { origin, message ->
+                                source.current = origin
+                                throw source.failure(message, provenance[origin] ?: activePart)
+                            }
+                        } else if (vectorReader.isVector(item)) {
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
                             "Navigation or text decorations on inline vectors are not qualified")
                         vectorReader.read(item)
@@ -1275,7 +1283,7 @@ internal class NativeDocxReader(
                 val normalText = content.all {
                     when (it) {
                         is PdfTextRun -> supportsOrdinaryPunctuation(it.text, it.style.languageTag)
-                        is PdfLineBreak, is PdfTab, is PdfPageBreak, is PdfImageRun, is PdfVectorRun -> true
+                        is PdfLineBreak, is PdfTab, is PdfPageBreak, is PdfImageRun, is PdfInlineVector -> true
                         else -> false
                     }
                 }
@@ -1386,7 +1394,7 @@ internal class NativeDocxReader(
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
                 .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else markStyle ?: if (geometry.automatic != null &&
-                    (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfVectorRun)) textStyle(base) else null)
+                    (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
                 .withBackground(geometry.background)
@@ -3391,7 +3399,7 @@ internal class NativeDocxReader(
                         val drawingNode = ownerRun?.elements()?.singleOrNull { it.name.namespaceURI == word && it.name.localPart == "drawing" }
                         val inlineFrame = drawingNode?.elements()?.singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "inline" }
                         if (!fields && inlineFrame?.descendants()?.any { it.name.namespaceURI == frameNamespace && it.name.localPart == "wsp" } == true &&
-                            !vectorReader.isVector(requireNotNull(drawingNode))) {
+                            !vectorReader.isVector(requireNotNull(drawingNode)) && !WordInlineRectangle.matches(drawingNode)) {
                             source.current = requireNotNull(drawingNode)
                             check(block.elements().all { it === ownerRun || it.name.namespaceURI == word && it.name.localPart == "pPr" } &&
                                 ownerRun.elements().all { it === drawingNode || it.name.namespaceURI == word && it.name.localPart == "rPr" },
@@ -3716,7 +3724,7 @@ internal class NativeDocxReader(
         return contents != null || label?.value?.text?.let(::hasLetters) == true || content.any { element ->
             when (element) {
                 is PdfTextRun -> hasLetters(element.text)
-                is PdfTab, is PdfLineBreak, is PdfPageBreak, is PdfImageRun, is PdfVectorRun,
+                is PdfTab, is PdfLineBreak, is PdfPageBreak, is PdfImageRun, is PdfInlineVector,
                 is PdfPageField, is PdfNoteCall, is PdfNoteLabel -> false
                 else -> true
             }

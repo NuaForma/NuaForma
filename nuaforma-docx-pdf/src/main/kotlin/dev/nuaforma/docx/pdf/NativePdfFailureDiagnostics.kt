@@ -130,6 +130,7 @@ internal object NativePdfFailureDiagnostics {
         "A protected note fragment does not fit",
         "A vector line exceeds its physical page or frame",
         "An inline vector exceeds its physical page or frame",
+        "An inline rectangle exceeds its physical page or frame",
         "Anchored image and paragraph cannot fit a fresh page",
         "Anchored image exceeds the physical page",
         "Anchored images are supported only in body paragraphs",

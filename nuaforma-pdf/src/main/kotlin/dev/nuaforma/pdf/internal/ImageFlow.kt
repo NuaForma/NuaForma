@@ -17,7 +17,7 @@ internal object ImageFlow {
             else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
                 is PdfTab -> "Tabs beside a floating image are not qualified"
                 is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
-                is PdfImageRun, is PdfVectorRun -> "Inline drawings beside a floating image are not qualified"
+                is PdfImageRun, is PdfInlineVector -> "Inline drawings beside a floating image are not qualified"
                 is PdfNoteCall, is PdfNoteLabel -> "Note calls or labels beside a floating image are not qualified"
                 is PdfPageField, is PdfReferenceField, is PdfSequenceField -> "Field results beside a floating image are not qualified"
                 is PdfTextRun, null -> null

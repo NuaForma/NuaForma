@@ -162,7 +162,7 @@ internal object LogicalStructureBuilder {
                 is PdfTextRun -> if (!includeNoteCalls && run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) "" else run.text
                 is PdfTab -> "\t"
                 is PdfLineBreak, is PdfPageBreak -> "\n"
-                is PdfImageRun, is PdfVectorRun -> if (includeObjects) "\uFFFC" else ""
+                is PdfImageRun, is PdfInlineVector -> if (includeObjects) "\uFFFC" else ""
                 else -> ""
             }
         }

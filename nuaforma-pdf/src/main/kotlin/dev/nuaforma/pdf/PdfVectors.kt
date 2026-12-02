@@ -2,19 +2,49 @@ package dev.nuaforma.pdf
 
 import java.util.Collections
 
+/** Inline vector geometry with independent advances in points. */
+sealed interface PdfInlineVector : PdfInline {
+    val advanceWidth: Float
+    val advanceHeight: Float
+}
+
 /** Atomic inline opaque vector. Size is in points; the bottom edge sits on the text baseline. */
 data class PdfVectorRun(
     val vector: PdfVector,
     val width: Float,
     val height: Float,
     val color: PdfColor,
-) : PdfInline {
+) : PdfInlineVector {
+    override val advanceWidth: Float get() = width
+    override val advanceHeight: Float get() = height
+
     init {
         require(width.isFinite() && width in 0.1f..1000f && height.isFinite() && height in 0.1f..1000f) {
             "Invalid inline vector size"
         }
         require(kotlin.math.abs(width - height) < .001f) { "Stroked inline vectors require a square view box" }
     }
+}
+
+/** A transparent inline rectangle with a centered outline and separate flow clearance. */
+data class PdfRectangleRun @JvmOverloads constructor(
+    val width: Float,
+    val height: Float,
+    val border: PdfBorder?,
+    val clearance: PdfMargins = PdfMargins(0f, 0f, 0f, 0f),
+) : PdfInlineVector {
+    override val advanceWidth: Float get() = width + clearance.left + clearance.right
+    override val advanceHeight: Float get() = height + clearance.top + clearance.bottom
+
+    init {
+        require(width.isFinite() && height.isFinite() && width >= .1f && height >= .1f &&
+            advanceWidth <= 1000f && advanceHeight <= 1000f) { "Invalid inline rectangle size" }
+    }
+}
+
+internal fun PdfInlineVector.controlPoints(): Int = when (this) {
+    is PdfVectorRun -> vector.paths.sumOf { it.points.size }
+    is PdfRectangleRun -> 4
 }
 
 /** Bounded opaque polylines with round caps/joins; independent of template and provider contracts. */

@@ -127,7 +127,7 @@ internal object PdfBoxWriter {
 
             fun lineSize(elements: List<PositionedElement>): Int = elements.sumOf { when (it) {
                 is PositionedStroke -> 1
-                is PositionedVector -> it.run.vector.paths.sumOf { path -> path.points.size }
+                is PositionedVector -> it.run.controlPoints()
                 is PositionedBox -> lineSize(it.elements)
                 else -> 0
             } }
@@ -214,6 +214,21 @@ internal object PdfBoxWriter {
                             when (element) {
                                 is PositionedVector -> {
                                     val run = element.run
+                                    if (run is PdfRectangleRun) {
+                                        val stroke = run.border ?: continue
+                                        val x = element.x + run.clearance.left
+                                        val top = element.top + run.clearance.top
+                                        val bleed = stroke.width / 2f
+                                        if (x < bleed - .001f || top < bleed - .001f || x + run.width + bleed > canvasWidth + .001f ||
+                                            top + run.height + bleed > canvasHeight + .001f)
+                                            fail(PdfFailureCode.CONTENT_OVERFLOW, "An inline rectangle exceeds its physical page or frame")
+                                        command("BMC", COSName.ARTIFACT)
+                                        paint(listOf(PositionedRectangle(x, top, run.width, run.height, null, stroke)),
+                                            canvasHeight, canvasWidth, originX, originTop)
+                                        command("EMC")
+                                        continue
+                                    }
+                                    check(run is PdfVectorRun)
                                     if (element.x < -.001f || element.top < -.001f ||
                                         element.x + run.width > canvasWidth + .001f || element.top + run.height > canvasHeight + .001f)
                                         fail(PdfFailureCode.CONTENT_OVERFLOW, "An inline vector exceeds its physical page or frame")

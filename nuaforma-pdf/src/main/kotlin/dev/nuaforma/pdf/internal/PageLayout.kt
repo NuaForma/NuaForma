@@ -16,7 +16,7 @@ internal fun interface TextMeasurer {
 internal sealed interface PositionedElement
 internal data class PositionedDestination(val targets: List<PdfDestination>, val x: Float, val top: Float,
     val pageOffset: PdfParagraphPageOffset? = null) : PositionedElement
-internal data class PositionedVector(val run: PdfVectorRun, val x: Float, val top: Float,
+internal data class PositionedVector(val run: PdfInlineVector, val x: Float, val top: Float,
     val pageOffset: PdfParagraphPageOffset? = null) : PositionedElement
 internal enum class StrokeLayer { FLOW, BACKGROUND, FOREGROUND }
 internal data class PositionedStroke(val x: Float, val top: Float, val endX: Float, val endY: Float, val stroke: PdfLineStroke,
@@ -337,7 +337,7 @@ internal object PageLayouter {
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {
                             if (fragment.lineBreak != null) continue
                             val extra = stretch[fragmentIndex] * extraPerSpace
-                            if (fragment.vector != null) elements += PositionedVector(fragment.vector, x, baseline - fragment.vector.height)
+                            if (fragment.vector != null) elements += PositionedVector(fragment.vector, x, baseline - fragment.vector.advanceHeight)
                             else if (fragment.image != null) elements += PositionedImage(fragment.image,
                                 x + (fragment.imagePadding?.left ?: 0f), baseline - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),
                                 requiresPhysicalBounds = deferInkBounds || fragment.imagePadding?.let { it != PdfMargins(0f, 0f, 0f, 0f) } == true || fragment.imageClipToLine,
@@ -747,9 +747,9 @@ internal object PageLayouter {
     ): Pair<Float, Float>? {
         val minimumHeight = p.minimumLineHeight
         val multiple = p.format.automaticLineSpacing?.multiple ?: if (minimumHeight != null || p.lineGridPitch != null) 1f else return null
-        val vectorsOnly = p.runs.all { it is PdfVectorRun }
+        val vectorsOnly = p.runs.all { it is PdfInlineVector }
         val objectHeight = (p.runs.singleOrNull() as? PdfImageRun)?.let { it.image.height + it.padding.top + it.padding.bottom } ?:
-            p.runs.takeIf { vectorsOnly }?.filterIsInstance<PdfVectorRun>()?.maxOfOrNull { it.height }
+            p.runs.takeIf { vectorsOnly }?.filterIsInstance<PdfInlineVector>()?.maxOfOrNull { it.advanceHeight }
         if (objectHeight != null) {
             val minimum = (p.minimumLineStyle ?: tabbedPictureFont)?.let { measurer.measure("", it) }
             val fontBaseline = (minimum?.naturalAscent ?: 0f) + (minimum?.lineGap ?: 0f)
@@ -771,7 +771,7 @@ internal object PageLayouter {
         val mixedImage = if (metricRuns.size > 1 && metricRuns.all { it is PdfTextRun || it is PdfImageRun })
             metricRuns.filterIsInstance<PdfImageRun>().singleOrNull() else null
         val styles = metricRuns.mapNotNull { when (it) {
-            is PdfVectorRun -> null
+            is PdfInlineVector -> null
             is PdfImageRun -> if (it === mixedImage) null else throw PdfRenderException(
                 PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
             is PdfTextRun -> it.style; is PdfTab -> it.style; is PdfLineBreak -> it.style; is PdfPageBreak -> it.style; is PdfPageField -> it.style
@@ -791,7 +791,7 @@ internal object PageLayouter {
         if (minimum != null && (!minimum.naturalAscent.isFinite() || !minimum.naturalDescent.isFinite() || !minimum.lineGap.isFinite()))
             throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Minimum line metrics are unavailable")
         val all = metrics + listOfNotNull(minimum)
-        val vectorHeight = p.runs.filterIsInstance<PdfVectorRun>().maxOfOrNull { it.height } ?: 0f
+        val vectorHeight = p.runs.filterIsInstance<PdfInlineVector>().maxOfOrNull { it.advanceHeight } ?: 0f
         val imageHeight = mixedImage?.let { it.image.height + it.padding.top + it.padding.bottom } ?: 0f
         val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight)
         val descent = all.maxOfOrNull { it.naturalDescent } ?: 0f
@@ -946,7 +946,7 @@ internal object PageLayouter {
         return maxOf(widest, line)
     }
 
-    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfVectorRun? = null, val lineBreak: PdfLineBreak? = null, val pageBreak: Boolean = false, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false) {
+    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val pageBreak: Boolean = false, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false) {
         val discretionaryHyphen: Boolean get() = text.length == 1 && text[0] == softHyphen
 
         fun withSlice(slice: TextRunSlice) = copy(
@@ -983,8 +983,8 @@ internal object PageLayouter {
                 sourceOffset++
                 continue
             }
-            if (run is PdfVectorRun) {
-                groups += mutableListOf(Fragment("\uFFFC", null, TextMetrics(run.width, run.height, 0f), vector = run))
+            if (run is PdfInlineVector) {
+                groups += mutableListOf(Fragment("\uFFFC", null, TextMetrics(run.advanceWidth, run.advanceHeight, 0f), vector = run))
                 previousSpace = null
                 sourceOffset++
                 continue
