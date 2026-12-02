@@ -62,6 +62,25 @@ class WordMarkupCompatibilityTest {
     }
 
     @Test
+    fun `only the passive WPS layout version can omit an unknown choice in document settings`() {
+        val namespace = "http://www.wps.cn/officeDocument/2013/wpsCustomData"
+        fun wrapper(content: String) = """<mc:AlternateContent xmlns:vendor="$namespace"><mc:Choice Requires="vendor">$content</mc:Choice></mc:AlternateContent>"""
+        fun settings(wrapper: String) = ConversionXml(GenerationContext()).read(
+            """<w:settings xmlns:w="${PdfFixture.W}" xmlns:mc="$mc"><w:defaultTabStop w:val="720"/>$wrapper</w:settings>""".toByteArray())
+        for (version in listOf("0", "1")) {
+            val leaf = """<vendor:typoFeatureVersion val="$version"/>"""
+            val saved = settings(wrapper(leaf))
+            assertTrue(normalize(saved))
+            assertEquals("defaultTabStop", saved.elements().single().name.localPart)
+            assertThrows(NativeDocxReadException::class.java) { normalize(root(wrapper(leaf))) }
+        }
+        for (bad in listOf("""<vendor:typoFeatureVersion val="2"/>""", """<vendor:typoFeatureVersion val="1"><w:p/></vendor:typoFeatureVersion>""",
+            """<vendor:typoFeatureVersion w:val="1"/>""", """<vendor:unknown val="1"/>""")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(settings(wrapper(bad))) }
+        }
+    }
+
+    @Test
     fun `unchanged source remains byte-identical and package budgets still apply`() {
         val original = PdfFixture.zip(PdfFixture.parts())
         assertSame(original, WordMarkupCompatibility.prepare(original, GenerationContext()))
