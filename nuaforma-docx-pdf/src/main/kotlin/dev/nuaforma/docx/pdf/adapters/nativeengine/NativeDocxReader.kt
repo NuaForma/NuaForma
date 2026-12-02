@@ -690,11 +690,6 @@ internal class NativeDocxReader(
                 val (previous, next) = neighbors[paragraph] ?: (null to null)
                 geometry = geometry.copy(before = if (same(previous)) 0f else geometry.before, after = if (same(next)) 0f else geometry.after)
             }
-            if (formatting.automaticHyphenation && !geometry.suppressAutoHyphens) {
-                source.current = requireNotNull(automaticHyphenationSource)
-                activePart = "word/settings.xml"
-                reject("Active automatic hyphenation is not yet qualified")
-            }
             val tableSize = tableStyles.any { it.one("rPr")?.one("sz") != null }
             val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = if (minimalPackage) 12f else 10f,
                 openType = modernTableAlignment || formatting.openTypeFeatures, paragraphBackground = geometry.background))) { result, style ->
@@ -1208,6 +1203,12 @@ internal class NativeDocxReader(
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
                     highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab)
+            }
+            if (formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
+                couldRequireAutomaticHyphenation(content, label, contents)) {
+                source.current = requireNotNull(automaticHyphenationSource)
+                activePart = "word/settings.xml"
+                reject("Active automatic hyphenation is not yet qualified")
             }
             val emptyBreakParagraph = label == null && contents == null &&
                 content.all { it is PdfLineBreak || it is PdfPageBreak }
@@ -3460,6 +3461,18 @@ internal class NativeDocxReader(
 
     private fun fontRunsBound(condition: Boolean) {
         check(condition, "Mixed font selection exceeds the paragraph run limit")
+    }
+
+    private fun couldRequireAutomaticHyphenation(content: List<PdfInline>, label: PdfListLabel?, contents: PdfContents?): Boolean {
+        fun hasLetters(text: String) = text.codePoints().anyMatch(Character::isLetter)
+        return contents != null || label?.value?.text?.let(::hasLetters) == true || content.any { element ->
+            when (element) {
+                is PdfTextRun -> hasLetters(element.text)
+                is PdfTab, is PdfLineBreak, is PdfPageBreak, is PdfImageRun, is PdfVectorRun,
+                is PdfPageField, is PdfNoteCall, is PdfNoteLabel -> false
+                else -> true
+            }
+        }
     }
 
     private fun mixedFonts(face: Face) = face.highAnsiFamily != null && !face.family.equals(face.highAnsiFamily, true)
