@@ -369,7 +369,7 @@ internal class NativeDocxReader(
         fun readGeometry(section: XmlElement): Pair<PdfPage, XmlElement> {
             source.current = section
             attributes(section, emptySet())
-            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter"))
+            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter", "bidi"))
             pageNumbering(section) { chapterStyles }
             section.one("titlePg")?.let(::pageToggle)
             for (kind in listOf("headerReference", "footerReference")) {
@@ -396,6 +396,12 @@ internal class NativeDocxReader(
             val margins = section.one("pgMar") ?: reject("Missing page margins")
             attributes(margins, setOf("top", "right", "bottom", "left", "header", "footer", "gutter"))
             val gutter = twips(margins.value("gutter") ?: "0")
+            section.one("bidi")?.let { direction ->
+                // The qualified section is single-column; paragraph and run direction are interpreted independently.
+                if (pageToggle(direction)) check(gutter == 0f &&
+                    listOf("pgNumType", "pgBorders", "footnotePr", "endnotePr").none { section.one(it) != null },
+                    "Right-to-left sections require ordinary single-column page geometry")
+            }
             val top = verticalPageMargin(margins, "top")
             check(gutter == 0f || !formatting.gutterAtTop || !gutterOnRight && top >= 0f,
                 "A top page gutter requires an ordinary top margin and no active right gutter")

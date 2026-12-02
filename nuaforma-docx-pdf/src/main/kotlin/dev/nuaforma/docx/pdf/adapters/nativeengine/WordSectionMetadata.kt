@@ -46,7 +46,7 @@ internal object WordSectionMetadata {
                 setting.attribute(W, "val") !in setOf("0", "1"))
                 reject(setting, "Footnotes require the default or one column")
         }
-        for (name in listOf("type", "formProt", "textDirection", "rtlGutter", "noEndnote")) {
+        for (name in listOf("type", "formProt", "textDirection", "rtlGutter", "noEndnote", "bidi")) {
             val settings = section.elements().filter { it.name.localPart == name }
             if (settings.size > 1) reject(settings[1], "Duplicate original section property: $name")
             for (setting in settings) {
