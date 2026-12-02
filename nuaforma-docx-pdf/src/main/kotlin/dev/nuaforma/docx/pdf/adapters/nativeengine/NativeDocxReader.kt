@@ -1007,7 +1007,8 @@ internal class NativeDocxReader(
                                 ?: reject("Hebrew text requires an explicit complex-script font family")
                             check(explicit.one("szCs")?.value("val")?.let { number(it) / 2 } == face.size &&
                                 explicit.one("bCs") != null && explicit.one("iCs") != null, "Hebrew proof runs must pin all matching complex-script face properties")
-                            face.copy(family = family, highAnsiFamily = family)
+                            face.copy(family = family, highAnsiFamily = family,
+                                languageTag = face.hebrewLanguageTag ?: face.languageTag)
                         } else face
                         val destinations = if (text.isNotBlank()) pendingDestinations.toList().also { pendingDestinations.clear() } else emptyList()
                         val navigation = if (link != null || destinations.isNotEmpty()) PdfTextNavigation(link, destinations, logicalLink) else null
@@ -3448,7 +3449,8 @@ internal class NativeDocxReader(
         val highlight: PdfColor? = null, val shading: PdfColor? = null, val automaticColor: Boolean = true,
         val paragraphBackground: PdfColor? = null, val horizontalScale: Float = 1f, val capitals: Boolean = false, val smallCaps: Boolean = false,
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
-        val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f)
+        val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
+        val hebrewLanguageTag: String? = null)
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -3614,8 +3616,17 @@ internal class NativeDocxReader(
             result = result.copy(family = family, highAnsiFamily = highAnsi)
         }
         property.one("lang")?.let {
-            attributes(it, setOf("val"))
+            attributes(it, if (hasHebrew) setOf("val", "bidi", "eastAsia") else setOf("val"))
             check(it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid run language")
+            it.value("bidi")?.let { language ->
+                check(language.equals("he", ignoreCase = true) || language.equals("he-IL", ignoreCase = true),
+                    "Only Hebrew complex-script language metadata is qualified")
+                result = result.copy(hebrewLanguageTag = if (language.length == 2) "he" else "he-IL")
+            }
+            it.value("eastAsia")?.let { language ->
+                check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true),
+                    "Separate East Asian run language metadata is outside this proof")
+            }
             it.value("val")?.let { language ->
                 // Word's no-proofing marker clears the inherited language and its casing rules.
                 val resolved = when {

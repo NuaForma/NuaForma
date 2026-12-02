@@ -65,6 +65,22 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
+    @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
+        fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
+        val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""
+        val paragraphs = read(source(settings)).blocks.filterIsInstance<PdfParagraph>()
+        val runs = paragraphs.flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        val hebrew = runs.filter { run -> run.text.any { it in '\u05d0'..'\u05ea' } }
+        val latin = runs.filter { it.text.startsWith("L") }
+        assertTrue(hebrew.isNotEmpty() && latin.isNotEmpty())
+        assertTrue(hebrew.all { it.style.languageTag == "he-IL" })
+        assertTrue(latin.all { it.style.languageTag == "en-US" })
+        for (invalid in listOf(settings.replace("he-IL", "ar-SA"), settings.replace("he-IL", "he..IL"),
+            settings.replace("w:eastAsia=\"en-US\"", "w:eastAsia=\"ja-JP\""))) {
+            assertThrows(IllegalArgumentException::class.java) { read(source(invalid)) }
+        }
+    }
+
     @Test fun `missing separate fonts and conflicting sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
