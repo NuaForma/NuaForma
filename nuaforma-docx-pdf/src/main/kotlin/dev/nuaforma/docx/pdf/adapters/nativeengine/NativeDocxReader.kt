@@ -3131,7 +3131,9 @@ internal class NativeDocxReader(
                 }
                 val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
                 val wrap = if (square == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM
-                return PdfTextBox(left, top, width, height, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
+                // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
+                val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
+                return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
             }
 
             if (inlineHost != null) {
@@ -3155,7 +3157,7 @@ internal class NativeDocxReader(
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
             val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && square == null && rotation == 0f &&
-                autoFit == null && relativeSizes.isEmpty() }
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || square != null || owner != null ||
                     firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),

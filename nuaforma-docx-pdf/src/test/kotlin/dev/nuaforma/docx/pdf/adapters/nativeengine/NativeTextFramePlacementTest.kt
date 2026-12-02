@@ -152,21 +152,28 @@ class NativeTextFramePlacementTest {
     @Test
     fun `an ordinary text frame follows its owner when that paragraph starts on a new page`() {
         val attached = floating.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
-        val payload = document.replace(floating, attached)
-            .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_ANCHOR</w:t></w:r></w:p>")
-            .replaceFirst("<w:p><w:pPr>", "<w:p><w:pPr><w:pageBreakBefore/>")
-        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-            .read(PdfFixture.zip(source + (part to payload.toByteArray())))
-        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
-        val owner = model.blocks.filterIsInstance<PdfParagraph>().single { it.semantics?.id == frame.anchorParagraphId }
-        assertTrue(owner.format.pageBreakBefore)
+        val fit = attached.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+            .replace("""cy="508000"""", """cy="635"""").replaceFirst("</w:rPr></w:r>",
+                "</w:rPr><w:t>FITTED_FRAME</w:t></w:r>")
         val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
-        Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
-            assertEquals(2, pdf.numberOfPages)
-            assertTrue(PDFTextStripper().apply { endPage = 1 }.getText(pdf).contains("BEFORE_ANCHOR"))
-            fun rectangles(page: Int) = PDFStreamParser(pdf.getPage(page)).parse().count { it is Operator && it.name == "re" }
-            assertEquals(0, rectangles(0))
-            assertTrue(rectangles(1) > 0)
+        for ((drawing, autofit) in listOf(attached to null, fit to PdfTextBoxAutoFit.HEIGHT)) {
+            val payload = document.replace(floating, drawing)
+                .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_ANCHOR</w:t></w:r></w:p>")
+                .replaceFirst("<w:p><w:pPr>", "<w:p><w:pPr><w:pageBreakBefore/>")
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to payload.toByteArray())))
+            val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+            val owner = model.blocks.filterIsInstance<PdfParagraph>().single { it.semantics?.id == frame.anchorParagraphId }
+            assertTrue(owner.format.pageBreakBefore)
+            assertEquals(autofit, frame.autoFit)
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                assertEquals(2, pdf.numberOfPages)
+                assertTrue(PDFTextStripper().apply { endPage = 1 }.getText(pdf).contains("BEFORE_ANCHOR"))
+                fun rectangles(page: Int) = PDFStreamParser(pdf.getPage(page)).parse().count { it is Operator && it.name == "re" }
+                assertEquals(0, rectangles(0))
+                assertTrue(rectangles(1) > 0)
+                if (autofit != null) assertTrue(PDFTextStripper().apply { startPage = 2 }.getText(pdf).contains("FITTED_FRAME"))
+            }
         }
     }
 

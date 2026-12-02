@@ -560,7 +560,9 @@ class PdfTextBox private constructor(
         anchorParagraphId?.let {
             requireSemanticId(it)
             require(anchor == PdfBoxAnchor.PARAGRAPH && wrap == PdfBoxWrap.NONE && rotation == 0f &&
-                autoFit == null && inlineParagraph == null) { "A body paragraph anchor requires a fixed unwrapped text frame" }
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && inlineParagraph == null) {
+                "A body paragraph anchor requires an unwrapped text frame with a fixed width"
+            }
         }
         require(pageAlignment == null || anchor == PdfBoxAnchor.PAGE && wrap == PdfBoxWrap.NONE && rotation == 0f) {
             "Physical page alignment requires an unrotated page frame"
