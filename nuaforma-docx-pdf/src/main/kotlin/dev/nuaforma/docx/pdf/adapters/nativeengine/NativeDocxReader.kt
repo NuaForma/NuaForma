@@ -3193,10 +3193,8 @@ internal class NativeDocxReader(
             val wrapLeft = left + width * (wrapInsets?.left ?: 0f) - (wrapPadding?.left ?: 0f)
             val wrapRight = left + width * (1f - (wrapInsets?.right ?: 0f)) + (wrapPadding?.right ?: 0f)
             val remainingRight = page.width - page.margins.right - wrapRight
-            // Word skips the trailing square-wrap region when it is at most a quarter inch wide.
-            val rightTolerance = if (square != null) 18.001f else .01f
             val rightWrap = wrapped != null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
-                remainingRight <= rightTolerance
+                remainingRight <= 18.001f
             if (autoFit == PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && horizontalPageAlignment == null) {
                 val coordinate = one(anchor, wp, "positionH").elements().single()
                 source.current = coordinate

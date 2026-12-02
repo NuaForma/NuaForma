@@ -41,7 +41,9 @@ internal data class PositionedRectangle(val x: Float, val top: Float, val width:
 internal data class PositionedTableBorder(val x: Float, val top: Float, val length: Float, val horizontal: Boolean, val stroke: PdfEdgeStroke, val group: Any) : PositionedElement
 internal data class PositionedBox(val box: PdfTextBox, val x: Float, val top: Float, val elements: List<PositionedElement>, val pageY: Boolean = false,
     val contentHeight: Float = box.height, val headerBackdrop: Boolean = false) : PositionedElement
-internal data class MeasuredLineBox(val from: Int, val until: Int, val top: Float, val height: Float, val pageBreakAfter: Boolean = false)
+internal data class ParagraphLineArea(val left: Float, val width: Float, val continuesLine: Boolean = false)
+internal data class MeasuredLineBox(val from: Int, val until: Int, val top: Float, val height: Float,
+    val pageBreakAfter: Boolean = false, val regionIndex: Int = 0)
 internal data class PageLayout(
     val page: PdfPage,
     val elements: List<PositionedElement>,
@@ -55,7 +57,7 @@ internal object PageLayouter {
     private val simpleScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.COMMON)
     private val unshapedForbiddenTypes = setOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(), Character.UNASSIGNED.toInt(), Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
 
-    fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> Pair<Float, Float>)? = null, measurement: Boolean = false,
+    fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
@@ -174,7 +176,8 @@ internal object PageLayouter {
                     var firstLine = true
                     var lineIndex = 0
 
-                    fun area() = lineArea?.invoke(lineIndex) ?: (0f to width)
+                    val wholeLine = ParagraphLineArea(0f, width)
+                    fun area() = lineArea?.invoke(lineIndex) ?: wholeLine
 
                     if (label != null && lineArea != null) {
                         val (left, span) = area()
@@ -185,7 +188,7 @@ internal object PageLayouter {
 
                     fun lineLeft(): Float {
                         val desired = if (firstLine) firstTextLeft else format.leftIndent
-                        return if (lineArea == null) desired else maxOf(area().first, desired)
+                        return if (lineArea == null) desired else maxOf(area().left, desired)
                     }
 
                     var rightTabEdge: Float? = null
@@ -193,7 +196,7 @@ internal object PageLayouter {
 
                     fun lineEdge(): Float {
                         val paragraphEdge = if (firstLine && rtlTextEdge != null) rtlTextEdge else width - format.rightIndent
-                        return if (lineArea == null) paragraphEdge else minOf(area().first + area().second, paragraphEdge)
+                        return if (lineArea == null) paragraphEdge else minOf(area().left + area().width, paragraphEdge)
                     }
 
                     fun availableWidth(): Float {
@@ -304,7 +307,7 @@ internal object PageLayouter {
                         if (!deferInkBounds && baseline + descent > bottom + 0.01f) overflow("Line descent exceeds space below baseline", descent, bottom - baseline)
                         val remaining = availableWidth() - lineWidth
                         val prefix = (label?.value?.text?.length ?: 0) + if (label == null || label.suffix == PdfListSuffix.NOTHING) 0 else 1
-                        if (firstLine && label != null && !deferredListLabel) elements += PositionedText(requireNotNull(markerText), label.style, page.margins.left + area().first + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
+                        if (firstLine && label != null && !deferredListLabel) elements += PositionedText(requireNotNull(markerText), label.style, page.margins.left + area().left + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
                             physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
                         var x = page.margins.left + lineLeft() + when (format.alignment) {
                             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
@@ -374,7 +377,7 @@ internal object PageLayouter {
                                 x += space.metrics.width
                             }
                         }
-                        lineBoxes += MeasuredLineBox(lineStart, elements.size, top, height, line.any { it.pageBreak })
+                        lineBoxes += MeasuredLineBox(lineStart, elements.size, top, height, line.any { it.pageBreak }, lineIndex)
                         top += height
                         line = mutableListOf()
                         lineWidth = 0f
@@ -627,6 +630,13 @@ internal object PageLayouter {
                         if (movesToNextLine) {
                             flush(justify = true)
                             spaces.clear()
+                        }
+                        if (lineArea != null && line.isEmpty() && spaces.isEmpty()) {
+                            // A word that cannot occupy an empty continuation region starts in the next row.
+                            while (area().continuesLine && wordWidth > availableWidth() + .001f) {
+                                checkCancellation()
+                                lineIndex++
+                            }
                         }
                         val oversizedWord = wordWidth > availableWidth() + .001f
                         val inlineImage = word.singleOrNull()?.takeIf { it.image != null }

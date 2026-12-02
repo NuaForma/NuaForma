@@ -113,6 +113,21 @@ class PdfAnchoredImageTest {
         assertEquals("A side-wrapped frame overlaps a floating object", error.message)
     }
 
+    @Test fun `tight side flow uses a continuation region only for words that fit`() {
+        fun positioned(text: String, rightClearance: Float): List<PositionedText> {
+            val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),
+                padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+                .withWrapPadding(PdfMargins(0f, rightClearance, 0f, 4f)).withAnchorParagraph("owner")
+            val owner = paragraph(text).copy(semantics = PdfBlockSemantics("owner"))
+            return layout(listOf(frame, owner)).single().elements.filterIsInstance<PositionedText>()
+        }
+        val words = "alpha gamma delta ".repeat(12).trimEnd()
+        assertEquals(positioned(words, 7f), positioned(words, 0f))
+        val short = positioned("i ".repeat(41).trimEnd(), 0f)
+        assertTrue(short.any { it.text == "i" && it.x == 173f })
+        assertFalse(positioned("i ".repeat(41).trimEnd(), 7f).any { it.text == "i" && it.x == 173f })
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

@@ -226,6 +226,10 @@ class NativeTextFramePlacementTest {
         assertEquals(18f, read(payloadFor(drawing(4_325_620))).wrapPadding.right, .001f)
         rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
         rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
+        val tightNearRight = read(payloadFor(cutout.replace("<wp:posOffset>4953000</wp:posOffset>", "<wp:posOffset>4445000</wp:posOffset>")))
+        assertEquals(350f, tightNearRight.left, .001f)
+        assertEquals(PdfBoxWrap.BOTH, tightNearRight.wrap)
+        assertEquals(0f, tightNearRight.wrapPadding.right, .001f)
         rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach the right margin")
     }
 

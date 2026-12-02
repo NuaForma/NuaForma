@@ -4,7 +4,8 @@ import dev.nuaforma.pdf.*
 
 /** Exact-line experimental flow with bounded table spans, nesting and row fragmentation. */
 internal object FlowLayouter {
-    internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float, val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet()) {
+    internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float,
+        val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null) {
         private val offsets = heights.runningFold(0f) { sum, value -> sum + value }
 
         fun height(from: Int = 0, until: Int = lines.size): Float = offsets[until] - offsets[from]
@@ -529,7 +530,7 @@ internal object FlowLayouter {
 
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
-        leftMarkerAllowance: Float = 0f, lineArea: ((Int) -> Pair<Float, Float>)? = null): MeasuredParagraph {
+        leftMarkerAllowance: Float = 0f, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
@@ -546,7 +547,8 @@ internal object FlowLayouter {
             local.elements.subList(box.from, box.until).map { translate(it, 0f, -origin) }
         }
         return ParagraphLines.decorate(p, lines, height, width, previous, next, owner, heights)
-            .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet())
+            .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet(),
+                regionIndices = lineArea?.let { local.lineBoxes.map(MeasuredLineBox::regionIndex) })
     }
 
     private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,

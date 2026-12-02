@@ -5,7 +5,7 @@ import dev.nuaforma.pdf.*
 /** Request-local rectangular exclusions; paragraph text is measured against each actual line region. */
 internal object ImageFlow {
     data class Exclusion(val left: Float, val top: Float, val right: Float, val bottom: Float, val wrap: PdfImageWrap)
-    private data class Slot(val page: Int, val top: Float, val left: Float, val width: Float)
+    private data class Slot(val page: Int, val top: Float, val area: ParagraphLineArea)
 
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
@@ -138,7 +138,9 @@ internal object ImageFlow {
                     }
                     val usable = regions.filter { (left, right) -> minOf(right, page.width - page.margins.right - p.format.rightIndent) > maxOf(left, page.margins.left + p.format.leftIndent + maxOf(0f, p.format.firstLineIndent)) + .001f }
                     if (usable.isNotEmpty()) {
-                        slots.addAll(usable.map { (left, right) -> Slot(number, y, left - page.margins.left, right - left) })
+                        slots.addAll(usable.mapIndexed { index, (left, right) ->
+                            Slot(number, y, ParagraphLineArea(left - page.margins.left, right - left, index > 0))
+                        })
                         break
                     }
                     if (active.isEmpty()) fail(PdfFailureCode.CONTENT_OVERFLOW, "No usable wrapped line area")
@@ -151,10 +153,11 @@ internal object ImageFlow {
         var measured: FlowLayouter.MeasuredParagraph? = null
         for (attempt in 0 until 64) {
             slots = mutableListOf()
-            val candidate = FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).let { it.left to it.width } }
+            val candidate = FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).area }
             if (candidate.heights.any { it != height })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Variable natural line boxes beside floating images are not qualified")
-            val used = slots.take(candidate.lines.size)
+            val regions = requireNotNull(candidate.regionIndices)
+            val used = regions.map(::slot)
             val groups = used.withIndex().groupBy { it.value.page }.values.toList()
             val single = if (p.format.widowControl && groups.size > 1) groups.indexOfFirst { group -> group.map { it.value.top }.distinct().size == 1 } else -1
             if (single < 0) { measured = candidate; break }
@@ -163,10 +166,10 @@ internal object ImageFlow {
                 previous.first { it.value.top == previous.last().value.top }.index
             } else groups[single].first().index
             if (index == 0 && p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.CONTENT_OVERFLOW, "Image anchor cannot preserve the paragraph widow boundary")
-            if (!forced.add(index)) fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph cannot preserve widow control")
+            if (!forced.add(regions[index])) fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph cannot preserve widow control")
         }
         val result = measured ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph layout did not converge")
-        val used = slots.take(result.lines.size)
+        val used = requireNotNull(result.regionIndices).map(::slot)
         val finalPage = maxOf(anchorPage, used.lastOrNull()?.page ?: anchorPage)
         while (pages.lastIndex < finalPage) pages += mutableListOf<PositionedElement>()
         pages[anchorPage].addAll(placements.map { it.first })
