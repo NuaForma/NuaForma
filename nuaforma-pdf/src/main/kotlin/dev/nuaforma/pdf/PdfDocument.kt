@@ -446,7 +446,7 @@ data class PdfPage(val width: Float, val height: Float, val margins: PdfMargins)
 sealed interface PdfBlock { val semantics: PdfBlockSemantics? get() = null }
 
 enum class PdfBoxAnchor { PAGE, PARAGRAPH }
-enum class PdfBoxWrap { NONE, TOP_BOTTOM }
+enum class PdfBoxWrap { NONE, TOP_BOTTOM, BOTH }
 
 /** Size an unrotated, nonwrapping frame after template evaluation. */
 enum class PdfTextBoxAutoFit { HEIGHT, WIDTH_AND_HEIGHT }
@@ -538,9 +538,10 @@ class PdfTextBox private constructor(
         require(this.paragraphs.size in 1..128) { "Invalid frame paragraph count" }
         require(wrap == PdfBoxWrap.NONE || rotation == 0f && top >= 0) { "Unsupported frame wrapping policy" }
         require(autoFit == null || wrap == PdfBoxWrap.NONE && rotation == 0f) { "Unsupported frame autofit geometry" }
-        require(wrapPadding.left == 0f && wrapPadding.right == 0f &&
-            (wrapPadding == noInlinePadding || wrap == PdfBoxWrap.TOP_BOTTOM) &&
-            wrapPadding.top + height + wrapPadding.bottom <= 14_400f) { "Invalid frame wrap clearance" }
+        require((wrap == PdfBoxWrap.BOTH || wrapPadding.left == 0f && wrapPadding.right == 0f) &&
+            (wrapPadding == noInlinePadding || wrap != PdfBoxWrap.NONE) &&
+            wrapPadding.top + height + wrapPadding.bottom <= 14_400f &&
+            wrapPadding.left + width + wrapPadding.right <= 14_400f) { "Invalid frame wrap clearance" }
         require(inlineParagraph == null || anchor == PdfBoxAnchor.PARAGRAPH && left == 0f && top == 0f &&
             wrap == PdfBoxWrap.NONE && rotation == 0f && autoFit == null && pageAlignment == null &&
             (!visibleTextOverflow || verticalAlignment == PdfVerticalAlignment.TOP)) {
@@ -559,9 +560,9 @@ class PdfTextBox private constructor(
         }
         anchorParagraphId?.let {
             requireSemanticId(it)
-            require(anchor == PdfBoxAnchor.PARAGRAPH && wrap == PdfBoxWrap.NONE && rotation == 0f &&
+            require(anchor == PdfBoxAnchor.PARAGRAPH && wrap != PdfBoxWrap.TOP_BOTTOM && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && inlineParagraph == null) {
-                "A body paragraph anchor requires an unwrapped text frame with a fixed width"
+                "A body paragraph anchor requires an unrotated text frame with a fixed width"
             }
         }
         require(pageAlignment == null || anchor == PdfBoxAnchor.PAGE && wrap == PdfBoxWrap.NONE && rotation == 0f) {

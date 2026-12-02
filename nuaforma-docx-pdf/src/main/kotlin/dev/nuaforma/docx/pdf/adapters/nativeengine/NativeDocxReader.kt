@@ -3011,7 +3011,7 @@ internal class NativeDocxReader(
             if (!inline && square == null) one(anchor, wp, "wrapNone")
             if (square != null) {
                 source.current = square
-                check((isolatedBodyFrame && !fields || marginFrame) && !inline && square.attributes.size == 1 &&
+                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame) && !inline && square.attributes.size == 1 &&
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
                     square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                     order?.layer == PdfDrawingLayer.FOREGROUND &&
@@ -3122,7 +3122,8 @@ internal class NativeDocxReader(
                 return null
             }
 
-            fun frame(left: Float, top: Float, placement: PdfBoxAnchor): PdfTextBox {
+            fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
+                wrap: PdfBoxWrap = if (square == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM): PdfTextBox {
                 source.current = node
                 val padding = PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
                     numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
@@ -3133,7 +3134,6 @@ internal class NativeDocxReader(
                     else -> reject("Unsupported vertical alignment")
                 }
                 val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
-                val wrap = if (square == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
                 return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
@@ -3149,6 +3149,10 @@ internal class NativeDocxReader(
             }
 
             val (left, horizontalPageAlignment) = horizontal(width)
+            fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
+            val sideSquare = square != null && bodyOwner != null &&
+                left - clearance("distL") - exterior.left > page.margins.left + .01f &&
+                left + width + clearance("distR") + exterior.right >= page.width - page.margins.right - .01f
             if (autoFit == PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && horizontalPageAlignment == null) {
                 val coordinate = one(anchor, wp, "positionH").elements().single()
                 source.current = coordinate
@@ -3159,7 +3163,7 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
-            val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && square == null && rotation == 0f &&
+            val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && (square == null || sideSquare) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || square != null || owner != null ||
@@ -3188,7 +3192,8 @@ internal class NativeDocxReader(
                 check(reference == "page" && rotation == 0f, "Physical page alignment requires an unrotated page frame")
                 PdfTextBoxPageAlignment(horizontalPageAlignment, verticalPageAlignment)
             } else null
-            val frame = frame(left, top, placement).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
+            val wrap = if (sideSquare) PdfBoxWrap.BOTH else if (square == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM
+            val frame = frame(left, top, placement, wrap).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
             if (plainBackdrop) {
                 source.current = node
                 check(frame.fill != null && border == null && relativeSizes.isEmpty() && square == null &&
@@ -3198,13 +3203,15 @@ internal class NativeDocxReader(
             }
             if (square != null) {
                 source.current = square
-                fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
+                val rightEdge = left + width + clearance("distR") + exterior.right
+                val fullWidth = isolatedBodyFrame && left - clearance("distL") - exterior.left <= page.margins.left + .01f &&
+                    rightEdge >= page.width - page.margins.right - .01f
                 check(rotation == 0f && autoFit == null && reference == "paragraph" && relativeSizes.isEmpty() &&
                     horizontalPageAlignment == null && exterior.top == 0f &&
-                    maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f &&
-                    left - clearance("distL") - exterior.left <= page.margins.left + .01f &&
-                    left + width + clearance("distR") + exterior.right >= page.width - page.margins.right - .01f,
-                    "Square-wrapped text frames must cover the entire text area")
+                    maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideSquare),
+                    "Square-wrapped text frames must cover the entire text area or reach its right margin")
+                if (sideSquare) return frame.withWrapPadding(PdfMargins(clearance("distT"), clearance("distR") + exterior.right,
+                    clearance("distB") + exterior.bottom, clearance("distL") + exterior.left)).withAnchorParagraph(requireNotNull(owner))
                 return frame.withWrapPadding(PdfMargins(clearance("distT"), 0f, clearance("distB") + exterior.bottom, 0f))
                     .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)
             }
