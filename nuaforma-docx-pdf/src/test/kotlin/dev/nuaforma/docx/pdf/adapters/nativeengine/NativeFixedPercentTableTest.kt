@@ -31,8 +31,21 @@ class NativeFixedPercentTableTest {
         }
     }
 
+    @Test
+    fun `a physically bound positive-indent table can retain its saved columns into the right margin`() {
+        val auto = read("4680", "dxa", indent = 80, automatic = true, narrowPage = true)
+        val fixed = read("4680", "dxa", indent = 80, narrowPage = true)
+        assertEquals(PdfTableWidthPolicy.FIXED, auto.widthPolicy)
+        assertEquals(fixed.columnWidths, auto.columnWidths)
+        assertEquals(fixed.rightOverflow, auto.rightOverflow, .01f)
+        assertEquals(18f, auto.rightOverflow, .01f)
+        assertEquals(PdfTableWidthPolicy.AUTO_FIT, read("4680", "dxa", cellWidth = 2100, indent = 80,
+            automatic = true, narrowPage = true).widthPolicy)
+        assertEquals(PdfTableWidthPolicy.AUTO_FIT, read("4680", "dxa", indent = 80, automatic = true).widthPolicy)
+    }
+
     private fun read(width: String, kind: String = "pct", cellWidth: Int = 2280, compatibility: String = "15",
-        indent: Int? = null): PdfTable {
+        indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false): PdfTable {
         val parts = PdfFixture.parts()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -49,12 +62,16 @@ class NativeFixedPercentTableTest {
         fun cell(value: Int) = """<w:tc><w:tcPr><w:tcW w:w="$value" w:type="dxa"/></w:tcPr>
             <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"""
         val indentation = indent?.let { """<w:tblInd w:w="$it" w:type="dxa"/>""" }.orEmpty()
-        val body = """<w:tbl><w:tblPr><w:tblW w:w="$width" w:type="$kind"/>$indentation<w:tblLayout w:type="fixed"/>
+        val layout = if (automatic) "" else """<w:tblLayout w:type="fixed"/>"""
+        val body = """<w:tbl><w:tblPr><w:tblW w:w="$width" w:type="$kind"/>$indentation$layout
             <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>
             <w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>
             <w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2280"/></w:tblGrid>
             <w:tr>${cell(2400)}${cell(2280)}</w:tr><w:tr>${cell(2400)}${cell(cellWidth)}</w:tr></w:tbl>"""
-        parts[part] = (original.substringBefore("<w:body>") + "<w:body>$body<w:sectPr" + original.substringAfter("<w:sectPr")).toByteArray()
+        var section = "<w:sectPr" + original.substringAfter("<w:sectPr")
+        if (narrowPage) section = section.replace("w:left=\"1440\"", "w:left=\"3920\"")
+            .replace("w:right=\"1440\"", "w:right=\"3920\"")
+        parts[part] = (original.substringBefore("<w:body>") + "<w:body>$body" + section).toByteArray()
         return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks.single() as PdfTable
     }
 }

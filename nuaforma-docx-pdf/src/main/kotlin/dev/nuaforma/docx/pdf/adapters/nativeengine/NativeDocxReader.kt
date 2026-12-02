@@ -2620,6 +2620,12 @@ internal class NativeDocxReader(
                         }
                     }
                 }
+            val fixedIndentedGrid = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
+                position == null && !regions.active && alignment == PdfTableAlignment.LEFT && physicalIndent > 0f &&
+                borderLayers.isEmpty() && !customBorders && widths.size in 2..8 &&
+                savedGridOverhang in .001f..page.margins.right && preferredTableWidth?.points?.let {
+                    kotlin.math.abs(it - savedWidth) <= .01f
+                } == true && exactPhysicalGrid
             val hasProtectedSpan = rows.any { row -> row.cells.any { it.protectPreferredWidth && it.columnSpan > 1 } }
             // For ordinary tabbed cells, the explicit point widths and matching grid give us a resolved
             // width without estimating the intrinsic widths of the tab fields.
@@ -2706,14 +2712,15 @@ internal class NativeDocxReader(
             // An explicitly bordered complete column retains its saved width when Word places it
             // inside the physical page but beyond the text margin.
             val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
-            val savedGridOverflow = if (savedOverhangingGrid &&
+            val savedGridOverflow = if (fixedIndentedGrid || savedOverhangingGrid &&
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
             val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
                 savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
             return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
-                    automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid -> PdfTableWidthPolicy.AUTO_FIT
+                    automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid && !fixedIndentedGrid ->
+                        PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },
                 preferredWidth = finalTableWidth)

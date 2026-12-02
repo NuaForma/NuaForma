@@ -257,3 +257,7 @@ spacing. Each cell width and any horizontal span must agree with the saved
 physical grid. Word exports of three samples and both A4 and Letter controls
 were pixel-identical after making that grid explicitly fixed. The two
 renderers both paint .48-point bands in the paper controls.
+
+## Saved column widths past the right text margin
+
+A positively indented, left-aligned Word table can retain its automatic layout declaration and place its saved physical grid partly into the right margin. For a qualified plain body table, the declared table width and every direct cell width must agree with the grid. The table still has to fit on the physical page. A seven-page Word counterfactual retained the same pixels and text when the measured automatic table was explicitly marked fixed.
