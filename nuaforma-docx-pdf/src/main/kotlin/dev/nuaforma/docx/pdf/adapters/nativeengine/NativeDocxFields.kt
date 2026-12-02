@@ -272,10 +272,11 @@ internal object NativeDocxFields {
     }
 
     private val formBookmarkName = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
+    private val savedContentsLocale = Regex("[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}")
 
     // The control stores formatting for newly inserted text and its delimiting mark.
     // The saved contents use the runs and styles already present in the body.
-    private fun savedContentsControlFont(node: XmlElement): Boolean {
+    private fun savedContentsControlFormatting(node: XmlElement): Boolean {
         if (node.name.namespaceURI != W || node.name.localPart != "rPr" || node.attributes.isNotEmpty() ||
             node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) return false
         val properties = node.elements()
@@ -289,7 +290,9 @@ internal object NativeDocxFields {
             when (property.name.localPart) {
                 "rFonts" -> names.all { it in setOf("ascii", "hAnsi", "eastAsia", "cs", "asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme", "hint") } &&
                     property.attributes.values.all { it.isNotBlank() && it.length <= 253 && it.none(Char::isISOControl) }
-                "b", "bCs" -> names.all { it == "val" } && value in setOf(null, "0", "1", "false", "true", "off", "on")
+                "b", "bCs", "noProof" -> names.all { it == "val" } && value in setOf(null, "0", "1", "false", "true", "off", "on")
+                "lang" -> names.isNotEmpty() && names.all { it in setOf("val", "eastAsia", "bidi") } &&
+                    property.attributes.values.all { it.equals("x-none", ignoreCase = true) || savedContentsLocale.matches(it) }
                 "sz", "szCs" -> names == setOf("val") && value?.toIntOrNull()?.let { it in 2..32767 } == true
                 "color" -> names.all { it in setOf("val", "themeColor", "themeTint", "themeShade") } &&
                     (value == "auto" || value?.matches(Regex("[0-9A-Fa-f]{6}")) == true) &&
@@ -332,10 +335,10 @@ internal object NativeDocxFields {
             val watermark = gallery == "Watermarks" && parent === root && local(root, "hdr")
             if (gallery != "Table of Contents" && !watermark) continue
             val openingStyle = properties.elements().filter { local(it, "rPr") }
-            val passiveOpening = if (!watermark) openingStyle.singleOrNull()?.takeIf(::savedContentsControlFont) else null
+            val passiveOpening = if (!watermark) openingStyle.singleOrNull()?.takeIf(::savedContentsControlFormatting) else null
             val passiveEnd = node.elements().filter { local(it, "sdtEndPr") }.singleOrNull()?.takeIf { end ->
                 end.attributes.isEmpty() && end.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
-                    (end.elements().isEmpty() || !watermark && end.elements().singleOrNull()?.let(::savedContentsControlFont) == true)
+                    (end.elements().isEmpty() || !watermark && end.elements().singleOrNull()?.let(::savedContentsControlFormatting) == true)
             }
             if (properties.elements().any { !local(it, "id") && !local(it, "docPartObj") && it !== passiveOpening } ||
                 node.elements().any { !local(it, "sdtPr") && !local(it, "sdtContent") && it !== passiveEnd })
