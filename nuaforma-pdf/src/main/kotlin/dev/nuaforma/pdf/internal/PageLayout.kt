@@ -90,6 +90,8 @@ internal object PageLayouter {
                     if (block.anchoredImages.isNotEmpty()) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images require body pagination")
                     if (block.format.pageBreakBefore && elements.isNotEmpty()) overflow("Page break requires another layout area", 2f, 1f, "areas")
                     val format = block.format
+                    val label = block.listLabel
+                    val rtlList = label != null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
                     if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null)
@@ -101,21 +103,40 @@ internal object PageLayouter {
                     if (automaticSpacing && format.textDirection != null) automaticBox(block, measurer, allowMixed = false)
                     if (format.textDirection != null && block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi tabs and inline images are not qualified")
-                    if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && (block.listLabel != null || format.firstLineIndent != 0f))
-                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL hanging or first-line indentation is not qualified")
+                    if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !rtlList && format.firstLineIndent != 0f)
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL first-line indentation is not qualified")
                     if (format.textDirection != null) {
                         val points = block.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.codePoints().toArray()
                         if (points.any { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW } &&
                             (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT || points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }))
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mixed Hebrew and LTR text is not qualified for logical extraction")
                     }
-                    val label = block.listLabel
-                    if (label != null && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY)) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "List body alignment is outside the qualified profile")
-                    label?.let { requireSupportedText(it.value.text) }
-                    val marker = label?.let { measurer.measure(it.value.text, it.style) }
-                    val markerAnchor = format.leftIndent + format.firstLineIndent
-                    val markerLeft = markerAnchor - (marker?.width ?: 0f) * when (label?.alignment) { PdfAlignment.RIGHT -> 1f; PdfAlignment.CENTER -> .5f; else -> 0f }
+                    if (label != null && !rtlList && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "List body alignment is outside the qualified profile")
+                    val markerText = label?.let { if (rtlList) rtlMarkerText(it) else it.value.text }
+                    val marker = markerText?.let {
+                        requireSupportedText(it, bidi = rtlList)
+                        measurer.measure(it, requireNotNull(label).style)
+                    }
+                    val markerAnchor = if (rtlList) width - format.rightIndent - format.firstLineIndent else format.leftIndent + format.firstLineIndent
+                    val anchorFactor = when {
+                        rtlList || label?.alignment == PdfAlignment.RIGHT -> 1f
+                        label?.alignment == PdfAlignment.CENTER -> .5f
+                        else -> 0f
+                    }
+                    val markerLeft = markerAnchor - (marker?.width ?: 0f) * anchorFactor
                     val markerEnd = markerLeft + (marker?.width ?: 0f)
+                    val rtlTextEdge = if (rtlList) {
+                        val number = requireNotNull(label)
+                        if (format.alignment != PdfAlignment.RIGHT || lineArea != null || format.rightIndent < 0f ||
+                            format.leftIndent < 0f || format.firstLineIndent >= 0f || markerEnd > width + .001f)
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list geometry is outside the qualified profile")
+                        val markerDistance = width - markerLeft
+                        val stop = number.tabStop ?: format.rightIndent.takeIf { number.useIndentAsImplicitTab }
+                        val indent = stop?.takeIf { it > markerDistance + .001f }
+                            ?: ((kotlin.math.floor(markerDistance / number.defaultTabInterval) + 1) * number.defaultTabInterval)
+                        width - indent
+                    } else null
                     // Word can place a left-aligned marker in the margin even in a justified item.
                     // The item starts at its indent when the marker fits before it.
                     val marginMarker = permitMarginOverflow && lineArea == null && format.textDirection == null &&
@@ -132,8 +153,10 @@ internal object PageLayouter {
                         }
                     if (label != null && markerLeft < -.001f && !marginMarker && !paddedMarker)
                         overflow("List marker exceeds left boundary", -markerLeft, leftMarkerAllowance)
-                    if (label != null && markerEnd > width - format.rightIndent + .001f) overflow("List marker exceeds right boundary", markerEnd, width - format.rightIndent)
-                    val firstTextLeft = if (label == null) format.leftIndent + format.firstLineIndent else when (label.suffix) {
+                    if (label != null && !rtlList && markerEnd > width - format.rightIndent + .001f) overflow("List marker exceeds right boundary", markerEnd, width - format.rightIndent)
+                    val firstTextLeft = if (rtlList) format.leftIndent else if (label == null) {
+                        format.leftIndent + format.firstLineIndent
+                    } else when (label.suffix) {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
                         PdfListSuffix.TAB -> {
@@ -162,7 +185,7 @@ internal object PageLayouter {
                     var consumedRightEdgeStop: Float? = null
 
                     fun lineEdge(): Float {
-                        val paragraphEdge = width - format.rightIndent
+                        val paragraphEdge = if (firstLine && rtlTextEdge != null) rtlTextEdge else width - format.rightIndent
                         return if (lineArea == null) paragraphEdge else minOf(area().first + area().second, paragraphEdge)
                     }
 
@@ -262,7 +285,7 @@ internal object PageLayouter {
                         if (!deferInkBounds && baseline + descent > bottom + 0.01f) overflow("Line descent exceeds space below baseline", descent, bottom - baseline)
                         val remaining = availableWidth() - lineWidth
                         val prefix = (label?.value?.text?.length ?: 0) + if (label == null || label.suffix == PdfListSuffix.NOTHING) 0 else 1
-                        if (firstLine && label != null && !deferredListLabel) elements += PositionedText(label.value.text, label.style, page.margins.left + area().first + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
+                        if (firstLine && label != null && !deferredListLabel) elements += PositionedText(requireNotNull(markerText), label.style, page.margins.left + area().first + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
                             physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
                         var x = page.margins.left + lineLeft() + when (format.alignment) {
                             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
@@ -672,6 +695,19 @@ internal object PageLayouter {
 
     internal fun automaticBox(p: PdfParagraph, measurer: TextMeasurer, allowMixed: Boolean = true): Pair<Float, Float>? =
         naturalLineBox(p, measurer, allowMixed, tabbedPictureFont = null)
+
+    private fun rtlMarkerText(label: PdfListLabel): String {
+        val text = label.value.text
+        val suffix = text.lastOrNull()?.takeIf { it == ')' || it == '.' }
+        val token = if (suffix == null) text else text.dropLast(1)
+        val hebrew = token.isNotEmpty() && token.all { it in 'א'..'ת' }
+        val decimal = token.isNotEmpty() && token.all { it in '0'..'9' }
+        if ((!hebrew && !decimal) || token.length > 8 || label.alignment != PdfAlignment.LEFT ||
+            label.suffix != PdfListSuffix.TAB || label.highlightSuffix || label.style.background != null)
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list marker is outside the qualified profile")
+        val visualSuffix = when (suffix) { ')' -> "("; '.' -> "."; else -> "" }
+        return visualSuffix + if (hebrew) token.reversed() else token
+    }
 
     private fun naturalLineBox(p: PdfParagraph, measurer: TextMeasurer, allowMixed: Boolean,
         tabbedPictureFont: PdfTextStyle?,

@@ -38,3 +38,7 @@ Fixture authoring procedure: the DOCX ZIPs contain the complete editable Wordpro
 ```
 
 The independent 250-document local corpus is a compatibility probe, not a Word visual-fidelity oracle. Report the original 100 and added 150 separately; only the first blocker of each request is observable. Corpus contents and failure details are not published with this source change.
+
+## Hebrew numeral lists in right-to-left paragraphs
+
+The shared PDF renderer supports ordinary right-aligned body paragraphs with a hanging tab and a Hebrew numeral marker or decimal marker. `hebrew1` uses Hebrew numerals from 1 through 299, including the conventional forms for 15 and 16. The marker is placed from the right and its terminal parenthesis mirrors without changing the saved list value. The paragraph text follows its existing explicit Hebrew font and direction requirements. Signed margin overhangs, mixed-script marker patterns, and the active `hebrew2` and `chosung` formats remain outside this profile.

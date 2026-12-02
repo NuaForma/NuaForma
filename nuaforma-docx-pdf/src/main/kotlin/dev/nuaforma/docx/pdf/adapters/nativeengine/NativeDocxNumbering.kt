@@ -200,7 +200,7 @@ internal class NativeDocxNumbering(
         focus(level)
         // Word may retain ordinal or ideographic gallery definitions unused by visible paragraphs.
         require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
-                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal")) { "Unsupported numbering format" }
+                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal", "hebrew1", "hebrew2", "chosung")) { "Unsupported numbering format" }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }
@@ -226,6 +226,7 @@ internal class NativeDocxNumbering(
             "decimal" -> PdfNumberFormat.DECIMAL; "decimalZero" -> PdfNumberFormat.DECIMAL_ZERO
             "lowerLetter" -> PdfNumberFormat.LOWER_LETTER; "upperLetter" -> PdfNumberFormat.UPPER_LETTER
             "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN; "upperRoman" -> PdfNumberFormat.UPPER_ROMAN; "bullet" -> PdfNumberFormat.BULLET
+            "hebrew1" -> PdfNumberFormat.HEBREW_NUMERAL
             else -> throw IllegalArgumentException("Unsupported numbering format")
         }
         val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }

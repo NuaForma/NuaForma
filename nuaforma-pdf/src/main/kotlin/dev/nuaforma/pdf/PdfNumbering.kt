@@ -3,7 +3,7 @@ package dev.nuaforma.pdf
 import java.util.Collections
 import java.util.Locale
 
-enum class PdfNumberFormat { DECIMAL, DECIMAL_ZERO, LOWER_LETTER, UPPER_LETTER, LOWER_ROMAN, UPPER_ROMAN, BULLET }
+enum class PdfNumberFormat { DECIMAL, DECIMAL_ZERO, LOWER_LETTER, UPPER_LETTER, LOWER_ROMAN, UPPER_ROMAN, BULLET, HEBREW_NUMERAL }
 enum class PdfListSuffix { TAB, SPACE, NOTHING }
 
 /** Neutral sequence rules. Null restart means the previous level; -1 means never restart. */
@@ -109,6 +109,21 @@ object PdfNumbering {
             }
             result.toString().let { if (format == PdfNumberFormat.LOWER_ROMAN) it.lowercase(Locale.ROOT) else it }
         }
+        PdfNumberFormat.HEBREW_NUMERAL -> hebrewNumeral(value)
         PdfNumberFormat.BULLET -> throw IllegalArgumentException("Bullet ancestors cannot form numeric labels")
     }
+
+    private fun hebrewNumeral(value: Int): String {
+        require(value in 1..299) { "Hebrew numbering is outside the qualified range" }
+        val hundreds = listOf("", "ק", "ר")[value / 100]
+        val remainder = value % 100
+        val lower = when (remainder) {
+            15 -> "טו"
+            16 -> "טז"
+            else -> listOf("", "י", "כ", "ל", "מ", "נ", "ס", "ע", "פ", "צ")[remainder / 10] +
+                listOf("", "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט")[remainder % 10]
+        }
+        return hundreds + lower
+    }
+
 }

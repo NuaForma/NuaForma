@@ -42,6 +42,16 @@ class PdfNumberingTest {
         assertEquals(listOf("I","1.1","1.2"),resolve(listOf(rule("%1",PdfNumberFormat.UPPER_ROMAN),rule("%1.%2",PdfNumberFormat.LOWER_LETTER,legal=true)),listOf(0,1,1)))
     }
 
+    @Test fun `Hebrew list values follow Word numeral construction with a bounded range`() {
+        fun numbers(start: Int, count: Int) =
+            resolve(listOf(rule("%1)", PdfNumberFormat.HEBREW_NUMERAL, start)), List(count) { 0 })
+        assertEquals(listOf("א)", "ב)", "ג)"), numbers(1, 3))
+        assertEquals(listOf("יד)", "טו)", "טז)", "יז)"), numbers(14, 4))
+        assertEquals(listOf("צט)", "ק)", "קא)"), numbers(99, 3))
+        assertThrows(IllegalArgumentException::class.java) { numbers(0, 1) }
+        assertThrows(IllegalArgumentException::class.java) { numbers(300, 1) }
+    }
+
     @Test fun `definitions snapshot inputs and returned values cannot be mutated`() {
         val levels=mutableListOf(rule("%1"));val definition=PdfListDefinition("list",levels);levels.clear()
         val values=PdfNumbering.resolve(listOf(definition),listOf(PdfListStep("list",0)))

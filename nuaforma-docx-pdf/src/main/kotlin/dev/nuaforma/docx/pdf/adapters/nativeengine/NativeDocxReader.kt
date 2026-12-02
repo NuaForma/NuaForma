@@ -1220,7 +1220,14 @@ internal class NativeDocxReader(
             val alignment = if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT) when (geometry.alignment) {
                 PdfAlignment.LEFT -> PdfAlignment.RIGHT; PdfAlignment.RIGHT -> PdfAlignment.LEFT; PdfAlignment.CENTER -> PdfAlignment.CENTER; PdfAlignment.JUSTIFY -> PdfAlignment.JUSTIFY
             } else geometry.alignment
-            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || geometry.left == 0f && geometry.right == 0f, "RTL source indentation is not qualified")
+            val rtlList = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null &&
+                !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
+            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || geometry.left == 0f && geometry.right == 0f,
+                "RTL source indentation is not qualified")
+            if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null)
+                check(rtlList, "RTL lists require ordinary body text")
+            val leftIndent = if (rtlList) geometry.right else geometry.left
+            val rightIndent = if (rtlList) geometry.left else geometry.right
             val pageOffset = if (geometry.mirror) {
                 check(label == null && content.none { it is PdfTab } && contents == null && geometry.direction != PdfTextDirection.RIGHT_TO_LEFT,
                     "Mirrored lists, tab stops, contents and RTL indentation are not qualified")
@@ -1293,7 +1300,7 @@ internal class NativeDocxReader(
                     .withDecimalPolicy(PdfDecimalTabPolicy.FIRST_NUMBER, if (decimalSeparator == ",") "." else ",")
                 else -> null
             }
-            return PdfParagraph(content, geometry.before, geometry.after, PdfParagraphFormat(alignment, geometry.left, geometry.right,
+            return PdfParagraph(content, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
                 tabs, geometry.automatic, geometry.direction), label,
