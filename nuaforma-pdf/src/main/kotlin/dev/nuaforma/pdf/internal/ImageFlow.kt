@@ -89,9 +89,13 @@ internal object ImageFlow {
             else BoxLayouter.layout(it, page, frameOrigin, measurer)
         }
         val frameExclusion = frame?.let {
-            val padding = it.box.wrapPadding
-            val area = Exclusion(it.x - padding.left, it.top - padding.top, it.x + it.box.width + padding.right,
-                it.top + it.box.height + padding.bottom, PdfImageWrap.BOTH)
+            val box = it.box
+            val padding = box.wrapPadding
+            val insets = box.wrapInsets
+            val area = Exclusion(it.x + box.width * (insets?.left ?: 0f) - padding.left,
+                it.top + box.height * (insets?.top ?: 0f) - padding.top,
+                it.x + box.width * (1f - (insets?.right ?: 0f)) + padding.right,
+                it.top + box.height * (1f - (insets?.bottom ?: 0f)) + padding.bottom, PdfImageWrap.BOTH)
             if (area.top < frameOrigin - .001f || area.bottom > bottom + .001f)
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
             area

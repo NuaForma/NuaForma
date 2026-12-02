@@ -85,6 +85,18 @@ class PdfAnchoredImageTest {
         assertEquals("List label or suffix tab is outside the initial text region beside a floating image", error.message)
     }
 
+    @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val frame = PdfTextBox(130f, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        fun thirdLineEnd(box: PdfTextBox): Float = layout(listOf(paragraph("Before"), box, owner)).single().elements
+            .filterIsInstance<PositionedText>().filter { it.logicalOwner == "owner" }.groupBy { it.baseline }
+            .values.elementAt(2).maxOf { it.x + it.text.length * 5f }
+        assertTrue(thirdLineEnd(frame) <= 130f)
+        assertTrue(thirdLineEnd(frame.withWrapInsets(PdfRectangularWrapInsets(0f, 0f, .5f, 0f))) > 130f)
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

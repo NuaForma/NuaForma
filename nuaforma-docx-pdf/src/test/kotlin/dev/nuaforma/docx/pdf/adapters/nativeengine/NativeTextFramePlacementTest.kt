@@ -189,14 +189,19 @@ class NativeTextFramePlacementTest {
         val fixed = drawing(4_953_000)
         val automatic = fixed.replace("<a:noAutofit/>", "<a:spAutoFit/>")
             .replace("""cy="508000"""", """cy="635"""")
+        val contour = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="10800"/><wp:lineTo x="21600" y="10800"/><wp:lineTo x="21600" y="0"/>
+            <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
+        val cutout = automatic.replace("""<wp:wrapSquare wrapText="bothSides"/>""", contour)
         val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
-        for ((box, autofit) in listOf(fixed to null, automatic to PdfTextBoxAutoFit.HEIGHT)) {
+        for (box in listOf(fixed, automatic, cutout)) {
             val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
                 .read(PdfFixture.zip(source + (part to payloadFor(box).toByteArray())))
             val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
             assertEquals(390f, frame.left, .001f)
             assertEquals(PdfBoxWrap.BOTH, frame.wrap)
-            assertEquals(autofit, frame.autoFit)
+            assertEquals(if (box == fixed) null else PdfTextBoxAutoFit.HEIGHT, frame.autoFit)
+            assertEquals(if (box == cutout) PdfRectangularWrapInsets(0f, 0f, .5f, 0f) else null, frame.wrapInsets)
             assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == frame.anchorParagraphId })
             Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
                 assertEquals(1, pdf.numberOfPages)
@@ -206,6 +211,7 @@ class NativeTextFramePlacementTest {
             }
         }
         rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
+        rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach the right margin")
     }
 
     @Test

@@ -448,7 +448,15 @@ sealed interface PdfBlock { val semantics: PdfBlockSemantics? get() = null }
 enum class PdfBoxAnchor { PAGE, PARAGRAPH }
 enum class PdfBoxWrap { NONE, TOP_BOTTOM, BOTH }
 
-/** Size an unrotated, nonwrapping frame after template evaluation. */
+/** Insets from a frame's measured outer rectangle for text wrapping, as fractions of its width or height. */
+data class PdfRectangularWrapInsets(val top: Float, val right: Float, val bottom: Float, val left: Float) {
+    init {
+        require(listOf(top, right, bottom, left).all { it.isFinite() && it >= 0f } &&
+            left + right < 1f && top + bottom < 1f) { "Frame wrap insets leave no exclusion area" }
+    }
+}
+
+/** Size an unrotated frame after template evaluation. */
 enum class PdfTextBoxAutoFit { HEIGHT, WIDTH_AND_HEIGHT }
 
 /** Optional alignment to a physical page edge after the frame dimensions are known. */
@@ -481,6 +489,7 @@ class PdfTextBox private constructor(
     val wrapPadding: PdfMargins,
     /** Semantic ID of the body paragraph that determines the anchor page and vertical origin. */
     val anchorParagraphId: String?,
+    val wrapInsets: PdfRectangularWrapInsets? = null,
 ) : PdfBlock {
 
     @JvmOverloads constructor(left: Float, top: Float, width: Float, height: Float,
@@ -492,29 +501,34 @@ class PdfTextBox private constructor(
     ) : this(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, null, null, null, false, null, noInlinePadding, noInlinePadding, null)
 
     fun withDrawingOrder(order: PdfDrawingOrder?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
 
     fun withAutoFit(mode: PdfTextBoxAutoFit?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
 
     fun withPageAlignment(alignment: PdfTextBoxPageAlignment?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
 
     /** Permit text beyond the frame's inner padding when its placement can safely retain the overflow. */
     fun withVisibleTextOverflow(enabled: Boolean): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
 
-    /** Extra vertical clearance around a fixed frame that excludes body text across the line. */
+    /** Additional clearance around the frame's text exclusion, in points. */
     fun withWrapPadding(padding: PdfMargins): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
         anchor, rotation, this.padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit,
-        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId)
+        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId, wrapInsets)
+
+    fun withWrapInsets(insets: PdfRectangularWrapInsets?): PdfTextBox = if (insets == wrapInsets) this else
+        PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
+            wrapPadding, anchorParagraphId, insets)
 
     fun withAnchorParagraph(id: String?): PdfTextBox = if (id == anchorParagraphId) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id, wrapInsets)
 
     internal fun resolvedSize(width: Float, height: Float): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
 
     private companion object {
         val noInlinePadding = PdfMargins(0f, 0f, 0f, 0f)
@@ -524,7 +538,7 @@ class PdfTextBox private constructor(
     @JvmOverloads
     fun withInlineParagraph(paragraph: PdfParagraph?, padding: PdfMargins = noInlinePadding): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, this.padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId, wrapInsets)
 
     internal fun positionedInline(left: Float, top: Float): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, PdfBoxAnchor.PAGE, rotation, padding, fill, border,
@@ -545,6 +559,7 @@ class PdfTextBox private constructor(
             (wrapPadding == noInlinePadding || wrap != PdfBoxWrap.NONE) &&
             wrapPadding.top + height + wrapPadding.bottom <= 14_400f &&
             wrapPadding.left + width + wrapPadding.right <= 14_400f) { "Invalid frame wrap clearance" }
+        require(wrapInsets == null || wrap == PdfBoxWrap.BOTH) { "Frame wrap insets require side wrapping" }
         require(inlineParagraph == null || anchor == PdfBoxAnchor.PARAGRAPH && left == 0f && top == 0f &&
             wrap == PdfBoxWrap.NONE && rotation == 0f && autoFit == null && pageAlignment == null &&
             (!visibleTextOverflow || verticalAlignment == PdfVerticalAlignment.TOP)) {
