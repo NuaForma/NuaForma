@@ -13,6 +13,8 @@ import javax.xml.namespace.QName
 internal class WordMarkupCompatibility(private val context: GenerationContext) {
     private val compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
     private val settings = QName("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "settings")
+    // The WPS namespace is matched as a literal QName. No connection is opened.
+    @Suppress("kotlin:S5332")
     private val wpsLayoutVersion = QName("http://www.wps.cn/officeDocument/2013/wpsCustomData", "typoFeatureVersion")
     private val understood = setOf(
         "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
