@@ -140,6 +140,10 @@ class NativePageNumberGalleryTest {
             changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
                 .replace("fr-CA", "bad locale")
         }
+        support.rejectChanged(source, "word/footer1.xml", "sdt") {
+            changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
+                .replaceFirst("""<w:color w:val="7030A0"/>""", """<w:color w:val="7030A0" w:themeColor="text1"/>""")
+        }
     }
 
     @Test
@@ -184,7 +188,7 @@ class NativePageNumberGalleryTest {
     }
 
     private fun gallery(content: String, position: String, id: Int): String =
-        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/><w:lang w:val="fr-CA"/></w:rPr>""" +
+        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/><w:lang w:val="fr-CA"/><w:color w:val="7030A0"/></w:rPr>""" +
             """<w:id w:val="$id"/><w:docPartObj><w:docPartGallery w:val="Page Numbers ($position of Page)"/><w:docPartUnique/></w:docPartObj>""" +
             """</w:sdtPr><w:sdtEndPr><w:rPr><w:noProof/><w:b w:val="1"/><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsiaTheme="minorHAnsi" w:cstheme="minorBidi"/>""" +
             """<w:color w:val="000000" w:themeColor="text1"/><w:lang w:eastAsia="en-US"/></w:rPr></w:sdtEndPr><w:sdtContent>$content</w:sdtContent></w:sdt>"""
