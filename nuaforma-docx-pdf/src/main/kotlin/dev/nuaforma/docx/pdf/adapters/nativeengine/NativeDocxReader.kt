@@ -1398,8 +1398,7 @@ internal class NativeDocxReader(
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
-            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, isolatedBodyPicture: Boolean = false,
-            singleBodyPicture: Boolean = false): PdfAnchoredImage {
+            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1488,8 +1487,8 @@ internal class NativeDocxReader(
             source.current = wrap
             val tightContour = wrap.name.localPart == "wrapTight"
             val throughContour = wrap.name.localPart == "wrapThrough"
-            val bodyContour = !pageBand && vertical.second == PdfBoxAnchor.PARAGRAPH &&
-                ((tightContour && isolatedBodyPicture) || (throughContour && singleBodyPicture))
+            val bodyContour = (tightContour || throughContour) && !pageBand && singleBodyPicture &&
+                vertical.second == PdfBoxAnchor.PARAGRAPH
             val wrapInsets = if (bodyContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
@@ -1541,7 +1540,11 @@ internal class NativeDocxReader(
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.05f
                 val contourRounding = bodyContour && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.25f && padding.bottom == 0f
-                if (policy != PdfImageWrap.NONE && !tinyBottom && !contourRounding && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                // A plain picture can save its right/bottom contour inset a second time as an effect extent.
+                val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
+                    wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
+                    kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
+                if (policy != PdfImageWrap.NONE && !tinyBottom && !contourRounding && !repeatedContourInset && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
@@ -3406,9 +3409,7 @@ internal class NativeDocxReader(
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
                             val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
-                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture,
-                                isolatedBodyPicture = singleBodyPicture && unprintedBand(listOf(paragraph)),
-                                singleBodyPicture = singleBodyPicture)
+                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
                         })
                     }
                     "tbl" -> listOf(readTable(block, partRelations, fields))
