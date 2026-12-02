@@ -70,11 +70,12 @@ internal object TableLayouter {
             source.widthPolicy == PdfTableWidthPolicy.FIXED && source.alignment == PdfTableAlignment.LEFT &&
                 source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
                 styles.all { it.color == outline.color && it.width in outline.width..(2 * outline.width) } &&
-                table.rows.all { row -> row.cells.all { cell ->
-                    cell.borders?.let { edges ->
-                        edges.left?.border == outline && edges.right?.border == outline &&
-                            listOf(edges.top, edges.bottom, edges.left, edges.right).all { it?.lineStyle == PdfLineStyle.SOLID }
-                    } == true
+                table.rows.all { row -> row.cells.isNotEmpty() && row.cells.all { cell ->
+                    cell.rowSpan <= 8 && cell.continuationSideBorders.isEmpty() &&
+                        cell.borders?.let { edges ->
+                            edges.left?.border == outline && edges.right?.border == outline &&
+                                listOf(edges.top, edges.bottom, edges.left, edges.right).all { it?.lineStyle == PdfLineStyle.SOLID }
+                        } == true
                 } }
         } == true
         val separatedHorizontalRows = customBorders && complex && !consistentBorders && depth == 0 && !band &&
@@ -88,7 +89,7 @@ internal object TableLayouter {
                         row.cells.all { it.borders == edges }
                 }) && table.rows.all { row ->
                 row.omittedLeadingColumns == 0 && (row.omittedTrailingColumns == 0 || savedOmittedGrid) && row.continuationParagraph == null &&
-                    row.cells.all { it.rowSpan == 1 && it.borders != null && it.blocks.all { block -> block is PdfParagraph } }
+                row.cells.all { (it.rowSpan == 1 || savedFullWidthBorderGrid) && it.borders != null && it.blocks.all { block -> block is PdfParagraph } }
             }
         val equalWidthHorizontalMerges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
             source.widthPolicy == PdfTableWidthPolicy.FIXED && source.repeatedHeaderRows == 0 &&
@@ -293,23 +294,24 @@ internal object TableLayouter {
     }
 
     private fun resolvedHorizontalInsets(table: PdfTable): List<Float> {
-        var previousBottom = arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size)
-        return table.rows.map { row ->
-            val nextBottom = arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size)
-            var result = table.border?.width ?: 0f
-            var column = row.omittedLeadingColumns
-            for (cell in row.cells) {
-                val edges = requireNotNull(cell.borders)
-                val top = edges.top
-                repeat(cell.columnSpan) {
-                    val previous = previousBottom[column]
-                    val winner = if (previous != null && (top == null || previous.priority >= top.priority)) previous else top
-                    result = maxOf(result, winner?.border?.width ?: 0f)
-                    nextBottom[column] = edges.bottom
-                    column++
-                }
+        val tops = Array(table.rows.size) { arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size) }
+        val bottoms = Array(table.rows.size) { arrayOfNulls<PdfEdgeStroke>(table.columnWidths.size) }
+        for (placement in table.placements()) {
+            val borders = requireNotNull(placement.cell.borders)
+            val lastRow = placement.row + placement.cell.rowSpan - 1
+            for (column in placement.column until placement.column + placement.cell.columnSpan) {
+                tops[placement.row][column] = borders.top
+                bottoms[lastRow][column] = borders.bottom
             }
-            previousBottom = nextBottom
+        }
+        return table.rows.indices.map { row ->
+            var result = table.border?.width ?: 0f
+            for (column in table.columnWidths.indices) {
+                val top = tops[row][column]
+                val previous = bottoms.getOrNull(row - 1)?.get(column)
+                val winner = if (previous != null && (top == null || previous.priority >= top.priority)) previous else top
+                result = maxOf(result, winner?.border?.width ?: 0f)
+            }
             result
         }
     }

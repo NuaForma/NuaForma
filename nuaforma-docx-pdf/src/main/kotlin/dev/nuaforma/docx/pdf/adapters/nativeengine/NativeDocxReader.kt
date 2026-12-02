@@ -2737,12 +2737,15 @@ internal class NativeDocxReader(
                     !hasRaisedCellBorders && declarations.values.all { it.value("val") == "single" } &&
                     cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
                     styles.all { it.color == border.color && it.width in border.width..(2 * border.width) } &&
-                    !hasVerticalMerges && headerFlags.none { it } && rows.size > 1 &&
+                    headerFlags.none { it } && rows.size > 1 &&
                     rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
-                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
-                        cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
-                            edges.top != null && edges.bottom != null } == true && cell.blocks.all { it is PdfParagraph }
-                    } } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
+                    rows.all { row ->
+                        row.exactHeight == null && row.continuationParagraph == null && row.cells.isNotEmpty() && row.cells.all { cell ->
+                            cell.rowSpan <= 8 && cell.continuationSideBorders.isEmpty() && cell.blocks.all { it is PdfParagraph } &&
+                                cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
+                                    edges.top != null && edges.bottom != null } == true
+                        }
+                    } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -2922,10 +2925,17 @@ internal class NativeDocxReader(
                 savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
             val layoutRows = if (savedFullWidthBorderGrid) {
                 val defaultWidth = requireNotNull(border).width
+                val bottomWidths = FloatArray(rows.size) { defaultWidth }
+                rows.forEachIndexed { index, row ->
+                    for (cell in row.cells) {
+                        val lastRow = index + cell.rowSpan - 1
+                        bottomWidths[lastRow] = maxOf(bottomWidths[lastRow], cell.borders?.bottom?.border?.width ?: defaultWidth)
+                    }
+                }
                 rows.mapIndexed { index, row ->
                     val floor = row.minimumHeight
                     val topWidth = row.cells.maxOf { it.borders?.top?.border?.width ?: defaultWidth }
-                    val previousBottom = rows.getOrNull(index - 1)?.cells?.maxOf { it.borders?.bottom?.border?.width ?: defaultWidth }
+                    val previousBottom = bottomWidths.getOrNull(index - 1)
                     // The Word row minimum includes the winning stroke shared with the previous row.
                     if (floor != null && previousBottom != null && previousBottom > topWidth) {
                         source.current = rowNodes[index].one("trPr")?.one("trHeight") ?: rowNodes[index]

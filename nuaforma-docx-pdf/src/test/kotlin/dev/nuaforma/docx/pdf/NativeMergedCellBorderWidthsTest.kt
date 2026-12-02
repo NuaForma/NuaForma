@@ -113,23 +113,27 @@ class NativeMergedCellBorderWidthsTest {
         fun text(value: String) = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr>
             <w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="22"/></w:rPr>
             <w:t>$value</w:t></w:r></w:p>"""
-        fun cell(marker: String, percentage: Int, span: Int, edges: String): String {
+        fun cell(marker: String?, percentage: Int, span: Int, edges: String, verticalMerge: String = ""): String {
             val spanNode = if (span == 1) "" else """<w:gridSpan w:val="$span"/>"""
-            return """<w:tc><w:tcPr><w:tcW w:w="$percentage" w:type="pct"/>$spanNode<w:tcBorders>$edges</w:tcBorders></w:tcPr>${text(marker)}</w:tc>"""
+            val borderNodes = if (edges.isEmpty()) "" else "<w:tcBorders>$edges</w:tcBorders>"
+            return """<w:tc><w:tcPr><w:tcW w:w="$percentage" w:type="pct"/>$spanNode$verticalMerge$borderNodes</w:tcPr>${marker?.let(::text) ?: "<w:p/>"}</w:tc>"""
         }
         fun row(vararg cells: String) = """<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr>${cells.joinToString("")}</w:tr>"""
-        fun fixture(wideBottom: Boolean, wideTop: Boolean, firstPercent: Int = 1224, right: Int = 4): ByteArray {
+        fun fixture(wideBottom: Boolean, wideTop: Boolean, firstPercent: Int = 1224, right: Int = 4, vertical: Boolean = false): ByteArray {
             val outline = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") { edge(it, 4) }
             val grid = listOf(2560, 2668, 2399, 2829).joinToString("") { """<w:gridCol w:w="$it"/>""" }
             val upper = edge("top", 8) + edge("bottom", if (wideBottom) 8 else 4) + edge("right", right)
             val lower = edge("top", if (wideTop) 8 else 4)
+            val first = cell("UPPER0", firstPercent, 1, upper, if (vertical) """<w:vMerge w:val="restart"/>""" else "")
+            val second = if (vertical) row(cell(null, 1224, 1, "", "<w:vMerge/>"), cell("LOWER0", 2423, 2, lower),
+                cell("LOWER1", 1353, 1, lower)) else row(cell("LOWER0", 2500, 2, lower), cell("LOWER1", 2500, 2, lower))
             val xml = document.substringBefore("<w:body>") + """<w:body><w:tbl><w:tblPr>
                 <w:tblW w:w="5000" w:type="pct"/><w:tblBorders>$outline</w:tblBorders><w:tblLayout w:type="autofit"/>
                 <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>
                 <w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar>
                 </w:tblPr><w:tblGrid>$grid</w:tblGrid>
-                ${row(cell("UPPER0", firstPercent, 1, upper), cell("UPPER1", 2423, 2, upper), cell("UPPER2", 1353, 1, upper))}
-                ${row(cell("LOWER0", 2500, 2, lower), cell("LOWER1", 2500, 2, lower))}</w:tbl>${text("AFTER_TABLE")}
+                ${row(first, cell("UPPER1", 2423, 2, upper), cell("UPPER2", 1353, 1, upper))}
+                $second</w:tbl>${text("AFTER_TABLE")}
                 <w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
                 <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>
                 </w:sectPr></w:body></w:document>"""
@@ -150,6 +154,11 @@ class NativeMergedCellBorderWidthsTest {
             assertThrows(GenerationException::class.java) { support.generate(request, "standard", output) }
             assertEquals(0, output.size())
         }
+        val merged = paint(fixture(wideBottom = true, wideTop = false, vertical = true))
+        fun hasInk(image: java.awt.image.BufferedImage, x: Int) = (132..138).any { row -> (image.getRGB(x, row) and 255) < 64 }
+        assertTrue(hasInk(expected, 200))
+        assertFalse(hasInk(merged, 200), "The shared horizontal rule must stop before the vertical merge")
+        assertTrue(hasInk(merged, 400), "The rule remains visible across the adjacent horizontal merge")
     }
 
     private fun source(
