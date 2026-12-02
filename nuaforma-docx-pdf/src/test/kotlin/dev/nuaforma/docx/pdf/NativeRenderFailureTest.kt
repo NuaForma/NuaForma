@@ -76,11 +76,13 @@ class NativeRenderFailureTest {
     }
 
     @Test
-    fun `contents tab and Roman layout reasons reach the development diagnostic`() {
+    fun `contents tab Roman and floating image layout reasons reach the development diagnostic`() {
         val reasons = listOf(
             PdfFailureCode.UNSUPPORTED_TEXT to "Contents entries require visible body paragraphs",
             PdfFailureCode.UNSUPPORTED_TEXT to "Centered tab fields require their explicit stops in order",
             PdfFailureCode.RESOURCE_LIMIT to "Roman page-number range exceeded",
+            PdfFailureCode.UNSUPPORTED_TEXT to "Keep with next beside a floating image is not qualified",
+            PdfFailureCode.UNSUPPORTED_TEXT to "Tabs beside a floating image are not qualified",
         )
         for ((code, reason) in reasons) {
             val failure = PdfRenderException(code, reason)

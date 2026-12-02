@@ -50,6 +50,25 @@ class PdfAnchoredImageTest {
         assertTrue(explicit.first().elements.none { it is PositionedImage })
     }
 
+    @Test fun `floating image flow reports the specific conflicting paragraph feature`() {
+        val anchor = PdfAnchoredImage(image(), 20f, 0f)
+        val text = PdfTextRun("anchor", style)
+        val base = paragraph(text.text, listOf(anchor))
+        val cases = listOf(
+            base.copy(format = PdfParagraphFormat(keepWithNext = true)) to "Keep with next beside a floating image is not qualified",
+            base.copy(format = PdfParagraphFormat(keepLines = true)) to "Keep lines together beside a floating image is not qualified",
+            base.copy(format = PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT)) to "Right-to-left text beside a floating image is not qualified",
+            base.copy(runs = listOf(PdfTab(style), text)) to "Tabs beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfLineBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfImageRun(image()), text)) to "Inline drawings beside a floating image are not qualified",
+        )
+        for ((paragraph, message) in cases) {
+            val error = assertThrows(PdfRenderException::class.java) { layout(listOf(paragraph)) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+            assertEquals(message, error.message)
+        }
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

@@ -9,8 +9,21 @@ internal object ImageFlow {
 
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int): Float {
-        if (p.format.keepWithNext || p.format.keepLines || p.listLabel != null || p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || p.runs.any { it !is PdfTextRun })
-            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Floating image paragraphs with keeps, lists, RTL text or inline objects are not qualified")
+        val restriction = when {
+            p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
+            p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
+            p.listLabel != null -> "List labels beside a floating image are not qualified"
+            p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left text beside a floating image is not qualified"
+            else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
+                is PdfTab -> "Tabs beside a floating image are not qualified"
+                is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
+                is PdfImageRun, is PdfVectorRun -> "Inline drawings beside a floating image are not qualified"
+                is PdfNoteCall, is PdfNoteLabel -> "Note calls or labels beside a floating image are not qualified"
+                is PdfPageField, is PdfReferenceField, is PdfSequenceField -> "Field results beside a floating image are not qualified"
+                is PdfTextRun, null -> null
+            }
+        }
+        if (restriction != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, restriction)
         if (p.borders != null || p.lines.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph borders and lines beside floating images are not qualified")
         if (p.background != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds beside floating images are not qualified")
         val clean = p.copy(spaceBefore = 0f, spaceAfter = 0f, anchoredImages = emptyList(), borders = null, lines = emptyList())
