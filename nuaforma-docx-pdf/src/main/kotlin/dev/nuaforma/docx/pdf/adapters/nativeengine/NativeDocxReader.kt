@@ -1793,11 +1793,14 @@ internal class NativeDocxReader(
                 tableBorders.entries.none { (side, stroke) -> side != "bottom" && stroke != null }
             val bandCells = rowNodes.singleOrNull()?.elements()?.filter { it.name.localPart == "tc" }.orEmpty()
             val bandCellWidth = bandCells.singleOrNull()?.one("tcPr")?.one("tcW")
+            val savedSingleBandWidth = fields && widths.size == 1 && automaticLayout && tableWidth?.value("type") == "dxa" &&
+                preferredTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .01f } == true &&
+                WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)
             val singleBandRule = fields && modernTableAlignment && depth == 0 && widths.size == 1 &&
                 !regions.active && position == null && alignment == PdfTableAlignment.LEFT &&
                 tableBorders["top"] != null && tableBorders.none { (side, stroke) -> side != "top" && stroke != null } &&
                 bandCellWidth?.value("type") == "dxa" && bandCellWidth.value("w") == grid?.elements()?.single()?.value("w") &&
-                (tableWidth?.value("type") == "dxa" && !automaticLayout ||
+                (savedSingleBandWidth || tableWidth?.value("type") == "dxa" && !automaticLayout ||
                     tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0")
             val multiBandRule = fields && modernTableAlignment && depth == 0 && widths.size in 2..8 &&
                 bandCells.size == widths.size && position == null && alignment == PdfTableAlignment.LEFT &&
@@ -2691,7 +2694,8 @@ internal class NativeDocxReader(
             val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
             val savedGridOverflow = if (savedOverhangingGrid &&
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
-            val pageBandOverflow = if (fixedBandBorderGrid && savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
+            val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
+                savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
             return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
