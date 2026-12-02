@@ -265,3 +265,5 @@ A positively indented, left-aligned Word table can retain its automatic layout d
 ## Bottom-to-top cell text
 
 A fixed body table can use `w:textDirection` values `btLr` or `lr` for a single top-aligned text paragraph. Paragraph alignment applies along the rotated reading direction. The cell margins, grid, shading and borders remain in the page coordinate system. Merged cells keep the origin's direction and the rotated text stays on one page. Other vertical writing modes and rotated content requiring wrapping remain unqualified. [Word table text directions](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/ad8ec7f9-73a3-41aa-b193-562caeda1103)
+
+In ordinary flat body tables, fixed row heights can retain visible text when all content fits the saved physical row. The formatter reports the required and available heights when the text would otherwise be clipped.

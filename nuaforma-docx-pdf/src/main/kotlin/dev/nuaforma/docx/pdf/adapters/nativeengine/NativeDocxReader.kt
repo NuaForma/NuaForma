@@ -2559,11 +2559,13 @@ internal class NativeDocxReader(
                     check(!fields && depth == 0 && position == null && !hasVerticalMerges && leading == 0 && trailing == 0,
                         "Exact row heights require a flat body table")
                     resolved.map { cell ->
-                        val blank = cell.blocks.singleOrNull() as? PdfParagraph
-                        check(cell.columnSpan == 1 && blank != null && blank.runs.all { it is PdfTextRun && it.text.all { character -> character == ' ' } } &&
-                            blank.endDestinations.isEmpty() && !blank.format.keepWithNext,
-                            "Exact row heights require plain empty cells")
-                        try {
+                        val paragraph = cell.blocks.singleOrNull() as? PdfParagraph
+                        check(cell.columnSpan == 1 && paragraph != null && paragraph.runs.all { it is PdfTextRun && it.navigation == null } &&
+                            paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
+                            paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null,
+                            "Exact row heights require one ordinary text paragraph per cell")
+                        if (requireNotNull(paragraph).runs.any { (it as PdfTextRun).text.any { character -> character != ' ' } }) cell
+                        else try {
                             cell.withOmittedTrailingEmptyParagraph(true)
                         } catch (_: IllegalArgumentException) {
                             reject("Exact row heights require plain empty cells")
@@ -2574,6 +2576,7 @@ internal class NativeDocxReader(
                 val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells,
                     splitOversized = !exact && !rotatedCells, minimumHeight = minimum)
                     .withOmittedColumns(leading, trailing)
+                    .withExactHeight(minimum.takeIf { exact })
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row
             }
             val firstSplittableRow = rows.indexOfFirst { it.allowSplit }

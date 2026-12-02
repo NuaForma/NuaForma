@@ -288,21 +288,26 @@ class PdfTableCell private constructor(
 /** Optional physical row-advance floor in points, including the cell frame; null retains natural sizing. */
 class PdfTableRow private constructor(cells: List<PdfTableCell>, val allowSplit: Boolean,
     val splitOversized: Boolean, val minimumHeight: Float?, val omittedLeadingColumns: Int, val omittedTrailingColumns: Int,
-    val continuationParagraph: PdfParagraph?, val continuationTopBorder: Float) {
+    val continuationParagraph: PdfParagraph?, val continuationTopBorder: Float, val exactHeight: Float?) {
     @JvmOverloads
     constructor(cells: List<PdfTableCell>, allowSplit: Boolean = false, splitOversized: Boolean = false,
-        minimumHeight: Float? = null) : this(cells, allowSplit, splitOversized, minimumHeight, 0, 0, null, 0f)
+        minimumHeight: Float? = null) : this(cells, allowSplit, splitOversized, minimumHeight, 0, 0, null, 0f, null)
+
+    /** Keep a row at its physical height when all its content fits without clipping. */
+    fun withExactHeight(points: Float?): PdfTableRow =
+        if (points == exactHeight) this else PdfTableRow(cells, allowSplit, splitOversized,
+            minimumHeight, omittedLeadingColumns, omittedTrailingColumns, continuationParagraph, continuationTopBorder, points)
 
     /** The omitted slots reserve their physical grid width without owning a cell. */
     fun withOmittedColumns(leading: Int, trailing: Int): PdfTableRow =
         if (leading == omittedLeadingColumns && trailing == omittedTrailingColumns) this
         else PdfTableRow(cells, allowSplit, splitOversized, minimumHeight, leading, trailing,
-            continuationParagraph, continuationTopBorder)
+            continuationParagraph, continuationTopBorder, exactHeight)
 
     /** Preserve the blank line and top clearance of a row covered by a vertical merge. */
     fun withMergedCellContinuation(paragraph: PdfParagraph?, topBorder: Float): PdfTableRow =
         PdfTableRow(cells, allowSplit, splitOversized, minimumHeight, omittedLeadingColumns, omittedTrailingColumns,
-            paragraph, topBorder)
+            paragraph, topBorder, exactHeight)
 
     val cells: List<PdfTableCell> = Collections.unmodifiableList(ArrayList(cells))
     init {
@@ -319,6 +324,8 @@ class PdfTableRow private constructor(cells: List<PdfTableCell>, val allowSplit:
             "A merged row continuation must be blank and owned by its origin cell"
         }
         require(minimumHeight == null || minimumHeight.isFinite() && minimumHeight in 0f..14_400f) { "Invalid minimum row height" }
+        require(exactHeight == null || exactHeight.isFinite() && exactHeight in 0f..14_400f &&
+            !allowSplit && !splitOversized && (minimumHeight ?: 0f) <= exactHeight) { "Invalid exact row height" }
     }
 }
 

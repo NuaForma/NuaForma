@@ -579,7 +579,7 @@ internal object FlowLayouter {
                         }
                     })
                 }
-                PdfTableRow(cells, row.allowSplit, row.splitOversized, row.minimumHeight)
+                PdfTableRow(cells, row.allowSplit, row.splitOversized, row.minimumHeight).withExactHeight(row.exactHeight)
                     .withOmittedColumns(row.omittedLeadingColumns, row.omittedTrailingColumns)
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
             }

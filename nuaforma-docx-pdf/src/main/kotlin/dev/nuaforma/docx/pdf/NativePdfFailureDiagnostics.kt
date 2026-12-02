@@ -70,6 +70,7 @@ internal object NativePdfFailureDiagnostics {
         "Rotated cell text exceeds its available height",
         "Rotated cell line exceeds its available width",
         "Cell content width is below the layout minimum",
+        "Cell content exceeds its fixed row height",
         "Table exceeds its containing width",
         "Table exceeds its physical left boundary",
         "Table exceeds its physical right boundary",

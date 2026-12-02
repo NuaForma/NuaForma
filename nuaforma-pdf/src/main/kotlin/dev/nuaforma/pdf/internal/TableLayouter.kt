@@ -97,7 +97,13 @@ internal object TableLayouter {
         val topInsets = if (separatedHorizontalRows) resolvedHorizontalInsets(table) else table.rows.map { row ->
             maxOf(table.border?.width ?: 0f, row.cells.maxOfOrNull { it.borders?.top?.border?.width ?: 0f } ?: 0f)
         }
-        val heights = MutableList(table.rows.size) { table.rows[it].minimumHeight ?: 0f }
+        val heights = MutableList(table.rows.size) { table.rows[it].exactHeight ?: table.rows[it].minimumHeight ?: 0f }
+        fun grow(row: Int, needed: Float) {
+            val exact = table.rows[row].exactHeight
+            if (exact == null) heights[row] = maxOf(heights[row], needed)
+            else if (needed > exact + .001f)
+                overflow("Cell content exceeds its fixed row height; required=$needed pt; available=$exact pt")
+        }
         val canKeepParagraphs = !band && depth == 0 && table.repeatedHeaderRows == 0 &&
             table.rows.none { row -> row.omittedLeadingColumns != 0 || row.omittedTrailingColumns != 0 ||
                 row.cells.any { cell -> cell.rowSpan != 1 || cell.blocks.any { it !is PdfParagraph } } }
@@ -126,8 +132,8 @@ internal object TableLayouter {
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells require a fixed ordinary body table")
                 val rotated = BottomToTopCellText.measure(placement.cell, width, measurer)
                 val length = rotated?.length ?: 0f
-                if (placement.cell.rowSpan == 1) heights[placement.row] = maxOf(heights[placement.row], length + margins.top +
-                    margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f))
+                if (placement.cell.rowSpan == 1) grow(placement.row, length + margins.top + margins.bottom +
+                    if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f))
                 return@map Cell(placement, emptyList(), length, margins, emptyList(), rotated)
             }
             val pieces = mutableListOf<Piece>()
@@ -215,10 +221,12 @@ internal object TableLayouter {
                 }
             }
             val cellFrame = margins.top + margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f)
-            if (placement.cell.rowSpan == 1) heights[placement.row] = maxOf(heights[placement.row], top + cellFrame)
+            if (placement.cell.rowSpan == 1) grow(placement.row, top + cellFrame)
             Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start })
         }
-        heights.indices.forEach { if (heights[it] == 0f) heights[it] = if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[it] else frame }
+        for (row in heights.indices) if (heights[row] == 0f) {
+            grow(row, if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[row] else frame)
+        }
         for (cell in cells.filter { it.placement.cell.rowSpan > 1 }) {
             val end = cell.placement.row + cell.placement.cell.rowSpan
             val cellFrame = cell.margins.top + cell.margins.bottom + if (customBorders) topInsets[cell.placement.row] else (table.border?.width ?: 0f)
@@ -227,16 +235,16 @@ internal object TableLayouter {
             if (cell.placement.cell.rowSpan == 2 && continuation != null) {
                 PageLayouter.checkCancellation()
                 val start = cell.placement.row
-                heights[start] = maxOf(heights[start], cell.contentHeight + cellFrame)
+                grow(start, cell.contentHeight + cellFrame)
                 val horizontalMargins = cell.margins.left + cell.margins.right
                 val verticalMargins = cell.margins.top + cell.margins.bottom
                 val markHeight = FlowLayouter.paragraph(continuation, table.columnWidths.sum() - horizontalMargins, measurer).height()
                 val markSpace = continuation.spaceBefore + markHeight + continuation.spaceAfter + verticalMargins
-                heights[end - 1] = maxOf(heights[end - 1], markSpace + continuationRow.continuationTopBorder)
+                grow(end - 1, markSpace + continuationRow.continuationTopBorder)
                 continue
             }
             val deficit = cell.contentHeight + cellFrame - heights.subList(cell.placement.row, end).sum()
-            if (deficit > 0f) heights[end - 1] += deficit
+            if (deficit > 0f) grow(end - 1, heights[end - 1] + deficit)
         }
         val offsets = mutableListOf(0f)
         heights.forEach { offsets += offsets.last() + it }
