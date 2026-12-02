@@ -61,7 +61,7 @@ An invisible legacy paragraph frame with the qualified centered, text-relative g
 
 ## Built-in page-number galleries
 
-Word can store visible header or footer runs inside a [built-in document-part control](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.sdtcontentdocpartobject). The top and bottom page-number galleries retain their stored paragraphs and runs, including nested controls and existing page fields. The renderer reads the stored content from the document and recomputes the page number. Other galleries, bindings and unsupported metadata keep their source diagnostics.
+Word can store visible header or footer runs inside a [built-in document-part control](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.sdtcontentdocpartobject). The top and bottom page-number galleries retain their stored paragraphs and runs, including nested controls and existing page fields. The renderer reads the stored content from the document and recomputes the page number. Legacy insertion metadata may refer to the minor Latin theme when its two explicit Latin font families agree. The visible runs keep their own formatting. Other galleries, bindings and unsupported metadata keep their source diagnostics.
 
 ## Formatting repeated complex page fields
 
