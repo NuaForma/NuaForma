@@ -88,6 +88,24 @@ class NativeCustomContentsTest {
     }
 
     @Test
+    fun `blank styled headings keep their body formatting without becoming entries`() {
+        val style = """<w:pPr><w:pStyle w:val="Heading2"/></w:pPr>"""
+        val blankHeadings = "<w:p>$style</w:p>" + """<w:p>$style<w:r><w:t xml:space="preserve">  </w:t></w:r></w:p>""" +
+            "<w:p>$style<w:r><w:br/></w:r></w:p>"
+        val directBody = """<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Direct Body Heading</w:t></w:r></w:p>"""
+        val model = OwnEngineDocxReader().read(source("a4", """TOC \o &quot;1-2&quot;""", blankHeadings + directBody))
+        val paragraphs = model.blocks.filterIsInstance<PdfParagraph>()
+        assertEquals(8, paragraphs.size)
+        assertEquals(listOf(1, 1, 1), paragraphs.subList(4, 7).map { it.semantics?.level })
+        assertEquals(mapOf(requireNotNull(paragraphs[3].semantics).id to 0), paragraphs.first().contents?.entryLevels)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            val text = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+            assertTrue(text.contains("Ordinary Heading"), text)
+            assertFalse(text.contains("Direct Body Heading"), text)
+        }
+    }
+
+    @Test
     fun `custom contents preserve the page sequence line spacing policy`() {
         val parts = PdfFixture.unzip(source("a4", """TOC \t &quot;Other Detail;2&quot;""")).toMutableMap()
         val relationships = "word/_rels/document.xml.rels"

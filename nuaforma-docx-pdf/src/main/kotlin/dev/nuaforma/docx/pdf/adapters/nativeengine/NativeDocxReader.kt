@@ -3582,6 +3582,10 @@ internal class NativeDocxReader(
                     source.current = selection.field
                     activePart = provenance[selection.field] ?: "word/document.xml"
                     fun level(paragraph: PdfParagraph): Int? {
+                        // Word omits empty headings from the contents, including headings that only carry a break.
+                        if (paragraph.listLabel == null && paragraph.anchoredImages.isEmpty() && paragraph.runs.all { run ->
+                                run is PdfLineBreak || run is PdfPageBreak || run is PdfTextRun && run.text.isBlank()
+                            }) return null
                         val paragraphId = paragraph.semantics?.id
                         // Word uses the style's outline level in the TOC even when the paragraph overrides it.
                         val outlineLevel = if (selection.distinguishDirectOutlines) {
