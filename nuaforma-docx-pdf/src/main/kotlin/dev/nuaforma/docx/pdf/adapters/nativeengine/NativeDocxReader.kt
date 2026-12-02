@@ -437,7 +437,8 @@ internal class NativeDocxReader(
                         PdfLink.External(target)
                     } catch (invalid: IllegalArgumentException) {
                         val detail = when (invalid.message) {
-                            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS or mailto"
+                            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS, mailto or tel"
+                            "Invalid telephone link" -> "Invalid telephone hyperlink"
                             "Invalid link authority" -> "Invalid hyperlink authority"
                             "Encoded link URI exceeds the limit" -> "Encoded hyperlink exceeds the length limit"
                             else -> "Invalid hyperlink URI"

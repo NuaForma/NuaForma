@@ -60,11 +60,14 @@ class PdfStaticValidatorTest {
         for (action in listOf("Launch", "GoToR", "JavaScript", "SubmitForm", "UnknownAction")) {
             rejected(pdf(extra = listOf("<< /Type /Action /S /$action >>")))
         }
-        for (uri in listOf("file:///private", "ftp://example.invalid/file", "relative/path", "https://example.invalid/bad space")) {
+        for (uri in listOf("file:///private", "ftp://example.invalid/file", "relative/path", "https://example.invalid/bad space",
+            "tel://example.invalid/555", "tel:+1-202-555-0101%0D%0A", "tel:+1-202-555-0101#fragment",
+            "tel:+1-202-555-0101;unknown=42", "tel:+1-202-555-0101?query=value")) {
             rejected(pdf(extra = listOf("<< /S /URI /URI ($uri) >>")))
         }
         rejected(pdf(extra = listOf("<< /Type /Action /S /URI >>")))
-        for (uri in listOf("https://example.invalid", "http://example.invalid", "mailto:qa@example.invalid")) {
+        for (uri in listOf("https://example.invalid", "http://example.invalid", "mailto:qa@example.invalid",
+            "tel:+1-202-555-0101;ext=42", "tel:2025550101")) {
             validate(pdf(extra = listOf("<< /Type /Action /S /URI /URI ($uri) >>")))
         }
         validate(pdf(extra = listOf("<< /Type /Action /S /GoTo /D [3 0 R /Fit] >>")))
