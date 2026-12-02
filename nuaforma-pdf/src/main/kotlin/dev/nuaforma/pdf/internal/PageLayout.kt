@@ -749,9 +749,16 @@ internal object PageLayouter {
     ): Pair<Float, Float>? {
         val minimumHeight = p.minimumLineHeight
         val multiple = p.format.automaticLineSpacing?.multiple ?: if (minimumHeight != null || p.lineGridPitch != null) 1f else return null
+        val imagesOnly = p.runs.size <= 2 && p.runs.all { it is PdfImageRun }
         val vectorsOnly = p.runs.all { it is PdfInlineVector }
-        val objectHeight = (p.runs.singleOrNull() as? PdfImageRun)?.let { it.image.height + it.padding.top + it.padding.bottom } ?:
-            p.runs.takeIf { vectorsOnly }?.filterIsInstance<PdfInlineVector>()?.maxOfOrNull { it.advanceHeight }
+        val objectHeight = when {
+            imagesOnly -> p.runs.maxOf {
+                it as PdfImageRun
+                it.image.height + it.padding.top + it.padding.bottom
+            }
+            vectorsOnly -> p.runs.maxOf { (it as PdfInlineVector).advanceHeight }
+            else -> null
+        }
         if (objectHeight != null) {
             val minimum = (p.minimumLineStyle ?: tabbedPictureFont)?.let { measurer.measure("", it) }
             val fontBaseline = (minimum?.naturalAscent ?: 0f) + (minimum?.lineGap ?: 0f)

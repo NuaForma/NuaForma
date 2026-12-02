@@ -1227,7 +1227,21 @@ internal class NativeDocxReader(
                 runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
                     it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
             val minimumMarkStyle = markStyle.takeUnless { usesPrintedMetrics }
-            val content = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
+            val printedRuns = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
+            val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
+                geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
+                geometry.automatic?.multiple == 1f && geometry.minimum == null && lineDrawings.isEmpty() &&
+                contents == null && listEntry == null && printedRuns.size in 2..3 &&
+                printedRuns.take(2).all { it is PdfImageRun } && printedRuns.drop(2).all {
+                    it is PdfTextRun && it.text == " " && it.navigation == null && !it.style.underline &&
+                        !it.style.strikethrough && it.style.background == null && it.style.baselineShift == 0f &&
+                        markStyle != null && markStyle.baselineShift == 0f && it.style.fontId == markStyle.fontId &&
+                        it.style.additionalLineLeading == markStyle.additionalLineLeading
+                }
+            val content = if (twoFooterPictures) printedRuns.take(2) else printedRuns
+            // A trailing unpainted space has no horizontal advance here, but its font can set a taller line.
+            val pictureLineStyle = if (twoFooterPictures) listOfNotNull(markStyle, (printedRuns.getOrNull(2) as? PdfTextRun)?.style)
+                .maxByOrNull { it.size } ?: textStyle(base) else null
             val pictureWithTerminalBreak = allowPictureWithTerminalBreak && content.size == 2 &&
                 content.first() is PdfImageRun && content.last() is PdfLineBreak
             val plainBodyPicture = allowPageBreak && !fields && !bodyCell && currentNoteKind == null &&
@@ -1247,7 +1261,8 @@ internal class NativeDocxReader(
                 content.dropLast(1).all {
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
                 }
-            check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak || ordinaryInlinePictureWithText || fitsTabbedPicture,
+            check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak ||
+                ordinaryInlinePictureWithText || fitsTabbedPicture || twoFooterPictures,
                 "Mixed image/text paragraphs are outside the proof profile")
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
@@ -1401,7 +1416,7 @@ internal class NativeDocxReader(
                 .withPageOffset(pageOffset)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
-                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else minimumMarkStyle ?: if (geometry.automatic != null &&
+                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
