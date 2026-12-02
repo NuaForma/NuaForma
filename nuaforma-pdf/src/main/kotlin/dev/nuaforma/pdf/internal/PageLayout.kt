@@ -89,6 +89,8 @@ internal object PageLayouter {
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks require body pagination")
                     if (!measurement) ParagraphBounds.check(block, page)
                     val paragraphStart = elements.size
+                    if (block.cellRectangle != null) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
+                        "Cell-relative rectangles require an ordinary body table")
                     if (block.anchoredImages.isNotEmpty()) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images require body pagination")
                     if (block.format.pageBreakBefore && elements.isNotEmpty()) overflow("Page break requires another layout area", 2f, 1f, "areas")
                     val format = block.format

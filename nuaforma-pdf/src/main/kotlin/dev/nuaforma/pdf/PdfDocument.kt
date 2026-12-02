@@ -29,6 +29,7 @@ class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfTab } } <= 2_000) { "Tab control budget exceeded" }
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfLineBreak } } <= 2_000) { "Line break control budget exceeded" }
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfPageBreak } } <= 2_000) { "Page break control budget exceeded" }
+        require(allParagraphs().count { it.cellRectangle != null } <= 256) { "Table-cell rectangle budget exceeded" }
         require(this.referenceTargets.size <= 1_000 && this.referenceTargets.map { it.name }.distinct().size == this.referenceTargets.size) { "Duplicate or excessive reference targets" }
         require(this.referenceTargets.sumOf { it.runs.size } <= 10_000 && this.referenceTargets.sumOf { it.runs.filterIsInstance<PdfTextRun>().sumOf { run -> run.text.length.toLong() } } <= 100_000) { "Reference-range budget exceeded" }
         require(this.notes.size <= 500 && this.notes.map { it.id }.distinct().size == this.notes.size) { "Duplicate or excessive notes" }
@@ -285,7 +286,7 @@ class PdfTableCell private constructor(
         }
         if (omitTrailingEmptyParagraph) {
             val end = this.blocks.lastOrNull() as? PdfParagraph
-            require(end != null && end.listLabel == null && end.contents == null && end.background == null &&
+            require(end != null && end.listLabel == null && end.contents == null && end.background == null && end.cellRectangle == null &&
                 end.borders == null && end.lines.isEmpty() && end.anchoredImages.isEmpty() &&
                 !end.format.pageBreakBefore &&
                 end.runs.all { it is PdfTextRun && it.text.all { c -> c == ' ' } &&
@@ -673,7 +674,7 @@ class PdfParagraph private constructor(
         val breakLongWords: Boolean = false, val background: PdfColor? = null,
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
-        val explicitLineBreaksOnly: Boolean = false)
+        val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -732,6 +733,12 @@ class PdfParagraph private constructor(
 
     fun withBackground(color: PdfColor?): PdfParagraph = withDecoration(decoration.copy(background = color))
 
+    /** A decorative rectangle anchored to this otherwise empty paragraph in a table cell. */
+    val cellRectangle: PdfCellRectangle? get() = decoration.cellRectangle
+
+    fun withCellRectangle(rectangle: PdfCellRectangle?): PdfParagraph =
+        if (rectangle == cellRectangle) this else withDecoration(decoration.copy(cellRectangle = rectangle))
+
     /** Break an oversized unshaped word at grapheme boundaries after ordinary wrapping. */
     fun withLongWordBreaking(enabled: Boolean): PdfParagraph = withDecoration(decoration.copy(breakLongWords = enabled))
 
@@ -786,7 +793,7 @@ class PdfParagraph private constructor(
         require(pageOffset == null || format.leftIndent + pageOffset.x >= 0 && format.rightIndent - pageOffset.x >= 0 &&
             format.leftIndent + format.firstLineIndent + pageOffset.x >= 0) { "Alternating offset exceeds paragraph indentation" }
         require(this.lines.size <= 32) { "Paragraph line budget exceeded" }
-        require(contents == null || borders == null && this.lines.isEmpty() && background == null) { "Contents markers cannot hide decorations" }
+        require(contents == null || borders == null && this.lines.isEmpty() && background == null && cellRectangle == null) { "Contents markers cannot hide decorations" }
         require(this.anchoredImages.size <= 8) { "Anchored image budget exceeded" }
         require(this.runs.size in 1..1_000) { "A paragraph needs 1 to 1000 runs" }
         require(this.runs.count { it is PdfTab } <= 32) { "Paragraph tab budget exceeded" }

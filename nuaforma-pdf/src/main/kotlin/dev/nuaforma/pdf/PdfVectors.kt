@@ -42,6 +42,17 @@ data class PdfRectangleRun @JvmOverloads constructor(
     }
 }
 
+/** An opaque fill and/or outline positioned from an empty table-cell paragraph without taking up flow space. */
+data class PdfCellRectangle(
+    val left: Float, val top: Float, val width: Float, val height: Float, val fill: PdfColor?, val border: PdfBorder?,
+) {
+    init {
+        require(left.isFinite() && left in -14_400f..14_400f && top.isFinite() && top in 0f..14_400f &&
+            width.isFinite() && width in .1f..1_000f && height.isFinite() && height in .1f..1_000f &&
+            (fill != null || border != null)) { "Invalid table-cell rectangle" }
+    }
+}
+
 internal fun PdfInlineVector.controlPoints(): Int = when (this) {
     is PdfVectorRun -> vector.paths.sumOf { it.points.size }
     is PdfRectangleRun -> 4

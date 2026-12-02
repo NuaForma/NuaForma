@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfBorder
 import dev.nuaforma.pdf.PdfColor
+import javax.xml.namespace.QName
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -169,6 +170,20 @@ internal object WordFramePaint {
 
     fun stroke(node: XmlElement, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfBorder? =
         strokePaint(node, reject)?.let { (width, color) -> PdfBorder(width, resolve(color, theme)) }
+
+    /** A solid direct line can override the theme color while keeping its saved width. */
+    fun cellOutline(line: XmlElement, reference: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): PdfBorder? {
+        if (line.attribute("", "w") != null || reference == null || reference.attribute("", "idx") == "0")
+            return stroke(line, colors, reject)
+        val inherited = outline(reference, null, theme, colors, reject) ?: reject(line, "Missing inherited rectangle outline width")
+        val width = (inherited.width * 12_700f).roundToInt().toString()
+        val attributes = line.attributes.toMutableMap().apply { put(QName("w"), width) }
+        val explicit = XmlElement(line.name, attributes, line.namespaces).also {
+            it.children.addAll(line.children)
+        }
+        return stroke(explicit, colors) { origin, message -> reject(if (origin === explicit) line else origin, message) }
+    }
 
     /** The caller has validated the shape style and guaranteed a direct noFill. */
     fun outline(reference: XmlElement, explicit: XmlElement?, theme: XmlElement?, colors: WordThemeColors,

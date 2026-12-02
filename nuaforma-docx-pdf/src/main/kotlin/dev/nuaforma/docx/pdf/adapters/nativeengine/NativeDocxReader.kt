@@ -1656,6 +1656,22 @@ internal class NativeDocxReader(
             })
         }
 
+        fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
+                                  allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?): PdfParagraph {
+            val run = if (!allowRectangle) null else paragraph.elements().filter { it.name != javax.xml.namespace.QName(word, "pPr") }.singleOrNull()
+            val drawing = run?.let(WordCellRectangle::drawingFrom)
+            if (drawing == null) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
+                tableCell = true, mergedContinuation = mergedContinuation, lineGrid = lineGrid)
+            val shape = WordCellRectangle.read(drawing, theme, themeColors) { origin, message -> source.current = origin; reject(message) }
+            val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
+                it.children.addAll(paragraph.children.filterNot { child -> child === run })
+            }
+            numbering.alias(paragraph, plain)
+            neighbors[plain] = neighbors[paragraph] ?: (null to null)
+            return readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false, tableCell = true,
+                lineGrid = lineGrid).withCellRectangle(shape)
+        }
+
         fun blankFlowToPageBreak(table: XmlElement): Boolean {
             val following = body.elements().dropWhile { it !== table }.drop(1)
             for (paragraph in following) {
@@ -2472,10 +2488,14 @@ internal class NativeDocxReader(
                         }
                         val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 && column == 0 &&
                             span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP
-                        val blocks = cell.elements().filter { it.name.localPart != "tcPr" }.map { child ->
+                        val allowCellRectangle = !fields && depth == 0 && position == null && span == 1 && cp.one("vMerge") == null &&
+                            alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
+                        val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
+                        val blocks = sourceBlocks.map { child ->
                             when (child.name.localPart) {
                                 "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
-                                    else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, tableCell = true,
+                                    else readBodyCellParagraph(child, partRelations, cellStyles,
+                                        allowRectangle = allowCellRectangle && child === sourceBlocks.last(),
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
@@ -2506,7 +2526,7 @@ internal class NativeDocxReader(
                             // rather than another visible exact-height text line in this trial profile.
                             val last = content.lastOrNull()
                             if (content.size >= 2 && content[content.lastIndex - 1] is PdfTable && last is PdfParagraph &&
-                                last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
+                                last.cellRectangle == null && last.runs.all { it is PdfTextRun && it.text.isBlank() }) content.dropLast(1) else content
                         }
                         val merge = cp.one("vMerge")?.let { attributes(it, setOf("val")); it.value("val") ?: "continue" }
                         var omittedEndMark: XmlElement? = null
@@ -2711,8 +2731,9 @@ internal class NativeDocxReader(
                     }
                 } else resolved
                 val rotatedCells = printable.any { it.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP }
-                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells,
-                    splitOversized = !exact && !rotatedCells, minimumHeight = minimum)
+                val floatingRectangles = printable.any { cell -> cell.blocks.any { it is PdfParagraph && it.cellRectangle != null } }
+                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells && !floatingRectangles,
+                    splitOversized = !exact && !rotatedCells && !floatingRectangles, minimumHeight = minimum)
                     .withOmittedColumns(leading, trailing)
                     .withExactHeight(minimum.takeIf { exact })
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row

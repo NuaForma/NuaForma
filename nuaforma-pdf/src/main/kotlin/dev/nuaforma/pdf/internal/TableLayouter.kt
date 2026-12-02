@@ -6,7 +6,8 @@ internal object TableLayouter {
     data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>)
     private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
-        val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null)
+        val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null,
+        val rectangle: PositionedRectangle? = null)
     data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
@@ -155,6 +156,7 @@ internal object TableLayouter {
             var top = 0f
             var after = 0f
             var keepStart: Float? = null
+            var rectangle: PositionedRectangle? = null
             val blocks = placement.cell.printableBlocks
             for ((blockIndex, block) in blocks.withIndex()) {
                 when (block) {
@@ -163,7 +165,7 @@ internal object TableLayouter {
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside table cells are not qualified")
                         if (block.format.keepWithNext && !canKeepParagraphs || block.format.pageBreakBefore)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
-                        val shapeFree = if (block.anchoredImages.isEmpty()) block else {
+                        val shapeFree = if (block.anchoredImages.isEmpty()) block.withCellRectangle(null) else {
                             if (!band || depth != 0 || block.anchoredImages.any { !it.cellRelative }) {
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell-relative pictures require a top-level page-band table")
                             }
@@ -196,6 +198,23 @@ internal object TableLayouter {
                         }
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
                         val paragraphTop = top
+                        block.cellRectangle?.let { shape ->
+                            val row = table.rows[placement.row]
+                            if (depth != 0 || band || blockIndex != blocks.lastIndex || block.anchoredImages.isNotEmpty() ||
+                                placement.cell.columnSpan != 1 || placement.cell.rowSpan != 1 || row.allowSplit || row.splitOversized ||
+                                placement.cell.verticalAlignment != PdfVerticalAlignment.TOP || !isPlainEmptyParagraph(shapeFree))
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
+                                    "Cell-relative rectangles require an empty final paragraph in an unsplit body cell")
+                            val bleed = (shape.border?.width ?: 0f) / 2f
+                            val leading = minOf(margins.left + shape.left, shape.top)
+                            if (leading < bleed)
+                                overflow("Cell rectangle stroke exceeds leading clearance; required=$bleed pt; available=$leading pt")
+                            val right = shape.left + shape.width + bleed
+                            val room = width + margins.right
+                            if (right > room + .001f)
+                                overflow("Cell rectangle exceeds horizontal clearance; required=$right pt; available=$room pt")
+                            rectangle = PositionedRectangle(shape.left, paragraphTop + shape.top, shape.width, shape.height, shape.fill, shape.border)
+                        }
                         for ((index, line) in p.lines.withIndex()) {
                             pieces += Piece(top, p.heights[index], line)
                             top += p.heights[index]
@@ -236,7 +255,7 @@ internal object TableLayouter {
             }
             val cellFrame = margins.top + margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f)
             if (placement.cell.rowSpan == 1) grow(placement.row, top + cellFrame)
-            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start })
+            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle)
         }
         for (row in heights.indices) if (heights[row] == 0f) {
             grow(row, if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[row] else frame)
@@ -365,6 +384,19 @@ internal object TableLayouter {
                         RectangleClip(left, top + a - from, left + width, top + b - from))
                 }
             }
+            cell.rectangle?.let { rectangle ->
+                val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
+                val rectTop = start + inset + cell.margins.top + rectangle.top
+                val bleed = (rectangle.border?.width ?: 0f) / 2f
+                val above = rectTop - a
+                if (above + .001f < bleed)
+                    overflow("Cell rectangle stroke exceeds leading clearance; required=$bleed pt; available=$above pt")
+                val available = b - cell.margins.bottom - rectTop
+                val required = rectangle.height + bleed
+                if (required > available + .001f)
+                    overflow("Cell rectangle exceeds vertical clearance; required=$required pt; available=$available pt")
+                target += rectangle.copy(x = left + cell.margins.left + rectangle.x, top = top + rectTop - from)
+            }
         }
     }
 
@@ -470,6 +502,8 @@ internal object TableLayouter {
         for (cell in layout.rowCells(row)) {
             if (cell.rotated != null)
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells cannot cross a page fragment")
+            if (cell.rectangle != null)
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell-relative rectangles cannot cross a page fragment")
             val left = x + table.columnWidths.take(cell.placement.column).sum()
             val width = table.columnWidths.subList(cell.placement.column, cell.placement.column + cell.placement.cell.columnSpan).sum()
             if (layout.customBorders) strokeFrame(layout, cell.placement.cell,

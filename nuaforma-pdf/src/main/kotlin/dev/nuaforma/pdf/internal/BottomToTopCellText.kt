@@ -27,6 +27,7 @@ internal class BottomToTopCellText private constructor(
             val p = cell.printableBlocks.singleOrNull() as? PdfParagraph
             if (p == null || p.runs.any { it !is PdfTextRun || it.navigation != null } || p.contents != null || p.listLabel != null ||
                 p.background != null || p.borders != null || p.lines.isNotEmpty() || p.anchoredImages.isNotEmpty() ||
+                p.cellRectangle != null ||
                 p.endDestinations.isNotEmpty() || p.format.textDirection != null || p.format.alignment == PdfAlignment.JUSTIFY ||
                 p.format.leftIndent != 0f || p.format.rightIndent != 0f || p.format.firstLineIndent != 0f ||
                 p.format.keepWithNext || p.format.keepLines || p.format.pageBreakBefore || p.spaceBefore != 0f || p.spaceAfter != 0f ||

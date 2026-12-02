@@ -50,25 +50,11 @@ internal object WordInlineRectangle {
             reject(properties, "Unsupported inline rectangle paint or geometry")
         val paint = one(properties, drawing, "noFill")
         if (!paint.isEmpty()) reject(paint, "An inline rectangle must have explicit noFill")
-        val transform = one(properties, drawing, "xfrm")
-        val origin = one(transform, drawing, "off")
-        val size = one(transform, drawing, "ext")
-        if (transform.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart != "rot" } ||
-            transform.attribute("", "rot") !in setOf(null, "0") || transform.elements().size != 2 || transform.hasText() ||
-            origin.attributes.size != 2 || origin.attribute("", "x") != "0" || origin.attribute("", "y") != "0" || !origin.hasEmptyBody() ||
-            !size.hasEmptyBody() || !extent.hasEmptyBody() || size.attributes != extent.attributes || extent.attributes.size != 2)
-            reject(transform, "Unsupported inline rectangle transformation")
-        val geometry = one(properties, drawing, "prstGeom")
-        if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != "rect" || geometry.hasText() || geometry.elements().size != 1 ||
-            !one(geometry, drawing, "avLst").isEmpty()) reject(geometry, "An inline rectangle must use the unadjusted rectangle preset")
+        val (width, height) = fixedWordRectangleSize(properties, extent, "inline rectangle", reject)
         val outlines = properties.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }
         if (outlines.size > 1) reject(outlines[1], "Duplicate inline rectangle outline")
         val reference = one(one(shape, wps, "style"), drawing, "lnRef")
         val border = WordFramePaint.outline(reference, outlines.singleOrNull(), theme, colors, reject)
-        fun points(side: String): Float = (extent.attribute("", side)?.toLongOrNull()?.takeIf { it in 1270L..12_700_000L }
-            ?: reject(extent, "Invalid inline rectangle size")) / 12_700f
-        val width = points("cx")
-        val height = points("cy")
         if (width + clearance.left + clearance.right > 1000f || height + clearance.top + clearance.bottom > 1000f)
             reject(extent, "Inline rectangle exceeds the supported size")
         return PdfRectangleRun(width, height, border, clearance)
@@ -82,4 +68,31 @@ internal object WordInlineRectangle {
     private fun XmlElement.hasEmptyBody(): Boolean = elements().isEmpty() && !hasText()
 
     private fun XmlElement.isEmpty(): Boolean = attributes.isEmpty() && hasEmptyBody()
+}
+
+internal fun fixedWordRectangleSize(properties: XmlElement, extent: XmlElement, kind: String,
+    reject: (XmlElement, String) -> Nothing): Pair<Float, Float> {
+    val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    fun one(parent: XmlElement, local: String) = parent.elements().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == local }
+        ?: reject(parent, "Missing or duplicate $kind $local")
+    fun hasText(node: XmlElement) = node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }
+    fun emptyBody(node: XmlElement) = node.elements().isEmpty() && !hasText(node)
+
+    val transform = one(properties, "xfrm")
+    val origin = one(transform, "off")
+    val size = one(transform, "ext")
+    if (transform.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart != "rot" } ||
+        transform.attribute("", "rot") !in setOf(null, "0") || transform.elements().size != 2 || hasText(transform) ||
+        origin.attributes.size != 2 || origin.attribute("", "x") != "0" || origin.attribute("", "y") != "0" || !emptyBody(origin) ||
+        !emptyBody(size) || !emptyBody(extent) || size.attributes != extent.attributes || extent.attributes.size != 2)
+        reject(transform, "Unsupported $kind transformation")
+    val geometry = one(properties, "prstGeom")
+    val adjustment = one(geometry, "avLst")
+    if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != "rect" || hasText(geometry) || geometry.elements().size != 1 ||
+        adjustment.attributes.isNotEmpty() || !emptyBody(adjustment)) reject(geometry, "Expected the unadjusted rectangle preset")
+
+    fun points(side: String): Float = (extent.attribute("", side)?.toLongOrNull()?.takeIf { it in 1_270L..12_700_000L }
+        ?: reject(extent, "Invalid $kind size")) / 12_700f
+
+    return points("cx") to points("cy")
 }
