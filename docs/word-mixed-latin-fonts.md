@@ -32,5 +32,8 @@ Rebuild with `python tools/pdf-evaluation/own-engine/build_default_font_hint_fix
 
 ## Explicit Hebrew font roles
 
-A fully specified Hebrew right-to-left run can use its explicit complex-script family alongside a separate Latin family. Its existing matching size, weight and slant checks still apply. The selected Hebrew family is resolved from the supplied font catalog. Saved numbering styles retain their own fonts. Word reference exports on A4 and Letter were checked for glyph placement and embedded font identity.
+A fully specified Hebrew right-to-left run can use its explicit complex-script family alongside a separate Latin family. The regular and complex-script weights and slants must still match. The selected Hebrew family is resolved from the supplied font catalog. Saved numbering styles retain their own fonts. Word reference exports on A4 and Letter were checked for glyph placement and embedded font identity.
+
 The `he` and `he-IL` values in `w:lang/@w:bidi` apply to those qualified Hebrew runs, including when inherited. Other runs keep their normal language. A matching `w:eastAsia` and `w:val` may accompany this declaration.
+
+A directly declared complex-script size in the PDF range of 1–200 points applies to the qualified Hebrew text only. Adjacent Latin runs keep their own sizes.

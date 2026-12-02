@@ -81,10 +81,24 @@ class OwnEngineHebrewTest {
         }
     }
 
-    @Test fun `missing separate fonts and conflicting sizes weights and direction reject explicitly`() {
+    @Test fun `explicit Hebrew runs retain their own point size without resizing the Latin text`() {
+        fun readSizes(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        val normal = readSizes(fixture())
+        val distinct = readSizes(mutate("word/document.xml") {
+            it.replace("""<w:szCs w:val="22"/>""", """<w:szCs w:val="26"/>""")
+        })
+        val sizePairs = normal.zip(distinct).filter { (before, _) -> before.style.size == 11f && before.text.any { it in '\u05d0'..'\u05ea' } }
+        assertTrue(sizePairs.isNotEmpty())
+        assertTrue(sizePairs.all { (_, after) -> after.style.size == 13f })
+        assertEquals(normal.filter { it.text.startsWith("L") }.map { it.style.size },
+            distinct.filter { it.text.startsWith("L") }.map { it.style.size })
+    }
+
+    @Test fun `missing separate fonts and invalid sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
-            { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"24\"/>") },
+            { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"0\"/>") },
             { it.replace("<w:bCs/>", "<w:bCs w:val=\"0\"/>") },
             { it.replace("<w:iCs/>", "<w:iCs w:val=\"0\"/>") },
             { it.replace("<w:bCs w:val=\"0\"/>", "") },

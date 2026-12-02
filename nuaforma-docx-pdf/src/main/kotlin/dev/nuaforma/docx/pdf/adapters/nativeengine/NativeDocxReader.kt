@@ -1005,9 +1005,10 @@ internal class NativeDocxReader(
                             val explicit = run.one("rPr") ?: reject("Explicit complex-script properties are required")
                             val family = explicit.one("rFonts")?.value("cs")?.takeIf(::isValidScriptFont)
                                 ?: reject("Hebrew text requires an explicit complex-script font family")
-                            check(explicit.one("szCs")?.value("val")?.let { number(it) / 2 } == face.size &&
-                                explicit.one("bCs") != null && explicit.one("iCs") != null, "Hebrew proof runs must pin all matching complex-script face properties")
-                            face.copy(family = family, highAnsiFamily = family,
+                            val scriptSize = explicit.one("szCs")?.let { number(it.value("val")) / 2 }
+                            check(scriptSize != null && explicit.one("bCs") != null && explicit.one("iCs") != null,
+                                "Hebrew proof runs must pin all complex-script face properties")
+                            face.copy(family = family, highAnsiFamily = family, size = scriptSize,
                                 languageTag = face.hebrewLanguageTag ?: face.languageTag)
                         } else face
                         val destinations = if (text.isNotBlank()) pendingDestinations.toList().also { pendingDestinations.clear() } else emptyList()
@@ -3670,7 +3671,13 @@ internal class NativeDocxReader(
                 thickUnderline = kind == "thick",
                 underlinePattern = if (kind == "dotted") PdfUnderlinePattern.DOTTED else PdfUnderlinePattern.SOLID)
         }
-        property.one("szCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && number(it.value("val")) / 2 == result.size, "Separate complex-script sizes are not qualified") }
+        property.one("szCs")?.let {
+            attributes(it, setOf("val")); children(it, emptySet())
+            check(it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid complex-script font size")
+            val points = number(it.value("val")) / 2
+            check(points in 1f..200f, "Invalid complex-script font size")
+            check(hasHebrew || points == result.size, "Separate complex-script sizes are not qualified")
+        }
         property.one("bCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.bold, "Separate complex-script weight is not qualified") }
         property.one("iCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.italic, "Separate complex-script slant is not qualified") }
         property.one("color")?.let {
