@@ -3593,7 +3593,11 @@ internal class NativeDocxReader(
             val basicLatinHint = basicLatinOnly && hint in setOf("cs", "eastAsia") &&
                 initial.rtl != true && property.one("rtl") == null && !initial.capitals && !initial.smallCaps &&
                 property.one("caps") == null && property.one("smallCaps") == null
-            check(hint in setOf(null, "default") || basicLatinHint, "Non-default font hints require ordinary Basic Latin text")
+            val explicitComplexHint = hasHebrew && hint == "cs" && property.one("rtl")?.let { direction ->
+                direction.value("val") in setOf(null, "true", "1", "on")
+            } == true
+            check(hint in setOf(null, "default") || basicLatinHint || explicitComplexHint,
+                "Non-default font hints require ordinary Basic Latin text or an explicit Hebrew direction")
 
             fun family(name: String): String? = it.value(name + "Theme")?.let { key ->
                 val kind = when (key) {

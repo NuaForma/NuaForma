@@ -37,3 +37,5 @@ A fully specified Hebrew right-to-left run can use its explicit complex-script f
 The `he` and `he-IL` values in `w:lang/@w:bidi` apply to those qualified Hebrew runs, including when inherited. Other runs keep their normal language. A matching `w:eastAsia` and `w:val` may accompany this declaration.
 
 A directly declared complex-script size in the PDF range of 1–200 points applies to the qualified Hebrew text only. Adjacent Latin runs keep their own sizes.
+
+A saved complex-script hint can accompany a run or paragraph mark that explicitly enables right-to-left script selection. Its explicit direction and other qualified font properties still govern the output.

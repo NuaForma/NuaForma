@@ -95,6 +95,31 @@ class OwnEngineHebrewTest {
             distinct.filter { it.text.startsWith("L") }.map { it.style.size })
     }
 
+    @Test fun `complex font hints are redundant when Word explicitly forces Hebrew script selection`() {
+        fun model(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .map { p -> p.runs.filterIsInstance<PdfTextRun>() to p.paragraphMarkStyle }
+        val hinted = mutate("word/document.xml") {
+            Regex("<w:rPr>.*?</w:rPr>", RegexOption.DOT_MATCHES_ALL).replace(it) { properties ->
+                properties.value.let { value ->
+                    if ("<w:rtl/>" in value) value.replace("""w:cs="Liberation Sans"""", """w:cs="Liberation Sans" w:hint="cs"""")
+                    else value
+                }
+            }
+                .replaceFirst("</w:pPr>", """<w:rPr><w:rFonts w:hint="cs"/><w:rtl/></w:rPr></w:pPr>""")
+        }
+        val explicit = mutate("word/document.xml") {
+            it.replaceFirst("</w:pPr>", "<w:rPr><w:rtl/></w:rPr></w:pPr>")
+        }
+        assertEquals(model(explicit), model(hinted))
+        for (invalid in listOf("eastAsia", "unknown")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                read(mutate("word/document.xml") {
+                    it.replaceFirst("""w:cs="Liberation Sans"""", """w:cs="Liberation Sans" w:hint="$invalid"""")
+                })
+            }
+        }
+    }
+
     @Test fun `missing separate fonts and invalid sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
