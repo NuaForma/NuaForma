@@ -1974,7 +1974,14 @@ internal class NativeDocxReader(
                 depth == 0 && !fields && !regions.active && properties.one("tblpPr") == null &&
                 regions.property("jc")?.value("val") in setOf(null, "left") &&
                 WordTableBorders.allCellsSuppressGrid(rowNodes, context)
-            val border = if (sparseBorders || suppressGrid || overriddenOutline) null else borderValues.single()
+            val suppressedBandRows = if (fields && depth == 0 && modernTableAlignment && position == null && !regions.active &&
+                alignment == PdfTableAlignment.LEFT && borderValues.singleOrNull() != null && tableStyles.none { layer ->
+                    layer.descendants().any { it.name.namespaceURI == word && it.name.localPart == "tcBorders" }
+                }) rowNodes.filter(WordTableBorders::suppressesCompleteRow).toSet() else emptySet()
+            val suppressBandGrid = suppressedBandRows.isNotEmpty() && rowNodes.all { row ->
+                row in suppressedBandRows || WordTableBorders.allCellsSuppressGrid(listOf(row), context, onlyNil = true)
+            }
+            val border = if (sparseBorders || suppressGrid || suppressBandGrid || overriddenOutline) null else borderValues.single()
             val padding = if (cellMargins == null) {
                 source.current = properties
                 check(modernTableAlignment && depth == 0 && !fields || singleBandRule || multiBandRule ||
@@ -2037,6 +2044,12 @@ internal class NativeDocxReader(
                 attributes(edges, emptySet())
                 children(edges, borderNames.toSet())
                 source.current = edges
+                if (suppressBandGrid && row in suppressedBandRows) {
+                    edges.elements().forEach { edge ->
+                        WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) }
+                    }
+                    return@map null
+                }
                 check(depth == 0 && !fields && position == null && !naturalWidths && border != null &&
                     edges.elements().map { it.name.localPart }.toSet() == borderNames.toSet() &&
                     edges.elements().size == borderNames.size && edges.elements().all { it.value("val") == "single" },
@@ -2233,7 +2246,7 @@ internal class NativeDocxReader(
                         val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
                             edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
                         val rowStroke = rowBorderOverrides[rowIndex]
-                        val cellBorders = if (doubleTableBorder != null) {
+                        val cellBorders = if (suppressBandGrid) null else if (doubleTableBorder != null) {
                             source.current = cell
                             check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
                             fallbackBorders

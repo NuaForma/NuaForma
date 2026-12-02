@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NativePageBandTableRuleTest {
@@ -72,8 +73,31 @@ class NativePageBandTableRuleTest {
         }
     }
 
+    @Test
+    fun `nil cell edges and a complete row exception suppress the whole inherited footer grid`() {
+        val sides = listOf("top", "left", "bottom", "right")
+        val all = sides + listOf("insideH", "insideV")
+        val inherited = all.joinToString("") { rule(it) }
+        val cell = sides.joinToString("") { """<w:$it w:val="nil"/>""" }
+        val row = all.joinToString("") { """<w:$it w:val="none" w:sz="0"/>""" }
+        fun extraRow(edges: String) = """<w:tr><w:tblPrEx><w:tblBorders>$edges</w:tblBorders></w:tblPrEx>
+            <w:tc><w:tcPr><w:tcW w:w="8600" w:type="dxa"/><w:gridSpan w:val="3"/></w:tcPr>
+                <w:p><w:r><w:t>Spanning footer cell</w:t></w:r></w:p></w:tc></w:tr>"""
+
+        val table = read(inherited, listOf(4200, 500, 3900), directEdges = cell, extraRow = extraRow(row))
+        assertNull(table.border)
+        assertEquals(3, table.rows.last().cells.single().columnSpan)
+        assertTrue(table.rows.flatMap { it.cells }.none { it.borders != null })
+        assertThrows(NativeDocxReadException::class.java) {
+            read(inherited, listOf(4200, 500, 3900), directEdges = cell.replace("nil", "none"), extraRow = extraRow(row))
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read(inherited, listOf(4200, 500, 3900), directEdges = cell, extraRow = extraRow(row.replace("""<w:insideV w:val="none" w:sz="0"/>""", "")))
+        }
+    }
+
     private fun read(border: String, preferences: List<Int> = listOf(5040), marker: String = "",
-        directEdges: String = "", styleCellProperties: String = "",
+        directEdges: String = "", styleCellProperties: String = "", extraRow: String = "",
     ): PdfTable {
         val parts = PdfFixture.parts()
         val path = "word/document.xml"
@@ -108,7 +132,7 @@ class NativePageBandTableRuleTest {
             <w:tblW w:type="auto" w:w="0"/>
             <w:tblCellMar><w:top w:type="dxa" w:w="0"/><w:left w:type="dxa" w:w="108"/>
             <w:bottom w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
-            </w:tblPr><w:tblGrid>$grid</w:tblGrid><w:tr>$cells</w:tr></w:tbl></w:ftr>""".toByteArray()
+            </w:tblPr><w:tblGrid>$grid</w:tblGrid><w:tr>$cells</w:tr>$extraRow</w:tbl></w:ftr>""".toByteArray()
         val style = """<w:style w:type="table" w:styleId="FooterRule"><w:name w:val="Footer Rule"/>
             <w:tblPr><w:tblBorders>$border</w:tblBorders></w:tblPr>$styleCellProperties</w:style>"""
         val styles = "word/styles.xml"

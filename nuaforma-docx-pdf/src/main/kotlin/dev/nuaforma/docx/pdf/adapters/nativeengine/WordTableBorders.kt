@@ -17,9 +17,9 @@ internal object WordTableBorders {
     private val originalAttributes = setOf("val", "sz", "color", "space", "themeColor", "themeTint", "themeShade", "shadow", "frame")
 
     /** Require all four explicit absent edges on each unmerged cell. */
-    fun allCellsSuppressGrid(rows: List<XmlElement>, context: GenerationContext): Boolean {
+    fun allCellsSuppressGrid(rows: List<XmlElement>, context: GenerationContext, onlyNil: Boolean = false): Boolean {
         val sides = setOf("top", "right", "bottom", "left")
-        val absent = setOf("nil", "none")
+        val absent = if (onlyNil) setOf("nil") else setOf("nil", "none")
         val mergeProperties = setOf("gridSpan", "vMerge")
         return rows.all { row ->
             context.checkActive()
@@ -32,6 +32,25 @@ internal object WordTableBorders {
                     edges.size == sides.size && edges.map { it.name.localPart }.toSet() == sides &&
                     edges.all { it.name.namespaceURI == word && it.attribute(word, "val") in absent }
             }
+        }
+    }
+
+    /** A complete row exception suppresses the table defaults when cells do not compete. */
+    fun suppressesCompleteRow(row: XmlElement): Boolean {
+        fun child(node: XmlElement, name: String) = node.elements().singleOrNull {
+            it.name.namespaceURI == word && it.name.localPart == name
+        }
+        val properties = child(row, "tblPrEx") ?: return false
+        val border = child(properties, "tblBorders") ?: return false
+        if (properties.elements().size != 1 || border.elements().size != edges.size ||
+            border.elements().map { it.name.localPart }.toSet() != edges || border.elements().any {
+                it.name.namespaceURI != word || it.attribute(word, "val") != "none" || it.attribute(word, "sz") !in setOf(null, "0")
+            }) return false
+        val cells = row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
+        return cells.isNotEmpty() && cells.all { cell ->
+            val cellProperties = child(cell, "tcPr") ?: return@all false
+            child(cellProperties, "tcBorders") == null && child(cellProperties, "vMerge") == null &&
+                cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") }
         }
     }
 
