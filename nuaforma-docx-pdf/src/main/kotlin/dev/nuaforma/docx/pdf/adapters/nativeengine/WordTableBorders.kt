@@ -54,6 +54,30 @@ internal object WordTableBorders {
         }
     }
 
+    /** A legacy four-edge exception is inactive when existing horizontal and direct outer strokes cover it. */
+    fun legacyRowExceptionIsRedundant(
+        border: XmlElement, row: XmlElement, first: Boolean, last: Boolean,
+        inner: PdfBorder, outer: PdfBorder, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing,
+    ): Boolean {
+        val sides = setOf("top", "right", "bottom", "left")
+        fun child(node: XmlElement, name: String) = node.elements().singleOrNull {
+            it.name.namespaceURI == word && it.name.localPart == name
+        }
+        fun strokeMatches(node: XmlElement, value: PdfBorder) =
+            node.attribute(word, "val") == "single" && read(node, theme, reject) == value
+
+        val declarations = border.elements()
+        if (declarations.size != sides.size || declarations.map { it.name.localPart }.toSet() != sides ||
+            declarations.any { !strokeMatches(it, inner) }) return false
+
+        val cells = row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
+        if (cells.isEmpty()) return false
+        fun covers(cell: XmlElement, side: String): Boolean = child(cell, "tcPr")?.let { child(it, "tcBorders") }
+            ?.let { child(it, side) }?.let { strokeMatches(it, outer) } == true
+        return covers(cells.first(), "left") && covers(cells.last(), "right") &&
+            (!first || cells.all { covers(it, "top") }) && (!last || cells.all { covers(it, "bottom") })
+    }
+
     /** A complete explicit cell grid takes precedence over an otherwise uniform table outline. */
     fun allCellsOverrideOutline(
         rows: List<XmlElement>,

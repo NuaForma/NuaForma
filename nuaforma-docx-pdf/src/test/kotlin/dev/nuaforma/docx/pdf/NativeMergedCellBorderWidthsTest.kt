@@ -161,6 +161,75 @@ class NativeMergedCellBorderWidthsTest {
         assertTrue(hasInk(merged, 400), "The rule remains visible across the adjacent horizontal merge")
     }
 
+    @Test
+    fun `legacy fixed merged grid preserves the real side segments and skips an internal merge edge`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = PdfFixture.unzip(source(support, "a4", "fixed", false, compatibilityMode = 14))
+        val part = "word/document.xml"
+        val original = source.getValue(part).decodeToString()
+        fun edge(side: String, units: Int, color: String = "000000") =
+            """<w:$side w:val="single" w:sz="$units" w:color="$color"/>"""
+        fun words(marker: String) = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+            <w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr><w:t>$marker</w:t></w:r></w:p>"""
+        fun cell(marker: String?, span: Int = 1, merge: String = "", sides: String = ""): String {
+            val spanNode = if (span == 1) "" else """<w:gridSpan w:val="$span"/>"""
+            val edges = if (sides.isEmpty()) "" else "<w:tcBorders>$sides</w:tcBorders>"
+            return """<w:tc><w:tcPr><w:tcW w:w="${1680 * span}" w:type="dxa"/>$spanNode$merge$edges</w:tcPr>${marker?.let(::words) ?: "<w:p/>"}</w:tc>"""
+        }
+        fun row(vararg cells: String, exception: String = "") =
+            """<w:tr>$exception<w:trPr><w:trHeight w:val="600" w:hRule="atLeast"/></w:trPr>${cells.joinToString("")}</w:tr>"""
+        fun fixture(secondRight: String, shortException: Int? = null, directBottom: Boolean = true): ByteArray {
+            val outline = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+                edge(it, if (it.startsWith("inside")) 4 else 12)
+            }
+            val first = row(cell("ORIGIN", merge = """<w:vMerge w:val="restart"/>"""), cell("UPPER", span = 2))
+            val second = row(cell(null, merge = "<w:vMerge/>", sides = secondRight), cell("CENTER"), cell("LOWER"))
+            val lastSides = edge("left", 12) + edge("right", 12) + if (directBottom) edge("bottom", 12) else ""
+            val rowException = shortException?.let { width ->
+                val rules = listOf("top", "left", "bottom", "right").joinToString("") { edge(it, width) }
+                "<w:tblPrEx><w:tblBorders>$rules</w:tblBorders></w:tblPrEx>"
+            }.orEmpty()
+            val third = row(cell("FINAL", span = 3, sides = lastSides), exception = rowException)
+            val xml = original.substringBefore("<w:body>") + """<w:body><w:tbl><w:tblPr>
+                <w:tblW w:w="0" w:type="auto"/><w:tblInd w:w="0" w:type="dxa"/><w:tblBorders>$outline</w:tblBorders>
+                <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+                </w:tblPr><w:tblGrid>${"""<w:gridCol w:w="1680"/>""".repeat(3)}</w:tblGrid>
+                $first$second$third</w:tbl>${words("AFTER")}
+                <w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
+                <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>
+                </w:sectPr></w:body></w:document>"""
+            return PdfFixture.zip(source + (part to xml.toByteArray()))
+        }
+
+        val wideRight = edge("right", 12)
+        Loader.loadPDF(support.generate(fixture(wideRight), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val markers = support.positions(pdf, Regex("ORIGIN|UPPER|CENTER|LOWER|FINAL|AFTER"))
+            assertEquals(6, markers.size)
+            val image = PDFRenderer(pdf).renderImageWithDPI(0, 288f)
+            fun black(x: Int, y: Int) = (image.getRGB(x, y) and 255) < 70
+            fun sideWidth(y: Int) = (448..470).count { black(it, y) }
+            assertTrue(sideWidth(216) in 1..3, "The merged cell has a thin upper side")
+            assertTrue(sideWidth(340) in 4..7, "The continuation widens the lower side only")
+            assertFalse((265..276).any { black(280, it) }, "An internal horizontal rule would cut the vertical merge")
+            assertTrue((265..276).any { black(720, it) }, "The neighboring cells retain the shared rule")
+            Loader.loadPDF(support.generate(fixture(wideRight, shortException = 4), "standard")).use { withException ->
+                assertImagesMatch(image, PDFRenderer(withException).renderImageWithDPI(0, 288f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        for (request in listOf(fixture(edge("right", 12, "DC1010")), fixture(wideRight, shortException = 8),
+            fixture(wideRight, shortException = 4, directBottom = false))) {
+            val output = java.io.ByteArrayOutputStream()
+            assertThrows(GenerationException::class.java) { support.generate(request, "standard", output) }
+            assertEquals(0, output.size())
+        }
+    }
+
     private fun source(
         support: NativeWordFeatureSupport, paper: String, layout: String, absentBottom: Boolean, compatibilityMode: Int = 15,
     ): ByteArray {

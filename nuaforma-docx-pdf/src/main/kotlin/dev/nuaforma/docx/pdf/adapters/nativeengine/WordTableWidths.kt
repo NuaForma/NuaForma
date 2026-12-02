@@ -249,11 +249,13 @@ internal object WordTableWidths {
         }
     }
 
-    fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean =
+    fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>, allowCellBorders: Boolean = false,
+                                 allowVerticalContinuations: Boolean = false): Boolean =
         rows.isNotEmpty() && rows.all { row ->
             row.child("trPr")?.elements().orEmpty().none {
                 it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter")
-            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false, allowCellBorders = false)
+            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false, allowCellBorders = allowCellBorders,
+                allowVerticalContinuations = allowVerticalContinuations)
         }
 
     private fun matchesSpanningRow(
@@ -263,11 +265,12 @@ internal object WordTableWidths {
         shorterFullSpan: Boolean,
         allowCellBorders: Boolean = true,
         leading: Int = 0,
+        allowVerticalContinuations: Boolean = false,
     ): Boolean {
         var start = leading
         for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
             val properties = cell.child("tcPr") ?: return false
-            if (properties.child("vMerge") != null || properties.child("noWrap") != null ||
+            if (!allowVerticalContinuations && properties.child("vMerge") != null || properties.child("noWrap") != null ||
                 !allowCellBorders && properties.child("tcBorders") != null ||
                 cell.elements().any { it.name.namespaceURI != word || it.name.localPart !in setOf("tcPr", "p") }) return false
             val span = properties.child("gridSpan")?.let {
