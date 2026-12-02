@@ -45,7 +45,8 @@ class WordPictureBulletShapeValidationTest {
 
     @Test
     fun `unused saved bitmap definitions allow the canonical VML type and preserve level references`() {
-        for (pict in listOf(shape, shapeType + shape, shapeType + shape.replace("</v:shape>", "$lock</v:shape>"))) {
+        val boundType = shapeType.replace("o:spt=\"75\"", "o:spt=\"75.0\"")
+        for (pict in listOf(shape, shapeType + shape, boundType + shape, shapeType + shape.replace("</v:shape>", "$lock</v:shape>"))) {
             val root = read(bullet(pict) + reference).getValue(numbering)
             assertEquals(listOf("abstractNum"), root.elements().map { it.name.localPart })
             assertEquals(1, root.descendants().count { it.name.localPart == "lvlPicBulletId" })

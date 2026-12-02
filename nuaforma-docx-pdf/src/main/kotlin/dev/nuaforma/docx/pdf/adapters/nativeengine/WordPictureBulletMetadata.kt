@@ -18,6 +18,7 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
     private val pngHeader = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
     private val idPattern = Regex("[A-Za-z_][A-Za-z0-9_.-]{0,127}")
     private val imagePath = Regex("media/[A-Za-z0-9_.-]+\\.(?i:png)")
+    private val emptyShapeDimensions = Regex("width:[0-9](?:\\.[0-9]{1,4})?in;height:[0-9](?:\\.[0-9]{1,4})?in")
     private val dimensions = Regex("width:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt;height:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt;visibility:visible;mso-wrap-style:square")
 
     fun normalize(roots: Map<String, XmlElement>, parts: Map<String, ByteArray>,
@@ -31,8 +32,7 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
             return
         }
         if (numbering == null || bullets.isEmpty()) reject(relsPart, requireNotNull(links), "Picture-bullet relationships require definitions")
-        if (links == null) reject(definitionsPart, bullets.first(), "Picture-bullet definitions require owned relationships")
-        val media = relationshipIds(links, parts, reject)
+        val media = if (links == null) emptySet() else relationshipIds(links, parts, reject)
         val defined = mutableSetOf<Int>()
         val used = mutableSetOf<String>()
         for (bullet in bullets) {
@@ -47,11 +47,17 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
                 ?: reject(definitionsPart, pict, "Picture bullets require a saved VML bitmap")
             if (shapes.size > 2 || shapes.size == 2 && !validType(shapes.first()))
                 reject(definitionsPart, pict, "Unsupported picture-bullet shape type")
+            if (links == null) {
+                if (!validShape(shape) || !leaf(shape) || shape.attribute("", "style")?.let(emptyShapeDimensions::matches) != true) {
+                    reject(definitionsPart, bullet, "Picture-bullet definitions require owned relationships")
+                }
+                continue
+            }
             val relationship = shapeImage(shape) ?: reject(definitionsPart, shape, "Unsupported picture-bullet bitmap shape")
             if (relationship !in media) reject(definitionsPart, shape, "Missing picture-bullet bitmap relationship")
             used += relationship
         }
-        if (used != media) reject(relsPart, links, "Unexpected unowned numbering image relationships")
+        if (links != null && used != media) reject(relsPart, links, "Unexpected unowned numbering image relationships")
         for (reference in numbering.descendants().filter { it.name.localPart == "lvlPicBulletId" }) {
             context.checkActive()
             if (reference.name != QName(word, "lvlPicBulletId") || reference.attributes.size != 1 || !leaf(reference) ||
@@ -81,11 +87,14 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
         return result
     }
 
-    private fun shapeImage(shape: XmlElement): String? {
+    private fun validShape(shape: XmlElement): Boolean {
         val attributes = setOf(QName("id"), QName("type"), QName("style"), QName(office, "bullet"))
-        if (shape.attributes.keys != attributes || !blank(shape) || shape.attribute("", "id")?.let(idPattern::matches) != true ||
-            shape.attribute("", "type") != "#_x0000_t75" || shape.attribute(office, "bullet") != "t" ||
-            shape.attribute("", "style")?.let(dimensions::matches) != true) return null
+        return shape.attributes.keys == attributes && blank(shape) && shape.attribute("", "id")?.let(idPattern::matches) == true &&
+            shape.attribute("", "type") == "#_x0000_t75" && shape.attribute(office, "bullet") == "t"
+    }
+
+    private fun shapeImage(shape: XmlElement): String? {
+        if (!validShape(shape) || shape.attribute("", "style")?.let(dimensions::matches) != true) return null
         val parts = shape.elements()
         val image = parts.firstOrNull() ?: return null
         if (image.name != QName(vml, "imagedata") || !leaf(image) ||
@@ -99,7 +108,7 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
         val expected = setOf(QName(word14, "anchorId"), QName("id"), QName("coordsize"), QName(office, "spt"),
             QName(office, "preferrelative"), QName("path"), QName("filled"), QName("stroked"))
         if (type.name != QName(vml, "shapetype") || type.attributes.keys.any { it !in expected } || !blank(type) ||
-            type.attribute("", "id") != "_x0000_t75" || type.attribute(office, "spt") != "75") return false
+            type.attribute("", "id") != "_x0000_t75" || type.attribute(office, "spt") !in setOf("75", "75.0")) return false
         val nodes = type.elements()
         if (nodes.size != 4) return false
         val (stroke, formulas, path, lock) = nodes
