@@ -56,6 +56,10 @@ For root-level legacy Word percentage tables with a declared effective indent, t
 
 A fixed, right-aligned legacy body table can use direct cell borders when each complete cell has the same solid stroke on all four sides. The engine includes half that stroke in the existing right clearance, keeping the cell border resolver and the saved column widths. Word exported a direct-border table and its table-level grid equivalent identically.
 
+## Fixed page-band tables with open outer edges
+
+A modern fixed one-row header or footer table with two to eight complete cells can retain the horizontal outer strokes and vertical column separators with open left and right sides. Visible strokes have one solid style and the physical cell widths agree with the saved grid. A small overhang into the right margin can use the table's right cell padding allowance, subject to the physical page edge. Word exported inherited and explicitly declared versions of this border grid identically.
+
 ## Verification
 
 The normal full build passes 1,715 tests: 788 in the DOCX/PDF adapter and 331 in the shared PDF module, with zero failures, errors or skipped tests. The final candidate freezes 330 changed/new source and fixture files and 91 runtime JARs. The compiled inputs and installed/frozen runtime JARs agree.

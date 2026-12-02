@@ -1816,6 +1816,13 @@ internal class NativeDocxReader(
                 tableWidth?.value("type") == "dxa" &&
                 declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val exactPhysicalGrid by lazy { WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths) }
+            val fixedBandBorderGrid = fields && modernTableAlignment && depth == 0 && !automaticLayout &&
+                position == null && alignment == PdfTableAlignment.LEFT && widths.size in 2..8 && bandCells.size == widths.size &&
+                tableWidth?.value("type") == "dxa" && cellMargins != null && exactPhysicalGrid &&
+                rowNodes.single().one("tblPrEx") == null && tableBorders["left"] == null && tableBorders["right"] == null &&
+                listOf("top", "bottom", "insideV").all { tableBorders[it] != null } &&
+                tableBorders.values.filterNotNull().distinct().size == 1 &&
+                declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val directCellEdgeGrid = sparseBorders && bodyCellEdgeGrid && (!automaticLayout || savedAutoEdgeGrid) && exactPhysicalGrid
             val savedLeadingDashGrid = dashedEdges.isNotEmpty() && bodyCellEdgeGrid && !naturalWidths &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - widths.sum()) <= .01f } == true &&
@@ -1847,7 +1854,8 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || independentPhysicalEdges || legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || dashedTable || uniformSparseGrid,
+                check(ordinaryBodyEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
+                    legacyHorizontalRules || legacyFixedOutline || directCellEdgeGrid || dashedTable || uniformSparseGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -2671,13 +2679,15 @@ internal class NativeDocxReader(
             val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
             val savedGridOverflow = if (savedOverhangingGrid &&
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
+            val pageBandOverflow = if (fixedBandBorderGrid && savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
             return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                     automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid -> PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },
-                preferredWidth = finalTableWidth).withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow)).withAlignment(alignment)
+                preferredWidth = finalTableWidth)
+                    .withRightOverflow(maxOf(maxOf(legacyOverflow, fixedOverflow), savedGridOverflow, pageBandOverflow)).withAlignment(alignment)
                     .withTextRelativeTopOffset(floatingOffset, centeredFloating)
         }
 
