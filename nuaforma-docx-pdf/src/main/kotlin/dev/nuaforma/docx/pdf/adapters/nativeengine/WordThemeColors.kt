@@ -90,10 +90,7 @@ internal class WordThemeColors(
                 rgb(value, value.attribute("", "val"))
             }
             "sysClr" -> {
-                val expected = when (value.attribute("", "val")) { "windowText" -> "000000"; "window" -> "FFFFFF"; else -> null }
-                if (expected == null || value.attribute("", "lastClr")?.uppercase() != expected ||
-                    value.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("val", "lastClr") })
-                    reject(value, "Only standard black and white system theme colors are qualified")
+                val expected = standardSystemRgb(value) ?: reject(value, "Only standard black and white system theme colors are qualified")
                 rgb(value, expected)
             }
             else -> reject(value, "Unsupported theme palette color")
@@ -162,6 +159,17 @@ internal class WordThemeColors(
         private val cellPercentages = listOf(5, 10, 20, 25, 50, 75).associateBy { "pct$it" }
 
         fun drawingSlot(value: String): String? = drawingAliases[value] ?: value.takeIf { it in roles.values }
+
+        fun standardSystemRgb(node: XmlElement): String? {
+            if (node.name.namespaceURI != A || node.name.localPart != "sysClr" || node.attributes.size != 2 ||
+                node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) return null
+            val expected = when (node.attribute("", "val")) {
+                "windowText" -> "000000"
+                "window" -> "FFFFFF"
+                else -> return null
+            }
+            return expected.takeIf { node.attribute("", "lastClr")?.equals(it, ignoreCase = true) == true }
+        }
 
         fun supportsBorderRole(value: String): Boolean = value == "none" || value in roles
 

@@ -9,6 +9,7 @@ import dev.nuaforma.pdf.PdfDrawingLayer
 internal object WordCellRectangle {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    private const val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
 
@@ -36,11 +37,19 @@ internal object WordCellRectangle {
         val anchor = one(drawingNode, wp, "anchor")
         val order = WordDrawingOrder.read(anchor, reject = reject)
         val anchorProperties = setOf("simplePos", "positionH", "positionV", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr")
+        val relativeSizeNames = setOf("sizeRelH", "sizeRelV")
         if (order.layer != PdfDrawingLayer.FOREGROUND || anchor.attribute("", "layoutInCell") !in setOf("1", "true") ||
             anchor.hasText() || anchor.elements().any { !(it.name.namespaceURI == wp && it.name.localPart in anchorProperties ||
+                it.name.namespaceURI == wp14 && it.name.localPart in relativeSizeNames ||
                 it.name.namespaceURI == drawing && it.name.localPart == "graphic") })
             reject(anchor, "Table-cell rectangles must be in-cell foreground objects without wrapping")
         if (!one(anchor, wp, "wrapNone").isEmpty()) reject(anchor, "Invalid unwrapped table-cell rectangle")
+        val relativeSizes = anchor.elements().filter { it.name.namespaceURI == wp14 }
+        if (relativeSizes.map { it.name }.toSet().size != relativeSizes.size) reject(anchor, "Duplicate table-cell rectangle relative size")
+        for (size in relativeSizes) {
+            if (WordAnchorMetadata.read(size) { message -> reject(size, message) } != null)
+                reject(size, "Table-cell rectangles require fixed extents")
+        }
         anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart == "effectExtent" }.let { effects ->
             if (effects.size > 1) reject(effects[1], "Duplicate table-cell rectangle effect extent")
             effects.singleOrNull()?.let { effect ->
@@ -84,7 +93,7 @@ internal object WordCellRectangle {
         val (width, height) = fixedWordRectangleSize(properties, extent, "table-cell rectangle", reject)
         if (properties.elements().count { it.name.namespaceURI == drawing && it.name.localPart in setOf("solidFill", "noFill") } != 1)
             reject(properties, "Table-cell rectangles require an explicit fill policy")
-        val fill = WordFramePaint.fill(properties, colors, reject)
+        val fill = WordFramePaint.cellFill(properties, colors, reject)
         val line = one(properties, drawing, "ln")
         val reference = shape.child(wps, "style")?.child(drawing, "lnRef")
         val border = WordFramePaint.cellOutline(line, reference, theme, colors, reject)

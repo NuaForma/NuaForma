@@ -42,7 +42,7 @@ data class PdfRectangleRun @JvmOverloads constructor(
     }
 }
 
-/** An opaque fill and/or outline positioned from an empty table-cell paragraph without taking up flow space. */
+/** An opaque fill and/or outline positioned from a table-cell paragraph without taking up flow space. */
 data class PdfCellRectangle(
     val left: Float, val top: Float, val width: Float, val height: Float, val fill: PdfColor?, val border: PdfBorder?,
 ) {

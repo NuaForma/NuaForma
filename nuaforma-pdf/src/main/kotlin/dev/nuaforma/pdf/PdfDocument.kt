@@ -733,7 +733,7 @@ class PdfParagraph private constructor(
 
     fun withBackground(color: PdfColor?): PdfParagraph = withDecoration(decoration.copy(background = color))
 
-    /** A decorative rectangle anchored to this otherwise empty paragraph in a table cell. */
+    /** A decorative rectangle anchored to the first line of this paragraph in a table cell. */
     val cellRectangle: PdfCellRectangle? get() = decoration.cellRectangle
 
     fun withCellRectangle(rectangle: PdfCellRectangle?): PdfParagraph =

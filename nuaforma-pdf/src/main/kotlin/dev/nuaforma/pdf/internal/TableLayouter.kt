@@ -200,11 +200,16 @@ internal object TableLayouter {
                         val paragraphTop = top
                         block.cellRectangle?.let { shape ->
                             val row = table.rows[placement.row]
-                            if (depth != 0 || band || blockIndex != blocks.lastIndex || block.anchoredImages.isNotEmpty() ||
+                            val ordinaryRuns = shapeFree.runs.all {
+                                it is PdfTextRun && it.navigation == null || it is PdfLineBreak || it is PdfTab
+                            }
+                            if (depth != 0 || band || rectangle != null || block.anchoredImages.isNotEmpty() ||
                                 placement.cell.columnSpan != 1 || placement.cell.rowSpan != 1 || row.allowSplit || row.splitOversized ||
-                                placement.cell.verticalAlignment != PdfVerticalAlignment.TOP || !isPlainEmptyParagraph(shapeFree))
+                                placement.cell.verticalAlignment != PdfVerticalAlignment.TOP || !ordinaryRuns ||
+                                block.listLabel != null || block.contents != null || block.format.textDirection != null ||
+                                block.background != null || block.pageOffset != null || block.borders != null || block.lines.isNotEmpty())
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
-                                    "Cell-relative rectangles require an empty final paragraph in an unsplit body cell")
+                                    "Cell-relative rectangles require one ordinary text anchor in an unsplit body cell")
                             val bleed = (shape.border?.width ?: 0f) / 2f
                             val leading = minOf(margins.left + shape.left, shape.top)
                             if (leading < bleed)

@@ -1658,7 +1658,7 @@ internal class NativeDocxReader(
 
         fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?): PdfParagraph {
-            val run = if (!allowRectangle) null else paragraph.elements().filter { it.name != javax.xml.namespace.QName(word, "pPr") }.singleOrNull()
+            val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }
             val drawing = run?.let(WordCellRectangle::drawingFrom)
             if (drawing == null) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
                 tableCell = true, mergedContinuation = mergedContinuation, lineGrid = lineGrid)
@@ -2523,7 +2523,7 @@ internal class NativeDocxReader(
                             when (child.name.localPart) {
                                 "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
                                     else readBodyCellParagraph(child, partRelations, cellStyles,
-                                        allowRectangle = allowCellRectangle && child === sourceBlocks.last(),
+                                        allowRectangle = allowCellRectangle,
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
