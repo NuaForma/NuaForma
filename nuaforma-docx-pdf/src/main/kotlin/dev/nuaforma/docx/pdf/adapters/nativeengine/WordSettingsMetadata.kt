@@ -11,7 +11,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
-        val ignoreNumberingIndentTab: Boolean = false)
+        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -207,9 +207,6 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
                     node.name.localPart == "t" && containsText(node) { it == '\\' }
             }
-            "allowSpaceOfSameStyleInTable" -> !containsWordNode { it.name.localPart == "tbl" } || !containsWordNode { node ->
-                node.name.localPart == "contextualSpacing" && node.attribute(word, "val") !in setOf("0", "false", "off")
-            }
             "useAltKinsokuLineBreakRules" -> !complexText && !containsWordNode { node ->
                 when (node.name.localPart) {
                     "lang", "themeFontLang" -> eastAsianLanguage(node.attribute(word, "val")) ||
@@ -385,6 +382,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var lineGridInTables = false
         var justifySoftLineBreaks = true
         var ignoreNumberingIndentTab = false
+        var preserveSameStyleSpacingInTables = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -392,7 +390,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
-                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop")) {
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
@@ -402,6 +400,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
                 if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
+                if (setting.name.localPart == "allowSpaceOfSameStyleInTable") preserveSameStyleSpacingInTables = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
             } else if (setting.name.localPart == "useNormalStyleForList") {
@@ -410,7 +409,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
-                    "useAltKinsokuLineBreakRules", "allowSpaceOfSameStyleInTable")) {
+                    "useAltKinsokuLineBreakRules")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -432,7 +431,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
             lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
-            ignoreNumberingIndentTab = ignoreNumberingIndentTab)
+            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

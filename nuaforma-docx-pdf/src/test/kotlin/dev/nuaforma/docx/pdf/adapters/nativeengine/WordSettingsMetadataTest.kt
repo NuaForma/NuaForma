@@ -169,7 +169,7 @@ class WordSettingsMetadataTest {
     }
 
     @Test
-    fun `legacy table spacing flag is passive without contextual spacing or tables`() {
+    fun `legacy table spacing flag is validated independently of inherited paragraph styles`() {
         val flag = "allowSpaceOfSameStyleInTable"
         val wordParagraph = "<w:p><w:pPr><w:contextualSpacing/></w:pPr><w:r><w:t>Paragraph</w:t></w:r></w:p>"
         val cell = "<w:tbl><w:tr><w:tc>$wordParagraph</w:tc></w:tr></w:tbl>"
@@ -178,7 +178,7 @@ class WordSettingsMetadataTest {
         assertTrue(normalize(on, wordParagraph).elements().single().elements().isEmpty())
         assertTrue(normalize(on, cell.replace("<w:contextualSpacing/>", "")).elements().single().elements().isEmpty())
         assertTrue(normalize(off, cell).elements().single().elements().isEmpty())
-        assertThrows(NativeDocxReadException::class.java) { normalize(on, cell) }
+        assertTrue(normalize(on, cell).elements().single().elements().isEmpty())
         assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", wordParagraph) }
     }
 

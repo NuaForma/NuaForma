@@ -668,8 +668,9 @@ internal class NativeDocxReader(
         }
 
         fun readParagraph(paragraph: XmlElement, partRelations: Map<String, String>, fields: Boolean = false, tableStyles: List<XmlElement> = emptyList(), uniformFonts: Boolean = false, allowPageBreak: Boolean = true, measureMark: Boolean = true,
-            bodyCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
+            tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
             lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false): PdfParagraph {
+            val bodyCell = tableCell && !fields
             source.current = paragraph
             context.checkActive()
             crossParagraphBookmarks += openBookmarks.mapNotNull { bookmarkNames[it] }
@@ -714,7 +715,8 @@ internal class NativeDocxReader(
             val automaticAfter = geometry.autoAfter && !formatting.additiveParagraphSpacing
             geometry = geometry.copy(before = if (automaticBefore) 14f else geometry.beforeLines ?: geometry.before,
                 after = if (automaticAfter) 14f else geometry.afterLines ?: geometry.after)
-            if (geometry.contextual) {
+            // The legacy Word switch preserves cell spacing. Modern Word still applies the style's contextual policy.
+            if (geometry.contextual && !(tableCell && !modernTableAlignment && formatting.preserveSameStyleSpacingInTables)) {
 
                 fun same(node: XmlElement?) = node != null && (node.one("pPr")?.one("pStyle")?.value("val") ?: normal) == (direct?.one("pStyle")?.value("val") ?: normal)
 
@@ -1609,7 +1611,7 @@ internal class NativeDocxReader(
                 }
             }
             if (runs.isEmpty()) return readParagraph(paragraph, partRelations, true, cellStyles, allowPageBreak = false,
-                allowPictureWithTerminalBreak = true)
+                tableCell = true, allowPictureWithTerminalBreak = true)
             val drawings = runs.map { run ->
                 source.current = run
                 check(run.elements().size in 1..2 && run.elements().all {
@@ -1622,7 +1624,7 @@ internal class NativeDocxReader(
             }
             numbering.alias(paragraph, plain)
             neighbors[plain] = neighbors[paragraph] ?: (null to null)
-            val text = readParagraph(plain, partRelations, true, cellStyles, allowPageBreak = false)
+            val text = readParagraph(plain, partRelations, true, cellStyles, allowPageBreak = false, tableCell = true)
             return text.copy(anchoredImages = drawings.map {
                 readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true)
             })
@@ -2421,7 +2423,7 @@ internal class NativeDocxReader(
                         val blocks = cell.elements().filter { it.name.localPart != "tcPr" }.map { child ->
                             when (child.name.localPart) {
                                 "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
-                                    else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, bodyCell = true,
+                                    else readParagraph(child, partRelations, false, cellStyles, allowPageBreak = false, tableCell = true,
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
