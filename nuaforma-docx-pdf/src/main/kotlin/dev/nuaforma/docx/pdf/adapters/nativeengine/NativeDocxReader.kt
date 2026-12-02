@@ -590,6 +590,21 @@ internal class NativeDocxReader(
             return (parent?.let { chain(it, type, seen + id) } ?: emptyList()) + style
         }
 
+        val styleReferences = mutableMapOf<String, String>()
+        fun staticStyleReference(name: String, field: XmlElement): String = styleReferences.getOrPut(name.lowercase(java.util.Locale.ROOT)) {
+            check(styleReferences.size < 32, "Too many style references")
+            val candidates = styles.filterValues { it.value("type") == "paragraph" &&
+                it.one("name")?.value("val")?.equals(name, ignoreCase = true) == true }
+            val id = candidates.keys.singleOrNull()?.takeUnless { it == normal }
+                ?: reject("Style reference does not identify one named paragraph style")
+            check((listOfNotNull(defaultRun) + chain(id, "paragraph").mapNotNull { it.one("rPr") }).none { run ->
+                run.one("caps") != null || run.one("smallCaps") != null || run.one("rtl") != null
+            }, "Style reference requires ordinary paragraph style formatting")
+            source.current = field
+            activePart = provenance[field] ?: activePart
+            NativeDocxFields.singleStyledParagraphText(body, id, context, ::reject)
+        }
+
         check(defaultParagraph?.one("numPr") == null, "Numbering in document defaults is outside the proof")
         check(("word/numbering.xml" in parts) == relations.values.contains("numbering.xml"), "Numbering relationship/part mismatch")
         val numbering = try {
@@ -882,7 +897,11 @@ internal class NativeDocxReader(
                         "A page-reference field and its surrounding hyperlink must target the same bookmark")
                     source.current = run
                     activePart = provenance[run] ?: activePart
-                    val staticValue = staticFields.resolve(instruction)
+                    val staticValue = if (instruction.kind == "STYLEREF") {
+                        check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),
+                            "Style references require a page band")
+                        staticStyleReference(requireNotNull(instruction.argument), run)
+                    } else staticFields.resolve(instruction)
                     if (staticValue == "") return emptyList()
                     val style = textStyle(face)
                     staticValue?.let { value ->

@@ -37,14 +37,15 @@ internal object NativeDocxFields {
         if (tokens.isEmpty()) fail("Empty field instruction")
         val kind = tokens.first().uppercase(Locale.ROOT)
         if (kind !in setOf("SEQ", "REF", "PAGEREF", "PAGE", "NUMPAGES", "SECTIONPAGES", "TOC", "DOCPROPERTY", "SET",
-                "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD")) fail("Unsupported field instruction")
+                "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD", "STYLEREF")) fail("Unsupported field instruction")
         var cursor = 1
 
         fun next() = tokens.getOrNull(cursor++) ?: fail("Missing field argument")
 
-        val argument = if (kind in setOf("SEQ", "REF", "PAGEREF", "SET", "DOCPROPERTY", "MERGEFIELD")) next().also {
-            if (kind == "DOCPROPERTY") {
-                if (it.isBlank() || it.length > 128 || it.any { char -> char.isISOControl() || char == '\\' }) fail("Unsupported document property name")
+        val argument = if (kind in setOf("SEQ", "REF", "PAGEREF", "SET", "DOCPROPERTY", "MERGEFIELD", "STYLEREF")) next().also {
+            if (kind in setOf("DOCPROPERTY", "STYLEREF")) {
+                if (it.isBlank() || it.length > 128 || it.any { char -> char.isISOControl() || char == '\\' })
+                    fail(if (kind == "STYLEREF") "Unsupported style reference name" else "Unsupported document property name")
             } else if (!it.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,127}"))) fail("Unsupported field identifier")
             if (kind == "SEQ" && !it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,39}"))) fail("Unsupported sequence identifier")
         } else null
@@ -64,7 +65,7 @@ internal object NativeDocxFields {
                 if (format == "CHARFORMAT" && kind != "SEQ") fail("CHARFORMAT is qualified only for sequence fields")
                 if (format == "MERGEFORMAT") mergeFormat = true
                 if (format == "CHARFORMAT") charFormat = true
-                if (kind in setOf("DOCPROPERTY", "SET", "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD") && format != "MERGEFORMAT")
+                if (kind in setOf("DOCPROPERTY", "SET", "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD", "STYLEREF") && format != "MERGEFORMAT")
                     fail("Unsupported static field formatting")
                 continue
             }
@@ -114,6 +115,40 @@ internal object NativeDocxFields {
             if (styles.putIfAbsent(name.lowercase(Locale.ROOT), level) != null) fail("Duplicate contents style")
         }
         return styles
+    }
+
+    /** The only occurrence of a referenced style can supply the same text on every page. */
+    fun singleStyledParagraphText(body: XmlElement, styleId: String, context: GenerationContext,
+                                  fail: (String) -> Nothing): String {
+        fun child(node: XmlElement, name: String) = node.elements().singleOrNull { it.name == QName(W, name) }
+        val candidates = body.descendants().filter { node ->
+            context.checkActive()
+            node.name == QName(W, "p") && child(node, "pPr")?.let { properties ->
+                child(properties, "pStyle")?.attribute(W, "val") == styleId
+            } == true
+        }.take(2).toList()
+        val paragraph = candidates.singleOrNull()?.takeIf { it in body.elements() }
+            ?: fail("Style reference requires one directly styled body paragraph")
+        val visible = StringBuilder()
+        for (run in paragraph.elements()) {
+            context.checkActive()
+            if (run.name.namespaceURI == W && run.name.localPart in setOf("pPr", "bookmarkStart", "bookmarkEnd")) continue
+            if (run.name != QName(W, "r")) fail("Style reference requires ordinary text runs")
+            for (item in run.elements()) when (item.name) {
+                QName(W, "rPr") -> if (item.elements().any { it.name.namespaceURI == W &&
+                        it.name.localPart in setOf("rStyle", "caps", "smallCaps", "rtl", "vanish", "webHidden") })
+                    fail("Style reference requires ordinary text formatting")
+                QName(W, "t") -> {
+                    if (item.elements().isNotEmpty()) fail("Invalid style reference text")
+                    visible.append(WordTextWhitespace.visible(item, item.children.filterIsInstance<XmlText>().joinToString("") { it.text }))
+                    if (visible.length > 512) fail("Style reference text exceeds its limit")
+                }
+                else -> fail("Style reference requires ordinary text runs")
+            }
+        }
+        val text = visible.toString().trim()
+        if (text.isEmpty() || text.any(Char::isISOControl)) fail("Style reference requires printable text")
+        return text
     }
 
     fun isPageCount(kind: String): Boolean = kind in setOf("PAGE", "NUMPAGES", "SECTIONPAGES")

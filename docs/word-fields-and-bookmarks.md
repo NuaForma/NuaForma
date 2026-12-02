@@ -28,6 +28,10 @@ SET and legacy checkbox fields occupy one paragraph. Source #229 additionally qu
 
 Only actual document stories define SET values; properties, settings and style metadata cannot activate field instructions. A nonprinting literal SET field may omit its cached result and separator. Empty property values emit nothing and do not require a font used solely by their stale cache.
 
+## Unique paragraph-style references in page bands
+
+`STYLEREF "Caption Style"` can repeat the visible text of one directly styled body paragraph in a header or footer. The paragraph style must have exactly one qualified occurrence, including in documents where that paragraph starts on a later page. The field uses its own stored result formatting with the body text, excluding outer whitespace. Missing or multiple occurrences and other reference switches remain unsupported.
+
 ## Multi-paragraph properties (source #229)
 
 Actual property strings may contain CR or CRLF paragraph separators, including Word's `_x000d_` escape followed by LF. Office `_xHHHH_` escapes are decoded once; an escaped underscore does not activate a second escape. Bare LF is a distinct Word text construct and remains unqualified. Invalid control characters, unpaired surrogates and excessive values reject explicitly.
