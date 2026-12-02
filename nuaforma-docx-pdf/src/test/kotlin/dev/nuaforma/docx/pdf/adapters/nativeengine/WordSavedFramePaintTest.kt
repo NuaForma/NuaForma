@@ -47,6 +47,11 @@ class WordSavedFramePaintTest {
         val xml = ConversionXml(GenerationContext())
         fun inactive(style: String) = WordFramePaint.hasInactiveShapeStyle(xml.read(style.toByteArray()))
         assertTrue(inactive(source))
+        val themeColor = """<a:schemeClr val="accent1"/>"""
+        assertTrue(inactive(source.replace(color, themeColor)))
+        assertFalse(inactive(source.replace(color, themeColor.replace("accent1", "unknown"))))
+        assertFalse(inactive(source.replace(color, """<a:schemeClr val="accent1"><a:alpha val="100000"/></a:schemeClr>""")))
+        assertFalse(inactive(source.replace(color, themeColor).replace("""<a:fillRef idx="0">""", """<a:fillRef idx="1">""")))
         for ((before, after) in listOf(
             "wps:style" to "foreign:style",
             "wps:style" to "wps:properties",

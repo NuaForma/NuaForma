@@ -47,9 +47,11 @@ internal object WordFramePaint {
             } else {
                 val color = reference.elements().singleOrNull()
                 reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
-                    color.name.localPart == "scrgbClr" && color.attributes.size == 3 &&
-                    setOf("r", "g", "b").all { color.attribute("", it) == "0" } &&
-                    color.elements().isEmpty() && !hasText(color)
+                    color.elements().isEmpty() && !hasText(color) && when (color.name.localPart) {
+                        "scrgbClr" -> color.attributes.size == 3 && setOf("r", "g", "b").all { color.attribute("", it) == "0" }
+                        "schemeClr" -> color.attributes.size == 1 && color.attribute("", "val")?.let(WordThemeColors::drawingSlot) != null
+                        else -> false
+                    }
             }
         }
     }
