@@ -1,0 +1,138 @@
+package dev.nuaforma.docx.pdf.adapters.nativeengine
+
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfBorder
+import dev.nuaforma.pdf.PdfColor
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WordFramePaintBoundaryTest {
+    private val context = GenerationContext()
+    private val xml = ConversionXml(context)
+    private val declaration = """
+        xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+        xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+        xmlns:f="urn:foreign"
+    """.trimIndent()
+    private val outlineRef = """<a:lnRef idx="2"><a:schemeClr val="dk1"/></a:lnRef>"""
+    private val explicit = """<a:ln><a:solidFill><a:sysClr val="windowText" lastClr="000000"/></a:solidFill></a:ln>"""
+    private val outline = """<a:ln w="25400"><a:solidFill><a:srgbClr val="216487"/></a:solidFill></a:ln>"""
+    private val theme = "<a:theme $declaration><a:themeElements><a:fmtScheme><a:lnStyleLst>" +
+        outline.repeat(3) + "</a:lnStyleLst></a:fmtScheme></a:themeElements></a:theme>"
+    private val refs = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+        """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+    }
+    private val fonts = """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/>"""
+    private val color = """<w:color w:val="2865A3"/>"""
+    private val wordRun = "<w:r><w:rPr>$fonts$color</w:rPr><w:t>Café</w:t></w:r>"
+    private val shape = """
+        <wps:wsp $declaration>
+          <wps:spPr><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
+          <wps:bodyPr><a:noAutofit/></wps:bodyPr>
+          <wps:style>$refs<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></wps:style>
+          <wps:txbx><w:txbxContent><w:p>$wordRun</w:p></w:txbxContent></wps:txbx>
+        </wps:wsp>
+    """.trimIndent()
+
+    @Test
+    fun `the dark fallback is passive only for direct fixed Latin text paint`() {
+        assertTrue(inactive(shape))
+        val incompatible = listOf(
+            "<wps:spPr><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>" to "<f:spPr/>",
+            "<a:ln>" to """<a:ln w="0">""",
+            "<a:ln>" to "<a:ln>text",
+            "<a:ln>" to "<a:ln><a:round/>",
+            "<a:ln><a:noFill/>" to "<a:ln><f:noFill/>",
+            "<wps:spPr><a:noFill/>" to "<wps:spPr><a:solidFill/>",
+            "<wps:spPr><a:noFill/>" to """<wps:spPr><a:noFill f:extra="true"/>""",
+            "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:spAutoFit/>",
+            "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:noAutofit>text</a:noAutofit>",
+            "<w:txbxContent><w:p>$wordRun</w:p></w:txbxContent>" to "<w:txbxContent/>",
+            "<w:p>$wordRun</w:p>" to "<w:p/>",
+            "<w:p>$wordRun</w:p>" to "<f:p>$wordRun</f:p>",
+            "<w:p>$wordRun</w:p>" to "<w:tbl/>",
+            "<w:p>$wordRun</w:p>" to "<w:p><f:bookmarkStart/>$wordRun</w:p>",
+            "<w:p>$wordRun</w:p>" to "<w:p><w:fldSimple/>$wordRun</w:p>",
+            "<w:r><w:rPr>" to "<w:r><w:rPr><w:rtl/>",
+            "<w:r><w:rPr>" to "<w:r><w:rPr><w:cs/>",
+            "<w:t>Café</w:t>" to "<w:tab/><w:t>Cafe</w:t>",
+            "<w:t>Café</w:t>" to "<w:t/>",
+            "<w:t>Café</w:t>" to "<w:t>Café<f:extra/></w:t>",
+            "Café" to "Ž",
+            "Café" to "漢",
+            fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
+            fonts to """<w:rFonts w:ascii="" w:hAnsi="Liberation Sans"/>""",
+            fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
+            fonts to "",
+            color to "",
+            color to """<w:color w:val="auto"/>""",
+            """<a:schemeClr val="dk1"/>""" to """<f:schemeClr val="dk1"/>""",
+            """<a:schemeClr val="dk1"/>""" to """<a:srgbClr val="dk1"/>""",
+            """<a:schemeClr val="dk1"/>""" to """<a:schemeClr val="dk1" f:extra="0"/>""",
+            """<a:schemeClr val="dk1"/>""" to """<a:schemeClr val="dk1"><a:shade val="50"/></a:schemeClr>""",
+            """<a:schemeClr val="dk1"/>""" to """<a:schemeClr val="dk1">text</a:schemeClr>""",
+        )
+        for ((before, after) in incompatible) {
+            assertTrue(before in shape)
+            val modified = shape.replaceFirst(before, after)
+            assertFalse(inactive(modified), after)
+        }
+    }
+
+    @Test
+    fun `table-cell lines can keep a theme width and override its color`() {
+        val embedded = xml.read(theme.toByteArray())
+        val colors = WordThemeColors(null, ::reject)
+        val ref = element(outlineRef)
+        val direct = element(explicit)
+        assertEquals(PdfBorder(2f, PdfColor(0, 0, 0)), WordFramePaint.cellOutline(direct, ref, embedded, colors, ::reject))
+        assertEquals(PdfBorder(2f, PdfColor(33, 100, 135)), WordFramePaint.outline(ref, null, embedded, colors, ::reject))
+        val noInk = xml.read(theme.replace(outline, """<a:ln><a:noFill/></a:ln>""").toByteArray())
+        assertNull(WordFramePaint.outline(ref, null, noInk, colors, ::reject))
+        assertThrows(IllegalArgumentException::class.java) {
+            WordFramePaint.cellOutline(direct, ref, noInk, colors, ::reject)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WordFramePaint.outline(ref, direct, embedded, colors, ::reject)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WordFramePaint.outline(ref, null, null, colors, ::reject)
+        }
+        val invalidTheme = listOf(
+            theme.replace("<a:lnStyleLst>", """<a:lnStyleLst f:extra="0">"""),
+            theme.replace("<a:lnStyleLst>", "<a:lnStyleLst>text"),
+            theme.replace(outline.repeat(3), outline.repeat(2)),
+            theme.replaceFirst(outline, "<a:other/>"),
+            theme.replace("a:fmtScheme", "a:form"),
+        )
+        for (invalid in invalidTheme) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WordFramePaint.outline(ref, null, xml.read(invalid.toByteArray()), colors, ::reject)
+            }
+        }
+        for (index in listOf("x", "4", "-1")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WordFramePaint.outline(element(outlineRef.replace("idx=\"2\"", "idx=\"$index\"")), null, embedded, colors, ::reject)
+            }
+        }
+    }
+
+    private fun inactive(value: String): Boolean {
+        val node = xml.read(value.toByteArray())
+        return WordFramePaint.hasInactiveShapeStyle(node.elements().single { it.name.localPart == "style" }, node)
+    }
+
+    private fun element(value: String): XmlElement =
+        xml.read("<root $declaration>$value</root>".toByteArray()).elements().single()
+
+    private fun reject(node: XmlElement, message: String): Nothing =
+        throw IllegalArgumentException("${node.name.localPart}: $message")
+}

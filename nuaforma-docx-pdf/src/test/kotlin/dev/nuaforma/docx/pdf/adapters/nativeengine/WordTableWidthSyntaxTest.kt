@@ -82,4 +82,52 @@ class WordTableWidthSyntaxTest {
         }
     }
 
+    @Test
+    fun `saved percentage rows must corroborate every complete cell or span in the grid`() {
+        fun row(content: String, properties: String = "") = xml.read(
+            """<w:tr xmlns:w="$word">$properties$content</w:tr>""".toByteArray(),
+        )
+        fun cell(width: String) = """<w:tc><w:tcPr><w:tcW w:type="pct" w:w="$width"/></w:tcPr><w:p/></w:tc>"""
+        val first = cell("2000")
+        val second = cell("3000")
+        val complete = first + second
+        val widths = listOf(80f, 120f)
+        assertTrue(WordTableWidths.matchesSavedPercentageGrid(listOf(row(complete)), widths))
+        assertTrue(WordTableWidths.matchesSavedPercentageGrid(listOf(row(
+            cell("5000").replace("</w:tcPr>", """<w:gridSpan w:val="2"/></w:tcPr>"""),
+        )), widths))
+        val badRows = listOf(
+            row(first),
+            row(complete + first),
+            row(second + first),
+            row(complete, "<w:tblPrEx/>"),
+            row(complete, """<w:trPr><w:gridAfter w:val="1"/></w:trPr>"""),
+            row(first.replace("w:type=\"pct\"", "w:type=\"dxa\"") + second),
+            row(first.replace("w:w=\"2000\"", "") + second),
+            row(first.replace("<w:p/>", "<w:tbl/>") + second),
+            row(first.replace("</w:tcPr>", """<w:gridSpan w:val="3"/></w:tcPr>""") + second),
+            row(first.replace("</w:tcPr>", """<w:gridSpan w:val="0"/></w:tcPr>""") + second),
+            row(first.replace("</w:tcPr>", """<w:gridSpan w:val="bad"/></w:tcPr>""") + second),
+        ) + listOf("0", "5001", "unknown").map { row(cell(it) + second) }
+        assertFalse(WordTableWidths.matchesSavedPercentageGrid(emptyList(), widths))
+        for (invalid in badRows) {
+            assertFalse(WordTableWidths.matchesSavedPercentageGrid(listOf(row(complete), invalid), widths))
+        }
+    }
+
+    @Test
+    fun `a missing saved grid needs equal bounded physical rows`() {
+        fun row(widths: List<Int>): XmlElement {
+            val cells = widths.joinToString("") { """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$it"/></w:tcPr><w:p/></w:tc>""" }
+            return xml.read("""<w:tr xmlns:w="$word">$cells</w:tr>""".toByteArray())
+        }
+        val first = row(listOf(1600, 2400))
+        assertEquals(listOf(80f, 120f), WordTableWidths.gridFromPhysicalRows(listOf(first, first)))
+        assertNull(WordTableWidths.gridFromPhysicalRows(emptyList()))
+        assertNull(WordTableWidths.gridFromPhysicalRows(listOf(row(emptyList()))))
+        assertNull(WordTableWidths.gridFromPhysicalRows(listOf(row(List(17) { 200 }))))
+        assertNull(WordTableWidths.gridFromPhysicalRows(listOf(row(listOf(144001, 144001)))))
+        assertNull(WordTableWidths.gridFromPhysicalRows(listOf(row(listOf(0, 2400)))))
+        assertNull(WordTableWidths.gridFromPhysicalRows(listOf(first, row(listOf(2000, 2000)))))
+    }
 }
