@@ -224,6 +224,66 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `an empty square-wrapped shape retains its solid theme outline without using its fill reference`() {
+        fun colorReference(name: String, index: String, color: String, transform: String = "") =
+            """<a:$name idx="$index"><a:schemeClr val="$color">$transform</a:schemeClr></a:$name>"""
+
+        val outline = colorReference("lnRef", "2", "accent1", """<a:shade val="15000"/>""")
+        val style = "<wps:style>" + outline + colorReference("fillRef", "1", "accent1") +
+            colorReference("effectRef", "0", "accent1") + colorReference("fontRef", "minor", "lt1") + "</wps:style>"
+        val rectangle = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>4953000</wp:posOffset>")
+            .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+            .replace("<wp:posOffset>1651000</wp:posOffset>", "<wp:posOffset>12700</wp:posOffset>")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace(Regex("""<wps:cNvSpPr\b[^>]*/>"""), "<wps:cNvSpPr/>")
+            .replace(Regex("""<a:solidFill>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), "<a:noFill/>")
+            .replace(Regex("""<wps:txbx>.*?</wps:txbx>""", RegexOption.DOT_MATCHES_ALL), style)
+            .replace("<a:noAutofit/>", """<a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/>""")
+            .replace("<wps:bodyPr ", """<wps:bodyPr fromWordArt="0" """)
+        val payload = document.replace(floating, rectangle)
+            .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_OUTLINE</w:t></w:r></w:p>")
+        val themePart = "word/theme/theme1.xml"
+        val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
+        val line = """<a:ln w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
+            """</a:solidFill><a:prstDash val="solid"/></a:ln>"""
+        val theme = PdfFixture.unzip(template).getValue(themePart).decodeToString()
+            .replace(Regex("""<a:accent1>.*?</a:accent1>""", RegexOption.DOT_MATCHES_ALL), """<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>""")
+            .replace(Regex("""<a:lnStyleLst>.*?</a:lnStyleLst>""", RegexOption.DOT_MATCHES_ALL), "<a:lnStyleLst>$line$line$line</a:lnStyleLst>")
+        val types = "[Content_Types].xml"
+        val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
+        val relationships = "word/_rels/document.xml.rels"
+        val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
+        fun model(xml: String, themeXml: String = theme) = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to themeXml.toByteArray(),
+                types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
+                relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))
+
+        val outlined = model(payload)
+        val box = outlined.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBorder(2f, PdfColor(28, 51, 78)), box.border)
+        assertNull(box.fill)
+        val placeholder = box.paragraphs.single()
+        assertNull(placeholder.background)
+        assertNull(placeholder.borders)
+        val blank = placeholder.runs.filterIsInstance<PdfTextRun>().single()
+        assertTrue(blank.text.isBlank())
+        assertNull(blank.style.background)
+        assertFalse(blank.style.underline)
+        assertEquals(PdfBoxWrap.BOTH, box.wrap)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        Loader.loadPDF(PdfEngine().render(outlined, listOf(PdfFont("fixture", font)))).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertTrue(PDFStreamParser(pdf.getPage(0)).parse().any { it is Operator && it.name == "re" })
+        }
+        val unpainted = model(payload.replace(outline, colorReference("lnRef", "0", "accent1"))).blocks.filterIsInstance<PdfTextBox>().single()
+        assertNull(unpainted.border)
+        assertEquals(PdfBoxWrap.BOTH, unpainted.wrap)
+        assertEquals("Dashed frame strokes are not qualified", assertThrows(NativeDocxReadException::class.java) {
+            model(payload, theme.replace("""val="solid"""", """val="dash""""))
+        }.message)
+    }
+
+    @Test
     fun `physical frame alignment survives independent horizontal and vertical axes`() {
         fun align(horizontal: String, vertical: String) = document.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:align>$horizontal</wp:align>")
             .replace("<wp:posOffset>1651000</wp:posOffset>", "<wp:align>$vertical</wp:align>")

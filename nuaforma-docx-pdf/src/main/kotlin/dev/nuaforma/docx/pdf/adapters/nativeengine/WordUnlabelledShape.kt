@@ -3,11 +3,12 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 
-internal object WordHeaderBackdrop {
+internal object WordUnlabelledShape {
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
     fun isUnlabelledShape(shape: XmlElement): Boolean {
+        if (shape.elements().any { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) return false
         val nonvisual = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "cNvSpPr" }
             ?: return false
         if (!nonvisual.empty()) return false

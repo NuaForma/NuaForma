@@ -3030,11 +3030,12 @@ internal class NativeDocxReader(
             val graphic = one(one(anchor, drawing, "graphic"), drawing, "graphicData")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
-            val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND &&
-                WordHeaderBackdrop.isUnlabelledShape(shape)
-            val shapeChildren = if (plainBackdrop) setOf("cNvSpPr", "spPr", "style", "bodyPr")
+            val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)
+            val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND && unlabelled
+            val outlinedRectangle = square != null && bodyOwner != null && unlabelled
+            val shapeChildren = if (plainBackdrop || outlinedRectangle) setOf("cNvSpPr", "spPr", "style", "bodyPr")
                 else setOf("cNvSpPr", "spPr", "txbx", "bodyPr")
-            val inactiveStyle = if (plainBackdrop || inline) null else shape.elements()
+            val inactiveStyle = if (plainBackdrop || outlinedRectangle || inline) null else shape.elements()
                 .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
                 ?.takeIf { WordFramePaint.hasInactiveShapeStyle(it, shape) }
             val contentChildren = shape.elements().filterNot { it === inactiveStyle }
@@ -3060,7 +3061,15 @@ internal class NativeDocxReader(
             val origin = one(transform, drawing, "off")
             check(origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0", "Unsupported local transform")
             val size = one(transform, drawing, "ext")
-            check(size.attributes == extent.attributes && one(props, drawing, "prstGeom").attribute("", "prst") == "rect", "Inconsistent frame geometry")
+            val geometry = one(props, drawing, "prstGeom")
+            check(size.attributes == extent.attributes && geometry.attribute("", "prst") == "rect", "Inconsistent frame geometry")
+            if (outlinedRectangle) {
+                source.current = geometry
+                val adjustments = one(geometry, drawing, "avLst")
+                check(geometry.attributes.size == 1 && geometry.elements().size == 1 && adjustments.attributes.isEmpty() &&
+                    adjustments.elements().isEmpty() && adjustments.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() },
+                    "A themed outline requires an unadjusted rectangle")
+            }
             val rotation = (transform.attribute("", "rot")?.let(::numeric) ?: 0f) / 60000
 
             val bodyProps = one(shape, wps, "bodyPr")
@@ -3080,15 +3089,33 @@ internal class NativeDocxReader(
                     reject(message)
                 }
             }
-            val content = if (plainBackdrop) null else one(one(shape, wps, "txbx"), word, "txbxContent")
+            val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
             content?.let { children(it, setOf("p")) }
             val strokes = props.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }
             check(strokes.size <= 1, "Duplicate shape border")
-            val border = strokes.singleOrNull()?.let { line ->
+            val explicitStroke = strokes.singleOrNull()
+            val border = if (outlinedRectangle) {
+                source.current = props
+                check(shape.attributes.isEmpty() && props.attributes.isEmpty() && props.elements().any {
+                    it.name.namespaceURI == drawing && it.name.localPart == "noFill"
+                }, "A themed outline requires an explicit transparent rectangle")
+                val reference = one(one(shape, wps, "style"), drawing, "lnRef")
+                WordFramePaint.outline(reference, explicitStroke, theme, themeColors) { origin, message ->
+                    source.current = origin
+                    throw source.failure(message, provenance[origin] ?: activePart)
+                }
+            } else explicitStroke?.let { line ->
                 WordFramePaint.stroke(line, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
             val paragraphs = content?.elements()?.map { readParagraph(it, partRelations, fields, allowPageBreak = false) }
-                ?: listOf(readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false))
+                ?: run {
+                    val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
+                    val placeholder = if (outlinedRectangle) {
+                        val font = blank.runs.filterIsInstance<PdfTextRun>().single().style.fontId
+                        PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(font, 1f))), 0f, 0f, PdfParagraphFormat(exactLineHeight = 3f))
+                    } else blank
+                    listOf(placeholder)
+                }
             val relativeSizes = anchor.elements().filter { it.name.namespaceURI == wp14 }.mapNotNull { element ->
                 source.current = element
                 WordAnchorMetadata.read(element, ::reject)
@@ -3133,8 +3160,9 @@ internal class NativeDocxReader(
             fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
                 wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
                 source.current = node
-                val padding = PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
-                    numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
+                val padding = if (outlinedRectangle) PdfMargins(0f, 0f, 0f, 0f)
+                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
+                        numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
                 val vertical = when (bodyProps.attribute("", "anchor")) {
                     null, "t" -> PdfVerticalAlignment.TOP
                     "ctr" -> PdfVerticalAlignment.CENTER

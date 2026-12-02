@@ -5,7 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
-class WordHeaderBackdropTest {
+class WordUnlabelledShapeTest {
     private val xml = ConversionXml(GenerationContext())
     private val unlabelled = """
         <wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
@@ -23,7 +23,7 @@ class WordHeaderBackdropTest {
         </wps:wsp>
         """.trimIndent()
 
-    private fun qualifies(source: String) = WordHeaderBackdrop.isUnlabelledShape(xml.read(source.toByteArray()))
+    private fun qualifies(source: String) = WordUnlabelledShape.isUnlabelledShape(xml.read(source.toByteArray()))
 
     @Test
     fun `plain header backdrop references accept bounded colors and inactive formatting`() {
@@ -35,6 +35,7 @@ class WordHeaderBackdropTest {
     @Test
     fun `visible labels unknown shapes and active formatting cannot masquerade as unlabelled geometry`() {
         val invalid = listOf(
+            unlabelled.replace("<wps:cNvSpPr/>", "<wps:cNvSpPr/><wps:txbx/>"),
             unlabelled.replace("<wps:cNvSpPr/>", ""), unlabelled.replace("<wps:cNvSpPr/>", "<wps:cNvSpPr txBox=\"1\"/>"),
             unlabelled.replace("<wps:cNvSpPr/>", "<wps:cNvSpPr>label</wps:cNvSpPr>"),
             unlabelled.replace("<wps:cNvSpPr/>", "<wps:cNvSpPr><a:extLst/></wps:cNvSpPr>"),
