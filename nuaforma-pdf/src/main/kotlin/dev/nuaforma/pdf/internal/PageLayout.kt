@@ -205,6 +205,11 @@ internal object PageLayouter {
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
                         format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT)
+                    val centeredTabFields = format.alignment == PdfAlignment.CENTER && format.textDirection == null &&
+                        label == null && lineArea == null && block.runs.count { it is PdfTab } in 1..2 &&
+                        block.runs.all { it is PdfTextRun || it is PdfTab } &&
+                        format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT) &&
+                        format.tabs.stops.all { it.leader == PdfTabLeader.NONE }
                     val alignedLeadingTab = format.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) &&
                         format.textDirection == null && label == null && lineArea == null && format.tabs?.stops.isNullOrEmpty() &&
                         block.runs.firstOrNull() is PdfTab && run {
@@ -214,7 +219,7 @@ internal object PageLayouter {
                                     tab.navigation == null && !tab.style.underline && !tab.style.strikethrough && tab.style.background == null
                                 }
                         }
-                    var rightFieldIndex = 0
+                    var alignedFieldIndex = 0
                     val plainTrailingTabs = format.alignment == PdfAlignment.LEFT && block.runs.any { it is PdfTab } &&
                         format.tabs?.stops.orEmpty().all { stop ->
                             stop.leader == PdfTabLeader.NONE && (stop.alignment == PdfTabAlignment.LEFT ||
@@ -243,6 +248,8 @@ internal object PageLayouter {
                         }
                         if (rightTabFields && !terminal)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require a single line")
+                        if (centeredTabFields && !terminal)
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Centered tab fields require a single line")
                         val deferredListLabel = label != null && line.all { it.lineBreak != null } && line.any { it.pageBreak }
                         if (justify && lineContainsAnchoredTab && format.alignment == PdfAlignment.JUSTIFY)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right, centered or decimal tabs in non-final justified lines are not qualified")
@@ -469,7 +476,8 @@ internal object PageLayouter {
                         }
                         val control = word.singleOrNull()?.tab
                         if (control != null) {
-                            if (!rightTabFields && !alignedLeadingTab && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
+                            if (!rightTabFields && !centeredTabFields && !alignedLeadingTab &&
+                                format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tab paragraphs require left alignment or qualified justification")
                             line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
                             val settings = format.tabs ?: PdfTabSettings()
@@ -503,8 +511,11 @@ internal object PageLayouter {
                             }
                             val stopCursor = maxOf(cursor, previousEdgeStop ?: cursor)
                             val explicit = settings.stops.firstOrNull { it.position > stopCursor + .001f }
-                            if (rightTabFields && explicit != settings.stops[rightFieldIndex++])
-                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require both explicit stops")
+                            if ((rightTabFields || centeredTabFields) && explicit != settings.stops[alignedFieldIndex++]) {
+                                val message = if (rightTabFields) "Right-aligned tab fields require both explicit stops"
+                                    else "Centered tab fields require their explicit stops in order"
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+                            }
                             val position = explicit?.position
                                 ?: nextDefaultTab(stopCursor, settings.defaultInterval)
                             val alignment = explicit?.alignment ?: PdfTabAlignment.LEFT

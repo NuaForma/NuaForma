@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
-class PdfRightAlignedTabFieldsTest {
+class PdfAlignedTabFieldsTest {
     private val style = PdfTextStyle("regular", 10f)
     private val page = PdfPage(280f, 200f, PdfMargins(30f, 30f, 30f, 30f))
     private val measure = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
@@ -46,5 +46,28 @@ class PdfRightAlignedTabFieldsTest {
     fun `a prefix past the center stop does not silently choose another stop`() {
         val error = assertThrows(PdfRenderException::class.java) { layout(220f, first = "A".repeat(23)) }
         assertEquals("Right-aligned tab fields require both explicit stops", error.message)
+    }
+
+    @Test
+    fun `centered lines apply tab fields before centering their final width`() {
+        fun centered(tabs: Int, prefix: String = "Left"): Map<String, PositionedText> {
+            val settings = PdfTabSettings(listOf(PdfTabStop(110f, PdfTabAlignment.CENTER), PdfTabStop(220f, PdfTabAlignment.RIGHT)))
+            val format = PdfParagraphFormat(PdfAlignment.CENTER, exactLineHeight = 14f, tabs = settings)
+            val runs = listOf(PdfTextRun(prefix, style)) + List(tabs) { PdfTab(style) } + PdfTextRun("Right", style)
+            return PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, 0f, 0f, format))), measure)
+                .elements.filterIsInstance<PositionedText>().associateBy { it.text }
+        }
+
+        val both = centered(2)
+        assertEquals(30f, both.getValue("Left").x, .001f)
+        assertEquals(225f, both.getValue("Right").x, .001f)
+        assertEquals(both.getValue("Left").baseline, both.getValue("Right").baseline, .001f)
+
+        val center = centered(1)
+        assertEquals(78.75f, center.getValue("Left").x, .001f)
+        assertEquals(176.25f, center.getValue("Right").x, .001f)
+
+        val error = assertThrows(PdfRenderException::class.java) { centered(2, "A".repeat(23)) }
+        assertEquals("Centered tab fields require their explicit stops in order", error.message)
     }
 }
