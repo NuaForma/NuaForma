@@ -8,6 +8,7 @@ import dev.nuaforma.pdf.PdfColor
 
 /** The frame model represents opaque RGB fills and centered solid rectangular borders. */
 internal object WordFramePaint {
+    private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -25,7 +26,7 @@ internal object WordFramePaint {
             for (shape in anchor.descendants().filter { it.name.namespaceURI == wps && it.name.localPart == "wsp" }) {
                 if (shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
                 val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single())))
+                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single(), shape)))
                     reject(styles.getOrNull(1) ?: styles.first(), "Unsupported text frame style references")
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
@@ -35,7 +36,7 @@ internal object WordFramePaint {
         }
     }
 
-    fun hasInactiveShapeStyle(style: XmlElement): Boolean {
+    fun hasInactiveShapeStyle(style: XmlElement, shape: XmlElement? = null): Boolean {
         val references = style.elements()
         if (style.name.namespaceURI != wps || style.name.localPart != "style" || style.attributes.isNotEmpty() ||
             hasText(style) || references.size != 4 || references.map { it.name.localPart }.toSet() !=
@@ -43,7 +44,12 @@ internal object WordFramePaint {
         return references.all { reference ->
             if (reference.name.namespaceURI != drawing || reference.attributes.size != 1 || hasText(reference)) return@all false
             if (reference.name.localPart == "fontRef") {
-                reference.attribute("", "idx") == "minor" && reference.elements().isEmpty()
+                reference.attribute("", "idx") == "minor" && (reference.elements().isEmpty() ||
+                    reference.elements().singleOrNull()?.let { color ->
+                        color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
+                            color.attributes.size == 1 && color.attribute("", "val") == "dk1" &&
+                            color.elements().isEmpty() && !hasText(color)
+                    } == true && shape != null && hasDirectTextPaint(shape))
             } else {
                 val color = reference.elements().singleOrNull()
                 reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
@@ -52,6 +58,40 @@ internal object WordFramePaint {
                         "schemeClr" -> color.attributes.size == 1 && color.attribute("", "val")?.let(WordThemeColors::drawingSlot) != null
                         else -> false
                     }
+            }
+        }
+    }
+
+    private fun hasDirectTextPaint(shape: XmlElement): Boolean {
+        fun XmlElement.child(namespace: String, local: String) =
+            elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
+
+        val paint = shape.child(wps, "spPr") ?: return false
+        val outline = paint.child(drawing, "ln") ?: return false
+        val body = shape.child(wps, "bodyPr") ?: return false
+        if (paint.child(drawing, "noFill")?.let(::empty) != true || outline.attributes.isNotEmpty() ||
+            outline.elements().size != 1 || outline.child(drawing, "noFill")?.let(::empty) != true || hasText(outline) ||
+            body.child(drawing, "noAutofit")?.let(::empty) != true) return false
+        val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
+        val paragraphs = content.elements()
+        if (paragraphs.isEmpty() || paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" }) return false
+        return paragraphs.all { paragraph ->
+            val nodes = paragraph.elements()
+            val runs = nodes.filter { it.name.localPart == "r" }
+            runs.isNotEmpty() && nodes.all {
+                it.name.namespaceURI == word && it.name.localPart in setOf("pPr", "r", "bookmarkStart", "bookmarkEnd", "proofErr")
+            } && runs.all { run ->
+                val properties = run.child(word, "rPr")
+                val fonts = properties?.child(word, "rFonts")
+                val color = properties?.child(word, "color")
+                val textNode = run.child(word, "t")
+                val text = textNode?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }.orEmpty()
+                run.elements().size == 2 && text.isNotEmpty() && textNode?.elements().isNullOrEmpty() &&
+                    text.all { it in ' '..'~' || it in ' '..'ÿ' } &&
+                    properties?.child(word, "rtl") == null && properties?.child(word, "cs") == null &&
+                    fonts != null && listOf("ascii", "hAnsi").all { !fonts.attribute(word, it).isNullOrBlank() } &&
+                    fonts.attributes.keys.none { it.namespaceURI == word && it.localPart in setOf("asciiTheme", "hAnsiTheme") } &&
+                    color?.attribute(word, "val")?.matches(Regex("[0-9A-Fa-f]{6}")) == true
             }
         }
     }

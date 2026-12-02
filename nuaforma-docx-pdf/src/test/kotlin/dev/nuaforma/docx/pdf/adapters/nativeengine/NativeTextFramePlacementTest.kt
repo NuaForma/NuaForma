@@ -126,6 +126,30 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `transparent fixed text frames retain direct font and color despite a saved dark reference`() {
+        val directColor = """<w:color w:val="2865A3"/>"""
+        val noPaint = floating.replaceFirst("""<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""", "<a:noFill/>")
+            .replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), "<a:ln><a:noFill/></a:ln>")
+            .replaceFirst("</w:rPr></w:r>", "$directColor</w:rPr><w:t>Direct Frame Text</w:t></w:r>")
+        val refs = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+            """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+        }
+        val style = """<wps:style>$refs<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></wps:style>"""
+        val saved = noPaint.replace("<wps:txbx>", "$style<wps:txbx>")
+        val control = read(document.replace(floating, noPaint))
+        val actual = read(document.replace(floating, saved))
+        assertNull(actual.fill)
+        assertNull(actual.border)
+        assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
+        assertEquals(PdfColor(40, 101, 163), (actual.paragraphs.single().runs.single() as PdfTextRun).style.color)
+
+        for (invalid in listOf(saved.replace(directColor, ""), saved.replace("""val="dk1"""", """val="lt1""""),
+            saved.replace("<a:noAutofit/>", "<a:spAutoFit/>"))) {
+            rejected(document.replace(floating, invalid), "Unsupported shape content")
+        }
+    }
+
+    @Test
     fun `an ordinary text frame follows its owner when that paragraph starts on a new page`() {
         val attached = floating.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
         val payload = document.replace(floating, attached)

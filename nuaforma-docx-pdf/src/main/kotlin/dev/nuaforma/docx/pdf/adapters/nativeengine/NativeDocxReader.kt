@@ -3015,7 +3015,7 @@ internal class NativeDocxReader(
                 else setOf("cNvSpPr", "spPr", "txbx", "bodyPr")
             val inactiveStyle = if (plainBackdrop || inline) null else shape.elements()
                 .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                ?.takeIf(WordFramePaint::hasInactiveShapeStyle)
+                ?.takeIf { WordFramePaint.hasInactiveShapeStyle(it, shape) }
             val contentChildren = shape.elements().filterNot { it === inactiveStyle }
             check(contentChildren.size == shapeChildren.size &&
                 contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
