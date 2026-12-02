@@ -1346,9 +1346,13 @@ internal class NativeDocxReader(
                 val position = one(name)
                 check(position.attributes.size == 1 && position.elements().size == 1, "Unsupported anchor position")
                 val relative = position.attribute("", "relativeFrom")
-                check(relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")), "Unsupported image reference area")
                 val value = position.elements().single()
                 check(value.name.namespaceURI == wp && value.attributes.isEmpty() && value.elements().isEmpty(), "Invalid anchor offset")
+                val unwrapped = anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" }
+                val bandTopMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
+                    relative == "topMargin" && value.name.localPart == "posOffset"
+                check(bandTopMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
+                    "Unsupported image reference area")
                 val text = value.children.filterIsInstance<XmlText>().joinToString("") { it.text }
                 if (cellRelative) {
                     check(relative == (if (horizontal) "column" else "page") && value.name.localPart == "posOffset",
@@ -1363,8 +1367,8 @@ internal class NativeDocxReader(
                         when (text) { "left" -> 0f; "right" -> available - imageWidth; "center" -> (available - imageWidth) / 2; else -> reject("Unsupported image alignment") }
                     } else {
                         source.current = value
-                        check(relative == "page" && !pageBand && renderedSize == null &&
-                            anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" },
+                        val bandBackdrop = text == "top" && sourceOrder.layer == PdfDrawingLayer.BACKGROUND
+                        check(relative == "page" && (!pageBand || bandBackdrop) && renderedSize == null && unwrapped,
                             "Vertical image alignment requires an unwrapped picture aligned to the physical page")
                         val effect = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "effectExtent" }
                             ?.let { extent -> WordInlineImagePadding.read(extent) { origin, message -> source.current = origin; reject(message) } }
