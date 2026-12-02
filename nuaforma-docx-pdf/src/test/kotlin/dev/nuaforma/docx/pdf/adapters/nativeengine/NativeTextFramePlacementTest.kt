@@ -178,7 +178,7 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
-    fun `a fixed text frame at the right margin reserves only its part of the body line`() {
+    fun `a fixed-width frame at the right margin reserves its measured part of the body line`() {
         fun drawing(position: Int) = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>$position</wp:posOffset>")
             .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
             .replace("<wp:posOffset>1651000</wp:posOffset>", "<wp:posOffset>12700</wp:posOffset>")
@@ -186,19 +186,24 @@ class NativeTextFramePlacementTest {
             .replaceFirst("</w:rPr></w:r>", "</w:rPr><w:t>FRAME_CONTENT</w:t></w:r>")
         fun payloadFor(frame: String) = document.replace(floating, frame)
             .replace("<w:body>", "<w:body><w:p><w:r><w:t>PRECEDING_LINE</w:t></w:r></w:p>")
-        val payload = payloadFor(drawing(4_953_000))
-        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-            .read(PdfFixture.zip(source + (part to payload.toByteArray())))
-        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
-        assertEquals(390f, frame.left, .001f)
-        assertEquals(PdfBoxWrap.BOTH, frame.wrap)
-        assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == frame.anchorParagraphId })
+        val fixed = drawing(4_953_000)
+        val automatic = fixed.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+            .replace("""cy="508000"""", """cy="635"""")
         val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
-        Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
-            assertEquals(1, pdf.numberOfPages)
-            val text = PDFTextStripper().getText(pdf)
-            assertTrue(text.contains("PRECEDING_LINE"))
-            assertTrue(text.contains("FRAME_CONTENT"))
+        for ((box, autofit) in listOf(fixed to null, automatic to PdfTextBoxAutoFit.HEIGHT)) {
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to payloadFor(box).toByteArray())))
+            val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(390f, frame.left, .001f)
+            assertEquals(PdfBoxWrap.BOTH, frame.wrap)
+            assertEquals(autofit, frame.autoFit)
+            assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == frame.anchorParagraphId })
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val text = PDFTextStripper().getText(pdf)
+                assertTrue(text.contains("PRECEDING_LINE"))
+                assertTrue(text.contains("FRAME_CONTENT"))
+            }
         }
         rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
     }

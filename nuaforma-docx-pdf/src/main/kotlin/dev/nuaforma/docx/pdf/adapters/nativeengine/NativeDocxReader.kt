@@ -3206,7 +3206,8 @@ internal class NativeDocxReader(
                 val rightEdge = left + width + clearance("distR") + exterior.right
                 val fullWidth = isolatedBodyFrame && left - clearance("distL") - exterior.left <= page.margins.left + .01f &&
                     rightEdge >= page.width - page.margins.right - .01f
-                check(rotation == 0f && autoFit == null && reference == "paragraph" && relativeSizes.isEmpty() &&
+                val fitsHeight = autoFit == null || sideSquare && autoFit == PdfTextBoxAutoFit.HEIGHT
+                check(rotation == 0f && fitsHeight && reference == "paragraph" && relativeSizes.isEmpty() &&
                     horizontalPageAlignment == null && exterior.top == 0f &&
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideSquare),
                     "Square-wrapped text frames must cover the entire text area or reach its right margin")

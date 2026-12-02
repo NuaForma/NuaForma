@@ -42,7 +42,9 @@ internal object ImageFlow {
         } ?: 0f)
         if (required > bottom - page.margins.top + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
         var frameOrigin = initialTop
-        val frameExtent = sideFrame?.let { it.top + it.height + it.wrapPadding.bottom } ?: 0f
+        val fittedFrame = sideFrame?.takeIf { it.autoFit == PdfTextBoxAutoFit.HEIGHT }
+            ?.let { BoxLayouter.layout(it, page, page.margins.top, measurer) }
+        val frameExtent = sideFrame?.let { it.top + (fittedFrame?.box?.height ?: it.height) + it.wrapPadding.bottom } ?: 0f
         if (frameExtent > bottom - page.margins.top + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         if (start + required > bottom + .001f || frameOrigin + frameExtent > bottom + .001f) {
@@ -82,7 +84,10 @@ internal object ImageFlow {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating image layers are not qualified")
             preceding += image
         }
-        val frame = sideFrame?.let { BoxLayouter.layout(it, page, frameOrigin, measurer) }
+        val frame = sideFrame?.let {
+            if (fittedFrame != null && frameOrigin == page.margins.top) fittedFrame
+            else BoxLayouter.layout(it, page, frameOrigin, measurer)
+        }
         val frameExclusion = frame?.let {
             val padding = it.box.wrapPadding
             val area = Exclusion(it.x - padding.left, it.top - padding.top, it.x + it.box.width + padding.right,

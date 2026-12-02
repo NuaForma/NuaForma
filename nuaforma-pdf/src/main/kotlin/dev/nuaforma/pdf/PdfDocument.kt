@@ -537,7 +537,10 @@ class PdfTextBox private constructor(
         require(padding.left + padding.right < width && padding.top + padding.bottom < height) { "Frame padding leaves no content area" }
         require(this.paragraphs.size in 1..128) { "Invalid frame paragraph count" }
         require(wrap == PdfBoxWrap.NONE || rotation == 0f && top >= 0) { "Unsupported frame wrapping policy" }
-        require(autoFit == null || wrap == PdfBoxWrap.NONE && rotation == 0f) { "Unsupported frame autofit geometry" }
+        require(autoFit == null || rotation == 0f &&
+            (wrap == PdfBoxWrap.NONE || wrap == PdfBoxWrap.BOTH && autoFit == PdfTextBoxAutoFit.HEIGHT)) {
+            "Unsupported frame autofit geometry"
+        }
         require((wrap == PdfBoxWrap.BOTH || wrapPadding.left == 0f && wrapPadding.right == 0f) &&
             (wrapPadding == noInlinePadding || wrap != PdfBoxWrap.NONE) &&
             wrapPadding.top + height + wrapPadding.bottom <= 14_400f &&
