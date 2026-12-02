@@ -440,7 +440,7 @@ internal object PageLayouter {
                         while (breaks.hasMore) {
                             val available = availableWidth() - lineWidth - gap
                             val preferred = breaks.take(available)
-                            val slices = if (preferred.isEmpty() && line.isEmpty() && displaysTarget)
+                            val slices = if (preferred.isEmpty() && line.isEmpty() && (displaysTarget || breaks.plainWww))
                                 breaks.takeCharacters(available) else preferred
                             if (slices.isEmpty()) {
                                 if (line.isEmpty())

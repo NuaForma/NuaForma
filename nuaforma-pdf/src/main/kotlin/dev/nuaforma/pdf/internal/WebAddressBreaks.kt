@@ -2,11 +2,12 @@ package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.PdfTextStyle
 
-/** Break opportunities within visible HTTP addresses. The original characters and run boundaries stay intact. */
+/** Break opportunities within visible web addresses. The original characters and run boundaries stay intact. */
 internal class WebAddressBreaks private constructor(
     private val runs: List<Pair<String, PdfTextStyle>>,
     private val endpoints: List<Int>,
     private val measurer: TextMeasurer,
+    val plainWww: Boolean,
 ) {
     private var start = 0
 
@@ -64,6 +65,8 @@ internal class WebAddressBreaks private constructor(
         private val simplePath = Regex("""https?://[A-Za-z0-9][A-Za-z0-9.:-]*(?:/[A-Za-z0-9._~%]+)+/?""", RegexOption.IGNORE_CASE)
 
         private val invalidEscape = Regex("%(?![0-9A-Fa-f]{2})")
+        private val websiteLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+        private val websitePath = Regex("""[/#?][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*""")
 
         fun isSimplePath(fragments: List<String>): Boolean {
             if (fragments.sumOf(String::length) !in 1..2_048) return false
@@ -74,12 +77,19 @@ internal class WebAddressBreaks private constructor(
         fun of(runs: List<Pair<String, PdfTextStyle>>, measurer: TextMeasurer): WebAddressBreaks? {
             if (runs.sumOf { it.first.length } !in 1..2048) return null
             val text = runs.joinToString("") { it.first }
-            if (!address.matches(text)) return null
-            val path = text.indexOfAny(charArrayOf('/', '?', '#'), startIndex = text.indexOf("://") + 3)
+            val plainWww = text.startsWith("www.", ignoreCase = true)
+            val hostStart = if (plainWww) 0 else text.indexOf("://") + 3
+            val path = text.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
             if (path < 0) return null
-            val boundaries = (path until text.lastIndex).filter { text[it] == '-' || text[it] == '#' }.map { it + 1 }
-            if (boundaries.isEmpty() || boundaries.size > 128) return null
-            return WebAddressBreaks(runs, boundaries + text.length, measurer)
+            if (plainWww) {
+                val host = text.substring(0, path)
+                val labels = host.split('.')
+                if (host.length > 253 || labels.size < 3 || !labels.all(websiteLabel::matches) ||
+                    !websitePath.matches(text.substring(path)) || invalidEscape.containsMatchIn(text)) return null
+            } else if (!address.matches(text)) return null
+            val boundaries = (path until text.lastIndex).filter { text[it] == '-' || !plainWww && text[it] == '#' }.map { it + 1 }
+            if (boundaries.size > 128 || !plainWww && boundaries.isEmpty()) return null
+            return WebAddressBreaks(runs, boundaries + text.length, measurer, plainWww)
         }
     }
 }
