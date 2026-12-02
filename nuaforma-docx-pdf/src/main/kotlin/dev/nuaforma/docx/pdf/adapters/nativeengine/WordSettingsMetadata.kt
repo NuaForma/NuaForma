@@ -10,7 +10,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val overrideNormalTableStyle: Boolean = false, val openTypeFeatures: Boolean = false,
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
-        val justifySoftLineBreaks: Boolean = true)
+        val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -160,6 +160,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val compatibility = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "compat" }
         if (compatibility.size > 1) throw failure(part, compatibility[1])
         var formatting = Formatting()
+        var gutterAtTop = false
         val headerDefaults = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "hdrShapeDefaults" }
         if (headerDefaults.size > 1) throw failure(part, headerDefaults[1])
         val editorNames = mutableSetOf<String>()
@@ -221,8 +222,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             } else if (child.name.namespaceURI == word && child.name.localPart in editorToggles + drawingMeasures) {
                 valid(editorNames.add(child.name.localPart))
                 if (child.name.localPart in editorToggles) {
-                    toggle(child, word) { throw failure(part, child) }
-                    if (child.name.localPart == "formsDesign" && boolean(child.attribute(word, "val")) { throw failure(part, child) })
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    if (child.name.localPart == "gutterAtTop") gutterAtTop = enabled
+                    if (child.name.localPart == "formsDesign" && enabled)
                         valid(!containsWordNode { it.name.localPart == "showingPlcHdr" })
                 } else {
                     leaf(child, setOf("val")) { throw failure(part, child) }
@@ -302,7 +304,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
             }
         }
-        return formatting
+        return formatting.copy(gutterAtTop = gutterAtTop)
     }
 
     /** A line-only grid never adjusts horizontal paragraph indents. */
@@ -411,10 +413,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             node.attributes.keys.any { it.namespaceURI != word || it.localPart !in attributes }) reject()
     }
 
-    private fun toggle(node: XmlElement, namespace: String, reject: () -> Nothing) {
+    private fun toggle(node: XmlElement, namespace: String, reject: () -> Nothing): Boolean {
         if (node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
             node.attributes.keys.any { it.namespaceURI !in setOf(word, namespace) || it.localPart != "val" }) reject()
-        boolean(node.attribute(namespace, "val") ?: node.attribute(word, "val"), reject)
+        return boolean(node.attribute(namespace, "val") ?: node.attribute(word, "val"), reject)
     }
 
     private fun boolean(value: String?, reject: () -> Nothing): Boolean = when (value) {

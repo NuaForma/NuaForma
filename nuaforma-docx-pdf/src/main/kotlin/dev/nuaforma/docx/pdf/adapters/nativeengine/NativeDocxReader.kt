@@ -369,7 +369,7 @@ internal class NativeDocxReader(
         fun readGeometry(section: XmlElement): Pair<PdfPage, XmlElement> {
             source.current = section
             attributes(section, emptySet())
-            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid"))
+            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter"))
             pageNumbering(section) { chapterStyles }
             section.one("titlePg")?.let(::pageToggle)
             for (kind in listOf("headerReference", "footerReference")) {
@@ -392,12 +392,20 @@ internal class NativeDocxReader(
                 "landscape" -> check(pageWidth >= pageHeight, "Page orientation conflicts with physical dimensions")
                 else -> reject("Unsupported page orientation")
             }
+            val gutterOnRight = section.one("rtlGutter")?.let(::pageToggle) ?: false
             val margins = section.one("pgMar") ?: reject("Missing page margins")
             attributes(margins, setOf("top", "right", "bottom", "left", "header", "footer", "gutter"))
-            check((margins.value("gutter") ?: "0") == "0", "Page gutters are unsupported")
-            val resolved = PdfPage(pageWidth, pageHeight,
-                PdfMargins(kotlin.math.abs(verticalPageMargin(margins, "top")), twips(margins.value("right")),
-                    kotlin.math.abs(verticalPageMargin(margins, "bottom")), twips(margins.value("left"))))
+            val gutter = twips(margins.value("gutter") ?: "0")
+            val top = verticalPageMargin(margins, "top")
+            check(gutter == 0f || !formatting.gutterAtTop || !gutterOnRight && top >= 0f,
+                "A top page gutter requires an ordinary top margin and no active right gutter")
+            val leftMargin = twips(margins.value("left")) + if (!formatting.gutterAtTop && !gutterOnRight) gutter else 0f
+            val rightMargin = twips(margins.value("right")) + if (gutterOnRight) gutter else 0f
+            val topMargin = kotlin.math.abs(top) + if (formatting.gutterAtTop) gutter else 0f
+            val bottomMargin = kotlin.math.abs(verticalPageMargin(margins, "bottom"))
+            check(gutter == 0f || leftMargin + rightMargin < pageWidth && topMargin + bottomMargin < pageHeight,
+                "Page gutter leaves no content area")
+            val resolved = PdfPage(pageWidth, pageHeight, PdfMargins(topMargin, rightMargin, bottomMargin, leftMargin))
             return resolved to margins
         }
 

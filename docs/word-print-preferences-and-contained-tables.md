@@ -36,11 +36,11 @@ Word exported a landscape table at 100% with the same pixels as its physical-wid
 
 When a document contains no table-style definitions, a dangling `TableGrid` reference follows Word's behavior and leaves the direct table formatting in place. Word exported a table with and without that reference identically. Adding an actual Table Grid definition changed the rendering, so the reader does not invent the missing definition.
 
-## Gutter-position preferences with zero width
+## Binding gutters
 
-Validated `sectPr/rtlGutter` and `settings/gutterAtTop` flags may be retained in a source with an absent or explicitly zero gutter width. Their position has no physical effect in this profile, so the print interpretation omits the flags. The existing page-margin guard still rejects every nonzero gutter width. The flags do not select paragraph text direction or alter bidi handling.
+On ordinary pages a positive `pgMar/gutter` enlarges the left margin, the right margin with `sectPr/rtlGutter`, or the top margin with `settings/gutterAtTop`. Word exports matched the respective explicit-margin controls exactly. The header and footer offsets are still measured from the page edges. A top gutter with a fixed negative top margin or an active right gutter remains outside the qualified profile.
 
-The source checks reject duplicates, unknown attributes, foreign names and nested payloads before binding. Independent controls cover ordinary A4/Letter pages and four-page mirrored sections, including odd/even placement and numbering restarts. Microsoft's definitions describe [right-side gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutteronright) and [top-positioned gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutterattop). General binding margins remain outside the qualified profile.
+An absent or zero width has no effect on page geometry. The source checks reject duplicates, unknown attributes, foreign names and nested payloads before binding. The flags do not select a paragraph's text direction. See Microsoft's definitions for [right-side gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutteronright) and [top-positioned gutters](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.gutterattop).
 
 ## Signed nested indentation
 

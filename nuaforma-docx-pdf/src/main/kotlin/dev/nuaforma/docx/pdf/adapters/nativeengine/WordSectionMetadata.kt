@@ -24,7 +24,7 @@ internal object WordSectionMetadata {
                     reject(suppression, "Suppressing printed endnotes is outside the qualified profile")
                 section.children.remove(suppression)
             }
-            section.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart in setOf("formProt", "paperSrc", "textDirection", "rtlGutter") }
+            section.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart in setOf("formProt", "paperSrc", "textDirection") }
             // The qualified body has one column, so following it or explicitly using one column is equivalent.
             section.children.removeIf { it is XmlElement && it.name.namespaceURI == W15 && it.name.localPart == "footnoteColumns" }
         }
@@ -32,6 +32,11 @@ internal object WordSectionMetadata {
 
     private fun validateSection(section: XmlElement, reject: (XmlElement, String) -> Nothing) {
         validatePaperSource(section, reject)
+        for (margins in section.elements().filter { it.name.namespaceURI == W && it.name.localPart == "pgMar" }) {
+            val gutter = margins.attribute(W, "gutter") ?: continue
+            if (!gutter.matches(Regex("[0-9]{1,6}")) || gutter.toIntOrNull() !in 0..288_000)
+                reject(margins, "Invalid original page gutter width")
+        }
         WordPageBorders.validateSectionSource(section, reject)
         val noteColumns = section.elements().filter { it.name.localPart == "footnoteColumns" }
         if (noteColumns.size > 1) reject(noteColumns[1], "Duplicate footnote column setting")
