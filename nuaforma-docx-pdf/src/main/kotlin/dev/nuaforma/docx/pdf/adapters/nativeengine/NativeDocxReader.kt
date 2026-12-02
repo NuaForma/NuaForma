@@ -713,7 +713,15 @@ internal class NativeDocxReader(
             val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
             var markerBaseHighlight = base.highlight
             val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
-                val metrics = WordParagraphMark.metricProperties(property) { node, valid ->
+                val directHebrewText = hasHebrew && property === direct?.one("rPr") &&
+                    geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && paragraph.elements()
+                        .filter { it.name.namespaceURI == word && it.name.localPart == "r" }
+                        .any { run -> run.elements().any { item -> item.name.namespaceURI == word && item.name.localPart == "t" &&
+                            item.children.filterIsInstance<XmlText>().any { text -> text.text.codePoints().anyMatch {
+                                Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW && Character.isLetter(it)
+                            } }
+                        } }
+                val metrics = WordParagraphMark.metricProperties(property, directHebrewText) { node, valid ->
                     source.current = node
                     check(valid, "Invalid paragraph-mark highlight")
                     markerBaseHighlight = WordRunBackground.highlight(node) { origin, message ->

@@ -120,6 +120,21 @@ class OwnEngineHebrewTest {
         }
     }
 
+    @Test fun `equal font metrics make a complex script paragraph mark hint passive for visible Hebrew`() {
+        fun source(fontHint: String, complexSize: Int = 24) = mutate("word/document.xml") {
+            val mark = """<w:rPr><w:rFonts w:cs="Hebrew Reference"$fontHint/><w:b/><w:bCs/>
+                <w:sz w:val="24"/><w:szCs w:val="$complexSize"/></w:rPr>""".trimIndent()
+            it.replaceFirst("</w:pPr>", """<w:spacing w:line="240" w:lineRule="auto"/>$mark</w:pPr>""")
+        }
+        fun paragraphs(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+        val explicit = paragraphs(source(""))
+        val hinted = paragraphs(source(""" w:hint="cs""""))
+        assertEquals(explicit.map { it.minimumLineStyle }, hinted.map { it.minimumLineStyle })
+        assertEquals(explicit.map(::text), hinted.map(::text))
+        assertEquals(12f, hinted.first().minimumLineStyle?.size)
+        assertThrows(IllegalArgumentException::class.java) { read(source(""" w:hint="cs"""", complexSize = 26)) }
+    }
+
     @Test fun `missing separate fonts and invalid sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
