@@ -89,7 +89,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
             node.attributes.keys.any { it.namespaceURI != word14 || it.localPart != "val" }) reject()
         val value = node.attribute(word14, "val") ?: reject()
-        if (!value.matches(Regex("[+]?[0-9]{1,10}")) || value.toLongOrNull() !in 1L..2_147_483_647L) reject()
+        if (!value.matches(Regex("[+]?[0-9]{1,10}")) || value.toLongOrNull() !in 0L..2_147_483_647L) reject()
     }
 
     fun validateReadOnlySource(root: XmlElement, reject: (XmlElement) -> Nothing) {
