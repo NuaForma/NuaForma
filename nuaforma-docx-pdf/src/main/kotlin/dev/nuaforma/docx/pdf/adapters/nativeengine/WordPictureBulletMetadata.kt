@@ -19,7 +19,8 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
     private val idPattern = Regex("[A-Za-z_][A-Za-z0-9_.-]{0,127}")
     private val imagePath = Regex("media/[A-Za-z0-9_.-]+\\.(?i:png)")
     private val emptyShapeDimensions = Regex("width:[0-9](?:\\.[0-9]{1,4})?in;height:[0-9](?:\\.[0-9]{1,4})?in")
-    private val dimensions = Regex("width:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt;height:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt;visibility:visible;mso-wrap-style:square")
+    private val dimensions = Regex("width:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt;height:[0-9]{1,4}(?:\\.[0-9]{1,4})?pt" +
+        "(?:;visibility:visible;mso-wrap-style:square)?")
 
     fun normalize(roots: Map<String, XmlElement>, parts: Map<String, ByteArray>,
         reject: (String, XmlElement, String) -> Nothing) {
@@ -99,7 +100,7 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
         val image = parts.firstOrNull() ?: return null
         if (image.name != QName(vml, "imagedata") || !leaf(image) ||
             image.attributes.keys.any { it !in setOf(QName(rel, "id"), QName(office, "title")) } ||
-            image.attribute(office, "title")?.isNotEmpty() == true ||
+            image.attribute(office, "title")?.let { it.length > 128 || it.any(Char::isISOControl) } == true ||
             parts.size !in 1..2 || parts.size == 2 && !validLock(parts.last())) return null
         return image.attribute(rel, "id")
     }
