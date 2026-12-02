@@ -103,6 +103,45 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
+    fun `short footnotes preserve their labels with automatic hyphenation enabled`() {
+        val provider = provider()
+        fun sourceWithHyphenation(long: Boolean): ByteArray {
+            val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+            val settings = "word/settings.xml"
+            val body = "word/document.xml"
+            val footnotes = "word/footnotes.xml"
+            val suppress = "<w:suppressAutoHyphens/>"
+            parts[settings] = parts.getValue(settings).decodeToString()
+                .replace("</w:settings>", "<w:autoHyphenation/></w:settings>").toByteArray()
+            parts[body] = parts.getValue(body).decodeToString()
+                .replace("</w:pPr>", "$suppress</w:pPr>")
+                .replace("<w:p><w:r>", "<w:p><w:pPr>$suppress</w:pPr><w:r>").toByteArray()
+            if (long) parts[footnotes] = parts.getValue(footnotes).decodeToString()
+                .replace("NOTE01 preserved.", "analysis ".repeat(80).trimEnd()).toByteArray()
+            return PdfFixture.zip(parts)
+        }
+        Loader.loadPDF(pdf(provider, source(false, true), "standard")).use { expected ->
+            Loader.loadPDF(pdf(provider, sourceWithHyphenation(false), "standard")).use { actual ->
+                assertEquals(expected.numberOfPages, actual.numberOfPages)
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                for (page in 0 until actual.numberOfPages) assertImagesMatch(
+                    PDFRenderer(expected).renderImageWithDPI(page, 96f), PDFRenderer(actual).renderImageWithDPI(page, 96f),
+                ) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val failure = assertThrows(AssertionError::class.java) {
+            pdf(provider, sourceWithHyphenation(true), "standard")
+        }.cause as GenerationException
+        assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains("must fit on one line")) {
+            failure.diagnostics.joinToString { it.sourceContext?.explanation ?: it.message }
+        }
+    }
+
+    @Test
     fun `section note restart keeps numbering across physical pages in one section`() {
         val provider = provider()
         val directory = Files.createDirectories(Path.of("build/231-section-note-restarts"))

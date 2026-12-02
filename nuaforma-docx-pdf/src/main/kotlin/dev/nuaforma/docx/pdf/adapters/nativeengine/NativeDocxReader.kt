@@ -1208,10 +1208,13 @@ internal class NativeDocxReader(
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)
-            val checkSingleLine = activeHyphenation && fields &&
-                activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) &&
-                geometry.direction == null && label == null && contents == null && lineDrawings.isEmpty() &&
-                content.all { it is PdfTextRun || it is PdfPageField }
+            val checkSingleLine = activeHyphenation && geometry.direction == null && label == null &&
+                contents == null && lineDrawings.isEmpty() && when {
+                    currentNoteKind != null -> content.all { it is PdfTextRun || it is PdfNoteLabel || it is PdfTab }
+                    fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) ->
+                        content.all { it is PdfTextRun || it is PdfPageField }
+                    else -> false
+                }
             if (activeHyphenation && !checkSingleLine) {
                 source.current = requireNotNull(automaticHyphenationSource)
                 activePart = "word/settings.xml"
