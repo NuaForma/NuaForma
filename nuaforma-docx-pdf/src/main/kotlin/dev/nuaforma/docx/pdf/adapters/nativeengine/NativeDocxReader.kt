@@ -304,7 +304,7 @@ internal class NativeDocxReader(
                 "SET" -> instruction.literal
                 else -> null
             }
-        }) { part, node, message ->
+        }, hasEastAsianPunctuationLanguage) { part, node, message ->
             source.current = node
             source.failure(message, part)
         }

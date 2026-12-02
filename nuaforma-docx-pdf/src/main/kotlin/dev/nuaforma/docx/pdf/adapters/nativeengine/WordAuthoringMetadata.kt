@@ -57,9 +57,6 @@ internal object WordAuthoringMetadata {
                         } else if (name in ignored) {
                             if (complexText && name == "themeFontLang") reject()
                             node.children.remove(child)
-                        } else if (name == "characterSpacingControl") {
-                            if (child.value("val") != "doNotCompress") reject()
-                            node.children.remove(child)
                         } else if (name == "compat") {
                             compatibility(child) { entry -> current = entry; reject() }
                             node.children.remove(child)
