@@ -12,7 +12,6 @@ internal object ImageFlow {
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
-            p.listLabel != null -> "List labels beside a floating image are not qualified"
             p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left text beside a floating image is not qualified"
             else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
                 is PdfTab -> "Tabs beside a floating image are not qualified"

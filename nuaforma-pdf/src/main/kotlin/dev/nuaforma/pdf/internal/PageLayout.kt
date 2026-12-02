@@ -176,6 +176,13 @@ internal object PageLayouter {
 
                     fun area() = lineArea?.invoke(lineIndex) ?: (0f to width)
 
+                    if (label != null && lineArea != null) {
+                        val (left, span) = area()
+                        // A right-side exclusion can narrow the line without moving its list label or tab stop.
+                        if (left > .001f || maxOf(markerEnd, firstTextLeft) >= span - .001f)
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "List label or suffix tab is outside the initial text region beside a floating image")
+                    }
+
                     fun lineLeft(): Float {
                         val desired = if (firstLine) firstTextLeft else format.leftIndent
                         return if (lineArea == null) desired else maxOf(area().first, desired)

@@ -69,6 +69,22 @@ class PdfAnchoredImageTest {
         }
     }
 
+    @Test fun `a right-side image keeps an ordinary list marker and the suffix tab in the left region`() {
+        fun anchoredAt(left: Float) = paragraph("Owner", listOf(PdfAnchoredImage(image(), left, 0f, wrap = PdfImageWrap.BOTH)))
+        val ordinary = paragraph("list words one two three four five six seven eight nine", format =
+            PdfParagraphFormat(leftIndent = 16f, firstLineIndent = -8f, exactLineHeight = 14f))
+        val list = ordinary.copy(listLabel = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, tabStop = 24f))
+        val actual = layout(listOf(anchoredAt(130f), list)).single().elements.filterIsInstance<PositionedText>()
+        val marker = actual.single { it.text == "1." }
+        val firstText = actual.single { it.text == "list" }
+        assertEquals(28f, marker.x)
+        assertEquals(44f, firstText.x)
+        assertEquals(marker.baseline, firstText.baseline)
+        assertTrue(actual.count { it.baseline > marker.baseline } > 0)
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(anchoredAt(20f), list)) }
+        assertEquals("List label or suffix tab is outside the initial text region beside a floating image", error.message)
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

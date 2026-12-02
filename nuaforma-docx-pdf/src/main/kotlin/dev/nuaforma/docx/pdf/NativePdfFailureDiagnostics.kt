@@ -177,7 +177,7 @@ internal object NativePdfFailureDiagnostics {
         "Rotated frames inside the note text area are not qualified",
         "Keep with next beside a floating image is not qualified",
         "Keep lines together beside a floating image is not qualified",
-        "List labels beside a floating image are not qualified",
+        "List label or suffix tab is outside the initial text region beside a floating image",
         "Right-to-left text beside a floating image is not qualified",
         "Tabs beside a floating image are not qualified",
         "Explicit breaks beside a floating image are not qualified",
