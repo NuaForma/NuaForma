@@ -15,6 +15,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+    private val wordDrawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    private val vmlWord = "urn:schemas-microsoft-com:office:word"
     private val part = "word/settings.xml"
     private val compatibilityNames = setOf("overrideTableStyleFontSizeAndJustification", "enableOpenTypeFeatures",
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
@@ -217,6 +219,12 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     else -> false
                 }
             }
+            "shapeLayoutLikeWW8" -> parts.values.none { root ->
+                root.descendants().any { node ->
+                    context.checkActive()
+                    canUseWord97Wrapping(node)
+                }
+            }
             else -> error("Unknown legacy compatibility property")
         }
 
@@ -369,6 +377,22 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return active
     }
 
+    private fun canUseWord97Wrapping(node: XmlElement): Boolean {
+        val name = node.name.localPart
+        if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
+        if (node.name.namespaceURI == vmlWord && name == "wrap") return node.attribute("", "type") != "none"
+        if (node.name.namespaceURI != wordDrawing || name != "anchor") return false
+        val properties = node.elements().filter { it.name.namespaceURI == wordDrawing }
+        if (properties.none { it.name.localPart in setOf("wrapSquare", "wrapTight", "wrapTopAndBottom") }) return false
+        // The Word 97 exception requires a negative vertical offset relative to the owning line.
+        val vertical = properties.singleOrNull { it.name.localPart == "positionV" } ?: return true
+        if (vertical.attribute("", "relativeFrom") in setOf("page", "margin", "paragraph", "topMargin", "bottomMargin", "insideMargin", "outsideMargin")) return false
+        if (vertical.attribute("", "relativeFrom") != "line") return true
+        val offset = vertical.elements().singleOrNull { it.name.namespaceURI == wordDrawing && it.name.localPart == "posOffset" }
+            ?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.trim()?.toLongOrNull() ?: return true
+        return offset < 0
+    }
+
     private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
                               failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
@@ -409,7 +433,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
-                    "useAltKinsokuLineBreakRules")) {
+                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)

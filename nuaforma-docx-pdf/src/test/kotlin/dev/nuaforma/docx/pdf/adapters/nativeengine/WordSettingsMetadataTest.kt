@@ -309,6 +309,29 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `Word 97 wrapping stays inactive without a negative line-relative wrapped anchor`() {
+        val enabled = "<w:compat><w:shapeLayoutLikeWW8/></w:compat>"
+        val disabled = """<w:compat><w:shapeLayoutLikeWW8 w:val="false"/></w:compat>"""
+        fun drawing(relative: String, offset: String, wrap: String) = """<w:p><w:r><w:drawing>
+            <wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+              <wp:positionV relativeFrom="$relative"><wp:posOffset>$offset</wp:posOffset></wp:positionV><wp:$wrap/>
+            </wp:anchor></w:drawing></w:r></w:p>"""
+        val qualified = listOf(drawing("paragraph", "-12700", "wrapTopAndBottom"),
+            drawing("line", "12700", "wrapSquare"), drawing("line", "-12700", "wrapNone"))
+        for (body in qualified) assertTrue(normalize(enabled, body).elements().single().elements().isEmpty())
+        for (body in listOf(drawing("line", "-12700", "wrapTight"), drawing("unknown", "0", "wrapSquare"),
+            drawing("line", "invalid", "wrapSquare"), """<w:p><w:pPr><w:framePr/></w:pPr></w:p>""",
+            """<w:p><w:pict><o:wrap xmlns:o="urn:schemas-microsoft-com:office:word" type="square"/></w:pict></w:p>""")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(enabled, body) }
+            assertTrue(normalize(disabled, body).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:shapeLayoutLikeWW8/><w:shapeLayoutLikeWW8/>", """<w:shapeLayoutLikeWW8 val="1"/>""",
+            "<w:shapeLayoutLikeWW8><w:p/></w:shapeLayoutLikeWW8>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>") }
+        }
+    }
+
+    @Test
     fun `soft-break justification maps a unique validated compatibility switch`() {
         fun formatting(switch: String): WordSettingsMetadata.Formatting {
             val settings = xml("""<w:settings xmlns:w="$word"><w:compat>$switch</w:compat></w:settings>""")
