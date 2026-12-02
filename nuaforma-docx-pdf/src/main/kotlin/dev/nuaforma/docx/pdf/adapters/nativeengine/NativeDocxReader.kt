@@ -341,6 +341,7 @@ internal class NativeDocxReader(
         }
         val document = part("word/document.xml")
         check(document.name.namespaceURI == word && document.name.localPart == "document", "Unsupported DOCX root")
+        val minimalPackage = parts.keys == setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml")
         children(document, setOf("body"))
         val body = document.one("body") ?: reject("Missing document body")
         children(body, setOf("p", "tbl", "sectPr"))
@@ -402,9 +403,6 @@ internal class NativeDocxReader(
 
         var (page, margins) = readGeometry(ranges.first().first)
         var sectionGrid: XmlElement? = null
-        val relationRoot = part("word/_rels/document.xml.rels")
-        requireRelationships(relationRoot)
-
         fun readRelations(root: XmlElement): Map<String, String> {
             requireRelationships(root)
             val result = root.elements().associate { element ->
@@ -438,7 +436,7 @@ internal class NativeDocxReader(
             return result
         }
 
-        val relations = readRelations(relationRoot)
+        val relations = if (minimalPackage) emptyMap() else readRelations(part("word/_rels/document.xml.rels"))
         check(("word/settings.xml" in parts) == relations.values.contains("settings.xml"), "Settings relationship/part mismatch")
         check(("word/theme/theme1.xml" in parts) == relations.values.contains("theme/theme1.xml"), "Theme relationship/part mismatch")
         val theme = parts["word/theme/theme1.xml"]?.let { parse(it, "word/theme/theme1.xml") }
@@ -509,20 +507,26 @@ internal class NativeDocxReader(
             settings.one("defaultTabStop")?.let { node -> attributes(node, setOf("val")); twips(node.value("val")) }
         } ?: 36f
         check(defaultTabInterval in 1f..14_400f, "Invalid default tab interval")
-        val stylesRoot = part("word/styles.xml")
-        check(stylesRoot.name.namespaceURI == word && stylesRoot.name.localPart == "styles", "Unsupported styles root")
-        children(stylesRoot, setOf("docDefaults", "style"))
-        val defaults = stylesRoot.one("docDefaults")
+        val stylesRoot = if (minimalPackage) null else part("word/styles.xml")
+        stylesRoot?.let {
+            check(it.name.namespaceURI == word && it.name.localPart == "styles", "Unsupported styles root")
+            children(it, setOf("docDefaults", "style"))
+        }
+        val defaults = stylesRoot?.one("docDefaults")
         defaults?.let { children(it, setOf("rPrDefault", "pPrDefault")) }
         defaults?.one("rPrDefault")?.let { children(it, setOf("rPr")) }
         defaults?.one("pPrDefault")?.let { children(it, setOf("pPr")) }
         val defaultRun = defaults?.one("rPrDefault")?.one("rPr")
         val defaultParagraph = defaults?.one("pPrDefault")?.one("pPr")
         // A saved theme supplies colors and named fonts, but is not a default font declaration.
-        val implicitFontFamily = if (theme == null ||
-            defaultParagraph != null && defaultRun != null && defaultRun.one("rFonts") == null) "Times New Roman" else null
-        val styles = stylesRoot.elements().filter { it.name.localPart == "style" }.associateBy { it.value("styleId") ?: reject("Style without ID") }
-        check(styles.size == stylesRoot.elements().count { it.name.localPart == "style" }, "Duplicate style ID")
+        val implicitFontFamily = when {
+            minimalPackage -> "Aptos"
+            theme == null || defaultParagraph != null && defaultRun != null && defaultRun.one("rFonts") == null -> "Times New Roman"
+            else -> null
+        }
+        val styleElements = stylesRoot?.elements().orEmpty().filter { it.name.localPart == "style" }
+        val styles = styleElements.associateBy { it.value("styleId") ?: reject("Style without ID") }
+        check(styles.size == styleElements.size, "Duplicate style ID")
         val normalStyle = WordParagraphStyleDefaults(context).select(styles.values) { node, message ->
             source.current = node
             activePart = "word/styles.xml"
@@ -644,7 +648,8 @@ internal class NativeDocxReader(
             val tableJustification = tableStyles.any { it.one("pPr")?.one("jc") != null }
             // Word supplies its continuation paragraph defaults only when there is no inherited spacing.
             val implicitContinuationSpacing = mergedContinuation && paragraphChain.none { it !== direct && it.one("spacing") != null }
-            val initialGeometry = if (implicitContinuationSpacing)
+            // Contemporary Word supplies Normal paragraph defaults even when the three-part package has no styles.
+            val initialGeometry = if (minimalPackage || implicitContinuationSpacing)
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val resolved = paragraphProperties(property, result, themeColors, property !== direct && property in sourceProperties)
@@ -668,7 +673,7 @@ internal class NativeDocxReader(
                 reject("Active automatic hyphenation is not yet qualified")
             }
             val tableSize = tableStyles.any { it.one("rPr")?.one("sz") != null }
-            val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = 10f,
+            val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = if (minimalPackage) 12f else 10f,
                 openType = modernTableAlignment || formatting.openTypeFeatures, paragraphBackground = geometry.background))) { result, style ->
                 val resolved = resolveRun(style.one("rPr"), result)
                 if (legacyTableHierarchy && tableSize && style === normalStyle && style.one("rPr")?.one("sz") != null &&
@@ -1597,8 +1602,17 @@ internal class NativeDocxReader(
             val tableStyles = tableStyleId?.let { chain(it, "table") } ?: emptyList()
             val rowNodes = table.elements().filter { it.name.localPart == "tr" }
             val headerCount = rowNodes.takeWhile { row -> row.one("trPr")?.one("tblHeader")?.let { it.value("val") in setOf(null, "1", "true", "on") } == true }.size
+            val grid = table.one("tblGrid")
+            val savedWidths = if (grid != null) {
+                check(grid.elements().all { it.name.namespaceURI == word && it.name.localPart == "gridCol" }, "Unsupported table grid")
+                grid.elements().map { twips(it.value("w")) }
+            } else {
+                if (!minimalPackage || depth != 0 || fields || position != null) reject("Missing table grid")
+                WordTableWidths.gridFromPhysicalRows(rowNodes) ?: reject("A missing table grid requires consistent physical cell widths")
+            }
+            check(savedWidths.size in 1..16, "Invalid table grid")
             val regions = NativeDocxTableStyles(tableStyles, properties, rowNodes.size,
-                table.one("tblGrid")?.elements()?.size ?: 0, headerCount, context) { node, message -> source.current = node; reject(message) }
+                savedWidths.size, headerCount, context) { node, message -> source.current = node; reject(message) }
             val alignment = regions.property("jc")?.let { property ->
                 WordTableAlignment.read(property) { origin, message -> source.current = origin; reject(message) }
             } ?: PdfTableAlignment.LEFT
@@ -1610,10 +1624,6 @@ internal class NativeDocxReader(
                 cell.one("tcPr")?.one("tcW")?.let { it.value("type") == "auto" && it.value("w") == "0" } == true
             }
             check(!naturalWidths || depth == 0, "Natural widths in nested tables are not qualified")
-            val grid = table.one("tblGrid") ?: reject("Missing table grid")
-            check(grid.elements().all { it.name.namespaceURI == word && it.name.localPart == "gridCol" }, "Unsupported table grid")
-            val savedWidths = grid.elements().map { twips(it.value("w")) }
-            check(savedWidths.size in 1..16, "Invalid table grid")
             val tableWidth = regions.property("tblW")
             val savedOmissionGrid = layout != "fixed" && depth == 0 && !fields && position == null && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
@@ -1718,7 +1728,7 @@ internal class NativeDocxReader(
             val completeBodyCellOutlines = modernTableAlignment && depth == 0 && !fields && !regions.active &&
                 position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) < .01f && completeDirectMargins &&
-                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context)
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context)
             val directOverriddenOutline = completeBodyCellOutlines && borderLayers.size == 1 &&
                 borderLayers.single() === properties.one("tblBorders") &&
                 (tableBorders.keys == marginSides || tableBorders.keys == setOf("bottom")) &&
@@ -1730,7 +1740,7 @@ internal class NativeDocxReader(
                 borderLayers.size == 1 && properties.one("tblBorders") == null &&
                 declarations.keys == marginSides + "insideH" && inheritedTop?.value("val") == "single" &&
                 declarations.values.all { it.attributes == inheritedTop.attributes } &&
-                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
                     it.attributes == inheritedTop.attributes
                 }
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
@@ -1754,7 +1764,7 @@ internal class NativeDocxReader(
             val singleBandRule = fields && modernTableAlignment && depth == 0 && widths.size == 1 &&
                 !regions.active && position == null && alignment == PdfTableAlignment.LEFT &&
                 tableBorders["top"] != null && tableBorders.none { (side, stroke) -> side != "top" && stroke != null } &&
-                bandCellWidth?.value("type") == "dxa" && bandCellWidth.value("w") == grid.elements().single().value("w") &&
+                bandCellWidth?.value("type") == "dxa" && bandCellWidth.value("w") == grid?.elements()?.single()?.value("w") &&
                 (tableWidth?.value("type") == "dxa" && !automaticLayout ||
                     tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0")
             val multiBandRule = fields && modernTableAlignment && depth == 0 && widths.size in 2..8 &&
@@ -1829,7 +1839,7 @@ internal class NativeDocxReader(
             val padding = if (cellMargins == null) {
                 source.current = properties
                 check(modernTableAlignment && depth == 0 && !fields || singleBandRule || multiBandRule ||
-                    fixedNestedMargins || legacyFixedOutline, "Explicit cell margins required for this table")
+                    fixedNestedMargins || legacyFixedOutline || grid == null, "Explicit cell margins required for this table")
                 val clearance = when {
                     multiBandRule -> 0f
                     singleBandRule || legacyFixedOutline -> 5.4f

@@ -18,6 +18,14 @@ The `w:styleLockTheme` and `w:styleLockQFSet` on/off flags restrict theme and Qu
 
 Microsoft describes [default image DPI](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.office2010.word.defaultimagedpi) as a save preference, with separate `useLocalDpi` and `doNotAutoCompressPictures` precedence. The [theme lock](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.stylelockthemespart) prevents theme-part modification.
 
+## Minimal Word packages and table grids
+
+A DOCX consisting of the content types, root relationships and main document can supply page geometry and direct formatting without a style part or document relationships. For that package the reader uses the observed current Word defaults of Aptos at 12 points, 8 points after a paragraph and 278 twips for automatic line spacing. Explicit paragraph and character properties still take precedence. Referenced styles, links and other resources continue to require their actual package definitions.
+
+An ordinary body table in that minimal package can omit its grid when every row contains simple cells with the same positive physical widths in the same order. The inferred grid follows the existing automatic-width and table-boundary checks. The usual collapsed-border clearance applies when the table supplies no cell margins. Inconsistent widths, merges and nested or positioned gridless tables remain outside this profile.
+
+A local two-page Word export matched the same DOCX with an explicit grid pixel for pixel. The native standard PDF and PDF/A-3b preserve those two pages and all extracted glyphs. Compared with Word, the physical page dimensions differ by 0.02 points, and glyph origins differ by up to 2.16 points horizontally and 0.14 points vertically. [Minimum WordprocessingML document](https://learn.microsoft.com/en-us/office/open-xml/word/structure-of-a-word-processing-document)
+
 ## Gutter-position preferences with zero width
 
 Validated `sectPr/rtlGutter` and `settings/gutterAtTop` flags may be retained in a source with an absent or explicitly zero gutter width. Their position has no physical effect in this profile, so the print interpretation omits the flags. The existing page-margin guard still rejects every nonzero gutter width. The flags do not select paragraph text direction or alter bidi handling.

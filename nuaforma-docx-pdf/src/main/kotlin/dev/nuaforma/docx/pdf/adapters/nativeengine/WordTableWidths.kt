@@ -103,6 +103,16 @@ internal object WordTableWidths {
         return first.map { it / 20f }
     }
 
+    /** A simple table can reconstruct a missing grid when every row declares the same physical cell widths. */
+    fun gridFromPhysicalRows(rows: List<XmlElement>): List<Float>? {
+        val firstRow = rows.firstOrNull() ?: return null
+        val columns = firstRow.elements().count { it.name == QName(word, "tc") }
+        if (columns !in 1..16) return null
+        val first = physicalRowWidths(firstRow, columns) ?: return null
+        if (first.sumOf(Int::toLong) > 288_000L || rows.drop(1).any { physicalRowWidths(it, columns) != first }) return null
+        return first.map { it / 20f }
+    }
+
     /** The saved grid can corroborate Word's proportional scaling of complete column preferences. */
     fun matchesProportionalPhysicalGrid(rows: List<XmlElement>, widths: List<Float>, table: Float): Boolean {
         if (rows.size < 4 || kotlin.math.abs(widths.sum() - table) >= .01f ||
