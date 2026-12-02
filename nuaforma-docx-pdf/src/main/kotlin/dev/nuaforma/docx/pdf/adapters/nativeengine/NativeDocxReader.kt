@@ -2145,8 +2145,15 @@ internal class NativeDocxReader(
             } }
             val fallbackBorders by lazy { PdfCellBorders(fallbackStroke, fallbackStroke, fallbackStroke, fallbackStroke) }
 
+            val unmergedBandRows by lazy {
+                rowNodes.none { row -> row.elements().filter { it.name == javax.xml.namespace.QName(word, "tc") }
+                    .any { cell -> cell.one("tcPr")?.one("vMerge") != null } }
+            }
+
             fun readCellBorders(node: XmlElement, inherited: PdfCellBorders = fallbackBorders): PdfCellBorders {
-                attributes(node, emptySet()); children(node, setOf("top", "right", "bottom", "left"))
+                val perimeter = setOf("top", "right", "bottom", "left")
+                val inactiveInside = depth == 0 && regions.hasInactiveInsideHorizontalBorder(node) && unmergedBandRows
+                attributes(node, emptySet()); children(node, if (inactiveInside) perimeter + "insideH" else perimeter)
 
                 fun stroke(name: String): PdfEdgeStroke? {
                     val edge = node.one(name) ?: return when (name) { "top" -> inherited.top; "right" -> inherited.right; "bottom" -> inherited.bottom; else -> inherited.left }

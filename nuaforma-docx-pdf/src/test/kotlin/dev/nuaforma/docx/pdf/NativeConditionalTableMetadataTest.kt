@@ -1,8 +1,12 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -34,6 +38,39 @@ class NativeConditionalTableMetadataTest {
     fun `invalid condition flags retain a source diagnostic`() {
         NativeWordFeatureSupport(temporary).rejectChanged(source, part, "cnfStyle") {
             withMetadata(it, """<w:cnfStyle w:val="101"/>""")
+        }
+    }
+
+    @Test
+    fun `a single-row horizontal band has no inside rule to suppress`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source))
+        val stylesPart = "word/styles.xml"
+        val original = parts.getValue(stylesPart).decodeToString()
+        val band = requireNotNull(Regex("""<w:tblStylePr w:type="band1Horz">.*?</w:tblStylePr>""", RegexOption.DOT_MATCHES_ALL)
+            .find(original)).value
+        val top = """<w:top w:val="single" w:sz="4" w:color="000000"/>"""
+        val bottom = """<w:bottom w:val="single" w:sz="4" w:color="000000"/>"""
+        val disabled = """<w:insideH w:val="nil"/>"""
+        fun sourceWith(size: Int, inner: String): ByteArray {
+            val updatedBand = band.replaceFirst("<w:tcPr>", "<w:tcPr><w:tcBorders>$top$bottom$inner</w:tcBorders>")
+            assertNotEquals(band, updatedBand)
+            val styles = original.replaceFirst("""<w:tblStyleRowBandSize w:val="2"/>""", """<w:tblStyleRowBandSize w:val="$size"/>""")
+                .replaceFirst(band, updatedBand)
+            return PdfFixture.zip(parts + (stylesPart to styles.toByteArray()))
+        }
+        fun image(bytes: ByteArray) = Loader.loadPDF(support.generate(bytes, "standard")).use {
+            PDFRenderer(it).renderImageWithDPI(0, 96f)
+        }
+
+        assertImagesMatch(image(sourceWith(1, "")), image(sourceWith(1, disabled))) {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        for (invalid in listOf(sourceWith(2, disabled), sourceWith(1, disabled.replace("nil", "double")))) {
+            val failure = assertThrows(GenerationException::class.java) { support.generate(invalid, "standard") }
+            assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().endsWith("/w:insideH[1]"))
         }
     }
 

@@ -90,6 +90,19 @@ internal class NativeDocxTableStyles(
     fun supportsHorizontalSpans(): Boolean =
         flag("noVBand") || columnBand == 0 || conditional.none { it.first == "band1Vert" || it.first == "band2Vert" }
 
+    fun hasInactiveInsideHorizontalBorder(borders: XmlElement): Boolean {
+        if (rowBand != 1) return false
+        val edge = child(borders, "insideH") ?: return false
+        if (value(edge, "val") != "nil" || edge.attributes.size != 1 || edge.children.isNotEmpty() ||
+            child(borders, "top") == null || child(borders, "bottom") == null) return false
+
+        // A one-row horizontal band has perimeter rules but no horizontal edge inside the band.
+        return conditional.any { (kind, region) ->
+            (kind == "band1Horz" || kind == "band2Horz") &&
+                child(region, "tcPr")?.let { child(it, "tcBorders") } === borders
+        }
+    }
+
     fun supportsOmittedColumns(leading: Int, trailing: Int): Boolean =
         supportsHorizontalSpans() &&
             (leading == 0 || !flag("firstColumn") || conditional.none { it.first in setOf("firstCol", "nwCell", "swCell") }) &&
