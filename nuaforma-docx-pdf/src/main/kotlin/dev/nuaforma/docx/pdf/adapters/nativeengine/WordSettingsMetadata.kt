@@ -207,6 +207,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
                     node.name.localPart == "t" && containsText(node) { it == '\\' }
             }
+            "allowSpaceOfSameStyleInTable" -> !containsWordNode { it.name.localPart == "tbl" } || !containsWordNode { node ->
+                node.name.localPart == "contextualSpacing" && node.attribute(word, "val") !in setOf("0", "false", "off")
+            }
             "useAltKinsokuLineBreakRules" -> !complexText && !containsWordNode { node ->
                 when (node.name.localPart) {
                     "lang", "themeFontLang" -> eastAsianLanguage(node.attribute(word, "val")) ||
@@ -399,7 +402,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 toggle(setting, word, ::reject)
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
-            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone", "useAltKinsokuLineBreakRules")) {
+            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
+                    "useAltKinsokuLineBreakRules", "allowSpaceOfSameStyleInTable")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
