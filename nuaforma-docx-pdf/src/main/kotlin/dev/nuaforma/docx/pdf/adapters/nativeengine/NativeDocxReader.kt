@@ -534,7 +534,8 @@ internal class NativeDocxReader(
         }
         val normal = normalStyle?.value("styleId")
 
-        val defaultTables = styles.values.filter { it.value("type") == "table" && it.value("default") in setOf("1", "true", "on") }
+        val definedTableStyles = styles.values.filter { it.value("type") == "table" }
+        val defaultTables = definedTableStyles.filter { it.value("default") in setOf("1", "true", "on") }
         check(defaultTables.size <= 1, "Multiple default table styles are not qualified")
         val defaultTable = defaultTables.singleOrNull()?.value("styleId")
         val hasDefaultCharacterStyle by lazy {
@@ -1606,8 +1607,15 @@ internal class NativeDocxReader(
             properties.one("shd")?.let {
                 WordThemeColors.validateTableShading(it) { origin, message -> source.current = origin; reject(message) }
             }
-            val tableStyleId = properties.one("tblStyle")?.let { it.value("val") ?: reject("Missing table style") } ?: defaultTable
-            val tableStyles = tableStyleId?.let { chain(it, "table") } ?: emptyList()
+            val styleReference = properties.one("tblStyle")
+            val tableStyleId = styleReference?.let { it.value("val") ?: reject("Missing table style") } ?: defaultTable
+            val tableStyles = if (styleReference != null && tableStyleId == "TableGrid" &&
+                tableStyleId !in styles && definedTableStyles.isEmpty()) {
+                attributes(styleReference, setOf("val"))
+                children(styleReference, emptySet())
+                check(styleReference.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid table style reference")
+                emptyList()
+            } else tableStyleId?.let { chain(it, "table") }.orEmpty()
             val rowNodes = table.elements().filter { it.name.localPart == "tr" }
             val headerCount = rowNodes.takeWhile { row -> row.one("trPr")?.one("tblHeader")?.let { it.value("val") in setOf(null, "1", "true", "on") } == true }.size
             val grid = table.one("tblGrid")

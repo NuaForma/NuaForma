@@ -34,6 +34,8 @@ A modern, left-aligned flat body table can use a fixed percentage preferred widt
 
 Word exported a landscape table at 100% with the same pixels as its physical-width equivalent. [Word preferred table width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidth)
 
+When a document contains no table-style definitions, a dangling `TableGrid` reference follows Word's behavior and leaves the direct table formatting in place. Word exported a table with and without that reference identically. Adding an actual Table Grid definition changed the rendering, so the reader does not invent the missing definition.
+
 ## Gutter-position preferences with zero width
 
 Validated `sectPr/rtlGutter` and `settings/gutterAtTop` flags may be retained in a source with an absent or explicitly zero gutter width. Their position has no physical effect in this profile, so the print interpretation omits the flags. The existing page-margin guard still rejects every nonzero gutter width. The flags do not select paragraph text direction or alter bidi handling.
