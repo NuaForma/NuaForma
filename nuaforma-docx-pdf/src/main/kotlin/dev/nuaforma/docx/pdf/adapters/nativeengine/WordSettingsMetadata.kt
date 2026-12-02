@@ -275,6 +275,12 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     formatting = formatting.copy(automaticHyphenation = boolean(child.attribute(word, "val")) { throw failure(part, child) })
                     settings.children.remove(child)
                 }
+                "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter" -> {
+                    valid(editorNames.add(child.name.localPart))
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    if (enabled) valid(!containsWordNode { it.name.localPart == "pgBorders" })
+                    settings.children.remove(child)
+                }
                 "doNotHyphenateCaps" -> {
                     valid(editorNames.add(child.name.localPart))
                     toggle(child, word) { throw failure(part, child) }

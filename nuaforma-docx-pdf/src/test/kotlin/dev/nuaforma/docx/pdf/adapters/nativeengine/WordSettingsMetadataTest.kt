@@ -152,6 +152,22 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `page border exclusions are passive when no section declares page borders`() {
+        val sides = listOf("top", "right", "bottom", "left").joinToString("") {
+            """<w:$it w:val="single" w:sz="8" w:space="4"/>"""
+        }
+        val bordered = """<w:sectPr><w:pgBorders w:offsetFrom="page">$sides</w:pgBorders></w:sectPr>"""
+        for (flag in listOf("bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter")) {
+            assertTrue(normalize("<w:$flag/>", "<w:p/>").elements().isEmpty())
+            assertTrue(normalize("""<w:$flag w:val="off"/>""", bordered).elements().isEmpty())
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:$flag/>", bordered) }
+            for (bad in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""")) {
+                assertThrows(NativeDocxReadException::class.java) { normalize(bad) }
+            }
+        }
+    }
+
     @Test fun `table precedence and identifier-only header defaults survive while visible defaults still reject`() {
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification", "0")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
