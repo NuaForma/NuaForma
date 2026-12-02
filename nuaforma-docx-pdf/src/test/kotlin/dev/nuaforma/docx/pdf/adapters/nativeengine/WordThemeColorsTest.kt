@@ -67,8 +67,21 @@ class WordThemeColorsTest {
             "w:themeColor=\"accent1\" w:themeShade=\"-1\"", "w:themeTint=\"99\" w:val=\"123456\"",
             "w:themeColor=\"none\" w:themeTint=\"99\" w:val=\"123456\"", "w:val=\"12345\""))
             assertThrows(NativeDocxReadException::class.java) { colors.resolve(color(properties)) }
-        assertThrows(NativeDocxReadException::class.java) { colors(null).resolve(color("w:themeColor=\"accent1\" w:val=\"123456\"")) }
         assertEquals(PdfColor(0, 0, 0), colors(null).resolve(color("w:val=\"auto\"")))
+    }
+
+    @Test
+    fun `missing theme uses Word's built-in palette only for ordinary text color`() {
+        val colors = colors(null)
+        val expected = mapOf("text1" to "000000", "background1" to "FFFFFF", "text2" to "0E2841", "background2" to "E8E8E8",
+            "accent1" to "156082", "accent2" to "E97132", "accent3" to "196B24", "accent4" to "0F9ED5",
+            "accent5" to "A02B93", "accent6" to "4EA72E", "hyperlink" to "467886", "followedHyperlink" to "96607D")
+        for ((role, value) in expected)
+            assertEquals(rgb(value), colors.resolve(color("w:themeColor=\"$role\" w:val=\"ABCDEF\"")))
+        assertEquals(rgb("000000"), colors.resolve(color("w:themeColor=\"accent1\" w:themeShade=\"00\"")))
+        assertThrows(NativeDocxReadException::class.java) {
+            colors.drawingColor(color("w:themeColor=\"accent1\""), "accent1", 100_000, 0)
+        }
     }
 
     @Test

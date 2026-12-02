@@ -20,7 +20,7 @@ internal class WordThemeColors(
         validateShape(node, reject)
         val role = node.attribute(W, "themeColor")
         if (role == null || role == "none") return if (node.attribute(W, "val") == "auto") PdfColor(0, 0, 0) else rgb(node, node.attribute(W, "val"))
-        return themed(node, role, node.attribute(W, "themeTint"), node.attribute(W, "themeShade"))
+        return themed(node, role, node.attribute(W, "themeTint"), node.attribute(W, "themeShade"), allowBuiltInTextColor = true)
     }
 
     fun explicitUnderlineColor(node: XmlElement): PdfColor? =
@@ -60,9 +60,11 @@ internal class WordThemeColors(
         return adjustLuminance(original, { ((it * modulation + offset) / 100_000).coerceAtMost(1.0) }, Double::roundToInt)
     }
 
-    private fun themed(node: XmlElement, role: String, tintValue: String?, shadeValue: String?): PdfColor {
+    private fun themed(node: XmlElement, role: String, tintValue: String?, shadeValue: String?,
+        allowBuiltInTextColor: Boolean = false): PdfColor {
         val slot = roles.getValue(role)
-        val original = resolved.getOrPut(slot) { palette(node, slot) }
+        val original = if (theme == null && allowBuiltInTextColor) rgb(node, builtInTextPalette.getValue(slot))
+            else resolved.getOrPut(slot) { palette(node, slot) }
         val tint = tintValue?.toInt(16)
         val shade = shadeValue?.toInt(16)
         return if (tint != null) transform(original, tint, true)
@@ -149,6 +151,11 @@ internal class WordThemeColors(
         private val roles = mapOf("dark1" to "dk1", "light1" to "lt1", "dark2" to "dk2", "light2" to "lt2",
             "text1" to "dk1", "background1" to "lt1", "text2" to "dk2", "background2" to "lt2",
             "hyperlink" to "hlink", "followedHyperlink" to "folHlink") + (1..6).associate { "accent$it" to "accent$it" }
+        private val builtInTextPalette = mapOf(
+            "dk1" to "000000", "lt1" to "FFFFFF", "dk2" to "0E2841", "lt2" to "E8E8E8",
+            "accent1" to "156082", "accent2" to "E97132", "accent3" to "196B24", "accent4" to "0F9ED5",
+            "accent5" to "A02B93", "accent6" to "4EA72E", "hlink" to "467886", "folHlink" to "96607D",
+        )
         private val drawingAliases = mapOf("bg1" to "lt1", "bg2" to "lt2", "tx1" to "dk1", "tx2" to "dk2")
         private val cellPercentages = listOf(5, 10, 20, 25, 50, 75).associateBy { "pct$it" }
 
