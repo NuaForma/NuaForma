@@ -97,6 +97,22 @@ class PdfAnchoredImageTest {
         assertTrue(thirdLineEnd(frame.withWrapInsets(PdfRectangularWrapInsets(0f, 0f, .5f, 0f))) > 130f)
     }
 
+    @Test fun `a separated caption and picture can both flow beside an ordinary numbered item`() {
+        val host = paragraph("Owner", listOf(PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH)))
+        val item = paragraph("List words", format = PdfParagraphFormat(leftIndent = 24f, firstLineIndent = -16f, exactLineHeight = 14f))
+            .copy(listLabel = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, tabStop = 24f),
+                semantics = PdfBlockSemantics("item"))
+        fun frame(top: Float) = PdfTextBox(130f, top, 45f, 26f, listOf(paragraph("Caption")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 6f, 0f, 4f)).withAnchorParagraph("item")
+        val accepted = layout(listOf(host, frame(35f), item)).single().elements
+        assertEquals(1, accepted.count { it is PositionedImage })
+        assertEquals(1, accepted.count { it is PositionedBox })
+        assertEquals(28f, accepted.filterIsInstance<PositionedText>().single { it.text == "1." }.x)
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(host, frame(0f), item)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", error.message)
+    }
+
     @Test fun `physical page anchors retain position while their paragraph paginates`() {
         val pages = layout(List(4) { paragraph("before") } + paragraph("anchored", listOf(PdfAnchoredImage(image(), 100f, 25f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE))))
         val placed = pages.single().elements.filterIsInstance<PositionedImage>().single()

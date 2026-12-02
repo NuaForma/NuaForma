@@ -187,6 +187,7 @@ internal object NativePdfFailureDiagnostics {
         "Side-wrapped text frames require a body paragraph anchor",
         "Side-wrapped text frames require one ordinary body paragraph",
         "Side-wrapped text frame exceeds the body flow area",
+        "A side-wrapped frame overlaps a floating object",
         "Floating page-band object exceeds the physical page",
         "Font character-alias budget exceeded",
         "Font features require unsupported glyph reordering or complex clusters",

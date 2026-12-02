@@ -143,11 +143,11 @@ internal object FlowLayouter {
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrame = frames.firstOrNull { it.wrap == PdfBoxWrap.BOTH }
                     if (sideFrame != null && (frames.size != 1 || format.keepWithNext || format.keepLines ||
-                            format.textDirection != null || block.listLabel != null || block.runs.any { it !is PdfTextRun }))
+                            format.textDirection != null || block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
-                            floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
+                            sideFrame == null && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
                     if (!leadingPageBreak && block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Bookmark destinations require an ordinary leading page break")

@@ -77,11 +77,15 @@ internal object ImageFlow {
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped image exceeds its body flow area")
             position to exclusion
         }
-        val preceding = pages.getOrNull(anchorPage).orEmpty().filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
+        val existing = pages.getOrNull(anchorPage).orEmpty()
+        val preceding = existing.filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
+        val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }.map { it.paintBounds() }
         for ((image, _) in placements) {
             if (preceding.any { image.x < it.x + it.image.width - .001f && image.x + image.image.width > it.x + .001f &&
                     image.top < it.top + it.image.height - .001f && image.top + image.image.height > it.top + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating image layers are not qualified")
+            if (precedingFrames.any { image.paintBounds().overlaps(it) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
             preceding += image
         }
         val frame = sideFrame?.let {
@@ -89,6 +93,9 @@ internal object ImageFlow {
             else BoxLayouter.layout(it, page, frameOrigin, measurer)
         }
         val frameExclusion = frame?.let {
+            val bounds = it.paintBounds()
+            if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { bounds.overlaps(it) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
             val box = it.box
             val padding = box.wrapPadding
             val insets = box.wrapInsets
@@ -175,6 +182,17 @@ internal object ImageFlow {
             })
         }
         return (used.lastOrNull()?.let { it.top + height } ?: start) + p.spaceAfter
+    }
+
+    private fun PositionedImage.paintBounds() = RectangleClip(x, top, x + image.width, top + image.height)
+
+    private fun PositionedBox.paintBounds(): RectangleClip {
+        val stroke = (box.border?.width ?: 0f) / 2f
+        return RectangleClip(x - stroke, top - stroke, x + box.width + stroke, top + maxOf(box.height, contentHeight) + stroke)
+    }
+
+    private fun RectangleClip.overlaps(other: RectangleClip): Boolean = intersect(other).let {
+        it.right - it.left > .001f && it.bottom - it.top > .001f
     }
 
     private fun fail(code: PdfFailureCode, message: String): Nothing = throw PdfRenderException(code, message)
