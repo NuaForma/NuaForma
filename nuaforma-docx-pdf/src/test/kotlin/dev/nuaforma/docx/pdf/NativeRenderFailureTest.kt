@@ -76,6 +76,22 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `contents tab and Roman layout reasons reach the development diagnostic`() {
+        val reasons = listOf(
+            PdfFailureCode.UNSUPPORTED_TEXT to "Contents entries require visible body paragraphs",
+            PdfFailureCode.UNSUPPORTED_TEXT to "Centered tab fields require their explicit stops in order",
+            PdfFailureCode.RESOURCE_LIMIT to "Roman page-number range exceeded",
+        )
+        for ((code, reason) in reasons) {
+            val failure = PdfRenderException(code, reason)
+            val development = NativePdfFailureDiagnostics.diagnostic(failure, LoggingMode.DEVELOPMENT)
+            assertEquals("$code: $reason", development.sourceContext?.explanation)
+            assertEquals("", development.sourceContext?.excerpt)
+            assertNull(NativePdfFailureDiagnostics.diagnostic(failure, LoggingMode.PRODUCTION).sourceContext)
+        }
+    }
+
+    @Test
     fun `custom validator failure remains atomic and its private message is omitted in development`() {
         var validated = false
         val provider = provider(PdfConformanceValidator { bytes, _ ->

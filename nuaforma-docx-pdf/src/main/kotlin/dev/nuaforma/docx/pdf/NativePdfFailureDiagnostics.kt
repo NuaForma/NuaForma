@@ -88,6 +88,23 @@ internal object NativePdfFailureDiagnostics {
 
     // Add only fixed application-owned explanations. Unknown/new reasons retain their code, never raw text.
     private val explanations = setOf(
+        "A text frame owner requires body flow",
+        "A text frame owner requires paginated body flow",
+        "A text frame requires one owning body paragraph",
+        "Automatic tables with omitted columns require ordinary body flow",
+        "Bookmark destinations at page breaks with notes are not qualified",
+        "Bookmark destinations require an ordinary leading page break",
+        "Centered tab fields require a single line",
+        "Centered tab fields require their explicit stops in order",
+        "Contents entries require visible body paragraphs",
+        "Discretionary hyphens with bidi, tabs, shaping or destinations are not qualified",
+        "Owned text frames require ordinary paragraph flow",
+        "Owned text frames with notes are not qualified",
+        "Paragraph keep rules with wrapped frames require the group to fit on the current page",
+        "Roman page-number range exceeded",
+        "Splittable rows with nested tables and notes are not qualified",
+        "Splittable rows with nested tables require ordinary body flow",
+        "Unwrapped autofit requires ordinary unindented frame text",
         "Rotated table cells require one ordinary text paragraph",
         "Rotated table cell text requires a single line",
         "Rotated table cells require a fixed ordinary body table",
