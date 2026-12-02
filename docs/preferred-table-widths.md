@@ -18,6 +18,8 @@ Unknown units, malformed dimensions, unsupported structures and dimensions beyon
 
 Microsoft documents table widths as preferences that can be overridden by shared-grid and content requirements: [table width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidth), [cell width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellwidth), [units](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidthunitvalues). The source qualification is bounded; it is not a claim of implementing every Word automatic-layout behavior.
 
+A modern, left-aligned body table can retain a stored grid wider than the text area when the total agrees with its declared table percentage and every saved cell or span agrees with its own proportion. This case uses the resolved grid and can enter the page margins. Both physical page edges remain bounds. Cell percentages retain the existing 100 percent maximum.
+
 ## Qualification
 
 `PdfAutoTableWidthsTest` exercises real wrapping, physical/percentage context, merged cells, immutable reconstruction, embedded fonts and explicit overflow. `JavaPdfEngineTest` exercises the Java factories and constructors. `NativePreferredTableModelTest` checks DOCX translation and invalid source values. `NativePreferredTableTest` exercises actual generation and independent validation for all four supported PDF profiles.

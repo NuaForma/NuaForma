@@ -39,7 +39,10 @@ internal object WordTableWidths {
             when (node.name.localPart) {
                 "tblLayout" -> layoutType(node, reject)
                 "noWrap", "hideMark" -> cellToggle(node, reject)
-                else -> preferred(node, reject)
+                else -> {
+                    validate(node, setOf("w", "type"), reject)
+                    measurement(node, reject)
+                }
             }
         }
         return changed
@@ -78,8 +81,39 @@ internal object WordTableWidths {
         return when (node.attribute(word, "type") ?: "dxa") {
             "auto", "nil" -> null
             "dxa" -> PdfPreferredWidth.points(width / 20f)
-            "pct" -> PdfPreferredWidth.percent(width / 50f)
+            "pct" -> if (width <= 5_000) PdfPreferredWidth.percent(width / 50f)
+                else reject(node, "An overwide table percentage requires a qualified saved grid")
             else -> reject(node, "Unsupported preferred width unit")
+        }
+    }
+
+    /** Percentages beyond the text area are resolved against a physical page by the adapter. */
+    fun overwidePercentage(node: XmlElement?, reject: (XmlElement, String) -> Nothing): Float? =
+        node?.takeIf { it.name == QName(word, "tblW") && it.attribute(word, "type") == "pct" }
+            ?.let { measurement(it, reject) }?.takeIf { it > 5_000 }?.div(50f)
+
+    /** Each saved cell or span must also agree with its percentage of the stored grid. */
+    fun matchesSavedPercentageGrid(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        val tableWidth = widths.sum()
+        return rows.isNotEmpty() && rows.all { row ->
+            if (row.child("tblPrEx") != null || row.child("trPr")?.elements()?.any {
+                    it.name.localPart in setOf("gridAfter", "gridBefore", "wAfter", "wBefore")
+                } == true) return@all false
+            var column = 0
+            for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
+                val properties = cell.child("tcPr") ?: return@all false
+                val span = properties.child("gridSpan")?.let { it.attribute(word, "val")?.toIntOrNull() ?: return@all false } ?: 1
+                if (span !in 1..(widths.size - column) || cell.elements().any { it.name != QName(word, "p") && it.name != QName(word, "tcPr") })
+                    return@all false
+                val preferred = properties.child("tcW") ?: return@all false
+                if (preferred.attribute(word, "type") != "pct") return@all false
+                val percent = preferred.attribute(word, "w")?.toIntOrNull()?.takeIf { it in 1..5_000 } ?: return@all false
+                val expected = tableWidth * percent / 5_000f
+                if (kotlin.math.abs(widths.subList(column, column + span).sum() - expected) > tableWidth / 5_000f + .05f)
+                    return@all false
+                column += span
+            }
+            column == widths.size
         }
     }
 
@@ -296,7 +330,8 @@ internal object WordTableWidths {
             }
             "pct" -> {
                 val fiftieths = if (percent) value * BigDecimal(50) else value
-                if (fiftieths > BigDecimal(5_000)) reject(node, "Preferred percentage exceeds the containing width")
+                val maximum = if (node.name == QName(word, "tblW")) 10_000 else 5_000
+                if (fiftieths > BigDecimal(maximum)) reject(node, "Preferred percentage exceeds the qualified width")
                 try { fiftieths.intValueExact() }
                 catch (_: ArithmeticException) { reject(node, "Preferred percentage is not an exact fiftieth") }
             }

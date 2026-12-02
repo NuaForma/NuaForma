@@ -1750,7 +1750,21 @@ internal class NativeDocxReader(
                     tableWidth?.value("type") == "auto" && widths.size > 1 &&
                     WordTableWidths.matchesExactPhysicalGrid(rowNodes.dropLast(1), widths)
             }
-            val preferredTableWidth = if (automaticLayout) preferredWidth(tableWidth) else null
+            val overwidePercent = WordTableWidths.overwidePercentage(tableWidth) { origin, message ->
+                source.current = origin; reject(message)
+            }
+            if (overwidePercent != null) {
+                source.current = tableWidth
+                val textWidth = page.width - page.margins.left - page.margins.right
+                // Word retains the saved grid when the cell proportions agree with it. Rounding
+                // before saving can shift the preferred overall size by a little over a point.
+                check(automaticLayout && depth == 0 && !fields && modernTableAlignment && position == null &&
+                    alignment == PdfTableAlignment.LEFT && tableWidth === properties.one("tblW") &&
+                    kotlin.math.abs(textWidth * overwidePercent / 100f - widths.sum()) <= 1.5f &&
+                    WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths),
+                    "An overwide table percentage requires a qualified saved grid")
+            }
+            val preferredTableWidth = if (automaticLayout && overwidePercent == null) preferredWidth(tableWidth) else null
             if (naturalWidths) automaticDimension(requireNotNull(tableWidth))
             else if (!automaticLayout) {
                 val fixedWidth = tableWidth ?: reject("Missing table width")
@@ -2753,7 +2767,12 @@ internal class NativeDocxReader(
             }
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid
+            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid || overwidePercent != null
+            if (overwidePercent != null) {
+                source.current = tableWidth
+                check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
+                    "An overwide table cannot extend beyond the physical page")
+            }
             val fixedOverflow = if (depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth))
                 (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f) else 0f
             val savedCompoundTableWidth = savedWidth.takeIf {
@@ -2783,7 +2802,7 @@ internal class NativeDocxReader(
             return PdfTable(widths, rows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
-                    automaticLayout && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid && !fixedIndentedGrid ->
+                    automaticLayout && overwidePercent == null && !singleBandRule && !savedCenteredWidth && !fixedOverhangingGrid && !fixedIndentedGrid ->
                         PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },
