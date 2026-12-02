@@ -2521,7 +2521,19 @@ internal class NativeDocxReader(
             check(depth == 0 || alignment == PdfTableAlignment.LEFT || fixedNestedMargins, "Aligned nested Word tables are not yet qualified")
             check(modernTableAlignment || alignment == PdfTableAlignment.LEFT || preferredTableWidth?.percent == null,
                 "Legacy aligned percentage tables are not yet qualified")
-            check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders,
+            val legacyRightCellStroke = if (!modernTableAlignment && alignment == PdfTableAlignment.RIGHT && customBorders &&
+                depth == 0 && !fields && position == null && !automaticLayout && !regions.active && cellMargins != null &&
+                borderLayers.isEmpty() && tableWidth?.value("type") == "dxa" && WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)) {
+                rows.first().cells.first().borders?.right?.border?.takeIf { candidate ->
+                    rows.all { row -> row.cells.all { cell ->
+                        val edges = cell.borders
+                        edges != null && listOf(edges.top, edges.right, edges.bottom, edges.left).all { stroke ->
+                            stroke != null && stroke.border == candidate && stroke.lineStyle == PdfLineStyle.SOLID
+                        }
+                    } }
+                }
+            } else null
+            check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders || legacyRightCellStroke != null,
                 "Legacy right-aligned tables with custom cell borders are not yet qualified")
             val declaredIndent = regions.indentation()
             val indent = declaredIndent?.let { node ->
@@ -2531,7 +2543,7 @@ internal class NativeDocxReader(
             val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
             val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
                 else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
-            val halfBorder = outerLeftBorder / 2
+            val halfBorder = (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
             val physicalIndent = when (alignment) {
                 PdfTableAlignment.CENTER -> 0f
                 PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f

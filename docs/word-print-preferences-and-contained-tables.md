@@ -52,6 +52,10 @@ The shared model optionally permits a bounded amount of right-margin use through
 
 For root-level legacy Word percentage tables with a declared effective indent, the adapter retains the established percentage reference including cell padding and allows the qualified right padding to extend into the page margin. This does not enable arbitrary page overflow, general nested-table overflow, right/center table alignment or an unqualified modern-width rounding policy. All sixteen exact-source legacy Word probes pass for negative and zero indentation with physical automatic, natural, 50% and 100% preferences on A4/Letter. Marker offsets are at most 0.09 point horizontally and 0.081 point vertically. The combined final qualification is recorded below.
 
+## Legacy right-aligned tables with uniform direct cell borders
+
+A fixed, right-aligned legacy body table can use direct cell borders when each complete cell has the same solid stroke on all four sides. The engine includes half that stroke in the existing right clearance, keeping the cell border resolver and the saved column widths. Word exported a direct-border table and its table-level grid equivalent identically.
+
 ## Verification
 
 The normal full build passes 1,715 tests: 788 in the DOCX/PDF adapter and 331 in the shared PDF module, with zero failures, errors or skipped tests. The final candidate freezes 330 changed/new source and fixture files and 91 runtime JARs. The compiled inputs and installed/frozen runtime JARs agree.
