@@ -36,12 +36,13 @@ internal object NativeDocxFields {
         }
         if (tokens.isEmpty()) fail("Empty field instruction")
         val kind = tokens.first().uppercase(Locale.ROOT)
-        if (kind !in setOf("SEQ", "REF", "PAGEREF", "PAGE", "NUMPAGES", "SECTIONPAGES", "TOC", "DOCPROPERTY", "SET", "FORMCHECKBOX", "FORMTEXT")) fail("Unsupported field instruction")
+        if (kind !in setOf("SEQ", "REF", "PAGEREF", "PAGE", "NUMPAGES", "SECTIONPAGES", "TOC", "DOCPROPERTY", "SET",
+                "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD")) fail("Unsupported field instruction")
         var cursor = 1
 
         fun next() = tokens.getOrNull(cursor++) ?: fail("Missing field argument")
 
-        val argument = if (kind in setOf("SEQ", "REF", "PAGEREF", "SET", "DOCPROPERTY")) next().also {
+        val argument = if (kind in setOf("SEQ", "REF", "PAGEREF", "SET", "DOCPROPERTY", "MERGEFIELD")) next().also {
             if (kind == "DOCPROPERTY") {
                 if (it.isBlank() || it.length > 128 || it.any { char -> char.isISOControl() || char == '\\' }) fail("Unsupported document property name")
             } else if (!it.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,127}"))) fail("Unsupported field identifier")
@@ -63,7 +64,8 @@ internal object NativeDocxFields {
                 if (format == "CHARFORMAT" && kind != "SEQ") fail("CHARFORMAT is qualified only for sequence fields")
                 if (format == "MERGEFORMAT") mergeFormat = true
                 if (format == "CHARFORMAT") charFormat = true
-                if (kind in setOf("DOCPROPERTY", "SET", "FORMCHECKBOX", "FORMTEXT") && format != "MERGEFORMAT") fail("Unsupported static field formatting")
+                if (kind in setOf("DOCPROPERTY", "SET", "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD") && format != "MERGEFORMAT")
+                    fail("Unsupported static field formatting")
                 continue
             }
             if (!seen.add(switch)) fail("Duplicate field switch")

@@ -787,6 +787,14 @@ internal class NativeDocxReader(
                             "Text input field requires a stored current display value")
                         return run.elements().flatMap { readRun(it, link, logicalLink) }
                     }
+                    if (instruction.kind == "MERGEFIELD") {
+                        check(link == null, "Word merge fields inside hyperlinks are outside this profile")
+                        run.elements().forEach { children(it, setOf("rPr", "t")) }
+                        check(run.elements().any { child -> child.elements().any { it.name.localPart == "t" &&
+                            it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotEmpty() } } },
+                            "Word merge field requires a stored display value")
+                        return run.elements().flatMap { readRun(it) }
+                    }
                     if (instruction.kind == "SET") {
                         run.elements().forEach { children(it, setOf("rPr", "t")) }
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on SET assignments is outside this profile")

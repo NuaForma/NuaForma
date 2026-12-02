@@ -146,3 +146,7 @@ cell contains one paragraph and one text run with the glyph for the saved
 checked state. The adapter preserves the cell, paragraph and glyph layout,
 including the selected font slot. A four-page Word control retained the same
 appearance when the saved cells were lifted out of their control wrappers.
+
+## Saved mail merge fields
+
+A qualified Word `MERGEFIELD` prints its saved text runs, retaining each run's formatting. The engine requires an actual stored display value. Mail merge data connections and switches that change the displayed result remain outside the profile. A two-page Word export matched the same document with only the saved runs retained.
