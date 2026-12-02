@@ -5,6 +5,7 @@ import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.util.Base64
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
@@ -111,6 +112,33 @@ class PdfNotesTest {
         assertThrows(IllegalArgumentException::class.java) {
             PdfNote("nested", PdfNoteKind.FOOTNOTE, foot.number, listOf(p(listOf(PdfNoteLabel(marker), call))))
         }
+    }
+
+    @Test fun `image wrapping preserves pictures over blank lines without changing footnotes`() {
+        val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgAB48oBWQAAAABJRU5ErkJggg==")
+        val picture = PdfAnchoredImage(PdfImage(png, 60f, 18f), 250f, 1f, wrap = PdfImageWrap.BOTH)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 1))
+        val foot = note("wrapped", PdfNoteKind.FOOTNOTE)
+        val call = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("wrap-call", foot.id, marker)))
+        fun layout(image: PdfAnchoredImage, next: PdfParagraph) = ReferenceLayouter.layout(
+            PdfDocument(page, listOf(call, text(" ").copy(anchoredImages = listOf(image)), next, text("After")),
+                PdfFlow(), notes = listOf(foot)), measure, PdfRenderControl()).pages.single()
+
+        val unwrapped = layout(picture.copy(wrap = PdfImageWrap.NONE), text(" "))
+        val wrapped = layout(picture, text(" "))
+        fun painted(page: PageLayout) = page.elements.map { element ->
+            when (element) {
+                is PositionedText -> element.copy(navigation = null)
+                is PositionedImage -> element.copy(image = picture.image)
+                else -> element
+            }
+        }
+        assertEquals(painted(unwrapped), painted(wrapped))
+        val placedPicture = wrapped.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(250f, placedPicture.x)
+        assertArrayEquals(png, placedPicture.image.bytes())
+        assertThrows(PdfRenderException::class.java) { layout(picture, text("This line would need wrap layout")) }
+        assertThrows(PdfRenderException::class.java) { layout(picture.copy(left = 190f), text(" ")) }
     }
 
     @Test fun `a reserved floating table stays between its body neighbors and above their footnote`() {

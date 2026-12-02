@@ -5,6 +5,7 @@ import dev.nuaforma.pdf.*
 /** Greedy note-aware body pagination. Existing measurement, table geometry and page bands are shared. */
 internal object NoteFlowLayouter {
     private data class Work(val block: PdfBlock?, val startNotes: PdfNoteSeparator? = null)
+    private data class BlankImageWrap(val left: Float, val top: Float, val bottom: Float)
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl): List<PageLayout> {
         val page = document.page
@@ -18,6 +19,7 @@ internal object NoteFlowLayouter {
         var explicitlyStartedPage: Int? = null
         var closed = false
         var endnotes: PdfNoteSeparator? = null
+        var blankImageWrap: BlankImageWrap? = null
         val measured = java.util.IdentityHashMap<PdfParagraph, FlowLayouter.MeasuredParagraph>()
         val neighbors = java.util.IdentityHashMap<PdfParagraph, Pair<PdfParagraph?, PdfParagraph?>>()
 
@@ -30,6 +32,8 @@ internal object NoteFlowLayouter {
 
         fun closePage() {
             if (!closed) {
+                if (blankImageWrap?.let { it.bottom > notes.bodyBottom + .001f } == true)
+                    unsupported("Floating image overlaps the reserved footnote area")
                 val images = pages.last().filterIsInstance<PositionedImage>().filter { it.foreground }
                 if (images.any { it.x < page.width - page.margins.right && it.x + it.image.width > page.margins.left &&
                     it.top + it.image.height > notes.bodyBottom + .001f }) unsupported("Floating image overlaps the reserved footnote area")
@@ -52,6 +56,7 @@ internal object NoteFlowLayouter {
             if (pages.size >= minOf(requireNotNull(document.flow).maxPages, budget)) limit()
             pages += mutableListOf<PositionedElement>()
             top = page.margins.top; after = 0f; bodyItems = 0; closed = false
+            blankImageWrap = null
             explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
             endnotes?.let { FootnoteFlow.separator(it, true, page, top, pages.last()); top += it.height }
         }
@@ -81,14 +86,17 @@ internal object NoteFlowLayouter {
                 val count = protectedStart(first)
                 reserve(policy.height + first.paragraph.spaceBefore + first.height(0, count), emptySet())
                 endnotes = policy
+                if (blankImageWrap?.let { top < it.bottom - .001f } == true) unsupported("Image wrapping with notes is not qualified")
                 FootnoteFlow.separator(policy, false, page, top, pages.last()); top += policy.height; after = 0f
             }
             val block = item.block ?: continue
+            if (block !is PdfParagraph && blankImageWrap?.let { top < it.bottom - .001f } == true)
+                unsupported("Image wrapping with notes is not qualified")
             when (block) {
                 is PdfParagraph -> {
                     if (block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         unsupported("Bookmark destinations at page breaks with notes are not qualified")
-                    if (block.anchoredImages.any { it.wrap != PdfImageWrap.NONE }) unsupported("Image wrapping with notes is not qualified")
+                    val wrappedImages = block.anchoredImages.filter { it.wrap != PdfImageWrap.NONE }
                     if (block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)
                     if (p.breakAfter.isNotEmpty() && (block.format.keepWithNext || block.format.keepLines))
@@ -145,8 +153,25 @@ internal object NoteFlowLayouter {
                             continue
                         }
                         top += gap
-                        if (consumed == 0) pages.last() += PageBandObjects.place(block.anchoredImages.map { it to top }, emptyList(), 0f, page, measurer, foreground = true)
-                        repeat(count) { FlowLayouter.placeLine(p.lines[consumed], page.margins.left, top, pages.last()); top += p.heights[consumed++]; bodyItems++ }
+                        if (consumed == 0 && block.anchoredImages.isNotEmpty()) {
+                            val pictures = if (wrappedImages.isEmpty()) block.anchoredImages else {
+                                if (blankImageWrap != null || block.anchoredImages.size != 1)
+                                    unsupported("Image wrapping with notes is not qualified")
+                                val picture = wrappedImages.single()
+                                blankImageWrap = qualifyBlankImageWrap(picture, top, page)
+                                listOf(picture.withWrapInsets(null).copy(wrap = PdfImageWrap.NONE))
+                            }
+                            pages.last() += PageBandObjects.place(pictures.map { it to top }, emptyList(), 0f, page, measurer, foreground = true)
+                        }
+                        repeat(count) {
+                            val line = p.lines[consumed]
+                            val height = p.heights[consumed]
+                            blankImageWrap?.takeIf { top < it.bottom - .001f && top + height > it.top + .001f }?.let {
+                                validateBlankImageLine(block, line, it.left - page.margins.left, measurer)
+                            }
+                            FlowLayouter.placeLine(line, page.margins.left, top, pages.last())
+                            top += height; consumed++; bodyItems++
+                        }
                         onPage += count
                         if (consumed - 1 in p.breakAfter) nextPage(explicitBreak = true)
                     }
@@ -299,6 +324,35 @@ internal object NoteFlowLayouter {
         closePage()
         while (notes.hasPending) { nextPage(); closePage() }
         return pages.map { PageLayout(page, ParagraphLines.connect(it)) }
+    }
+
+    /** A right-side wrapped picture can be placed unchanged if its exclusion only spans blank lines. */
+    private fun qualifyBlankImageWrap(picture: PdfAnchoredImage, anchorTop: Float, page: PdfPage): BlankImageWrap {
+        val insets = picture.wrapInsets
+        val left = picture.left + (insets?.left ?: 0f) - picture.distances.left
+        val right = picture.left + picture.image.width - (insets?.right ?: 0f) + picture.distances.right
+        val top = anchorTop + picture.top + (insets?.top ?: 0f) - picture.distances.top
+        val bottom = anchorTop + picture.top + picture.image.height - (insets?.bottom ?: 0f) + picture.distances.bottom
+        if (picture.anchor != PdfBoxAnchor.PARAGRAPH || picture.drawingOrder == null ||
+            picture.wrap !in setOf(PdfImageWrap.BOTH, PdfImageWrap.LEFT) || left <= page.margins.left + .001f ||
+            (picture.wrap == PdfImageWrap.BOTH && right < page.width - page.margins.right - .001f) ||
+            top < anchorTop - .001f || bottom > page.height - page.margins.bottom + .001f ||
+            picture.left + picture.image.width > page.width + .001f || anchorTop + picture.top < -.001f ||
+            anchorTop + picture.top + picture.image.height > page.height + .001f)
+            unsupported("Image wrapping with notes is not qualified")
+        return BlankImageWrap(left, top, bottom)
+    }
+
+    private fun validateBlankImageLine(paragraph: PdfParagraph, line: List<PositionedElement>,
+                                       width: Float, measurer: TextMeasurer) {
+        if (paragraph.format.alignment != PdfAlignment.LEFT || paragraph.format.textDirection != null ||
+            paragraph.format.rightIndent < 0f || paragraph.format.leftIndent < 0f ||
+            paragraph.anchoredImages.any { it.wrap == PdfImageWrap.NONE } || paragraph.background != null ||
+            paragraph.borders != null || paragraph.listLabel != null || paragraph.lines.isNotEmpty() ||
+            line.any { it !is PositionedText || it.text.isNotBlank() || it.decoration || it.navigation != null ||
+                it.background != null || it.style.underline || it.style.strikethrough ||
+                it.x + measurer.measure(it.text, it.style).width >= width - .001f })
+            unsupported("Image wrapping with notes is not qualified")
     }
 
     private fun protectedStart(p: FlowLayouter.MeasuredParagraph): Int = when {
