@@ -3192,8 +3192,11 @@ internal class NativeDocxReader(
             }
             val wrapLeft = left + width * (wrapInsets?.left ?: 0f) - (wrapPadding?.left ?: 0f)
             val wrapRight = left + width * (1f - (wrapInsets?.right ?: 0f)) + (wrapPadding?.right ?: 0f)
+            val remainingRight = page.width - page.margins.right - wrapRight
+            // Word skips the trailing square-wrap region when it is at most a quarter inch wide.
+            val rightTolerance = if (square != null) 18.001f else .01f
             val rightWrap = wrapped != null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
-                wrapRight >= page.width - page.margins.right - .01f
+                remainingRight <= rightTolerance
             if (autoFit == PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && horizontalPageAlignment == null) {
                 val coordinate = one(anchor, wp, "positionH").elements().single()
                 source.current = coordinate
@@ -3246,8 +3249,12 @@ internal class NativeDocxReader(
                     if (square != null) "Square-wrapped text frames must cover the entire text area or reach its right margin"
                         else "Wrapped text frame contour must reach the right margin")
                 val padding = requireNotNull(wrapPadding)
-                if (rightWrap) return positioned(PdfBoxWrap.BOTH).withWrapPadding(padding)
-                    .withWrapInsets(wrapInsets).withAnchorParagraph(requireNotNull(owner))
+                if (rightWrap) {
+                    val flowPadding = if (square != null && remainingRight > 0f) padding.copy(right = padding.right + remainingRight)
+                        else padding
+                    return positioned(PdfBoxWrap.BOTH).withWrapPadding(flowPadding)
+                        .withWrapInsets(wrapInsets).withAnchorParagraph(requireNotNull(owner))
+                }
                 val frame = positioned(PdfBoxWrap.TOP_BOTTOM)
                 return frame.withWrapPadding(padding.copy(left = 0f, right = 0f))
                     .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)

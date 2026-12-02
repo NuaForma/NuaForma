@@ -219,6 +219,12 @@ class NativeTextFramePlacementTest {
                 }
             }
         }
+        val narrowRight = read(payloadFor(drawing(4_445_000)))
+        assertEquals(350f, narrowRight.left, .001f)
+        assertEquals(8.6f, narrowRight.wrapPadding.right, .001f)
+        assertEquals(PdfBoxWrap.BOTH, narrowRight.wrap)
+        assertEquals(18f, read(payloadFor(drawing(4_325_620))).wrapPadding.right, .001f)
+        rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
         rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
         rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach the right margin")
     }
