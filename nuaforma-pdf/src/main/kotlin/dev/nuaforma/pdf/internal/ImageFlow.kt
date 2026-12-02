@@ -45,10 +45,14 @@ internal object ImageFlow {
                 clipAnchoredPicture(anchor, anchor.left, y, page, foreground = true, pageY = false)
                     ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
             } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder, link = anchor.link)
-            if (anchor.wrap != PdfImageWrap.NONE && (y - anchor.distances.top < start - .001f || y + anchor.image.height + anchor.distances.bottom > bottom + .001f))
+            val insets = anchor.wrapInsets
+            val exclusion = Exclusion(anchor.left + (insets?.left ?: 0f) - anchor.distances.left,
+                y + (insets?.top ?: 0f) - anchor.distances.top,
+                anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
+                y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
+            if (anchor.wrap != PdfImageWrap.NONE && (exclusion.top < start - .001f || exclusion.bottom > bottom + .001f))
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped image exceeds its body flow area")
-            position to Exclusion(anchor.left - anchor.distances.left, y - anchor.distances.top,
-                anchor.left + anchor.image.width + anchor.distances.right, y + anchor.image.height + anchor.distances.bottom, anchor.wrap)
+            position to exclusion
         }
         val preceding = pages.getOrNull(anchorPage).orEmpty().filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
         for ((image, _) in placements) {

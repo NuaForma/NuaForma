@@ -6,7 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
-class WordHeaderWrapContourTest {
+class WordImageWrapContourTest {
     private val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private val xml = ConversionXml(GenerationContext())
     private val rectangle = """<wp:wrapPolygon edited="0"><wp:start x="1000" y="1200"/>
@@ -16,7 +16,7 @@ class WordHeaderWrapContourTest {
     private fun read(content: String, side: String = "bothSides"): XmlElement =
         xml.read("""<wp:wrapTight xmlns:wp="$wp" wrapText="$side">$content</wp:wrapTight>""".toByteArray())
 
-    private fun bottom(markup: XmlElement): Float = WordHeaderWrapContour.bottom(markup) { _, message ->
+    private fun bottom(markup: XmlElement): Float = WordImageWrapContour.bottom(markup) { _, message ->
         throw IllegalArgumentException(message)
     }
 

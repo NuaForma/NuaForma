@@ -31,3 +31,5 @@ Explicit opaque DrawingML fills and centered strokes can resolve a theme slot fr
 ## Frame placement within the first body paragraph
 
 Unwrapped DrawingML text frames can use an explicit horizontal offset from the page, the body margin or the single body column. The margin and column also support left, center and right alignment. The first body paragraph of a section additionally supports a vertical paragraph offset, using the flow origin before first-paragraph spacing. This scope excludes mixed floating-image or inline page-break anchors and later paragraph-relative anchors. The renderer still verifies the complete painted box against physical page boundaries.
+
+A paragraph-relative body picture in an otherwise empty anchor paragraph may have a rectangular tight-wrap contour. The contour controls the text exclusion independently of the painted picture. In Word, the tested contour wraps and paints in the same order as square wrapping even when the saved behind-text editing flag is present. Nonrectangular body contours still have a source diagnostic.
