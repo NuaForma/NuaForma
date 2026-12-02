@@ -28,6 +28,12 @@ An ordinary body table in that minimal package can omit its grid when every row 
 
 A local two-page Word export matched the same DOCX with an explicit grid pixel for pixel. The native standard PDF and PDF/A-3b preserve those two pages and all extracted glyphs. Compared with Word, the physical page dimensions differ by 0.02 points, and glyph origins differ by up to 2.16 points horizontally and 0.14 points vertically. [Minimum WordprocessingML document](https://learn.microsoft.com/en-us/office/open-xml/word/structure-of-a-word-processing-document)
 
+## Fixed tables with percentage widths
+
+A modern, left-aligned flat body table can use a fixed percentage preferred width when the percentage of the page's text width equals its saved column grid. Each row must declare the same physical cell widths as that grid. Nested or positioned tables, row width exceptions, and conflicting column widths need separate qualification. The measured grid determines the existing fixed table layout.
+
+Word exported a landscape table at 100% with the same pixels as its physical-width equivalent. [Word preferred table width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidth)
+
 ## Gutter-position preferences with zero width
 
 Validated `sectPr/rtlGutter` and `settings/gutterAtTop` flags may be retained in a source with an absent or explicitly zero gutter width. Their position has no physical effect in this profile, so the print interpretation omits the flags. The existing page-margin guard still rejects every nonzero gutter width. The flags do not select paragraph text direction or alter bidi handling.

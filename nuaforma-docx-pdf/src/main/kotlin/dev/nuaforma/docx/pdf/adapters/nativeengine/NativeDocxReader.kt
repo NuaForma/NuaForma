@@ -1679,7 +1679,19 @@ internal class NativeDocxReader(
             else if (!automaticLayout) {
                 val fixedWidth = tableWidth ?: reject("Missing table width")
                 if (fixedWidth.value("type") == "auto") automaticDimension(fixedWidth)
-                else {
+                else if (fixedWidth.value("type") == "pct") {
+                    source.current = fixedWidth
+                    val percent = requireNotNull(preferredWidth(fixedWidth)?.percent)
+                    val textWidth = page.width - page.margins.left - page.margins.right
+                    val indentation = regions.indentation()
+                    check(modernTableAlignment && depth == 0 && !fields && position == null &&
+                        alignment == PdfTableAlignment.LEFT &&
+                        (indentation == null || indentation.value("type") == "dxa" && indentation.value("w") == "0") &&
+                        rowNodes.none { it.one("tblPrEx") != null } &&
+                        kotlin.math.abs(textWidth * percent / 100f - widths.sum()) < .01f &&
+                        WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths),
+                        "A fixed percentage table requires a complete grid matching its physical text width")
+                } else {
                     val preferred = dimension(fixedWidth)
                     val deficit = preferred - widths.sum()
                     // Word truncates individual fractional columns. The summed grid can lose one twip per boundary.
