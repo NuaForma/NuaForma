@@ -284,6 +284,13 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     if (enabled) valid(!containsWordNode { it.name.localPart == "pgBorders" })
                     settings.children.remove(child)
                 }
+                "doNotValidateAgainstSchema", "doNotDemarcateInvalidXml" -> {
+                    valid(editorNames.add(child.name.localPart))
+                    toggle(child, word) { throw failure(part, child) }
+                    // Editor schema checks do not change printed content or our package validation.
+                    valid(!containsWordNode { it.name.localPart in setOf("customXml", "customXmlPr", "dataBinding", "attachedSchema") })
+                    settings.children.remove(child)
+                }
                 "doNotHyphenateCaps" -> {
                     valid(editorNames.add(child.name.localPart))
                     toggle(child, word) { throw failure(part, child) }

@@ -182,6 +182,20 @@ class WordSettingsMetadataTest {
         assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", wordParagraph) }
     }
 
+    @Test
+    fun `Word schema editor switches are passive without mapped story content`() {
+        val flags = listOf("doNotValidateAgainstSchema", "doNotDemarcateInvalidXml")
+        val switches = flags.joinToString("") { "<w:$it/>" }
+        assertTrue(normalize(switches, "<w:p/>").elements().isEmpty())
+        for (marker in listOf("customXml", "customXmlPr", "dataBinding", "attachedSchema")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(switches, "<w:$marker/>") }
+        }
+        for (flag in flags) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:$flag/><w:$flag/>") }
+            assertThrows(NativeDocxReadException::class.java) { normalize("""<w:$flag w:val="unknown"/>""") }
+        }
+    }
+
     @Test fun `table precedence and identifier-only header defaults survive while visible defaults still reject`() {
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification", "0")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
