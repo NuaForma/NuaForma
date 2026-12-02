@@ -2704,19 +2704,30 @@ internal class NativeDocxReader(
             }
             var mergedMonoEdges = false
             if (customBorders) {
-                val styles = rows.flatMap { it.cells }.flatMap { cell ->
+                val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                     val edges = cell.borders!!
                     listOfNotNull(edges.top, edges.right, edges.bottom, edges.left) +
                         cell.continuationSideBorders.flatMap { listOfNotNull(it.left, it.right) }
-                }.map { it.border }.distinct()
+                }
+                val styles = cellEdges.map { it.border }.distinct()
+                val uniformEdgeWidth = styles.map { it.width }.distinct().size == 1
                 // The shared border resolver can choose a winner for competing collinear strokes.
                 val flatBodyEdges = depth == 0 && !fields && !naturalWidths &&
                     rows.all { row -> row.cells.all { cell ->
                         cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
                     } }
                 val uniformWidths = bottomOnly && styles.all { it.width == tableBorders["bottom"]?.width }
-                val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && styles.map { it.width }.distinct().size == 1
+                val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && uniformEdgeWidth
                 val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
+                // Equal-width single rules use the same color precedence on each overlapping grid segment.
+                val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
+                    !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
+                    (modernTableAlignment || compatibilityModes.singleOrNull()?.value("val") == "14") &&
+                    !hasRaisedCellBorders && declarations.values.none { WordTableBorders.borderNumber(it) > 1 } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && !hasVerticalMerges && headerFlags.none { it } &&
+                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                        row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } } }
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -2727,7 +2738,8 @@ internal class NativeDocxReader(
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    mergedMonoEdges || rankedCellBorders || compoundTable || rowExceptionBorders || legacyFixedOutline || directCellEdgeGrid || dashedTable ||
+                    mergedMonoEdges || horizontalMergedColorEdges || rankedCellBorders || compoundTable || rowExceptionBorders ||
+                    legacyFixedOutline || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     "Mixed cell-border widths require a fixed flat body table with one solid color")

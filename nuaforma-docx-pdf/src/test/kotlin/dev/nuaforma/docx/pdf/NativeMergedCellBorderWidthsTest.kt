@@ -62,7 +62,50 @@ class NativeMergedCellBorderWidthsTest {
         }
     }
 
-    private fun source(support: NativeWordFeatureSupport, paper: String, layout: String, absentBottom: Boolean): ByteArray {
+    @ParameterizedTest
+    @ValueSource(ints = [14, 15])
+    fun `darker equal-width edges win on both grid segments below a horizontal merge`(compatibilityMode: Int) {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(source(support, "a4", "fixed", false, compatibilityMode))
+        val uniform = parts.getValue(part).decodeToString()
+            .replace("""w:sz="8"""", """w:sz="4"""").replace("""w:sz="12"""", """w:sz="4"""")
+        fun edge(side: String) = """<w:$side w:val="single" w:sz="4" w:color="000000"/>"""
+        fun gray(edge: String) = edge.replace("000000", "BFBFBF")
+        fun paint(document: String) = Loader.loadPDF(support.generate(
+            PdfFixture.zip(parts + (part to document.toByteArray())), "standard",
+        )).use { PDFRenderer(it).renderImageWithDPI(0, 144f) }
+
+        val tableEdges = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") { edge(it) }
+        for (useDefaults in listOf(false, true)) {
+            val base = if (useDefaults) uniform.replaceFirst("<w:tblLayout", "<w:tblBorders>$tableEdges</w:tblBorders><w:tblLayout") else uniform
+            val (firstRow, followingRows) = base.split("</w:tr>", limit = 2)
+            val (firstCell, followingCells) = followingRows.split("</w:tc>", limit = 2)
+            val (secondCell, rest) = followingCells.split("</w:tc>", limit = 2)
+            val top = edge("top")
+            val bottom = edge("bottom")
+            val cellBottom = firstRow.lastIndexOf(bottom, firstRow.indexOf("</w:tc>"))
+            val grayBottom = firstRow.replaceRange(cellBottom, cellBottom + bottom.length, gray(bottom))
+            val expected = paint(base)
+            val variants = listOf(
+                grayBottom + "</w:tr>" + firstCell.replaceFirst(top, if (useDefaults) "" else top) + "</w:tc>" + followingCells,
+                firstRow + "</w:tr>" + firstCell.replaceFirst(top, gray(top)) + "</w:tc>" +
+                    secondCell.replaceFirst(top, gray(top)) + "</w:tc>" + rest,
+            )
+            for (document in variants) {
+                assertNotEquals(base, document)
+                assertImagesMatch(expected, paint(document)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+    }
+
+    private fun source(
+        support: NativeWordFeatureSupport, paper: String, layout: String, absentBottom: Boolean, compatibilityMode: Int = 15,
+    ): ByteArray {
         val parts = PdfFixture.unzip(support.bytes("/passive-office-package/$paper/source.docx")).toMutableMap()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -89,7 +132,7 @@ class NativeMergedCellBorderWidthsTest {
         parts[part] = (original.substringBefore("<w:body>") + body + "<w:sectPr" + original.substringAfter("<w:sectPr")).toByteArray()
         val settingsPart = "word/settings.xml"
         val settings = parts.getValue(settingsPart).decodeToString()
-        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$compatibilityMode"/>"""
         parts[settingsPart] = settings.replace(Regex("<w:compatSetting[^>]*w:name=\"compatibilityMode\"[^>]*/>"), "")
             .replace("</w:compat>", "$mode</w:compat>").toByteArray()
         return PdfFixture.zip(parts)

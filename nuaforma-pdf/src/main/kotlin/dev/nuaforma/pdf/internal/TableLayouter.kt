@@ -79,19 +79,21 @@ internal object TableLayouter {
                 row.omittedLeadingColumns == 0 && (row.omittedTrailingColumns == 0 || savedOmittedGrid) && row.continuationParagraph == null &&
                     row.cells.all { it.rowSpan == 1 && it.borders != null && it.blocks.all { block -> block is PdfParagraph } }
             }
-        val completeEqualWidthEdges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
-            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.border == null && source.repeatedHeaderRows == 0 &&
-            table.rows.size > 1 && styles.map { it.width }.distinct().size == 1 &&
+        val equalWidthHorizontalMerges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.repeatedHeaderRows == 0 &&
+            table.rows.size > 1 && (styles.map { it.width } + listOfNotNull(source.border?.width)).distinct().size == 1 &&
             table.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
                 row.continuationParagraph == null && row.cells.all { cell ->
                     cell.rowSpan == 1 && cell.blocks.all { it is PdfParagraph } &&
                         cell.borders?.let { edges ->
-                            listOf(edges.top, edges.right, edges.bottom, edges.left).all { it?.lineStyle == PdfLineStyle.SOLID }
+                            listOf(edges.top, edges.right, edges.bottom, edges.left).all { edge ->
+                                edge?.lineStyle == PdfLineStyle.SOLID || edge == null && source.border != null
+                            }
                         } == true
                 }
             }
         if (customBorders && complex && !consistentBorders && !horizontalBorders &&
-            !mergedMonoEdges && !separatedHorizontalRows && !completeEqualWidthEdges) {
+            !mergedMonoEdges && !separatedHorizontalRows && !equalWidthHorizontalMerges) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom borders with merged or nested cells are not qualified")
         }
         val topInsets = if (separatedHorizontalRows) resolvedHorizontalInsets(table) else table.rows.map { row ->
