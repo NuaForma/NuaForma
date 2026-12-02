@@ -265,6 +265,21 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `the style chosen when an editor applies list numbering does not change saved formatting`() {
+        val numbered = """<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+            <w:r><w:t>Existing list item</w:t></w:r></w:p>"""
+        val flag = "useNormalStyleForList"
+        for (value in listOf("", " w:val=\"true\"", " w:val=\"off\"")) {
+            val settings = normalize("<w:compat><w:$flag$value/></w:compat>", numbered)
+            assertTrue(settings.elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", "<w:$flag val=\"0\"/>",
+            "<w:$flag w:val=\"invalid\"/>", "<w:$flag><w:p/></w:$flag>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", numbered) }
+        }
+    }
+
+    @Test
     fun `supplementary smart tag names are accepted only as passive identities`() {
         val type = """<w:smartTagType w:namespaceuri="urn:qualified" w:name="locality"/>"""
         assertTrue(normalize(type).elements().isEmpty())

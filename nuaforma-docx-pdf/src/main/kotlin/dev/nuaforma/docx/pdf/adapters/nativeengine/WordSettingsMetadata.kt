@@ -362,6 +362,11 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
+            } else if (setting.name.localPart == "useNormalStyleForList") {
+                if (!names.add(setting.name.localPart)) reject()
+                toggle(setting, word, ::reject)
+                // Applying numbering in the editor can select a different style. Rendering reads the saved style.
+                root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
