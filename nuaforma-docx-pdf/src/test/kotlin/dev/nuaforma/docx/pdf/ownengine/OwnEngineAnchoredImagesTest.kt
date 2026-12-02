@@ -107,10 +107,11 @@ class OwnEngineAnchoredImagesTest {
         val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
             <wp:lineTo x="0" y="21600"/><wp:lineTo x="11000" y="21600"/><wp:lineTo x="21600" y="21600"/>
             <wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
-        fun input(wrap: String) = rewrite("left") { xml ->
+        fun input(wrap: String, anchorInText: Boolean = false) = rewrite("left") { xml ->
             val picture = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml))
             val changed = picture.value.replace("""behindDoc="0"""", """behindDoc="1"""")
                 .replace(Regex("<wp:wrapSquare[^>]*/>"), wrap)
+            if (anchorInText) return@rewrite xml.replaceRange(picture.range, changed)
             val preceding = xml.lastIndexOf("<w:p>", picture.range.first)
             xml.removeRange(picture.range).let { it.substring(0, preceding) + "<w:p>$changed</w:p>" + it.substring(preceding) }
         }
@@ -136,8 +137,16 @@ class OwnEngineAnchoredImagesTest {
             .blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
         assertEquals(bound.image.width * 1600 / 21600, requireNotNull(squeezed.wrapInsets).right, .0001f)
         assertEquals(bound.image.height * 1600 / 21600, requireNotNull(squeezed.wrapInsets).bottom, .0001f)
-        assertThrows(IllegalArgumentException::class.java) {
-            OwnEngineDocxReader().read(input(contour.replace("x=\"11000\" y=\"21600\"", "x=\"11000\" y=\"16000\"")))
+        val through = contour.replace("wrapTight", "wrapThrough")
+        val wrappedText = OwnEngineDocxReader().read(input(through, anchorInText = true)).blocks.filterIsInstance<PdfParagraph>()
+            .single { it.anchoredImages.isNotEmpty() }
+        assertTrue(wrappedText.runs.filterIsInstance<PdfTextRun>().any { it.text.isNotBlank() })
+        val textAnchor = wrappedText.anchoredImages.single()
+        assertEquals(bound.wrap, textAnchor.wrap)
+        assertEquals(bound.wrapInsets, textAnchor.wrapInsets)
+        assertEquals(bound.drawingOrder?.layer, textAnchor.drawingOrder?.layer)
+        for (polygon in listOf(contour, through)) assertThrows(IllegalArgumentException::class.java) {
+            OwnEngineDocxReader().read(input(polygon.replace("x=\"11000\" y=\"21600\"", "x=\"11000\" y=\"16000\"")))
         }
     }
 

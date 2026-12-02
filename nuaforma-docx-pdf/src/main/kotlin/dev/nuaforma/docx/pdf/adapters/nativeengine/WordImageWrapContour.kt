@@ -26,32 +26,32 @@ internal object WordImageWrapContour {
         }
         val twiceArea = spans.sumOf { (a, b) -> a.first.toLong() * b.second - a.second.toLong() * b.first }
         if (!onPerimeter || kotlin.math.abs(twiceArea) != 2L * (right - left) * (bottom - top) || left == right || top == bottom)
-            reject(wrap, "Tight body image wrapping requires a rectangular contour")
+            reject(wrap, "Body image contour wrapping requires a rectangular outline")
         return PdfMargins(height * top / scale, width * (scale - right) / scale,
             height * (scale - bottom) / scale, width * left / scale)
     }
 
     private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): List<Pair<Int, Int>> {
         if (wrap.attributes.size != 1 || wrap.attribute("", "wrapText") != "bothSides" || hasText(wrap))
-            reject(wrap, "Unsupported tight image wrapping properties")
+            reject(wrap, "Unsupported image contour wrapping properties")
         val contour = wrap.elements().singleOrNull()
         if (contour == null || contour.name.namespaceURI != wp || contour.name.localPart != "wrapPolygon" ||
             contour.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart != "edited" } ||
             contour.attribute("", "edited") !in setOf(null, "0", "false", "1", "true") || hasText(contour))
-            reject(contour ?: wrap, "Invalid tight image contour")
+            reject(contour ?: wrap, "Invalid image wrapping contour")
         val points = contour.elements()
-        if (points.size !in 4..128) reject(contour, "Invalid tight image contour point count")
+        if (points.size !in 4..128) reject(contour, "Invalid image wrapping contour point count")
         val vertices = points.mapIndexed { index, node ->
             if (node.name.namespaceURI != wp || node.name.localPart != (if (index == 0) "start" else "lineTo") ||
                 node.attributes.size != 2 || node.elements().isNotEmpty() || hasText(node))
-                reject(node, "Invalid tight image contour vertex")
+                reject(node, "Invalid image wrapping contour vertex")
             fun coordinate(axis: String): Int =
                 node.attribute("", axis)?.toIntOrNull()?.takeIf { it in 0..scale }
-                    ?: reject(node, "Tight image contour vertex exceeds the image extent")
+                    ?: reject(node, "Image wrapping contour vertex exceeds the image extent")
             coordinate("x") to coordinate("y")
         }
         if (vertices.first() != vertices.last() || vertices.distinct().size < 3)
-            reject(contour, "Tight image contour must be a closed polygon")
+            reject(contour, "Image wrapping contour must be a closed polygon")
         return vertices
     }
 

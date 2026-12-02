@@ -1398,7 +1398,8 @@ internal class NativeDocxReader(
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
-            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, isolatedBodyPicture: Boolean = false): PdfAnchoredImage {
+            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, isolatedBodyPicture: Boolean = false,
+            singleBodyPicture: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1486,12 +1487,18 @@ internal class NativeDocxReader(
             val wrap = wraps.single()
             source.current = wrap
             val tightContour = wrap.name.localPart == "wrapTight"
-            val bodyContour = tightContour && !pageBand && isolatedBodyPicture && vertical.second == PdfBoxAnchor.PARAGRAPH
+            val throughContour = wrap.name.localPart == "wrapThrough"
+            val bodyContour = !pageBand && vertical.second == PdfBoxAnchor.PARAGRAPH &&
+                ((tightContour && isolatedBodyPicture) || (throughContour && singleBodyPicture))
             val wrapInsets = if (bodyContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
-            check(tightContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
+            check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
             val policy = when (wrap.name.localPart) {
+                "wrapThrough" -> {
+                    check(bodyContour, "Through wrapping requires one rectangular picture anchored to a body paragraph")
+                    PdfImageWrap.BOTH
+                }
                 "wrapTight" -> if (bodyContour) PdfImageWrap.BOTH else {
                     check(isolatedHeaderPicture && vertical.second == PdfBoxAnchor.PAGE &&
                         sourceOrder.layer == PdfDrawingLayer.BACKGROUND,
@@ -3395,9 +3402,11 @@ internal class NativeDocxReader(
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
+                            val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
+                                paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture,
-                                isolatedBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
-                                    unprintedBand(listOf(paragraph)) && paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null)
+                                isolatedBodyPicture = singleBodyPicture && unprintedBand(listOf(paragraph)),
+                                singleBodyPicture = singleBodyPicture)
                         })
                     }
                     "tbl" -> listOf(readTable(block, partRelations, fields))
