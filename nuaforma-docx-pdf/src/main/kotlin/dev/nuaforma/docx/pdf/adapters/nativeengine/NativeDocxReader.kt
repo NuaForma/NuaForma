@@ -458,7 +458,7 @@ internal class NativeDocxReader(
                     }
                 }
             }
-        } ?: emptyMap()
+        } ?: if (complexText) emptyMap() else mapOf("major" to "Aptos Display", "minor" to "Aptos")
 
         val themeColors = WordThemeColors(theme) { node, message ->
             source.current = node
