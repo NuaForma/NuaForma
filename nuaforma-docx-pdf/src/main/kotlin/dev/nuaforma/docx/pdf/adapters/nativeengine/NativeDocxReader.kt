@@ -2042,18 +2042,19 @@ internal class NativeDocxReader(
                     WordTableWidths.matchesExactSpanningGrid(rowNodes, widths)
             } == true
             val legacyOutlineGrid = legacyFixedOutline || legacyAutomaticOutline
-            val legacyMixedFixedGrid = compatibilityModes.singleOrNull()?.value("val") == "14" &&
-                !automaticLayout && !fields && depth == 0 && position == null && !regions.active &&
-                alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+            val legacyStoredLeftGrid = compatibilityModes.singleOrNull()?.value("val") == "14" &&
+                !fields && depth == 0 && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
                 regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } == true &&
                 listOf("left", "right").all { side -> regions.margin(side)?.let {
                     it.value("type") == "dxa" && it.value("w") == "108"
-                } == true } && tableBorders["top"]?.let { outer ->
+                } == true } && minOf(page.margins.left, page.margins.right) >= 6.15f &&
+                widths.sum() - 5.4f + .75f <= page.width - page.margins.left + .001f
+            val legacyMixedFixedGrid = legacyStoredLeftGrid &&
+                !automaticLayout && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                tableBorders["top"]?.let { outer ->
                     val inner = tableBorders["insideH"]
                     outer.width == 1.5f && inner?.width == .5f && inner.color == outer.color &&
-                        marginSides.all { side -> tableBorders[side] == outer } && tableBorders["insideV"] == inner &&
-                        minOf(page.margins.left, page.margins.right) >= 5.4f + outer.width / 2 &&
-                        widths.sum() - 5.4f + outer.width / 2 <= page.width - page.margins.left + .001f
+                        marginSides.all { side -> tableBorders[side] == outer } && tableBorders["insideV"] == inner
                 } == true && declarations.values.all { it.value("val") == "single" } &&
                 rowNodes.none { it.one("trPr")?.one("tblHeader") != null } &&
                 WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
@@ -2780,6 +2781,7 @@ internal class NativeDocxReader(
             }
             var mergedMonoEdges = false
             var savedFullWidthBorderGrid = false
+            var legacySavedMergedBorderGrid = false
             if (customBorders) {
                 val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                     val edges = cell.borders!!
@@ -2822,6 +2824,17 @@ internal class NativeDocxReader(
                                     edges.top != null && edges.bottom != null } == true
                         }
                     } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
+                // Legacy Word retains the physical column widths when the table and every complete
+                // cell span have matching point preferences, even with automatic layout selected.
+                legacySavedMergedBorderGrid = legacyStoredLeftGrid && !naturalWidths && border?.width == .5f &&
+                    styles.size > 1 && !hasRaisedCellBorders && !rowExceptionBorders && !hasVerticalMerges && headerFlags.none { it } &&
+                    tableWidth?.value("type") == "dxa" && kotlin.math.abs(dimension(tableWidth) - widths.sum()) < .01f &&
+                    declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && styles.all { it.color == border.color && it.width in .5f..1.5f } &&
+                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                        cell.borders?.let { it.top != null && it.right != null && it.bottom != null && it.left != null } == true
+                    } } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true)
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
                     depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
@@ -2833,7 +2846,7 @@ internal class NativeDocxReader(
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
-                    legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable ||
+                    legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     "Mixed cell-border widths require a fixed flat body table with one solid color")
@@ -2968,7 +2981,7 @@ internal class NativeDocxReader(
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
             val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid ||
-                savedFullWidthBorderGrid || legacyAutomaticOutline || overwidePercent != null
+                savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null
             if (overwidePercent != null) {
                 source.current = tableWidth
                 check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
@@ -3022,11 +3035,13 @@ internal class NativeDocxReader(
                     } else row
                 }
             } else rows
-            return PdfTable(widths, layoutRows, padding, border.takeUnless { compoundTable || doubleTableBorder != null }, count, positionedIndent,
+            // These cells already carry the table's effective fallback strokes on all four sides.
+            val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
+            return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                     automaticLayout && overwidePercent == null && !singleBandRule && !savedCenteredWidth &&
-                        !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline ->
+                        !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline && !legacySavedMergedBorderGrid ->
                         PdfTableWidthPolicy.AUTO_FIT
                     else -> PdfTableWidthPolicy.FIXED
                 },

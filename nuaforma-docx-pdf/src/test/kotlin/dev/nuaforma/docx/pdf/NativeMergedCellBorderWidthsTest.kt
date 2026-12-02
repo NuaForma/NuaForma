@@ -230,6 +230,44 @@ class NativeMergedCellBorderWidthsTest {
         }
     }
 
+    @Test
+    fun `legacy automatic and fixed table preferences keep the same exact merged grid`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun fixture(layout: String, edit: (String) -> String = { it }): ByteArray {
+            val parts = PdfFixture.unzip(source(support, "a4", layout, false, compatibilityMode = 14))
+            val outline = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+                """<w:$it w:val="single" w:sz="4" w:color="000000"/>"""
+            }
+            val xml = parts.getValue(part).decodeToString()
+                .replaceFirst("<w:tblLayout", """<w:tblInd w:w="0" w:type="dxa"/><w:tblBorders>$outline</w:tblBorders><w:tblLayout""")
+                .replace("""<w:left w:w="80"""", """<w:left w:w="108"""")
+                .replace("""<w:right w:w="80"""", """<w:right w:w="108"""")
+            return PdfFixture.zip(parts + (part to edit(xml).toByteArray()))
+        }
+
+        fun pdf(request: ByteArray) = Loader.loadPDF(support.generate(request, "standard"))
+        pdf(fixture("fixed")).use { fixed ->
+            pdf(fixture("autofit")).use { automatic ->
+                val markers = Regex("R1_(?:WIDE|LAST)|R2_(?:LEFT|MID|RIGHT)|R3_(?:FIRST|WIDE)")
+                assertEquals(7, support.positions(fixed, markers).size)
+                assertEquals(support.positions(fixed, markers), support.positions(automatic, markers))
+                assertImagesMatch(PDFRenderer(fixed).renderImageWithDPI(0, 144f),
+                    PDFRenderer(automatic).renderImageWithDPI(0, 144f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val incompatible = fixture("autofit") {
+            it.replaceFirst("""w:type="dxa" w:w="3360"""", """w:type="dxa" w:w="3420"""")
+        }
+        val output = java.io.ByteArrayOutputStream()
+        assertThrows(GenerationException::class.java) { support.generate(incompatible, "standard", output) }
+        assertEquals(0, output.size())
+    }
+
     private fun source(
         support: NativeWordFeatureSupport, paper: String, layout: String, absentBottom: Boolean, compatibilityMode: Int = 15,
     ): ByteArray {
