@@ -868,8 +868,9 @@ internal class NativeDocxReader(
                     val useCode = complexCount && (!instruction.mergeFormat || cached.isEmpty())
                     check(cached.isNotEmpty() || useCode, "A field needs an explicit formatting sample")
                     cached.forEach { children(it, setOf("rPr", "t")) }
-                    val cachedFace = cached.firstOrNull()?.let { faceFor(it.one("rPr")) }
-                    check(useCode || cached.all { faceFor(it.one("rPr")) == cachedFace }, "Mixed field-result formatting is not qualified")
+                    fun cachedLatinFace(run: XmlElement) = faceFor(run.one("rPr")).copy(hebrewFace = HebrewFace())
+                    val cachedFace = cached.firstOrNull()?.let(::cachedLatinFace)
+                    check(useCode || cached.all { cachedLatinFace(it) == cachedFace }, "Mixed field-result formatting is not qualified")
                     source.current = run
                     activePart = provenance[run] ?: activePart
                     if (instruction.charFormat) check(fieldCodeStyles.containsKey(run), "CHARFORMAT requires a qualified complex sequence code")
@@ -892,7 +893,7 @@ internal class NativeDocxReader(
                     }
                     if (fields) {
                         check(repeatedCount, "Only page counts in page bands are qualified")
-                        check(complexCount || face.copy(languageTag = base.languageTag, rtl = base.rtl) == base,
+                        check(complexCount || face.copy(languageTag = base.languageTag, rtl = base.rtl, hebrewFace = base.hebrewFace) == base,
                             "Page-field cache formatting must match its paragraph style")
                         check(pendingDestinations.isEmpty(), "Navigation on repeated page fields is not qualified")
                         return listOf(when (instruction.kind) { "PAGE" -> PdfPageNumber(style); "NUMPAGES" -> PdfPageCount(style); else -> PdfSequencePageCount(style) })
@@ -1010,12 +1011,10 @@ internal class NativeDocxReader(
                         if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew) {
-                            val explicit = run.one("rPr") ?: reject("Explicit complex-script properties are required")
-                            val family = explicit.one("rFonts")?.value("cs")?.takeIf(::isValidScriptFont)
-                                ?: reject("Hebrew text requires an explicit complex-script font family")
-                            val scriptSize = explicit.one("szCs")?.let { number(it.value("val")) / 2 }
-                            check(scriptSize != null && explicit.one("bCs") != null && explicit.one("iCs") != null,
-                                "Hebrew proof runs must pin all complex-script face properties")
+                            val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
+                            val scriptSize = face.hebrewFace.size ?: reject("Hebrew text requires a resolved complex-script size")
+                            check(face.bold == face.hebrewFace.bold && face.italic == face.hebrewFace.italic,
+                                "Hebrew and Latin font weight and slant must match in this profile")
                             face.copy(family = family, highAnsiFamily = family, size = scriptSize,
                                 languageTag = face.hebrewLanguageTag ?: face.languageTag)
                         } else face
@@ -3516,6 +3515,9 @@ internal class NativeDocxReader(
         return PdfDocument(printableSequences, if (sequences.size == 1) sequences.single().flow?.maxPages ?: 1 else 32, targets, notes)
     }
 
+    private data class HebrewFace(val family: String? = null, val size: Float? = null,
+                                  val bold: Boolean = false, val italic: Boolean = false)
+
     private data class Face(val family: String? = null, val size: Float? = null, val bold: Boolean = false,
         val italic: Boolean = false, val color: PdfColor = PdfColor(0, 0, 0), val languageTag: String? = null, val rtl: Boolean? = null, val underline: Boolean = false, val superscript: Boolean = false, val strikethrough: Boolean = false,
         val kerningThreshold: Float = 0f, val standardLigatures: Boolean = false, val openType: Boolean = false, val highAnsiFamily: String? = null, val characterSpacing: Float = 0f,
@@ -3523,7 +3525,7 @@ internal class NativeDocxReader(
         val paragraphBackground: PdfColor? = null, val horizontalScale: Float = 1f, val capitals: Boolean = false, val smallCaps: Boolean = false,
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
-        val hebrewLanguageTag: String? = null)
+        val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace())
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -3691,6 +3693,9 @@ internal class NativeDocxReader(
                 check(it.value("eastAsia") == null || it.value("eastAsia") == family, "Separate East Asian font faces are outside this profile")
             }
             result = result.copy(family = family, highAnsiFamily = highAnsi)
+            it.value("cs")?.takeIf { scriptFamily -> hasHebrew && isValidScriptFont(scriptFamily) }?.let { scriptFamily ->
+                result = result.copy(hebrewFace = result.hebrewFace.copy(family = scriptFamily))
+            }
         }
         property.one("lang")?.let {
             attributes(it, if (hasHebrew) setOf("val", "bidi", "eastAsia") else setOf("val"))
@@ -3753,9 +3758,20 @@ internal class NativeDocxReader(
             val points = number(it.value("val")) / 2
             check(points in 1f..200f, "Invalid complex-script font size")
             check(hasHebrew || points == result.size, "Separate complex-script sizes are not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(size = points))
         }
-        property.one("bCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.bold, "Separate complex-script weight is not qualified") }
-        property.one("iCs")?.let { attributes(it, setOf("val")); check(it.elements().isEmpty() && enabled(it) == result.italic, "Separate complex-script slant is not qualified") }
+        property.one("bCs")?.let {
+            attributes(it, setOf("val"))
+            val bold = enabled(it)
+            check(it.elements().isEmpty() && bold == result.bold, "Separate complex-script weight is not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(bold = bold))
+        }
+        property.one("iCs")?.let {
+            attributes(it, setOf("val"))
+            val italic = enabled(it)
+            check(it.elements().isEmpty() && italic == result.italic, "Separate complex-script slant is not qualified")
+            if (hasHebrew) result = result.copy(hebrewFace = result.hebrewFace.copy(italic = italic))
+        }
         property.one("color")?.let {
             result = result.copy(color = themeColors.resolve(it), automaticColor = it.value("val") == "auto" && it.value("themeColor") in setOf(null, "none"))
         }

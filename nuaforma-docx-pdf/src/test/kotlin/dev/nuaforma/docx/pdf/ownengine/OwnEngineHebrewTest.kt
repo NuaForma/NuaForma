@@ -120,6 +120,26 @@ class OwnEngineHebrewTest {
         }
     }
 
+    @Test fun `Hebrew text resolves complex script family size and regular face from document defaults`() {
+        val shared = mutate("word/styles.xml") {
+            it.replaceFirst("""w:hAnsi="Liberation Sans"/>""", """w:hAnsi="Liberation Sans" w:cs="Liberation Sans"/>""")
+                .replaceFirst("</w:rPr>", """<w:szCs w:val="22"/></w:rPr>""")
+        }
+        val inherited = mutate("word/document.xml", shared) {
+            Regex("<w:rPr>.*?</w:rPr>", RegexOption.DOT_MATCHES_ALL).replace(it) { properties ->
+                val value = properties.value
+                if (listOf("<w:rtl/>", """<w:szCs w:val="22"/>""", """<w:bCs w:val="0"/>""", """<w:iCs w:val="0"/>""").all { tag -> tag in value }) {
+                    value.replace(""" w:cs="Liberation Sans"""", "").replace("""<w:szCs w:val="22"/>""", "")
+                        .replace("""<w:bCs w:val="0"/>""", "").replace("""<w:iCs w:val="0"/>""", "")
+                } else value
+            }
+        }
+        fun styles(source: ByteArray) = read(source).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+            .map { it.text to it.style }
+        assertEquals(styles(shared), styles(inherited))
+    }
+
     @Test fun `equal font metrics make a complex script paragraph mark hint passive for visible Hebrew`() {
         fun source(fontHint: String, complexSize: Int = 24) = mutate("word/document.xml") {
             val mark = """<w:rPr><w:rFonts w:cs="Hebrew Reference"$fontHint/><w:b/><w:bCs/>
@@ -141,7 +161,6 @@ class OwnEngineHebrewTest {
             { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"0\"/>") },
             { it.replace("<w:bCs/>", "<w:bCs w:val=\"0\"/>") },
             { it.replace("<w:iCs/>", "<w:iCs w:val=\"0\"/>") },
-            { it.replace("<w:bCs w:val=\"0\"/>", "") },
             { it.replace("<w:szCs w:val=\"22\"/>", "") },
             { it.replace(" w:cs=\"Liberation Sans\"", "") },
             { it.replace("שלום עולם.", "שלום NuaForma עולם.") },
@@ -162,9 +181,11 @@ class OwnEngineHebrewTest {
         }
     }
 
-    private fun mutate(part: String, change: (String) -> String): ByteArray {
+    private fun mutate(part: String, change: (String) -> String): ByteArray = mutate(part, fixture(), change)
+
+    private fun mutate(part: String, source: ByteArray, change: (String) -> String): ByteArray {
         val result = ByteArrayOutputStream()
-        ZipOutputStream(result).use { output -> ZipInputStream(fixture().inputStream()).use { input ->
+        ZipOutputStream(result).use { output -> ZipInputStream(source.inputStream()).use { input ->
             while (true) {
                 val entry = input.nextEntry ?: break; val bytes = input.readBytes()
                 output.putNextEntry(ZipEntry(entry.name))
