@@ -4,7 +4,8 @@ import dev.nuaforma.pdf.*
 
 /** Exact-line experimental flow with bounded table spans, nesting and row fragmentation. */
 internal object FlowLayouter {
-    internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float, val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet()) {
+    internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float,
+        val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null) {
         private val offsets = heights.runningFold(0f) { sum, value -> sum + value }
 
         fun height(from: Int = 0, until: Int = lines.size): Float = offsets[until] - offsets[from]
@@ -94,6 +95,8 @@ internal object FlowLayouter {
             when (block) {
                 is PdfTextBox -> {
                     if (block.anchorParagraphId != null) continue
+                    if (block.wrap == PdfBoxWrap.BOTH)
+                        fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require a body paragraph anchor")
                     val inline = block.inlineParagraph
                     if (inline != null) {
                         val format = inline.format
@@ -139,9 +142,13 @@ internal object FlowLayouter {
                     val format = block.format
                     val leadingPageBreak = block.hasHandledLeadingPageBreak()
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
+                    val sideFrame = frames.firstOrNull { it.wrap == PdfBoxWrap.BOTH }
+                    if (sideFrame != null && (frames.size != 1 || format.keepWithNext || format.keepLines ||
+                            format.textDirection != null || block.runs.any { it !is PdfTextRun }))
+                        fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
-                            floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
+                            sideFrame == null && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
                     if (!leadingPageBreak && block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Bookmark destinations require an ordinary leading page break")
@@ -160,14 +167,15 @@ internal object FlowLayouter {
                         }
                         nextPage(explicitBreak = true)
                     } else if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage(explicitBreak = true)
-                    if (ParagraphBounds.hasRightOverhang(block, page) && (floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
+                    if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrame != null || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
-                    if (block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
+                    if (sideFrame != null || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (pages.lastIndex in floatingTables)
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
                         if (exclusions[pages.lastIndex].orEmpty().isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
-                        val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer, minOf(policy.maxPages, pageBudget))
+                        val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer,
+                            minOf(policy.maxPages, pageBudget), sideFrame)
                         top = result
                         after = block.spaceAfter
                         continue
@@ -473,7 +481,8 @@ internal object FlowLayouter {
         return pages.map { PageLayout(page, ParagraphLines.connect(it)) }
     }
 
-    fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer): List<PageLayout> {
+    fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer,
+        numbering: PdfPageNumbering = PdfPageNumbering()): List<PageLayout> {
         require(totalPages in 1..32 && firstPageNumber >= 0 && firstPageNumber + layouts.size - 1 <= 9_999 && layouts.size <= totalPages)
         return layouts.mapIndexed { index, layout ->
             PageLayouter.checkCancellation()
@@ -485,8 +494,8 @@ internal object FlowLayouter {
                 number % 2 == 0 && policy.evenPageBands != null -> policy.evenPageBands
                 else -> PdfPageBands(policy.header, policy.footer)
             }
-            selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated) }
-            selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated) }
+            selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
+            selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             decorated += layout.elements
             PageLayout(page, decorated.toList())
         }
@@ -521,7 +530,7 @@ internal object FlowLayouter {
 
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
-        leftMarkerAllowance: Float = 0f, lineArea: ((Int) -> Pair<Float, Float>)? = null): MeasuredParagraph {
+        leftMarkerAllowance: Float = 0f, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
@@ -538,13 +547,15 @@ internal object FlowLayouter {
             local.elements.subList(box.from, box.until).map { translate(it, 0f, -origin) }
         }
         return ParagraphLines.decorate(p, lines, height, width, previous, next, owner, heights)
-            .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet())
+            .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet(),
+                regionIndices = lineArea?.let { local.lineBoxes.map(MeasuredLineBox::regionIndex) })
     }
 
-    private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int, measurer: TextMeasurer, target: MutableList<PositionedElement>) {
+    private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
+        measurer: TextMeasurer, target: MutableList<PositionedElement>, numbering: PdfPageNumbering) {
         val margin = if (band.fixedBodyMargin) page.height else if (footer) page.margins.bottom else page.margins.top
         if (!band.reserveContentSpace && !band.fixedBodyMargin && band.offset + band.maxHeight > margin + 0.001f) overflow()
-        val content = bandContent(band, page, number, totalPages, sequencePages, measurer, footer)
+        val content = bandContent(band, page, number, totalPages, sequencePages, measurer, footer, numbering)
         val (elements, height) = content
         val required = if (band.reserveContentSpace) band.offset + height else PageBandObjects.occupied(band, footer, page, content)
         if (required > margin + .001f) overflow()
@@ -552,14 +563,15 @@ internal object FlowLayouter {
         target += ParagraphLines.connect(elements).map { translate(it, 0f, offset) }
     }
 
-    internal fun bandContent(band: PdfPageBand, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int, measurer: TextMeasurer, footer: Boolean = false): Pair<List<PositionedElement>, Float> {
+    internal fun bandContent(band: PdfPageBand, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
+        measurer: TextMeasurer, footer: Boolean = false, numbering: PdfPageNumbering = PdfPageNumbering()): Pair<List<PositionedElement>, Float> {
         val width = page.width - page.margins.left - page.margins.right
         val elements = mutableListOf<PositionedElement>()
         var top = 0f
         var after = 0f
 
         fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.map { when (it) {
-            is PdfPageNumber -> PdfTextRun(number.toString(), it.style)
+            is PdfPageNumber -> PdfTextRun(numbering.label(number), it.style)
             is PdfPageCount -> PdfTextRun(totalPages.toString(), it.style)
             is PdfSequencePageCount -> PdfTextRun(sequencePages.toString(), it.style)
             else -> it
@@ -579,7 +591,7 @@ internal object FlowLayouter {
                         }
                     })
                 }
-                PdfTableRow(cells, row.allowSplit, row.splitOversized, row.minimumHeight)
+                PdfTableRow(cells, row.allowSplit, row.splitOversized, row.minimumHeight).withExactHeight(row.exactHeight)
                     .withOmittedColumns(row.omittedLeadingColumns, row.omittedTrailingColumns)
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
             }

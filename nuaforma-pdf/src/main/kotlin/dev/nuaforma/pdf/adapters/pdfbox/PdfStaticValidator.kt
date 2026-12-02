@@ -92,8 +92,7 @@ internal object PdfStaticValidator {
         if (action != null && (type == "Action" || action in actionTypes)) {
             if (action == "URI") {
                 val uri = dictionary.getString(COSName.URI) ?: invalid()
-                val scheme = java.net.URI(uri).scheme?.lowercase()
-                if (scheme !in setOf("https", "http", "mailto")) invalid()
+                PdfLink.External(uri)
             } else if (action != "GoTo") invalid()
         }
         if (type == "Font") {

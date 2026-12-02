@@ -36,6 +36,27 @@ class NativeBasicLatinFontHintTest {
     }
 
     @Test
+    fun `an inherited East Asian hint with one physical family retains ordinary punctuation`() {
+        fun readStyle(eastAsia: String, extra: String = ""): PdfTextRun {
+            val parts = PdfFixture.parts()
+            val styles = parts.getValue("word/styles.xml").decodeToString()
+            val fonts = """<w:rFonts w:ascii="Shared" w:hAnsi="Shared" w:cs="Shared"
+                w:eastAsia="$eastAsia" w:hint="eastAsia"$extra/>"""
+            parts["word/styles.xml"] = styles.replace("</w:style>", "<w:rPr>$fonts</w:rPr></w:style>").toByteArray()
+            val document = parts.getValue("word/document.xml").decodeToString()
+            parts["word/document.xml"] = document.replace("Hello {name}", "Café – l’été").toByteArray()
+            return NativeDocxReader(GenerationContext()) { family, _, _ -> family.lowercase().replace(' ', '-') }
+                .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfParagraph>().single()
+                .runs.filterIsInstance<PdfTextRun>().single()
+        }
+        val run = readStyle("Shared")
+        assertEquals("Café – l’été", run.text)
+        assertEquals("shared", run.style.fontId)
+        assertThrows(NativeDocxReadException::class.java) { readStyle("Other") }
+        assertThrows(NativeDocxReadException::class.java) { readStyle("Shared", """ w:asciiTheme="minorAscii"""") }
+    }
+
+    @Test
     fun `nondefault hints on other characters or forced complex-script text remain qualified separately`() {
         for (hint in listOf("cs", "eastAsia")) {
             assertThrows(NativeDocxReadException::class.java) { read(hint, "Case &#xA7;245") }

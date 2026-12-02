@@ -134,6 +134,68 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
+        val flag = "useAltKinsokuLineBreakRules"
+        val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""
+        val setting = "<w:compat><w:$flag/></w:compat>"
+        assertTrue(normalize(setting, western).elements().single().elements().isEmpty())
+        for (content in listOf(western.replace("en-GB", "zh-TW"), western.replace("en-GB", "und-Hans"),
+            western.replace("30%", "30％"), western.replace("Text", "漢字"),
+            western.replace("<w:p>", "<w:p><w:pPr><w:kinsoku/></w:pPr>"))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(setting, content) }
+            val disabled = """<w:compat><w:$flag w:val="off"/></w:compat>"""
+            assertTrue(normalize(disabled, content).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", western) }
+        }
+    }
+
+    @Test
+    fun `page border exclusions are passive when no section declares page borders`() {
+        val sides = listOf("top", "right", "bottom", "left").joinToString("") {
+            """<w:$it w:val="single" w:sz="8" w:space="4"/>"""
+        }
+        val bordered = """<w:sectPr><w:pgBorders w:offsetFrom="page">$sides</w:pgBorders></w:sectPr>"""
+        for (flag in listOf("bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter")) {
+            assertTrue(normalize("<w:$flag/>", "<w:p/>").elements().isEmpty())
+            assertTrue(normalize("""<w:$flag w:val="off"/>""", bordered).elements().isEmpty())
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:$flag/>", bordered) }
+            for (bad in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""")) {
+                assertThrows(NativeDocxReadException::class.java) { normalize(bad) }
+            }
+        }
+    }
+
+    @Test
+    fun `legacy table spacing flag is validated independently of inherited paragraph styles`() {
+        val flag = "allowSpaceOfSameStyleInTable"
+        val wordParagraph = "<w:p><w:pPr><w:contextualSpacing/></w:pPr><w:r><w:t>Paragraph</w:t></w:r></w:p>"
+        val cell = "<w:tbl><w:tr><w:tc>$wordParagraph</w:tc></w:tr></w:tbl>"
+        val on = "<w:compat><w:$flag/></w:compat>"
+        val off = """<w:compat><w:$flag w:val="off"/></w:compat>"""
+        assertTrue(normalize(on, wordParagraph).elements().single().elements().isEmpty())
+        assertTrue(normalize(on, cell.replace("<w:contextualSpacing/>", "")).elements().single().elements().isEmpty())
+        assertTrue(normalize(off, cell).elements().single().elements().isEmpty())
+        assertTrue(normalize(on, cell).elements().single().elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", wordParagraph) }
+    }
+
+    @Test
+    fun `Word schema editor switches are passive without mapped story content`() {
+        val flags = listOf("doNotValidateAgainstSchema", "doNotDemarcateInvalidXml")
+        val switches = flags.joinToString("") { "<w:$it/>" }
+        assertTrue(normalize(switches, "<w:p/>").elements().isEmpty())
+        for (marker in listOf("customXml", "customXmlPr", "dataBinding", "attachedSchema")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(switches, "<w:$marker/>") }
+        }
+        for (flag in flags) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:$flag/><w:$flag/>") }
+            assertThrows(NativeDocxReadException::class.java) { normalize("""<w:$flag w:val="unknown"/>""") }
+        }
+    }
+
     @Test fun `table precedence and identifier-only header defaults survive while visible defaults still reject`() {
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification", "0")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
         assertTrue(normalize("<w:compat>${compat("overrideTableStyleFontSizeAndJustification")}</w:compat>", "<w:tbl/>").elements().single().elements().isEmpty())
@@ -247,6 +309,29 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `Word 97 wrapping stays inactive without a negative line-relative wrapped anchor`() {
+        val enabled = "<w:compat><w:shapeLayoutLikeWW8/></w:compat>"
+        val disabled = """<w:compat><w:shapeLayoutLikeWW8 w:val="false"/></w:compat>"""
+        fun drawing(relative: String, offset: String, wrap: String) = """<w:p><w:r><w:drawing>
+            <wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+              <wp:positionV relativeFrom="$relative"><wp:posOffset>$offset</wp:posOffset></wp:positionV><wp:$wrap/>
+            </wp:anchor></w:drawing></w:r></w:p>"""
+        val qualified = listOf(drawing("paragraph", "-12700", "wrapTopAndBottom"),
+            drawing("line", "12700", "wrapSquare"), drawing("line", "-12700", "wrapNone"))
+        for (body in qualified) assertTrue(normalize(enabled, body).elements().single().elements().isEmpty())
+        for (body in listOf(drawing("line", "-12700", "wrapTight"), drawing("unknown", "0", "wrapSquare"),
+            drawing("line", "invalid", "wrapSquare"), """<w:p><w:pPr><w:framePr/></w:pPr></w:p>""",
+            """<w:p><w:pict><o:wrap xmlns:o="urn:schemas-microsoft-com:office:word" type="square"/></w:pict></w:p>""")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(enabled, body) }
+            assertTrue(normalize(disabled, body).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:shapeLayoutLikeWW8/><w:shapeLayoutLikeWW8/>", """<w:shapeLayoutLikeWW8 val="1"/>""",
+            "<w:shapeLayoutLikeWW8><w:p/></w:shapeLayoutLikeWW8>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>") }
+        }
+    }
+
+    @Test
     fun `soft-break justification maps a unique validated compatibility switch`() {
         fun formatting(switch: String): WordSettingsMetadata.Formatting {
             val settings = xml("""<w:settings xmlns:w="$word"><w:compat>$switch</w:compat></w:settings>""")
@@ -261,6 +346,21 @@ class WordSettingsMetadataTest {
         for (invalid in listOf(enabled + enabled, """<w:doNotExpandShiftReturn w:val="invalid"/>""",
             "<w:doNotExpandShiftReturn><w:p/></w:doNotExpandShiftReturn>")) {
             assertThrows(NativeDocxReadException::class.java) { formatting(invalid) }
+        }
+    }
+
+    @Test
+    fun `the style chosen when an editor applies list numbering does not change saved formatting`() {
+        val numbered = """<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+            <w:r><w:t>Existing list item</w:t></w:r></w:p>"""
+        val flag = "useNormalStyleForList"
+        for (value in listOf("", " w:val=\"true\"", " w:val=\"off\"")) {
+            val settings = normalize("<w:compat><w:$flag$value/></w:compat>", numbered)
+            assertTrue(settings.elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", "<w:$flag val=\"0\"/>",
+            "<w:$flag w:val=\"invalid\"/>", "<w:$flag><w:p/></w:$flag>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", numbered) }
         }
     }
 

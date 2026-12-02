@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -103,6 +104,33 @@ class NativeDocxSourceTest {
         assertNull(error.documentLocation)
         assertNull(error.location)
         assertEquals("", error.sourceContext.excerpt)
+    }
+
+    @Test
+    fun `a same-size paragraph mark leaves single-face printed body line metrics to the text`() {
+        fun paragraph(markSize: Int, text: String) = """<w:p><w:pPr>
+            <w:spacing w:line="259" w:lineRule="auto"/>
+            <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="$markSize"/></w:rPr>
+            </w:pPr>$text</w:p>"""
+        fun textRun(family: String, text: String) = """<w:r><w:rPr>
+            <w:rFonts w:ascii="$family" w:hAnsi="$family"/><w:sz w:val="24"/>
+            </w:rPr>$text</w:r>"""
+        val ordinary = textRun("Arial", "<w:t>Visible text</w:t>")
+        val parts = PdfFixture.parts()
+        val document = "word/document.xml"
+        val source = parts.getValue(document).decodeToString()
+        val body = paragraph(24, ordinary) + paragraph(36, ordinary) + paragraph(24, "") +
+            paragraph(24, textRun("Arial", "<w:t>Text before break</w:t><w:br/>")) +
+            paragraph(24, ordinary + textRun("Calibri", "<w:t> Mixed face</w:t>"))
+        parts[document] = source.replace(Regex("""<w:p>.*?</w:p>"""), body).toByteArray()
+        val model = NativeDocxReader(GenerationContext()) { family, _, _ -> family.lowercase() }
+            .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfParagraph>()
+        assertEquals(5, model.size)
+        assertNull(model[0].minimumLineStyle)
+        assertEquals(18f, model[1].minimumLineStyle?.size)
+        assertEquals("calibri", model[2].minimumLineStyle?.fontId)
+        assertEquals("calibri", model[3].paragraphMarkStyle?.fontId)
+        assertEquals("calibri", model[4].minimumLineStyle?.fontId)
     }
 
     @Test

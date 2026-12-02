@@ -11,7 +11,8 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
     fun normalize(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String? = { null },
-        failure: (String, XmlElement, String) -> NativeDocxReadException) {
+        eastAsianLanguage: Boolean = false, failure: (String, XmlElement, String) -> NativeDocxReadException) {
+        normalizePunctuationCompression(parts, fieldText, eastAsianLanguage, failure)
         val switches = mutableListOf<Switch>()
         for ((part, root) in parts) for (parent in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "pPr" }) {
             val seen = mutableSetOf<String>()
@@ -44,6 +45,33 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
             // Keep explicit defaults when a child style can cancel an inherited vertical alignment.
             if (!hasExplicitPosition || entry.node.name.localPart != "textAlignment") entry.parent.children.remove(entry.node)
         }
+    }
+
+    private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
+        eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {
+        val part = "word/settings.xml"
+        val settings = parts[part] ?: return
+        val preferences = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "characterSpacingControl" }
+        val setting = preferences.firstOrNull() ?: return
+        context.checkActive()
+        val value = setting.attribute(word, "val")
+        if (preferences.size != 1 || setting.attributes.size != 1 ||
+            value !in setOf("doNotCompress", "compressPunctuation", "compressPunctuationAndJapaneseKana") ||
+            setting.elements().isNotEmpty() || setting.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+            throw failure(part, preferences.getOrElse(1) { setting }, "Invalid Word punctuation compression setting")
+
+        fun couldBeCompressed(text: String) = !supportsUniformAlignment(text) || text.any { it == '\u2329' || it == '\u232A' }
+        if (value != "doNotCompress") {
+            val eastAsianList = parts["word/numbering.xml"]?.descendants()?.any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "lvlText" &&
+                    node.attribute(word, "val")?.let(::couldBeCompressed) == true
+            } == true
+            if (value != "compressPunctuation" || eastAsianLanguage || eastAsianList ||
+                WordAuthoringMetadata.containsComplexText(parts.values) || containsText(parts.values, fieldText, ::couldBeCompressed))
+                throw failure(part, setting, "Active East Asian punctuation compression is not qualified")
+        }
+        settings.children.remove(setting)
     }
 
     private fun containsText(roots: Collection<XmlElement>, fieldText: (XmlElement) -> String?, matches: (String) -> Boolean): Boolean {

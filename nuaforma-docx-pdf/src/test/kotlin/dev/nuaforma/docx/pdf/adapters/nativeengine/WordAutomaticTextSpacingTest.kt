@@ -17,8 +17,53 @@ class WordAutomaticTextSpacingTest {
         "word/styles.xml" to xml("""<w:styles xmlns:w="$word"><w:docDefaults><w:pPrDefault><w:pPr>$flags<w:jc w:val="left"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"""),
         "word/document.xml" to xml("""<w:document xmlns:w="$word"><w:body><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:body></w:document>"""))
 
-    private fun normalize(parts: Map<String, XmlElement>, field: (XmlElement) -> String? = { null }) {
-        WordAutomaticTextSpacing(context).normalize(parts, field) { part, _, message -> NativeDocxReadException(message, part) }
+    private fun normalize(parts: Map<String, XmlElement>, eastAsianLanguage: Boolean = false, field: (XmlElement) -> String? = { null }) {
+        WordAutomaticTextSpacing(context).normalize(parts, field, eastAsianLanguage) { part, _, message -> NativeDocxReadException(message, part) }
+    }
+
+    @Test
+    fun `punctuation compression leaves qualified ordinary typography to the PDF engine`() {
+        val source = withCompression(parts("", "Quotes ‘here’ – digits 123"))
+        normalize(source)
+        assertTrue(source.getValue("word/settings.xml").elements().isEmpty())
+    }
+
+    @Test
+    fun `active punctuation compression rejects even in notes lists and evaluated fields`() {
+        val footnote = withCompression(parts(""))
+        footnote["word/footnotes.xml"] =
+            xml("""<w:footnotes xmlns:w="$word"><w:footnote w:id="1"><w:p><w:r><w:t>。</w:t></w:r></w:p></w:footnote></w:footnotes>""")
+        val numbering = withCompression(parts(""))
+        numbering["word/numbering.xml"] =
+            xml("""<w:numbering xmlns:w="$word"><w:abstractNum><w:lvl><w:lvlText w:val="（%1）"/></w:lvl></w:abstractNum></w:numbering>""")
+        for (invalid in listOf(footnote, numbering))
+            assertEquals("word/settings.xml", assertThrows(NativeDocxReadException::class.java) { normalize(invalid) }.part)
+
+        val field = withCompression(parts(""))
+        field["word/document.xml"] =
+            xml("""<w:document xmlns:w="$word"><w:body><w:p><w:fldSimple w:instr="DOCPROPERTY Example">
+                <w:r><w:t>Ordinary cached text</w:t></w:r></w:fldSimple></w:p></w:body></w:document>""")
+        assertThrows(NativeDocxReadException::class.java) { normalize(field) { "。" } }
+        assertThrows(NativeDocxReadException::class.java) { normalize(withCompression(parts("")), eastAsianLanguage = true) }
+    }
+
+    @Test
+    fun `punctuation compression settings must form a single qualified leaf with a known value`() {
+        val control = """<w:characterSpacingControl w:val="compressPunctuation"/>"""
+        for (invalid in listOf(control + control, """<w:characterSpacingControl/>""",
+            """<w:characterSpacingControl w:val="doNotCompress" unexpected="1"/>""",
+            """<w:characterSpacingControl w:val="unknown"/>""",
+            """<w:characterSpacingControl w:val="compressPunctuation"><w:r/></w:characterSpacingControl>""")) {
+            val failure = assertThrows(NativeDocxReadException::class.java) {
+                normalize(withCompression(parts(""), invalid))
+            }
+            assertEquals("Invalid Word punctuation compression setting", failure.message)
+        }
+    }
+
+    private fun withCompression(parts: MutableMap<String, XmlElement>,
+        control: String = """<w:characterSpacingControl w:val="compressPunctuation"/>""") = parts.apply {
+        this["word/settings.xml"] = xml("""<w:settings xmlns:w="$word">$control</w:settings>""")
     }
 
     @Test

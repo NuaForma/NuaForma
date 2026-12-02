@@ -1,11 +1,16 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -43,6 +48,41 @@ class NativeRepeatedPageFieldFormattingTest {
         val support = NativeWordFeatureSupport(temporary)
         support.rejectChanged(source, "word/footer1.xml", "fldChar") {
             band(it, "ftr", "FOOTERCOUNT", regular, null, "").replace(" NUMPAGES ", " REF UNKNOWN ")
+        }
+    }
+
+    @Test
+    fun `page bands resolve a unique body style reference instead of printing its cached result`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val base = PdfFixture.unzip(support.bytes(source))
+        val styles = base.getValue("word/styles.xml").decodeToString().replace("</w:styles>",
+            """<w:style w:type="paragraph" w:styleId="CaseCaption"><w:name w:val="Case Caption"/>
+                <w:basedOn w:val="Normal"/></w:style></w:styles>""").toByteArray()
+        val originalFooter = base.getValue("word/footer1.xml").decodeToString()
+        val field = """<w:fldSimple w:instr=" STYLEREF &quot;Case Caption&quot; "><w:r>$regular<w:t>STALE FOOTER</w:t></w:r></w:fldSimple>"""
+        val footer = (requireNotNull(Regex("(.*?<w:ftr\\b[^>]*>)", RegexOption.DOT_MATCHES_ALL).find(originalFooter)).value +
+            "<w:p>$field</w:p></w:ftr>").toByteArray()
+        val original = base.getValue("word/document.xml").decodeToString()
+        fun source(matches: Int): ByteArray {
+            val paragraphs = (1..3).joinToString("") { page ->
+                val style = if (page in 2..(1 + matches)) """<w:pStyle w:val="CaseCaption"/>""" else ""
+                val pageBreak = if (page == 1) "" else "<w:pageBreakBefore/>"
+                """<w:p><w:pPr>$style$pageBreak</w:pPr><w:r><w:t>Value on page $page</w:t></w:r></w:p>"""
+            }
+            val document = original.substringBefore("<w:body>") + "<w:body>$paragraphs<w:sectPr>" + original.substringAfter("<w:sectPr>")
+            return PdfFixture.zip(base + mapOf("word/document.xml" to document.toByteArray(),
+                "word/styles.xml" to styles, "word/footer1.xml" to footer))
+        }
+        Loader.loadPDF(support.generate(source(1), "standard")).use { pdf ->
+            assertEquals(3, pdf.numberOfPages)
+            for (page in 1..3) {
+                val text = PDFTextStripper().apply { startPage = page; endPage = page }.getText(pdf)
+                assertFalse(text.contains("STALE FOOTER"))
+                assertEquals(if (page == 2) 2 else 1, Regex("Value on page 2").findAll(text).count())
+            }
+        }
+        for (matches in listOf(0, 2)) assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source(matches))
         }
     }
 

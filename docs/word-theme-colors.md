@@ -4,7 +4,9 @@ Unreleased source behavior for [#245](https://github.com/NuaForma/NuaForma/issue
 
 ## Resolution and inheritance
 
-The native reader resolves `w:color` theme references through the document's embedded DrawingML color palette. A resolved palette color takes precedence over the optional cached RGB `val`; a stale cache cannot change the output. Paragraph styles, character styles, table styles and direct run properties retain their normal cascade. A direct explicit RGB color replaces an inherited theme color.
+The native reader resolves `w:color` theme references through the document's embedded DrawingML color palette, or the current Word default palette when that part is absent. A resolved palette color takes precedence over the optional cached RGB `val`; a stale cache cannot change the output. Paragraph styles, character styles, table styles and direct run properties retain their normal cascade. A direct explicit RGB color replaces an inherited theme color. A Word export of all twelve default text colors without a theme part matched the corresponding explicit RGB values pixel for pixel.
+
+Word also uses the default palette for qualified table and cell `w:shd` background fills without a theme part. An original table cell with a tinted default `text2` background matched an explicit RGB control pixel for pixel in Word.
 
 Supported roles are `dark1`, `light1`, `dark2`, `light2`, `text1`, `background1`, `text2`, `background2`, `accent1`–`accent6`, `hyperlink` and `followedHyperlink`, under the existing qualified default color-scheme mapping. An included color scheme must contain exactly one of each of its twelve standard palette slots. Palette entries use explicit `srgbClr`. Standard `windowText`/black and `window`/white system entries are also qualified when their `lastClr` matches that standard value. Other system colors, unresolved references and palette color transforms reject explicitly.
 

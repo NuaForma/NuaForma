@@ -5,12 +5,25 @@ import dev.nuaforma.pdf.*
 /** Request-local rectangular exclusions; paragraph text is measured against each actual line region. */
 internal object ImageFlow {
     data class Exclusion(val left: Float, val top: Float, val right: Float, val bottom: Float, val wrap: PdfImageWrap)
-    private data class Slot(val page: Int, val top: Float, val left: Float, val width: Float)
+    private data class Slot(val page: Int, val top: Float, val area: ParagraphLineArea)
 
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
-                  previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int): Float {
-        if (p.format.keepWithNext || p.format.keepLines || p.listLabel != null || p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || p.runs.any { it !is PdfTextRun })
-            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Floating image paragraphs with keeps, lists, RTL text or inline objects are not qualified")
+                  previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
+                  sideFrame: PdfTextBox? = null): Float {
+        val restriction = when {
+            p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
+            p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
+            p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left text beside a floating image is not qualified"
+            else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
+                is PdfTab -> "Tabs beside a floating image are not qualified"
+                is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
+                is PdfImageRun, is PdfInlineVector -> "Inline drawings beside a floating image are not qualified"
+                is PdfNoteCall, is PdfNoteLabel -> "Note calls or labels beside a floating image are not qualified"
+                is PdfPageField, is PdfReferenceField, is PdfSequenceField -> "Field results beside a floating image are not qualified"
+                is PdfTextRun, null -> null
+            }
+        }
+        if (restriction != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, restriction)
         if (p.borders != null || p.lines.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph borders and lines beside floating images are not qualified")
         if (p.background != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds beside floating images are not qualified")
         val clean = p.copy(spaceBefore = 0f, spaceAfter = 0f, anchoredImages = emptyList(), borders = null, lines = emptyList())
@@ -28,7 +41,17 @@ internal object ImageFlow {
             it.top + it.image.height + it.distances.bottom + if (it.wrap == PdfImageWrap.TOP_BOTTOM) height * minimumLines else 0f
         } ?: 0f)
         if (required > bottom - page.margins.top + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
-        if (start + required > bottom + .001f) { anchorPage++; start = page.margins.top }
+        var frameOrigin = initialTop
+        val fittedFrame = sideFrame?.takeIf { it.autoFit == PdfTextBoxAutoFit.HEIGHT }
+            ?.let { BoxLayouter.layout(it, page, page.margins.top, measurer) }
+        val frameExtent = sideFrame?.let { it.top + (fittedFrame?.box?.height ?: it.height) + it.wrapPadding.bottom } ?: 0f
+        if (frameExtent > bottom - page.margins.top + .001f)
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+        if (start + required > bottom + .001f || frameOrigin + frameExtent > bottom + .001f) {
+            anchorPage++
+            start = page.margins.top
+            frameOrigin = start
+        }
 
         fun checkPage(index: Int) { if (index >= budget) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded") }
 
@@ -45,20 +68,48 @@ internal object ImageFlow {
                 clipAnchoredPicture(anchor, anchor.left, y, page, foreground = true, pageY = false)
                     ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
             } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder, link = anchor.link)
-            if (anchor.wrap != PdfImageWrap.NONE && (y - anchor.distances.top < start - .001f || y + anchor.image.height + anchor.distances.bottom > bottom + .001f))
+            val insets = anchor.wrapInsets
+            val exclusion = Exclusion(anchor.left + (insets?.left ?: 0f) - anchor.distances.left,
+                y + (insets?.top ?: 0f) - anchor.distances.top,
+                anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
+                y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
+            if (anchor.wrap != PdfImageWrap.NONE && (exclusion.top < start - .001f || exclusion.bottom > bottom + .001f))
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped image exceeds its body flow area")
-            position to Exclusion(anchor.left - anchor.distances.left, y - anchor.distances.top,
-                anchor.left + anchor.image.width + anchor.distances.right, y + anchor.image.height + anchor.distances.bottom, anchor.wrap)
+            position to exclusion
         }
-        val preceding = pages.getOrNull(anchorPage).orEmpty().filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
+        val existing = pages.getOrNull(anchorPage).orEmpty()
+        val preceding = existing.filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
+        val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }.map { it.paintBounds() }
         for ((image, _) in placements) {
             if (preceding.any { image.x < it.x + it.image.width - .001f && image.x + image.image.width > it.x + .001f &&
                     image.top < it.top + it.image.height - .001f && image.top + image.image.height > it.top + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating image layers are not qualified")
+            if (precedingFrames.any { image.paintBounds().overlaps(it) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
             preceding += image
         }
+        val frame = sideFrame?.let {
+            if (fittedFrame != null && frameOrigin == page.margins.top) fittedFrame
+            else BoxLayouter.layout(it, page, frameOrigin, measurer)
+        }
+        val frameExclusion = frame?.let {
+            val bounds = it.paintBounds()
+            if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { bounds.overlaps(it) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
+            val box = it.box
+            val padding = box.wrapPadding
+            val insets = box.wrapInsets
+            val area = Exclusion(it.x + box.width * (insets?.left ?: 0f) - padding.left,
+                it.top + box.height * (insets?.top ?: 0f) - padding.top,
+                it.x + box.width * (1f - (insets?.right ?: 0f)) + padding.right,
+                it.top + box.height * (1f - (insets?.bottom ?: 0f)) + padding.bottom, PdfImageWrap.BOTH)
+            if (area.top < frameOrigin - .001f || area.bottom > bottom + .001f)
+                fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+            area
+        }
+        val newExclusions = placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE } + listOfNotNull(frameExclusion)
         val local = exclusions.mapValues { it.value.toMutableList() }.toMutableMap()
-        local.getOrPut(anchorPage) { mutableListOf() }.addAll(placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE })
+        local.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
         val forced = mutableSetOf<Int>()
         var slots = mutableListOf<Slot>()
 
@@ -87,7 +138,9 @@ internal object ImageFlow {
                     }
                     val usable = regions.filter { (left, right) -> minOf(right, page.width - page.margins.right - p.format.rightIndent) > maxOf(left, page.margins.left + p.format.leftIndent + maxOf(0f, p.format.firstLineIndent)) + .001f }
                     if (usable.isNotEmpty()) {
-                        slots.addAll(usable.map { (left, right) -> Slot(number, y, left - page.margins.left, right - left) })
+                        slots.addAll(usable.mapIndexed { index, (left, right) ->
+                            Slot(number, y, ParagraphLineArea(left - page.margins.left, right - left, index > 0))
+                        })
                         break
                     }
                     if (active.isEmpty()) fail(PdfFailureCode.CONTENT_OVERFLOW, "No usable wrapped line area")
@@ -100,10 +153,11 @@ internal object ImageFlow {
         var measured: FlowLayouter.MeasuredParagraph? = null
         for (attempt in 0 until 64) {
             slots = mutableListOf()
-            val candidate = FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).let { it.left to it.width } }
+            val candidate = FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).area }
             if (candidate.heights.any { it != height })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Variable natural line boxes beside floating images are not qualified")
-            val used = slots.take(candidate.lines.size)
+            val regions = requireNotNull(candidate.regionIndices)
+            val used = regions.map(::slot)
             val groups = used.withIndex().groupBy { it.value.page }.values.toList()
             val single = if (p.format.widowControl && groups.size > 1) groups.indexOfFirst { group -> group.map { it.value.top }.distinct().size == 1 } else -1
             if (single < 0) { measured = candidate; break }
@@ -112,14 +166,15 @@ internal object ImageFlow {
                 previous.first { it.value.top == previous.last().value.top }.index
             } else groups[single].first().index
             if (index == 0 && p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.CONTENT_OVERFLOW, "Image anchor cannot preserve the paragraph widow boundary")
-            if (!forced.add(index)) fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph cannot preserve widow control")
+            if (!forced.add(regions[index])) fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph cannot preserve widow control")
         }
         val result = measured ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph layout did not converge")
-        val used = slots.take(result.lines.size)
+        val used = requireNotNull(result.regionIndices).map(::slot)
         val finalPage = maxOf(anchorPage, used.lastOrNull()?.page ?: anchorPage)
         while (pages.lastIndex < finalPage) pages += mutableListOf<PositionedElement>()
         pages[anchorPage].addAll(placements.map { it.first })
-        exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE })
+        if (frame != null) pages[anchorPage].add(frame)
+        exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
         result.lines.forEachIndexed { index, line ->
             val target = used[index]
             pages[target.page].addAll(line.map { element ->
@@ -130,6 +185,17 @@ internal object ImageFlow {
             })
         }
         return (used.lastOrNull()?.let { it.top + height } ?: start) + p.spaceAfter
+    }
+
+    private fun PositionedImage.paintBounds() = RectangleClip(x, top, x + image.width, top + image.height)
+
+    private fun PositionedBox.paintBounds(): RectangleClip {
+        val stroke = (box.border?.width ?: 0f) / 2f
+        return RectangleClip(x - stroke, top - stroke, x + box.width + stroke, top + maxOf(box.height, contentHeight) + stroke)
+    }
+
+    private fun RectangleClip.overlaps(other: RectangleClip): Boolean = intersect(other).let {
+        it.right - it.left > .001f && it.bottom - it.top > .001f
     }
 
     private fun fail(code: PdfFailureCode, message: String): Nothing = throw PdfRenderException(code, message)

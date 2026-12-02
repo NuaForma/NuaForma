@@ -154,9 +154,17 @@ internal object LogicalStructureBuilder {
         return PdfLogicalStructure(nodes.values.toList())
     }
 
-    fun paragraphText(p: PdfParagraph, includeNoteCalls: Boolean = true): String? {
+    fun paragraphText(p: PdfParagraph, includeNoteCalls: Boolean = true, includeObjects: Boolean = true): String? {
         if (p.runs.any { it is PdfPageField }) return null
         val label = p.listLabel?.let { it.value.text + if (it.suffix == PdfListSuffix.NOTHING) "" else if (it.suffix == PdfListSuffix.TAB) "\t" else " " }.orEmpty()
-        return label + p.runs.joinToString("") { when (it) { is PdfTextRun -> if (!includeNoteCalls && it.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) "" else it.text; is PdfTab -> "\t"; is PdfLineBreak, is PdfPageBreak -> "\n"; is PdfImageRun, is PdfVectorRun -> "\uFFFC"; else -> "" } }
+        return label + p.runs.joinToString("") { run ->
+            when (run) {
+                is PdfTextRun -> if (!includeNoteCalls && run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) "" else run.text
+                is PdfTab -> "\t"
+                is PdfLineBreak, is PdfPageBreak -> "\n"
+                is PdfImageRun, is PdfInlineVector -> if (includeObjects) "\uFFFC" else ""
+                else -> ""
+            }
+        }
     }
 }

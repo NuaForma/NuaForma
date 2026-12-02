@@ -8,6 +8,10 @@ The first section may explicitly declare `continuous`: it has no preceding secti
 
 Microsoft describes the section type as positioning the current section relative to its predecessor in the [section-type definition](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.sectiontype?view=openxml-3.0.1). The adapter admits the qualified initial marker and uses the same neutral page sequences as before; no shared model or public API is added.
 
+## Right-to-left section direction
+
+An ordinary single-column section can retain `sectPr/bidi` with the same physical page geometry. Paragraph and run direction still follow their own formatting. A two-page right-to-left source exported identically in Word with and without the section flag. Sections with a binding gutter, explicit page numbering, page borders or section-level notes keep the existing qualification limits when the flag is active. See Microsoft's [definition of right-to-left section layout](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.bidi).
+
 ## Empty section mark after a table
 
 At a qualified next-page transition, an empty paragraph carrying the section

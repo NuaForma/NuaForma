@@ -27,10 +27,10 @@ class OwnEngineNavigationTest {
     private fun fonts() = listOf("regular" to "Regular", "bold" to "Bold", "italic" to "Italic").map { (id, face) ->
         PdfFont(id, requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-$face.ttf")).use { it.readBytes() })
     }
-    private fun rewrite(part: String, old: String, replacement: String): ByteArray {
+    private fun rewrite(part: String, old: String, replacement: String, original: ByteArray = source("a4")): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            ZipInputStream(source("a4").inputStream()).use { input ->
+            ZipInputStream(original.inputStream()).use { input ->
                 while (true) {
                     val entry = input.nextEntry ?: break
                     val bytes = input.readBytes()
@@ -72,6 +72,7 @@ class OwnEngineNavigationTest {
             Triple(relations, "https://nuaforma.dev/image-comparison/", "file:///etc/passwd"),
             Triple(relations, "https://nuaforma.dev/image-comparison/", "javascript:alert(1)"),
             Triple(relations, "https://nuaforma.dev/image-comparison/", "https://user:pass@example.test/"),
+            Triple(relations, "https://nuaforma.dev/image-comparison/", "tel://example.test/2025550101"),
             Triple(relations, "relationships/hyperlink", "relationships/image"),
             Triple(document, "w:anchor=\"Conclusion\"", "w:anchor=\"../outside\""),
             Triple(document, "w:name=\"Conclusion\"", "w:name=\"space name\""),
@@ -80,6 +81,28 @@ class OwnEngineNavigationTest {
             Triple(document, "<w:u w:val=\"single\"/>", "<w:u w:val=\"double\"/>"))) {
             assertThrows(IllegalArgumentException::class.java) {
                 PdfEngine().render(OwnEngineDocxReader().read(rewrite(part, old, replacement)), fonts())
+            }
+        }
+    }
+
+    @Test fun `telephone links retain the original URI in all output profiles`() {
+        val global = "tel:+1-202-555-0101;ext=42"
+        val local = "tel:2025550101"
+        val relationships = "word/_rels/document.xml.rels"
+        val bytes = rewrite(relationships, "mailto:example@example.test", local,
+            rewrite(relationships, "https://nuaforma.dev/image-comparison/", global))
+        val validator = PdfProcessValidator(Path.of(System.getProperty("nuaforma.pdf.validation.java")),
+            Files.list(Path.of(System.getProperty("nuaforma.pdf.validation"))).use { paths -> paths.filter { it.toString().endsWith(".jar") }.sorted().toList() }, temporary)
+        val provider = DocxPdfProvider(NativePdfConfiguration(fonts().map { NativePdfFont("Liberation Sans", it.id, it.bytes()) }, validator))
+        for (profile in listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")) {
+            val output = ByteArrayOutputStream()
+            provider.generate(GenerationRequest(bytes.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX),
+                FormatRequest(DocumentFormat.PDF, mapOf("profile" to profile)))), output, GenerationContext())
+            Loader.loadPDF(output.toByteArray()).use { pdf ->
+                val links = pdf.pages.flatMap { it.annotations }.filterIsInstance<PDAnnotationLink>()
+                    .mapNotNull { (it.action as? PDActionURI)?.uri }.toSet()
+                assertEquals(setOf(global, local), links, profile)
+                assertNull(pdf.documentCatalog.openAction)
             }
         }
     }

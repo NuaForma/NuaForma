@@ -69,6 +69,22 @@ class WordTypographyPreferencesTest {
     }
 
     @Test
+    fun `global automatic hyphenation has no effect on empty or punctuation-only paragraphs`() {
+        for (text in listOf("", " ", "2026-12-02 — 1 / 3")) {
+            val ordinary = read(source(text = text)).blocks.single() as PdfParagraph
+            val enabled = read(source("<w:autoHyphenation/>", text = text)).blocks.single() as PdfParagraph
+            assertEquals(ordinary.runs, enabled.runs)
+            assertEquals(ordinary.paragraphMarkStyle, enabled.paragraphMarkStyle)
+            assertEquals(ordinary.format, enabled.format)
+        }
+        val active = assertThrows(NativeDocxReadException::class.java) {
+            read(source("<w:autoHyphenation/>", text = "Élan"))
+        }
+        assertEquals("word/settings.xml", active.part)
+        assertEquals("Active automatic hyphenation is not yet qualified", active.message)
+    }
+
+    @Test
     fun `editor style updates retain explicit formatting but reject malformed metadata`() {
         for (value in listOf("", " w:val=\"0\"", " w:val=\"1\"", " w:val=\"false\"")) {
             assertDoesNotThrow { read(source(style = "<w:autoRedefine$value/>")) }

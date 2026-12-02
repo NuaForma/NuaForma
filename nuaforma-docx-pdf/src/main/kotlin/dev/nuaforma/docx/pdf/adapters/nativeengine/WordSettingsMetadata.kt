@@ -10,16 +10,20 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val overrideNormalTableStyle: Boolean = false, val openTypeFeatures: Boolean = false,
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
-        val justifySoftLineBreaks: Boolean = true)
+        val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
+        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+    private val wordDrawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    private val vmlWord = "urn:schemas-microsoft-com:office:word"
     private val part = "word/settings.xml"
     private val compatibilityNames = setOf("overrideTableStyleFontSizeAndJustification", "enableOpenTypeFeatures",
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
         "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
-        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign")
+        "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign",
+        "printPostScriptOverText")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
 
@@ -89,7 +93,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
             node.attributes.keys.any { it.namespaceURI != word14 || it.localPart != "val" }) reject()
         val value = node.attribute(word14, "val") ?: reject()
-        if (!value.matches(Regex("[+]?[0-9]{1,10}")) || value.toLongOrNull() !in 1L..2_147_483_647L) reject()
+        if (!value.matches(Regex("[+]?[0-9]{1,10}")) || value.toLongOrNull() !in 0L..2_147_483_647L) reject()
     }
 
     fun validateReadOnlySource(root: XmlElement, reject: (XmlElement) -> Nothing) {
@@ -160,6 +164,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val compatibility = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "compat" }
         if (compatibility.size > 1) throw failure(part, compatibility[1])
         var formatting = Formatting()
+        var gutterAtTop = false
         val headerDefaults = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "hdrShapeDefaults" }
         if (headerDefaults.size > 1) throw failure(part, headerDefaults[1])
         val editorNames = mutableSetOf<String>()
@@ -176,12 +181,20 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         fun containsText(node: XmlElement, predicate: (Char) -> Boolean): Boolean =
             node.children.filterIsInstance<XmlText>().any { text -> text.text.any(predicate) }
 
+        fun hasEastAsianPunctuation(node: XmlElement): Boolean = containsText(node) {
+            it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
+        }
+
+        fun eastAsianLanguage(tag: String?): Boolean {
+            val subtags = tag.orEmpty().lowercase().split('-', '_')
+            return subtags.first() in setOf("ja", "zh", "ko", "yue", "wuu", "nan", "hak", "cmn") ||
+                subtags.drop(1).any { it in setOf("hans", "hant", "jpan", "kore", "hang", "hani") }
+        }
+
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
             "balanceSingleByteDoubleByteWidth" -> {
                 val previousLatinProfile = !complexText && !containsWordNode { node ->
-                    node.name.localPart == "t" && containsText(node) {
-                        it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
-                    }
+                    node.name.localPart == "t" && hasEastAsianPunctuation(node)
                 }
                 previousLatinProfile || parts.values.none { root ->
                     root.descendants().any { node ->
@@ -195,6 +208,22 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             "doNotLeaveBackslashAlone" -> !containsWordNode { node ->
                 node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
                     node.name.localPart == "t" && containsText(node) { it == '\\' }
+            }
+            "useAltKinsokuLineBreakRules" -> !complexText && !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "lang", "themeFontLang" -> eastAsianLanguage(node.attribute(word, "val")) ||
+                        eastAsianLanguage(node.attribute(word, "eastAsia"))
+                    "t" -> hasEastAsianPunctuation(node)
+                    "kinsoku" -> node.attribute(word, "val") !in setOf("0", "false", "off")
+                    "noLineBreaksAfter", "noLineBreaksBefore", "sym" -> true
+                    else -> false
+                }
+            }
+            "shapeLayoutLikeWW8" -> parts.values.none { root ->
+                root.descendants().any { node ->
+                    context.checkActive()
+                    canUseWord97Wrapping(node)
+                }
             }
             else -> error("Unknown legacy compatibility property")
         }
@@ -221,9 +250,12 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             } else if (child.name.namespaceURI == word && child.name.localPart in editorToggles + drawingMeasures) {
                 valid(editorNames.add(child.name.localPart))
                 if (child.name.localPart in editorToggles) {
-                    toggle(child, word) { throw failure(part, child) }
-                    if (child.name.localPart == "formsDesign" && boolean(child.attribute(word, "val")) { throw failure(part, child) })
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    if (child.name.localPart == "gutterAtTop") gutterAtTop = enabled
+                    if (child.name.localPart == "formsDesign" && enabled)
                         valid(!containsWordNode { it.name.localPart == "showingPlcHdr" })
+                    if (child.name.localPart == "printPostScriptOverText" && enabled)
+                        valid(!containsWordNode { it.name.localPart in setOf("fldSimple", "fldChar", "instrText", "delInstrText") })
                 } else {
                     leaf(child, setOf("val")) { throw failure(part, child) }
                     val value = child.attribute(word, "val")
@@ -249,6 +281,19 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     valid(editorNames.add(child.name.localPart))
                     toggle(child, word) { throw failure(part, child) }
                     formatting = formatting.copy(automaticHyphenation = boolean(child.attribute(word, "val")) { throw failure(part, child) })
+                    settings.children.remove(child)
+                }
+                "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter" -> {
+                    valid(editorNames.add(child.name.localPart))
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    if (enabled) valid(!containsWordNode { it.name.localPart == "pgBorders" })
+                    settings.children.remove(child)
+                }
+                "doNotValidateAgainstSchema", "doNotDemarcateInvalidXml" -> {
+                    valid(editorNames.add(child.name.localPart))
+                    toggle(child, word) { throw failure(part, child) }
+                    // Editor schema checks do not change printed content or our package validation.
+                    valid(!containsWordNode { it.name.localPart in setOf("customXml", "customXmlPr", "dataBinding", "attachedSchema") })
                     settings.children.remove(child)
                 }
                 "doNotHyphenateCaps" -> {
@@ -302,7 +347,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
             }
         }
-        return formatting
+        return formatting.copy(gutterAtTop = gutterAtTop)
     }
 
     /** A line-only grid never adjusts horizontal paragraph indents. */
@@ -332,6 +377,22 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return active
     }
 
+    private fun canUseWord97Wrapping(node: XmlElement): Boolean {
+        val name = node.name.localPart
+        if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
+        if (node.name.namespaceURI == vmlWord && name == "wrap") return node.attribute("", "type") != "none"
+        if (node.name.namespaceURI != wordDrawing || name != "anchor") return false
+        val properties = node.elements().filter { it.name.namespaceURI == wordDrawing }
+        if (properties.none { it.name.localPart in setOf("wrapSquare", "wrapTight", "wrapTopAndBottom") }) return false
+        // The Word 97 exception requires a negative vertical offset relative to the owning line.
+        val vertical = properties.singleOrNull { it.name.localPart == "positionV" } ?: return true
+        if (vertical.attribute("", "relativeFrom") in setOf("page", "margin", "paragraph", "topMargin", "bottomMargin", "insideMargin", "outsideMargin")) return false
+        if (vertical.attribute("", "relativeFrom") != "line") return true
+        val offset = vertical.elements().singleOrNull { it.name.namespaceURI == wordDrawing && it.name.localPart == "posOffset" }
+            ?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.trim()?.toLongOrNull() ?: return true
+        return offset < 0
+    }
+
     private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
                               failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
@@ -344,6 +405,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var suppressTopSpacing: XmlElement? = null
         var lineGridInTables = false
         var justifySoftLineBreaks = true
+        var ignoreNumberingIndentTab = false
+        var preserveSameStyleSpacingInTables = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -351,7 +414,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
-                    "adjustLineHeightInTable", "doNotExpandShiftReturn")) {
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
@@ -360,9 +423,17 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "suppressBottomSpacing") suppressBottomSpacing = enabled
                 if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
+                if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
+                if (setting.name.localPart == "allowSpaceOfSameStyleInTable") preserveSameStyleSpacingInTables = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
-            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone")) {
+            } else if (setting.name.localPart == "useNormalStyleForList") {
+                if (!names.add(setting.name.localPart)) reject()
+                toggle(setting, word, ::reject)
+                // Applying numbering in the editor can select a different style. Rendering reads the saved style.
+                root.children.remove(setting)
+            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
+                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -383,7 +454,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         }
         return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
-            lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks)
+            lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
+            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {
@@ -406,10 +478,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             node.attributes.keys.any { it.namespaceURI != word || it.localPart !in attributes }) reject()
     }
 
-    private fun toggle(node: XmlElement, namespace: String, reject: () -> Nothing) {
+    private fun toggle(node: XmlElement, namespace: String, reject: () -> Nothing): Boolean {
         if (node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
             node.attributes.keys.any { it.namespaceURI !in setOf(word, namespace) || it.localPart != "val" }) reject()
-        boolean(node.attribute(namespace, "val") ?: node.attribute(word, "val"), reject)
+        return boolean(node.attribute(namespace, "val") ?: node.attribute(word, "val"), reject)
     }
 
     private fun boolean(value: String?, reject: () -> Nothing): Boolean = when (value) {

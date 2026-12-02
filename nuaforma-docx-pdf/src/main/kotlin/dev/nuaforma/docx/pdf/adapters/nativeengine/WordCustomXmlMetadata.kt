@@ -159,7 +159,7 @@ internal class WordCustomXmlMetadata(private val context: GenerationContext) {
                 val uri = reference.attribute(custom, "uri")
                 valid(reference.name.namespaceURI == custom && reference.name.localPart == "schemaRef" && reference.elements().isEmpty() && whitespace(reference) &&
                     reference.attributes.keys.all { it.namespaceURI == custom && it.localPart == "uri" } &&
-                    uri != null && uri.isNotBlank() && uri.length <= 4096 && uri.none(Char::isISOControl), part, reference)
+                    uri != null && (uri.isEmpty() || uri.isNotBlank()) && uri.length <= 4096 && uri.none(Char::isISOControl), part, reference)
             }
         }
     }

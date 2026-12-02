@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -60,15 +63,53 @@ class NativeZeroGutterTest {
         }
     }
 
-    @Test
-    fun `positive gutter widths remain unsupported for either positional flag`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `ordinary positive gutters paint like the equivalent physical margins`(paper: String) {
         val support = NativeWordFeatureSupport(temporary)
-        for (kind in listOf("rtl", "top")) {
-            val source = "/zero-gutter/ordinary/$kind-enabled/a4/source.docx"
-            support.rejectChanged(source, "word/document.xml", "pgMar") {
-                if (it.contains("w:gutter=\"0\"")) it.replaceFirst("w:gutter=\"0\"", "w:gutter=\"120\"")
-                else it.replaceFirst("<w:pgMar", "<w:pgMar w:gutter=\"120\"")
+        val paragraph = """<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>
+            <w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="22"/>
+            </w:rPr><w:t>Body anchored at the right margin</w:t></w:r></w:p>"""
+        val variants = listOf("left" to "control", "right" to "rtl-enabled", "top" to "top-enabled")
+        fun render(kind: String, edge: String? = null): java.awt.image.BufferedImage {
+            val parts = PdfFixture.unzip(support.bytes("/zero-gutter/ordinary/$kind/$paper/source.docx")).toMutableMap()
+            val name = "word/document.xml"
+            val original = parts.getValue(name).decodeToString()
+            val section = "<w:sectPr" + original.substringAfterLast("<w:sectPr")
+            val margins = Regex("<w:pgMar\\b[^>]*/>").find(section)!!.value
+            val newMargins = if (edge == null) {
+                margins.dropLast(2) + " w:gutter=\"284\"/>"
+            } else {
+                Regex("w:$edge=\"([0-9]+)\"").replace(margins) { value ->
+                    "w:$edge=\"${value.groupValues[1].toInt() + 284}\""
+                }
             }
+            assertNotEquals(margins, newMargins)
+            parts[name] = (original.substringBefore("<w:body>") + "<w:body>" + paragraph + paragraph.replace("right", "left") +
+                section.replace(margins, newMargins)).toByteArray()
+            return Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                PDFRenderer(pdf).renderImageWithDPI(0, 96f)
+            }
+        }
+        for ((edge, kind) in variants) {
+            assertImagesMatch(render("control", edge), render(kind)) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        }
+    }
+
+    @Test
+    fun `malformed widths and a positive top gutter with a fixed top margin reject at the margins`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = "/zero-gutter/ordinary/top-enabled/a4/source.docx"
+        for (replacement in listOf("-120", "bad", "999999999")) {
+            support.rejectChanged(source, "word/document.xml", "pgMar") { it.replaceFirst("<w:pgMar", "<w:pgMar w:gutter=\"$replacement\"") }
+        }
+        support.rejectChanged(source, "word/document.xml", "pgMar") {
+            it.replaceFirst("<w:pgMar", "<w:pgMar w:gutter=\"120\"").replaceFirst(Regex("w:top=\"[0-9]+\""), "w:top=\"-1440\"")
         }
     }
 }

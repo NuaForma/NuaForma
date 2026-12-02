@@ -44,13 +44,13 @@ class OwnEngineNumberingTest {
         }
     }
 
-    @Test fun `invalid start values nondecimal formats and out of range chapter settings reject`() {
+    @Test fun `invalid starts unsupported page formats and out of range chapter settings reject`() {
         val changes=listOf<(String)->String>(
             { it.replace("w:start=\"25\"","w:start=\"-1\"") },
             { it.replace("w:start=\"25\"","w:start=\"10000\"") },
             { it.replace("w:start=\"25\"","w:start=\"2147483648\"") },
             { it.replace("w:start=\"25\"","w:start=\"1.5\"") },
-            { it.replace("w:fmt=\"decimal\"","w:fmt=\"lowerRoman\"") },
+            { it.replace("w:fmt=\"decimal\"","w:fmt=\"upperLetter\"") },
             { it.replace("w:fmt=\"decimal\"","w:fmt=\"decimal\" w:chapStyle=\"10\"") },
         )
         for(change in changes) assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(mutate(source("restart"),"word/document.xml",change)) }

@@ -56,6 +56,44 @@ class NativePageNumberGalleryTest {
     }
 
     @Test
+    fun `Roman section numbers reach repeated page fields and references from another section`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val documentPart = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, wrapped = false))
+        val document = parts.getValue(documentPart).decodeToString()
+        val section = document.substringAfter("<w:sectPr>").substringBefore("</w:sectPr>")
+        fun field(instruction: String) = """<w:fldSimple w:instr=" $instruction "><w:r><w:t>999</w:t></w:r></w:fldSimple>"""
+        fun format(type: String, start: Int): ByteArray {
+            val first = """<w:bookmarkStart w:id="7" w:name="RomanFirst"/><w:r><w:t>First</w:t></w:r><w:bookmarkEnd w:id="7"/>"""
+            val romanEnd = """<w:sectPr>$section<w:pgNumType w:fmt="$type" w:start="$start"/></w:sectPr>"""
+            val end = paragraph("<w:r><w:t>Second</w:t></w:r>").replace("</w:pPr>", "$romanEnd</w:pPr>")
+            val reference = paragraph("<w:r><w:t xml:space=\"preserve\">REFERENCE </w:t></w:r>" + field("PAGEREF RomanFirst"))
+            val numbered = document.substringBefore("<w:body>") + "<w:body>" + paragraph(first) +
+                paragraph("""<w:r><w:br w:type="page"/></w:r>""") + end + reference +
+                """<w:sectPr>$section<w:pgNumType w:fmt="decimal" w:start="10"/></w:sectPr>""" + document.substringAfter("</w:sectPr>")
+            return PdfFixture.zip(parts + (documentPart to numbered.toByteArray()))
+        }
+
+        for ((type, labels) in listOf("lowerRoman" to listOf("iii", "iv"), "upperRoman" to listOf("III", "IV"))) {
+            Loader.loadPDF(support.generate(format(type, 3), "standard")).use { pdf ->
+                assertEquals(3, pdf.numberOfPages)
+                for ((index, label) in (labels + "10").withIndex()) {
+                    val text = PDFTextStripper().apply { startPage = index + 1; endPage = index + 1 }.getText(pdf)
+                    assertTrue(text.contains("HEADER_PAGE $label"), text)
+                    assertTrue(text.contains("FOOTER_PAGE $label"), text)
+                    if (index == 2) assertTrue(text.contains("REFERENCE ${labels.first()}"), text)
+                }
+            }
+        }
+
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "font" }.read(format("lowerRoman", 0))
+        }
+        assertEquals(documentPart, error.part)
+        assertTrue(error.message.orEmpty().contains("Invalid Roman page-number start"))
+    }
+
+    @Test
     fun `nested gallery controls retain page fields and the page band's printed formatting`() {
         val support = NativeWordFeatureSupport(temporary)
         val before = support.generate(template(support, wrapped = false), "standard")
@@ -74,6 +112,43 @@ class NativePageNumberGalleryTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `automatic hyphenation in a page band is qualified only while its final text fits on one line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(template(support, wrapped = true))
+        val settings = "word/settings.xml"
+        val body = "word/document.xml"
+        val footer = "word/footer1.xml"
+        val suppressedBody = parts.getValue(body).decodeToString()
+            .replace("</w:pPr>", "<w:suppressAutoHyphens/></w:pPr>")
+        fun input(prefix: String, active: Boolean): ByteArray {
+            val base = parts + (body to suppressedBody.toByteArray()) +
+                (footer to parts.getValue(footer).decodeToString().replace("FOOTER_PAGE", prefix).toByteArray())
+            if (!active) return PdfFixture.zip(base)
+            val options = base.getValue(settings).decodeToString().replace("</w:settings>", "<w:autoHyphenation/></w:settings>")
+            return PdfFixture.zip(base + (settings to options.toByteArray()))
+        }
+        Loader.loadPDF(support.generate(input("FOOTER_PAGE", false), "standard")).use { expected ->
+            Loader.loadPDF(support.generate(input("FOOTER_PAGE", true), "standard")).use { actual ->
+                assertEquals(2, actual.numberOfPages)
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                for (index in 0 until actual.numberOfPages) {
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(index, 96f), PDFRenderer(actual).renderImageWithDPI(index, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+        val failure = assertThrows(dev.nuaforma.contracts.GenerationException::class.java) {
+            support.generate(input("Word ".repeat(90).trimEnd(), true), "standard")
+        }
+        assertTrue(failure.diagnostics.any { it.sourceContext?.explanation.orEmpty().contains("must fit on one line") }) {
+            failure.diagnostics.joinToString { it.sourceContext?.explanation ?: it.message }
         }
     }
 
@@ -102,6 +177,10 @@ class NativePageNumberGalleryTest {
         support.rejectChanged(source, "word/footer1.xml", "sdt") {
             changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
                 .replace("fr-CA", "bad locale")
+        }
+        support.rejectChanged(source, "word/footer1.xml", "sdt") {
+            changedBand(it, "ftr", "Bottom", "FOOTER_PAGE", true)
+                .replaceFirst("""<w:color w:val="7030A0"/>""", """<w:color w:val="7030A0" w:themeColor="text1"/>""")
         }
     }
 
@@ -147,7 +226,7 @@ class NativePageNumberGalleryTest {
     }
 
     private fun gallery(content: String, position: String, id: Int): String =
-        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/><w:lang w:val="fr-CA"/></w:rPr>""" +
+        """<w:sdt><w:sdtPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/><w:szCs w:val="40"/><w:noProof w:val="off"/><w:lang w:val="fr-CA"/><w:color w:val="7030A0"/></w:rPr>""" +
             """<w:id w:val="$id"/><w:docPartObj><w:docPartGallery w:val="Page Numbers ($position of Page)"/><w:docPartUnique/></w:docPartObj>""" +
             """</w:sdtPr><w:sdtEndPr><w:rPr><w:noProof/><w:b w:val="1"/><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsiaTheme="minorHAnsi" w:cstheme="minorBidi"/>""" +
             """<w:color w:val="000000" w:themeColor="text1"/><w:lang w:eastAsia="en-US"/></w:rPr></w:sdtEndPr><w:sdtContent>$content</w:sdtContent></w:sdt>"""

@@ -1,5 +1,7 @@
 package dev.nuaforma.docx.pdf.ownengine
 
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
@@ -51,13 +53,114 @@ class OwnEngineHebrewTest {
         assertEquals(PdfTextDirection.LEFT_TO_RIGHT, ps.single { text(it).startsWith("LA ") }.format.textDirection)
     }
 
-    @Test fun `separate complex faces sizes weights and run overrides reject explicitly`() {
+    @Test fun `explicit Hebrew runs select their own script family without replacing the Latin family`() {
+        val modified = mutate("word/document.xml") { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Hebrew Reference\"") }
+        val model = NativeDocxReader(GenerationContext()) { family, _, _ ->
+            when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+        }.read(modified)
+        val paragraphs = model.blocks.filterIsInstance<PdfParagraph>()
+        val runs = paragraphs.flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        assertTrue(runs.any { it.text.any { character -> character in '\u05d0'..'\u05ea' } && it.style.fontId == "hebrew" })
+        assertTrue(runs.filter { it.text.startsWith("L") }.all { it.style.fontId == "latin" })
+        assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
+    }
+
+    @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
+        fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
+        val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""
+        val paragraphs = read(source(settings)).blocks.filterIsInstance<PdfParagraph>()
+        val runs = paragraphs.flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        val hebrew = runs.filter { run -> run.text.any { it in '\u05d0'..'\u05ea' } }
+        val latin = runs.filter { it.text.startsWith("L") }
+        assertTrue(hebrew.isNotEmpty() && latin.isNotEmpty())
+        assertTrue(hebrew.all { it.style.languageTag == "he-IL" })
+        assertTrue(latin.all { it.style.languageTag == "en-US" })
+        for (invalid in listOf(settings.replace("he-IL", "ar-SA"), settings.replace("he-IL", "he..IL"),
+            settings.replace("w:eastAsia=\"en-US\"", "w:eastAsia=\"ja-JP\""))) {
+            assertThrows(IllegalArgumentException::class.java) { read(source(invalid)) }
+        }
+    }
+
+    @Test fun `explicit Hebrew runs retain their own point size without resizing the Latin text`() {
+        fun readSizes(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        val normal = readSizes(fixture())
+        val distinct = readSizes(mutate("word/document.xml") {
+            it.replace("""<w:szCs w:val="22"/>""", """<w:szCs w:val="26"/>""")
+        })
+        val sizePairs = normal.zip(distinct).filter { (before, _) -> before.style.size == 11f && before.text.any { it in '\u05d0'..'\u05ea' } }
+        assertTrue(sizePairs.isNotEmpty())
+        assertTrue(sizePairs.all { (_, after) -> after.style.size == 13f })
+        assertEquals(normal.filter { it.text.startsWith("L") }.map { it.style.size },
+            distinct.filter { it.text.startsWith("L") }.map { it.style.size })
+    }
+
+    @Test fun `complex font hints are redundant when Word explicitly forces Hebrew script selection`() {
+        fun model(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .map { p -> p.runs.filterIsInstance<PdfTextRun>() to p.paragraphMarkStyle }
+        val hinted = mutate("word/document.xml") {
+            Regex("<w:rPr>.*?</w:rPr>", RegexOption.DOT_MATCHES_ALL).replace(it) { properties ->
+                properties.value.let { value ->
+                    if ("<w:rtl/>" in value) value.replace("""w:cs="Liberation Sans"""", """w:cs="Liberation Sans" w:hint="cs"""")
+                    else value
+                }
+            }
+                .replaceFirst("</w:pPr>", """<w:rPr><w:rFonts w:hint="cs"/><w:rtl/></w:rPr></w:pPr>""")
+        }
+        val explicit = mutate("word/document.xml") {
+            it.replaceFirst("</w:pPr>", "<w:rPr><w:rtl/></w:rPr></w:pPr>")
+        }
+        assertEquals(model(explicit), model(hinted))
+        for (invalid in listOf("eastAsia", "unknown")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                read(mutate("word/document.xml") {
+                    it.replaceFirst("""w:cs="Liberation Sans"""", """w:cs="Liberation Sans" w:hint="$invalid"""")
+                })
+            }
+        }
+    }
+
+    @Test fun `Hebrew text resolves complex script family size and regular face from document defaults`() {
+        val shared = mutate("word/styles.xml") {
+            it.replaceFirst("""w:hAnsi="Liberation Sans"/>""", """w:hAnsi="Liberation Sans" w:cs="Liberation Sans"/>""")
+                .replaceFirst("</w:rPr>", """<w:szCs w:val="22"/></w:rPr>""")
+        }
+        val inherited = mutate("word/document.xml", shared) {
+            Regex("<w:rPr>.*?</w:rPr>", RegexOption.DOT_MATCHES_ALL).replace(it) { properties ->
+                val value = properties.value
+                if (listOf("<w:rtl/>", """<w:szCs w:val="22"/>""", """<w:bCs w:val="0"/>""", """<w:iCs w:val="0"/>""").all { tag -> tag in value }) {
+                    value.replace(""" w:cs="Liberation Sans"""", "").replace("""<w:szCs w:val="22"/>""", "")
+                        .replace("""<w:bCs w:val="0"/>""", "").replace("""<w:iCs w:val="0"/>""", "")
+                } else value
+            }
+        }
+        fun styles(source: ByteArray) = read(source).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+            .map { it.text to it.style }
+        assertEquals(styles(shared), styles(inherited))
+    }
+
+    @Test fun `equal font metrics make a complex script paragraph mark hint passive for visible Hebrew`() {
+        fun source(fontHint: String, complexSize: Int = 24) = mutate("word/document.xml") {
+            val mark = """<w:rPr><w:rFonts w:cs="Hebrew Reference"$fontHint/><w:b/><w:bCs/>
+                <w:sz w:val="24"/><w:szCs w:val="$complexSize"/></w:rPr>""".trimIndent()
+            it.replaceFirst("</w:pPr>", """<w:spacing w:line="240" w:lineRule="auto"/>$mark</w:pPr>""")
+        }
+        fun paragraphs(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+        val explicit = paragraphs(source(""))
+        val hinted = paragraphs(source(""" w:hint="cs""""))
+        assertEquals(explicit.map { it.minimumLineStyle }, hinted.map { it.minimumLineStyle })
+        assertEquals(explicit.map(::text), hinted.map(::text))
+        assertEquals(12f, hinted.first().minimumLineStyle?.size)
+        assertThrows(IllegalArgumentException::class.java) { read(source(""" w:hint="cs"""", complexSize = 26)) }
+    }
+
+    @Test fun `missing separate fonts and invalid sizes weights and direction reject explicitly`() {
         val cases = listOf<(String) -> String>(
             { it.replace("w:cs=\"Liberation Sans\"", "w:cs=\"Noto Sans Hebrew\"") },
-            { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"24\"/>") },
+            { it.replace("<w:szCs w:val=\"22\"/>", "<w:szCs w:val=\"0\"/>") },
             { it.replace("<w:bCs/>", "<w:bCs w:val=\"0\"/>") },
             { it.replace("<w:iCs/>", "<w:iCs w:val=\"0\"/>") },
-            { it.replace("<w:bCs w:val=\"0\"/>", "") },
             { it.replace("<w:szCs w:val=\"22\"/>", "") },
             { it.replace(" w:cs=\"Liberation Sans\"", "") },
             { it.replace("שלום עולם.", "שלום NuaForma עולם.") },
@@ -78,9 +181,11 @@ class OwnEngineHebrewTest {
         }
     }
 
-    private fun mutate(part: String, change: (String) -> String): ByteArray {
+    private fun mutate(part: String, change: (String) -> String): ByteArray = mutate(part, fixture(), change)
+
+    private fun mutate(part: String, source: ByteArray, change: (String) -> String): ByteArray {
         val result = ByteArrayOutputStream()
-        ZipOutputStream(result).use { output -> ZipInputStream(fixture().inputStream()).use { input ->
+        ZipOutputStream(result).use { output -> ZipInputStream(source.inputStream()).use { input ->
             while (true) {
                 val entry = input.nextEntry ?: break; val bytes = input.readBytes()
                 output.putNextEntry(ZipEntry(entry.name))

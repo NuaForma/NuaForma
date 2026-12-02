@@ -229,7 +229,8 @@ class NativeDocxFieldsTest {
         fun wrapper(open: String = "", end: String = "", contents: String = "<w:sdtContent>$body</w:sdtContent>") =
             "<w:sdt><w:sdtPr>$open$gallery</w:sdtPr>$end$contents</w:sdt>"
         val activeStyle = """<w:rPr><w:rFonts w:eastAsia="Liberation Sans" w:cstheme="majorBidi"/><w:bCs w:val="on"/>
-            <w:szCs w:val="2"/><w:color w:val="auto" w:themeTint="AF" w:themeShade="0b"/></w:rPr>"""
+            <w:szCs w:val="2"/><w:color w:val="auto" w:themeTint="AF" w:themeShade="0b"/>
+            <w:lang w:val="fr-FR" w:eastAsia="ja-JP" w:bidi="x-none"/><w:noProof/></w:rPr>"""
         assertEquals(normalize(wrapper()), normalize(wrapper(activeStyle, "<w:sdtEndPr>$activeStyle</w:sdtEndPr>")))
         val rejected = listOf(
             "<w:rPr w:val=\"none\"/>", "<w:rPr>visible</w:rPr>",
@@ -242,6 +243,8 @@ class NativeDocxFieldsTest {
             "<w:rPr><w:szCs w:val=\"bad\"/></w:rPr>", "<w:rPr><w:szCs w:val=\"32768\"/></w:rPr>",
             "<w:rPr><w:color w:val=\"FFFF\"/></w:rPr>", "<w:rPr><w:color w:val=\"auto\" w:themeTint=\"nonhex\"/></w:rPr>",
             "<w:rPr><w:color w:val=\"auto\" w:other=\"none\"/></w:rPr>",
+            """<w:rPr><w:lang w:val="fr..FR"/></w:rPr>""", """<w:rPr><w:lang w:other="fr-FR"/></w:rPr>""",
+            """<w:rPr><w:noProof w:val="yes"/></w:rPr>""",
         )
         for (formatting in rejected) assertEquals("Unsupported contents control", assertThrows(IllegalArgumentException::class.java) {
             normalize(wrapper(formatting))

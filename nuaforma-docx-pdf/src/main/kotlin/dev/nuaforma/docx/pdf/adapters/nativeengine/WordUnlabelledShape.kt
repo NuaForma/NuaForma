@@ -3,19 +3,23 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 
-internal object WordHeaderBackdrop {
+internal object WordUnlabelledShape {
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
-    fun isUnlabelledShape(shape: XmlElement): Boolean {
+    fun isUnlabelledShape(shape: XmlElement, requireStyle: Boolean = true): Boolean {
+        if (shape.elements().any { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) return false
         val nonvisual = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "cNvSpPr" }
             ?: return false
         if (!nonvisual.empty()) return false
-        val style = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" } ?: return false
-        if (style.attributes.isNotEmpty() || style.hasText()) return false
-        val entries = style.elements()
-        if (entries.map { it.name.localPart } != listOf("lnRef", "fillRef", "effectRef", "fontRef")) return false
-        if (!entries.all { it.isDrawingReference() }) return false
+        val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
+        if (styles.size > 1 || requireStyle && styles.isEmpty()) return false
+        styles.singleOrNull()?.let { style ->
+            if (style.attributes.isNotEmpty() || style.hasText()) return false
+            val entries = style.elements()
+            if (entries.map { it.name.localPart } != listOf("lnRef", "fillRef", "effectRef", "fontRef")) return false
+            if (!entries.all { it.isDrawingReference() }) return false
+        }
         val body = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "bodyPr" } ?: return false
         val inert = setOf("rot", "spcFirstLastPara", "vertOverflow", "horzOverflow", "vert", "wrap", "lIns",
             "tIns", "rIns", "bIns", "numCol", "spcCol", "rtlCol", "fromWordArt", "anchor", "anchorCtr", "forceAA", "compatLnSpc")

@@ -88,6 +88,52 @@ class NativeImageCompressionStateTest {
     private fun placements(page: PDPage): List<Rectangle2D> = Images(page).also { it.processPage(page) }.placements
         .sortedWith(compareByDescending<Rectangle2D> { it.y }.thenBy { it.x })
 
+    @Test
+    fun `two right aligned footer pictures share one line without counting its trailing space`() {
+        val source = PdfFixture.unzip(bytes("/passive-print-metadata/image-save-dpi/control/a4/source.docx"))
+        val part = "word/footer1.xml"
+        val original = source.getValue(part).decodeToString()
+        val opening = requireNotNull(Regex(".*?<w:ftr\\b[^>]*>", RegexOption.DOT_MATCHES_ALL).find(original)).value
+        val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(original)).value
+        val secondDrawing = drawing.replace(Regex("(:docPr id=\")([0-9]+)")) { it.groupValues[1] + "80" }
+        assertNotEquals(drawing, secondDrawing)
+
+        fun fixture(tail: String): ByteArray {
+            val xml = opening + """<w:tbl><w:tblPr><w:tblW w:w="4500" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="right"/>
+                <w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="18"/></w:rPr></w:pPr>
+                <w:r>$drawing</w:r><w:r>$secondDrawing</w:r>$tail</w:p></w:tc></w:tr></w:tbl></w:ftr>"""
+            return PdfFixture.zip(source + (part to xml.toByteArray()))
+        }
+
+        val provider = configured()
+        val space = """<w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="18"/>
+            </w:rPr><w:t xml:space="preserve"> </w:t></w:r>"""
+        fun pdf(tail: String) = Loader.loadPDF(generate(provider, fixture(tail), "standard"))
+        pdf("").use { plain ->
+            pdf(space).use { spaced ->
+                val rectangles = placements(plain.getPage(0)).filter { it.y < 100 }.sortedBy { it.x }
+                assertEquals(2, rectangles.size)
+                assertEquals(rectangles[0].maxX, rectangles[1].minX, .01)
+                assertEquals(rectangles[0].minY, rectangles[1].minY, .01)
+                assertEquals(placements(plain.getPage(0)), placements(spaced.getPage(0)))
+                assertImagesMatch(PDFRenderer(plain).renderImageWithDPI(0, 144f), PDFRenderer(spaced).renderImageWithDPI(0, 144f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        for (invalid in listOf("<w:r><w:t>VISIBLE</w:t></w:r>", space.replace("<w:sz", "<w:i/><w:sz"))) {
+            val output = ByteArrayOutputStream()
+            assertThrows(GenerationException::class.java) { generate(provider, fixture(invalid), "standard", output) }
+            assertEquals(0, output.size())
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["a4", "letter"])
     fun `compression hints preserve all body header and footer images across validated PDF profiles`(paper: String) {

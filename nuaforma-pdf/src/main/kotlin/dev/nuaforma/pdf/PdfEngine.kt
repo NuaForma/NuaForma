@@ -27,8 +27,8 @@ class PdfEngine @JvmOverloads constructor(private val validator: PdfConformanceV
         var vectorPoints = 0L
         for (paragraph in document.allParagraphs()) for (run in paragraph.runs) {
             control.checkActive()
-            if (run is PdfVectorRun) {
-                vectorPoints += run.vector.paths.sumOf { it.points.size }
+            if (run is PdfInlineVector) {
+                vectorPoints += run.controlPoints()
                 if (vectorPoints > 20_000) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Inline vector geometry budget exceeded")
             }
         }
