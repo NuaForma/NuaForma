@@ -1222,7 +1222,15 @@ internal class NativeDocxReader(
                     runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak },
                     "Paragraph-end bookmarks require ordinary body text")
             }
-            val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null || runs.isEmpty()) }?.let(::textStyle)
+            // A plain tab-only spacer contributes the paragraph mark's height without advancing a visible line.
+            val alignedTabSpacer = !fields && geometry.alignment in setOf(PdfAlignment.RIGHT, PdfAlignment.CENTER) &&
+                geometry.direction == null && geometry.tabStops.isEmpty() && contents == null && listEntry == null &&
+                lineDrawings.isEmpty() && runs.isNotEmpty() && runs.all { inline ->
+                    inline is PdfTab && inline.navigation == null &&
+                        !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
+                }
+            val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
+                runs.isEmpty() || alignedTabSpacer) }?.let(::textStyle)
             val firstText = runs.firstOrNull() as? PdfTextRun
             // A same-size paragraph mark does not mix its font metrics into ordinary single-face body text.
             val usesPrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
@@ -1231,7 +1239,7 @@ internal class NativeDocxReader(
                 runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
                     it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
             val minimumMarkStyle = markStyle.takeUnless { usesPrintedMetrics }
-            val printedRuns = runs.ifEmpty { listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) }
+            val printedRuns = if (runs.isEmpty() || alignedTabSpacer) listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) else runs
             val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
                 geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
                 geometry.automatic?.multiple == 1f && geometry.minimum == null && lineDrawings.isEmpty() &&

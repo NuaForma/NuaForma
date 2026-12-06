@@ -79,4 +79,38 @@ class NativeTabCollisionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["right", "center"])
+    fun `unpainted tab-only spacers keep the paragraph mark height`(alignment: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(support.bytes("/floating-drawings/control/a4/source.docx"))
+        val document = parts.getValue(part).decodeToString()
+        val properties = """<w:pPr><w:spacing w:after="0"/><w:ind w:left="4962"/><w:jc w:val="$alignment"/>
+            <w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr></w:pPr>"""
+        fun source(runs: String, styledProperties: String = properties): ByteArray {
+            val body = """<w:p><w:r><w:t>BEFORE_TABS</w:t></w:r></w:p><w:p>$styledProperties$runs</w:p>
+                <w:p><w:r><w:t>AFTER_TABS</w:t></w:r></w:p>"""
+            val xml = document.substringBefore("<w:body>") + "<w:body>$body<w:sectPr>" + document.substringAfter("<w:sectPr>")
+            return PdfFixture.zip(parts + (part to xml.toByteArray()))
+        }
+        Loader.loadPDF(support.generate(source(""), "standard")).use { expected ->
+            for (size in listOf(16, 36)) {
+                val control = """<w:r><w:rPr><w:b/><w:sz w:val="$size"/><w:szCs w:val="$size"/></w:rPr><w:tab/></w:r>"""
+                Loader.loadPDF(support.generate(source(control.repeat(2)), "standard")).use { actual ->
+                    assertEquals(1, actual.numberOfPages)
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+        val dottedTab = properties.replace("<w:spacing", """<w:tabs><w:tab w:val="left" w:pos="8140" w:leader="dot"/></w:tabs><w:spacing""")
+        assertThrows(GenerationException::class.java) {
+            support.generate(source("<w:r><w:tab/></w:r>", dottedTab), "standard")
+        }
+    }
+
 }
