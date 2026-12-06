@@ -1818,6 +1818,10 @@ internal class NativeDocxReader(
             }
             check(!naturalWidths || depth == 0, "Natural widths in nested tables are not qualified")
             val tableWidth = regions.property("tblW")
+            val legacyOmittedAnchorGrid = legacyRightAnchor && !fields && depth == 0 && !regions.active && headerCount == 0 &&
+                alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
+                tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
+                WordTableWidths.matchesLegacyAnchorLeadingOmissions(rowNodes, savedWidths)
             val savedOmissionGrid = layout != "fixed" && depth == 0 && !fields && position == null && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
@@ -1831,7 +1835,7 @@ internal class NativeDocxReader(
                     tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
                     rowNodes.none { it.one("tblPrEx") != null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, savedWidths)
             }?.let { borders -> WordTableBorders.uniformDoubleTable(borders) { origin, message -> source.current = origin; reject(message) } }
-            val automaticLayout = layout != "fixed" && !savedOmissionGrid && doubleTableBorder == null
+            val automaticLayout = layout != "fixed" && !savedOmissionGrid && !legacyOmittedAnchorGrid && doubleTableBorder == null
             val explicitRows = if (!automaticLayout && !fields && depth == 0 && !regions.active && position == null &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)
@@ -2725,9 +2729,24 @@ internal class NativeDocxReader(
 
             readSourceRows()
             val customBorders = specs.any { (cells, _) -> cells.any { it.borders != null } }
+            val legacyOmittedAnchorBorders = legacyOmittedAnchorGrid && border != null && !sparseBorders &&
+                tableStyles.none { layer -> layer.descendants().any { it.name.namespaceURI == word && it.name.localPart == "tcBorders" } } &&
+                rowNodes.zip(omissions).all { (row, omission) ->
+                    row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }.withIndex().all { (index, cell) ->
+                        val edges = cell.one("tcPr")?.one("tcBorders")?.elements().orEmpty()
+                        edges.isEmpty() || omission.first == 1 && index == 0 && edges.all { edge ->
+                            when (edge.name.localPart) {
+                                "left" -> edge.value("val") == "nil"
+                                "top", "bottom" -> edge.value("val") == "nil" || edge.value("val") == "single" &&
+                                    WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) } == border
+                                else -> false
+                            }
+                        }
+                    }
+                }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
                 !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !legacyMixedFixedGrid &&
-                !directCellEdgeGrid && !uniformSparseGrid) {
+                !directCellEdgeGrid && !uniformSparseGrid && !legacyOmittedAnchorBorders) {
                 source.current = properties
                 val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
                 val completeBodyMargins = bodyMargins && completeDirectMargins
@@ -3007,7 +3026,7 @@ internal class NativeDocxReader(
                     (modernTableAlignment || legacyRightAnchor) && alignment == PdfTableAlignment.LEFT && indent == 0f
                 if (edgeAlignment != null) {
                     check(ordinaryBody, "A margin-aligned floating table requires ordinary body flow and a qualified compatibility mode")
-                    check(!legacyRightAnchor || !regions.active && !customBorders && !sparseBorders &&
+                    check(!legacyRightAnchor || !regions.active && (!customBorders || legacyOmittedAnchorBorders) && !sparseBorders &&
                         position.value("tblpY") == "1" && overlap?.value("val") == "never",
                         "A legacy right-aligned table requires an ordinary grid, zero vertical offset and nonoverlap")
                     check(!automaticLayout || savedAnchoredWidth, "A margin-aligned floating table requires a fixed or resolved physical grid")

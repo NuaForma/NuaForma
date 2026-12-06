@@ -408,6 +408,50 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `legacy floating tables retain skipped leading slots and their remaining cell borders`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val settings = "word/settings.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_000))
+        val base = parts.getValue(part).decodeToString()
+            .replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+            .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+        val legacySettings = parts.getValue(settings).decodeToString()
+            .replace(Regex("""(w:name="compatibilityMode"[^>]+w:val=")15""")) { match -> match.groupValues[1] + "14" }
+        val width = requireNotNull(Regex("""w:gridCol w:w="([0-9]+)"""").find(base)).groupValues[1].toInt()
+        val remaining = requireNotNull(Regex("""w:gridCol w:w="([0-9]+)"""").findAll(base).lastOrNull()).groupValues[1].toInt()
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()) + (settings to legacySettings.toByteArray()))
+        val slot = """<w:gridBefore w:val="1"/><w:wBefore w:w="$width" w:type="dxa"/>"""
+        val omitted = "<w:tr><w:trPr>$slot</w:trPr>${cell(remaining, "REMAINING_CELL")}</w:tr>"
+        val table = base.replace("</w:tbl>", "$omitted</w:tbl>")
+        val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+            """<w:$it w:val="single" w:color="000000" w:sz="4"/>"""
+        }
+        val outline = """<w:tcBorders><w:left w:val="nil"/><w:bottom w:val="single" w:color="000000" w:sz="4"/></w:tcBorders>"""
+        val borderedRow = omitted.replace("</w:tcPr>", "$outline</w:tcPr>")
+        val bordered = table.replace(omitted, borderedRow).replace("</w:tblPr>", "<w:tblBorders>$sides</w:tblBorders></w:tblPr>")
+        for (variant in listOf(table, bordered)) {
+            val input = source(variant)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+                .blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(1, model.rows.last().omittedLeadingColumns)
+            assertTrue(model.fullWidthAnchorWrap)
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL|REMAINING_CELL|AFTER_TABLE"))
+                assertEquals(markers.getValue("SECOND_CELL").x, markers.getValue("REMAINING_CELL").x, .1f)
+                assertTrue(markers.getValue("REMAINING_CELL").y < markers.getValue("AFTER_TABLE").y)
+            }
+        }
+        val wrongWidth = table.replace(slot, slot.replace("w:w=\"$width\"", "w:w=\"${width - 100}\""))
+        val wrongBorder = bordered.replace(outline, outline.replace("w:sz=\"4\"", "w:sz=\"16\""))
+        for (variant in listOf(wrongWidth, wrongBorder)) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source(variant))
+            }
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()

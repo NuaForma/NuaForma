@@ -140,6 +140,13 @@ table and following text within 0.05 pt of the Word markers. An all-zero
 row-level look mask has no effect when the table has no conditional style
 regions. The controls with and without that mask rendered identically.
 
+Later rows in the same legacy floating table can omit the first column
+when they declare the exact width of the skipped grid slot. The remaining
+cells keep their column positions and may suppress the edge next to that
+slot or retain matching horizontal rules. Four Word and native PDF/A-3b
+controls retained the position of the following text. Measured vertical
+differences across the table and following text were at most 0.06 pt.
+
 ## Optional hyphens in automatic cells
 
 An optional hyphen contributes to the minimum width only when its break is

@@ -249,6 +249,28 @@ internal object WordTableWidths {
         }
     }
 
+    fun matchesLegacyAnchorLeadingOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 2 || widths.size < 2) return false
+        var omitted = false
+        for ((index, row) in rows.withIndex()) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridAfter") != null || properties?.child("wAfter") != null) return false
+            val count = properties?.child("gridBefore")
+            val width = properties?.child("wBefore")
+            val leading = if (count == null && width == null) {
+                if (omitted) return false
+                0
+            } else {
+                if (index == 0 || count?.attribute(word, "val") != "1" || width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.first()) return false
+                omitted = true
+                1
+            }
+            if (!matchesSpanningRow(row, widths, trailing = 0, shorterFullSpan = false, leading = leading)) return false
+        }
+        return omitted
+    }
+
     fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>, allowCellBorders: Boolean = false,
                                  allowVerticalContinuations: Boolean = false): Boolean =
         rows.isNotEmpty() && rows.all { row ->
