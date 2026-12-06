@@ -43,8 +43,17 @@ class WordFramePaintBoundaryTest {
     """.trimIndent()
 
     @Test
-    fun `the dark fallback is passive only for direct fixed Latin text paint`() {
+    fun `only plain fixed Latin text can use the dark frame fallback`() {
         assertTrue(inactive(shape))
+        for ((before, after) in listOf(
+            fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
+            fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
+            fonts to "",
+            color to "",
+            color to """<w:color w:val="auto"/>""",
+        )) {
+            assertTrue(inactive(shape.replaceFirst(before, after)), after)
+        }
         val incompatible = listOf(
             "<wps:spPr><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>" to "<f:spPr/>",
             "<a:ln>" to """<a:ln w="0">""",
@@ -68,12 +77,7 @@ class WordFramePaintBoundaryTest {
             "<w:t>Café</w:t>" to "<w:t>Café<f:extra/></w:t>",
             "Café" to "Ž",
             "Café" to "漢",
-            fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
             fonts to """<w:rFonts w:ascii="" w:hAnsi="Liberation Sans"/>""",
-            fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
-            fonts to "",
-            color to "",
-            color to """<w:color w:val="auto"/>""",
             """<a:schemeClr val="dk1"/>""" to """<f:schemeClr val="dk1"/>""",
             """<a:schemeClr val="dk1"/>""" to """<a:srgbClr val="dk1"/>""",
             """<a:schemeClr val="dk1"/>""" to """<a:schemeClr val="dk1" f:extra="0"/>""",

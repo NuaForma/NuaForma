@@ -52,7 +52,7 @@ internal object WordFramePaint {
                         color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
                             color.attributes.size == 1 && color.attribute("", "val") in setOf("dk1", "lt1") &&
                             color.elements().isEmpty() && !hasText(color)
-                    } == true && shape != null && hasDirectTextPaint(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
+                    } == true && shape != null && hasFixedLatinText(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
             } else {
                 val color = reference.elements().singleOrNull()
                 val index = reference.attribute("", "idx")
@@ -112,31 +112,37 @@ internal object WordFramePaint {
         return inherited.width / 2f
     }
 
-    private fun hasDirectTextPaint(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
+    /** Word uses the shape palette when WordprocessingML has no explicit foreground. */
+    fun textThemeColor(style: XmlElement?, colors: WordThemeColors): PdfColor? {
+        val color = style?.child(drawing, "fontRef")?.child(drawing, "schemeClr") ?: return null
+        val slot = WordThemeColors.drawingSlot(color.attribute("", "val").orEmpty()) ?: return null
+        return colors.drawingColor(color, slot, 100_000, 0)
+    }
+
+    private fun hasFixedLatinText(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
         val paint = shape.child(wps, "spPr") ?: return false
         val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
         if (!directFill || !hasHiddenTextOutline(shape)) return false
         if (!allowOutlineWidth && paint.child(drawing, "ln")?.attributes?.isNotEmpty() == true) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
         val paragraphs = content.elements()
-        if (paragraphs.isEmpty() || paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" }) return false
+        if (paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" } ||
+            paragraphs.none { it.elements().any { node -> node.name == QName(word, "r") } }) return false
         return paragraphs.all { paragraph ->
             val nodes = paragraph.elements()
             val runs = nodes.filter { it.name.localPart == "r" }
-            runs.isNotEmpty() && nodes.all {
+            nodes.all {
                 it.name.namespaceURI == word && it.name.localPart in setOf("pPr", "r", "bookmarkStart", "bookmarkEnd", "proofErr")
-            } && runs.all { run ->
+            } && runs.all runCheck@{ run ->
                 val properties = run.child(word, "rPr")
                 val fonts = properties?.child(word, "rFonts")
-                val color = properties?.child(word, "color")
-                val textNode = run.child(word, "t")
-                val text = textNode?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }.orEmpty()
-                run.elements().size == 2 && text.isNotEmpty() && textNode?.elements().isNullOrEmpty() &&
-                    text.all { it in ' '..'~' || it in ' '..'ÿ' } &&
+                val text = run.child(word, "t") ?: return@runCheck false
+                val value = text.children.filterIsInstance<XmlText>().joinToString("") { it.text }
+                run.elements().size == (if (properties == null) 1 else 2) &&
+                    text.elements().isEmpty() && value.isNotEmpty() &&
+                    value.all { it in ' '..'~' || it in '\u00A0'..'\u00FF' || it in '\u2018'..'\u201D' } &&
                     properties?.child(word, "rtl") == null && properties?.child(word, "cs") == null &&
-                    fonts != null && listOf("ascii", "hAnsi").all { !fonts.attribute(word, it).isNullOrBlank() } &&
-                    fonts.attributes.keys.none { it.namespaceURI == word && it.localPart in setOf("asciiTheme", "hAnsiTheme") } &&
-                    color?.attribute(word, "val")?.matches(Regex("[0-9A-Fa-f]{6}")) == true
+                    listOf("ascii", "hAnsi").none { fonts?.attribute(word, it)?.isBlank() == true }
             }
         }
     }

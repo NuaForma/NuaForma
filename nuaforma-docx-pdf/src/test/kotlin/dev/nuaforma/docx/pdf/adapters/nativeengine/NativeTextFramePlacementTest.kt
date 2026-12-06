@@ -155,7 +155,7 @@ class NativeTextFramePlacementTest {
         assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
         assertEquals(PdfColor(40, 101, 163), (actual.paragraphs.single().runs.single() as PdfTextRun).style.color)
 
-        for (invalid in listOf(saved.replace(directColor, ""), saved.replace("""val="dk1"""", """val="accent1""""),
+        for (invalid in listOf(saved.replace("Direct Frame Text", "\u05D0"), saved.replace("""val="dk1"""", """val="accent1""""),
             saved.replace("<a:noAutofit/>", "<a:spAutoFit/>"))) {
             rejected(document.replace(floating, invalid), "Unsupported shape content")
         }
@@ -183,7 +183,6 @@ class NativeTextFramePlacementTest {
         }
         for (active in listOf(
             styled.replace(fill, "<a:noFill/>"),
-            styled.replace(directColor, ""),
             styled.replace("""<a:fillRef idx="1">""", """<a:fillRef idx="4">"""),
             styled.replace("""<a:effectRef idx="0">""", """<a:effectRef idx="1">"""),
         )) {
@@ -348,7 +347,40 @@ class NativeTextFramePlacementTest {
         rejected(payload.replace(noOutline, """<a:ln w="50801"><a:noFill/></a:ln>"""), "Unsupported shape content")
     }
 
-    private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid"): PdfDocument {
+    @Test
+    fun `fixed frame theme color fills automatic paint and leaves font selection to Word text styles`() {
+        val directStyle = """<w:color w:val="2865A3"/>"""
+        val frame = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL),
+            "<a:ln><a:noFill/></a:ln>")
+            .replaceFirst(Regex("""<w:rFonts\b[^>]*/>"""), "")
+            .replaceFirst("</w:rPr></w:r>", "$directStyle</w:rPr><w:t>Theme Frame Text</w:t></w:r>")
+        val references = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+            """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+        }
+        val themeStyle = """<wps:style>$references<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"""
+        val styled = frame.replace("<wps:txbx>", "$themeStyle<wps:txbx>")
+        val baseline = readWithThemeOutline(document.replace(floating, frame), 12_700, fontId = ::testFontId)
+        val ordinary = baseline.blocks.filterIsInstance<PdfTextBox>().single().paragraphs.single().runs.single() as PdfTextRun
+        for ((foreground, color) in listOf(
+            directStyle to PdfColor(40, 101, 163),
+            "" to PdfColor(214, 226, 239),
+            """<w:color w:val="auto"/>""" to PdfColor(214, 226, 239),
+        )) {
+            val xml = document.replace(floating, styled.replace(directStyle, foreground))
+            val themed = readWithThemeOutline(xml, 12_700, fontId = ::testFontId)
+            val run = themed.blocks.filterIsInstance<PdfTextBox>().single().paragraphs.single().runs.single() as PdfTextRun
+            assertEquals(ordinary.style.fontId, run.style.fontId)
+            assertEquals(ordinary.style.size, run.style.size)
+            assertEquals(color, run.style.color)
+        }
+        rejected(document.replace(floating, styled.replace(directStyle, "")), "Theme color requires an embedded document theme")
+    }
+
+    private fun testFontId(family: String, bold: Boolean, italic: Boolean) =
+        "${family.filter(Char::isLetterOrDigit)}-$bold-$italic"
+
+    private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
+        fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"
         val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
         val line = """<a:ln w="$width" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
@@ -360,7 +392,7 @@ class NativeTextFramePlacementTest {
         val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
         val relationships = "word/_rels/document.xml.rels"
         val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
-        return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+        return NativeDocxReader(GenerationContext(), fontId)
             .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to theme.toByteArray(),
                 types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
                 relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))

@@ -669,7 +669,8 @@ internal class NativeDocxReader(
 
         fun readParagraph(paragraph: XmlElement, partRelations: Map<String, String>, fields: Boolean = false, tableStyles: List<XmlElement> = emptyList(), uniformFonts: Boolean = false, allowPageBreak: Boolean = true, measureMark: Boolean = true,
             tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
-            lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false): PdfParagraph {
+            lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
+            frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             source.current = paragraph
             context.checkActive()
@@ -964,7 +965,10 @@ internal class NativeDocxReader(
                     contents.all { node -> node.name.localPart == "t" &&
                         node.children.all { it is XmlText && it.text.all { char -> char in ' '..'~' } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotBlank() } }
-                val runFace = faceFor(properties, basicLatinOnly = basicLatinOnly)
+                val inheritedFace = faceFor(properties, basicLatinOnly = basicLatinOnly)
+                val runFace = if (inheritedFace.automaticColor) frameTextColor()?.let {
+                    inheritedFace.copy(color = it, automaticColor = false)
+                } ?: inheritedFace else inheritedFace
                 val symbol = contents.singleOrNull()?.takeIf { it.name.localPart == "sym" }
                 val face = if (symbol == null) runFace else {
                     source.current = symbol
@@ -3288,7 +3292,10 @@ internal class NativeDocxReader(
             } else explicitStroke?.let { line ->
                 WordFramePaint.stroke(line, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
-            val paragraphs = content?.elements()?.map { readParagraph(it, partRelations, fields, allowPageBreak = false) }
+            val frameTextColor by lazy { WordFramePaint.textThemeColor(qualifiedStyle, themeColors) }
+            val paragraphs = content?.elements()?.map {
+                readParagraph(it, partRelations, fields, allowPageBreak = false, frameTextColor = { frameTextColor })
+            }
                 ?: run {
                     val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
                     val placeholder = if (outlinedRectangle) {
