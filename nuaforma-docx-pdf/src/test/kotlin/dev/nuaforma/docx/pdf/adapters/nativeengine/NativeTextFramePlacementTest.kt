@@ -461,6 +461,41 @@ class NativeTextFramePlacementTest {
         rejected(document.replace(floating, badFormula), "Invalid rounded rectangle corner value")
     }
 
+    @Test
+    fun `leading full-width margin boxes preserve host paragraphs and apply Word nonoverlap geometry`() {
+        val section = Regex("""<w:sectPr\b[^>]*>.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)?.value
+            ?: error("Missing fixture page geometry")
+        fun anchor(id: Int, behind: Boolean, overlap: Boolean, height: Int): String =
+            floating.replace(Regex("""<wp:positionH\b[^>]*>.*?</wp:positionH>""", RegexOption.DOT_MATCHES_ALL),
+                """<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>""")
+                .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>""", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV>""")
+                .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace(Regex("""cx="[0-9]+" cy="[0-9]+""""), """cx="6604000" cy="${height * 12700}"""")
+                .replace(Regex("""\bbehindDoc="[01]""""), """behindDoc="${if (behind) 1 else 0}"""")
+                .replace(Regex("""\ballowOverlap="[01]""""), """allowOverlap="${if (overlap) 1 else 0}"""")
+                .replace(Regex("""<wp:docPr id="[0-9]+""""), """<wp:docPr id="$id"""")
+        val upper = anchor(21, behind = false, overlap = true, height = 60)
+        val lower = anchor(22, behind = true, overlap = false, height = 40)
+        fun host(drawing: String, text: String = "") = "<w:p><w:r><w:drawing>$drawing</w:drawing></w:r>$text</w:p>"
+        val firstHost = host(upper)
+        val secondHost = host(lower, "<w:r><w:t>Body after frames</w:t></w:r>")
+        val body = Regex("""<w:body>.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)
+        val xml = document.replace(body) { "<w:body>$firstHost$secondHost$section</w:body>" }
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+        val frames = model.blocks.take(2).filterIsInstance<PdfTextBox>()
+        val (first, second) = frames
+        assertEquals(model.page.margins.top, first.top)
+        assertEquals(first.top + first.height, second.top)
+        assertEquals(first.left, second.left)
+        assertEquals(PdfDrawingLayer.BACKGROUND, second.drawingOrder?.layer)
+        assertTrue(frames.all { it.anchor == PdfBoxAnchor.PAGE && it.wrap == PdfBoxWrap.TOP_BOTTOM })
+        val paragraphs = model.blocks.drop(2).filterIsInstance<PdfParagraph>()
+        assertEquals(2, paragraphs.size)
+        assertEquals("Body after frames", paragraphs.last().runs.filterIsInstance<PdfTextRun>().single().text)
+    }
+
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
         fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"

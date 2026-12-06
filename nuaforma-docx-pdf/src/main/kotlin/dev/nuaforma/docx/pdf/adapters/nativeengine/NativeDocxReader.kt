@@ -3123,7 +3123,8 @@ internal class NativeDocxReader(
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,
             firstBodyParagraph: Boolean = false, isolatedFooterFrames: Boolean = false,
             inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, firstHeaderFrame: Boolean = false,
-            bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false): PdfTextBox? {
+            bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
+            leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -3134,7 +3135,17 @@ internal class NativeDocxReader(
                 anchor.attributes.values.all { it == "0" }, "Unsupported inline frame distances")
             val footer = fields && provenance[node]?.matches(Regex("word/footer[0-9]+[.]xml")) == true
             val leavesOtherObjects = anchor.attribute("", "allowOverlap") in setOf("0", "false")
-            val order = if (inline) null else WordDrawingOrder.read(anchor, separatedFooter = footer) { origin, message ->
+            fun hasMarginAlignment(axis: String, alignment: String): Boolean {
+                val position = anchor.elements().singleOrNull { it.name == javax.xml.namespace.QName(wp, "position$axis") }
+                    ?: return false
+                val coordinate = position.elements().singleOrNull() ?: return false
+                return position.attributes.size == 1 && position.attribute("", "relativeFrom") == "margin" &&
+                    coordinate.name == javax.xml.namespace.QName(wp, "align") && coordinate.attributes.isEmpty() &&
+                    coordinate.elements().isEmpty() && coordinate.children.filterIsInstance<XmlText>().joinToString("") { it.text } == alignment
+            }
+            val marginAligned = leadingMarginFrames != null && !inline && !fields &&
+                hasMarginAlignment("H", "center") && hasMarginAlignment("V", "top")
+            val order = if (inline) null else WordDrawingOrder.read(anchor, allowRelocation = footer || marginAligned) { origin, message ->
                 source.current = origin
                 reject(message)
             }
@@ -3200,9 +3211,9 @@ internal class NativeDocxReader(
                 one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (square != null) {
                 source.current = square
-                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame) && square.attributes.size == 1 &&
+                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame || marginAligned) && square.attributes.size == 1 &&
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
-                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && order?.layer == PdfDrawingLayer.FOREGROUND,
+                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && (marginAligned || order?.layer == PdfDrawingLayer.FOREGROUND),
                     "Square-wrapped frames require one ordinary body anchor")
             }
             val wrapInsets = contour?.let {
@@ -3416,6 +3427,22 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
+            if (marginAligned) {
+                val earlier = requireNotNull(leadingMarginFrames)
+                val padding = wrapPadding ?: reject("Margin-aligned frame requires square wrapping")
+                check(square != null && rotation == 0f && autoFit == null && relativeSizes.isEmpty() &&
+                    wrapLeft <= page.margins.left + .01f && wrapRight >= page.width - page.margins.right - .01f &&
+                    exterior.top == 0f && maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f,
+                    "Margin-aligned frames require a leading fixed full-width square-wrap group")
+                val marginTop = page.margins.top
+                val priorBottom = earlier.filter { (_, exclusive) -> leavesOtherObjects || exclusive }
+                    .maxOfOrNull { (box, _) -> box.top + box.height }
+                val top = maxOf(marginTop, priorBottom ?: marginTop)
+                val placed = frame(left, top, PdfBoxAnchor.PAGE, PdfBoxWrap.TOP_BOTTOM).withDrawingOrder(order)
+                    .withWrapPadding(padding.copy(left = 0f, right = 0f, top = minOf(padding.top, top - marginTop)))
+                earlier += placed to leavesOtherObjects
+                return null
+            }
             val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && (wrapped == null || rightWrap) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
@@ -3589,7 +3616,9 @@ internal class NativeDocxReader(
 
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
             val emptyFollowers = if (fields) emptyMap() else WordZeroHeightParagraphs.tableFollowers(root)
-            return root.elements().filter { it.name.localPart != "sectPr" }.flatMapIndexed { index, block ->
+            val leadingMarginFrames = mutableListOf<Pair<PdfTextBox, Boolean>>()
+            var marginGroupOpen = !fields
+            val ordinary = root.elements().filter { it.name.localPart != "sectPr" }.flatMapIndexed { index, block ->
                 when (block.name.localPart) {
                     "p" -> {
                         if (fields && omitEmptyLegacyBandFrame(block, partRelations)) return@flatMapIndexed emptyList()
@@ -3612,6 +3641,7 @@ internal class NativeDocxReader(
                             numbering.alias(block, placeholder)
                             neighbors[placeholder] = neighbors[block] ?: (null to null)
                             val host = readParagraph(placeholder, partRelations)
+                            marginGroupOpen = false
                             return@flatMapIndexed listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host))
                         }
                         val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { it.elements().filter { node -> node.name.namespaceURI == word && !lineReader.isLine(node) && (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any { it.name.namespaceURI == wp && it.name.localPart == "anchor" }) } }
@@ -3666,12 +3696,18 @@ internal class NativeDocxReader(
                                     it.name == javax.xml.namespace.QName(word, "pPr")
                                 }
                             }
+                        val earlierMarginFrameCount = leadingMarginFrames.size
+                        val eligibleMarginGroup = leadingMarginFrames.takeIf { marginGroupOpen && frames.size == 1 &&
+                            images.isEmpty() && paragraph.runs.all { run -> run is PdfTextRun } && paragraph.contents == null &&
+                            paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
                         val placedBoxes = boxes.mapNotNull { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
                             else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() && paragraph.spaceBefore == 0f &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
-                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame) }
+                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup) }
+                        marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
+                            unprintedBand(listOf(paragraph))
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
@@ -3680,10 +3716,14 @@ internal class NativeDocxReader(
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
                         })
                     }
-                    "tbl" -> listOf(readTable(block, partRelations, fields))
+                    "tbl" -> {
+                        marginGroupOpen = false
+                        listOf(readTable(block, partRelations, fields))
+                    }
                     else -> reject("Unsupported block")
                 }
             }
+            return leadingMarginFrames.map { (frame, _) -> frame } + ordinary
         }
 
         fun band(name: String, reference: XmlElement?): PdfPageBand? {
