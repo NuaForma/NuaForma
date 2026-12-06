@@ -379,6 +379,32 @@ class NativeTextFramePlacementTest {
     private fun testFontId(family: String, bold: Boolean, italic: Boolean) =
         "${family.filter(Char::isLetterOrDigit)}-$bold-$italic"
 
+    @Test
+    fun `fixed frame can paint an inherited outline and height autofit can retain a hidden one`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val direct = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), noOutline)
+        val line = """<a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef>"""
+        val style = """<wps:style>$line<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+            <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"/></wps:style>"""
+        val styled = direct.replace("<wps:txbx>", "$style<wps:txbx>")
+        val baseline = read(document.replace(floating, direct))
+        val visible = readWithThemeOutline(document.replace(floating, styled.replace(noOutline, "")), 38_100)
+            .blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBorder(3f, PdfColor(56, 93, 138)), visible.border)
+        assertEquals(PdfMargins(baseline.padding.top + 1.5f, baseline.padding.right + 1.5f,
+            baseline.padding.bottom + 1.5f, baseline.padding.left + 1.5f), visible.padding)
+        assertEquals(baseline.paragraphs.single().runs, visible.paragraphs.single().runs)
+
+        val autofitting = styled.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+        val fit = readWithThemeOutline(document.replace(floating, autofitting), 38_100)
+            .blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, fit.autoFit)
+        assertNull(fit.border)
+        assertEquals(visible.padding, fit.padding)
+        rejected(document.replace(floating, autofitting.replace(noOutline, "")), "Unsupported shape content")
+        rejected(document.replace(floating, autofitting.replace("""wrap="square"""", """wrap="none"""")), "Unsupported shape content")
+    }
+
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
         fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"

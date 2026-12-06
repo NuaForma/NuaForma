@@ -30,6 +30,8 @@ A fixed anchored text frame may hide its DrawingML outline with direct no-fill w
 
 For the qualified plain Latin text in fixed anchored frames, the WordprocessingML style hierarchy still selects the font. Word exports with different DrawingML font references produced identical glyphs with an inherited font and with the document-default font declaration removed. The frame color supplies the foreground for absent or automatic run color and preserves an explicit inherited or direct WordprocessingML color. Four matched control pairs were pixel- and text-identical in the native PDF/A-3b proof. The font experiment and color controls also matched within the Word exports.
 
+A fixed rectangular frame can paint its embedded solid theme outline when it has no direct outline. The visible border reserves half its width in the text area. A no-fill outline reserves the same space in a height-autofitted frame with square text wrapping inside the frame. The Word and native PDF/A-3b exports matched the visible border RGB and the text. The tested marker differed by 0.038 pt horizontally and 0.239 pt vertically for both the visible and hidden cases.
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.

@@ -3279,6 +3279,10 @@ internal class NativeDocxReader(
             val strokes = props.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }
             check(strokes.size <= 1, "Duplicate shape border")
             val explicitStroke = strokes.singleOrNull()
+            val textOutline = WordFramePaint.textOutline(qualifiedStyle, explicitStroke, theme, themeColors) { origin, message ->
+                source.current = origin
+                throw source.failure(message, provenance[origin] ?: activePart)
+            }
             val border = if (outlinedRectangle) {
                 source.current = props
                 check(shape.attributes.isEmpty() && props.attributes.isEmpty() && props.elements().any {
@@ -3289,7 +3293,7 @@ internal class NativeDocxReader(
                     source.current = origin
                     throw source.failure(message, provenance[origin] ?: activePart)
                 }
-            } else explicitStroke?.let { line ->
+            } else if (textOutline != null) textOutline.border else explicitStroke?.let { line ->
                 WordFramePaint.stroke(line, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
             val frameTextColor by lazy { WordFramePaint.textThemeColor(qualifiedStyle, themeColors) }
@@ -3345,10 +3349,7 @@ internal class NativeDocxReader(
                 return null
             }
 
-            val outlineInset = WordFramePaint.hiddenTextOutlineInset(shape, qualifiedStyle, theme, themeColors) { origin, message ->
-                source.current = origin
-                throw source.failure(message, provenance[origin] ?: activePart)
-            }
+            val outlineInset = textOutline?.inset ?: 0f
 
             fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
                 wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
