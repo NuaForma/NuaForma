@@ -146,6 +146,9 @@ cells keep their column positions and may suppress the edge next to that
 slot or retain matching horizontal rules. Four Word and native PDF/A-3b
 controls retained the position of the following text. Measured vertical
 differences across the table and following text were at most 0.06 pt.
+Those horizontal rules can use a different color from the main grid at
+the same width. Word and the native renderer both kept the darker stroke
+at a shared boundary and painted the explicit red or white exterior rule.
 
 ## Optional hyphens in automatic cells
 

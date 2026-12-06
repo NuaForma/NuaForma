@@ -5,6 +5,7 @@ import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.awt.Color
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 
@@ -431,16 +433,27 @@ class NativeFullWidthFloatingTableTest {
         val outline = """<w:tcBorders><w:left w:val="nil"/><w:bottom w:val="single" w:color="000000" w:sz="4"/></w:tcBorders>"""
         val borderedRow = omitted.replace("</w:tcPr>", "$outline</w:tcPr>")
         val bordered = table.replace(omitted, borderedRow).replace("</w:tblPr>", "<w:tblBorders>$sides</w:tblBorders></w:tblPr>")
-        for (variant in listOf(table, bordered)) {
+        val tint = PdfColor(192, 45, 57)
+        val colored = bordered.replace(outline, outline.replace("000000", "C02D39"))
+        for (variant in listOf(table, bordered, colored)) {
             val input = source(variant)
             val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
                 .blocks.filterIsInstance<PdfTable>().single()
             assertEquals(1, model.rows.last().omittedLeadingColumns)
             assertTrue(model.fullWidthAnchorWrap)
+            if (variant == colored) assertEquals(tint, model.rows.last().cells.single().borders?.bottom?.border?.color)
             Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
                 val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL|REMAINING_CELL|AFTER_TABLE"))
                 assertEquals(markers.getValue("SECOND_CELL").x, markers.getValue("REMAINING_CELL").x, .1f)
                 assertTrue(markers.getValue("REMAINING_CELL").y < markers.getValue("AFTER_TABLE").y)
+                if (variant == colored) {
+                    val image = PDFRenderer(pdf).renderImageWithDPI(0, 288f)
+                    val pixel = Color(tint.red, tint.green, tint.blue).rgb
+                    val start = (markers.getValue("REMAINING_CELL").x * 4).toInt()
+                    assertTrue((0 until image.height).any { row ->
+                        image.getRGB(start, row) == pixel && image.getRGB(start + 40, row) == pixel
+                    })
+                }
             }
         }
         val wrongWidth = table.replace(slot, slot.replace("w:w=\"$width\"", "w:w=\"${width - 100}\""))

@@ -2738,7 +2738,8 @@ internal class NativeDocxReader(
                             when (edge.name.localPart) {
                                 "left" -> edge.value("val") == "nil"
                                 "top", "bottom" -> edge.value("val") == "nil" || edge.value("val") == "single" &&
-                                    WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) } == border
+                                    WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) }
+                                        ?.width == border.width
                                 else -> false
                             }
                         }
@@ -2861,6 +2862,8 @@ internal class NativeDocxReader(
                 val uniformWidths = bottomOnly && styles.all { it.width == tableBorders["bottom"]?.width }
                 val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && uniformEdgeWidth
                 val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
+                val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
                 // Equal-width single rules use the same color precedence on each overlapping grid segment.
                 val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
                     !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
@@ -2912,12 +2915,13 @@ internal class NativeDocxReader(
                         row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } } }
                 val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
-                check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
+                check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor || floatingColorEdges ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                     legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
-                    "Mixed cell-border widths require a fixed flat body table with one solid color")
+                    if (uniformEdgeWidth) "Independent cell-border colors require a qualified table grid"
+                    else "Mixed cell-border widths require a fixed flat body table with one solid color")
             }
             val count = headerFlags.takeWhile { it }.size
             check(headerFlags.drop(count).none { it }, "Table headers must be leading rows")
