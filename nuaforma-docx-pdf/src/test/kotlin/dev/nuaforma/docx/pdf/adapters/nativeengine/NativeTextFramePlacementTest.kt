@@ -155,9 +155,40 @@ class NativeTextFramePlacementTest {
         assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
         assertEquals(PdfColor(40, 101, 163), (actual.paragraphs.single().runs.single() as PdfTextRun).style.color)
 
-        for (invalid in listOf(saved.replace(directColor, ""), saved.replace("""val="dk1"""", """val="lt1""""),
+        for (invalid in listOf(saved.replace(directColor, ""), saved.replace("""val="dk1"""", """val="accent1""""),
             saved.replace("<a:noAutofit/>", "<a:spAutoFit/>"))) {
             rejected(document.replace(floating, invalid), "Unsupported shape content")
+        }
+    }
+
+    @Test
+    fun `explicit fill and Latin run paint take precedence over bounded saved frame references`() {
+        val directColor = """<w:color w:val="2865A3"/>"""
+        val fill = """<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"""
+        val painted = floating
+            .replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), "<a:ln><a:noFill/></a:ln>")
+            .replaceFirst("</w:rPr></w:r>", "$directColor</w:rPr><w:t>Direct Frame Text</w:t></w:r>")
+        val line = """<a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef>"""
+        val fillRef = """<a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef>"""
+        val effect = """<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"""
+        val font = """<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>"""
+        val styled = painted.replace("<wps:txbx>", "<wps:style>$line$fillRef$effect$font</wps:style><wps:txbx>")
+        val control = read(document.replace(floating, painted))
+        for (reference in listOf("lt1", "dk1")) {
+            val actual = read(document.replace(floating, styled.replace("""val="lt1"""", """val="$reference"""")))
+            assertEquals(PdfColor(255, 0, 0), actual.fill)
+            assertNull(actual.border)
+            assertEquals(control.padding, actual.padding)
+            assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
+        }
+        for (active in listOf(
+            styled.replace(fill, "<a:noFill/>"),
+            styled.replace(directColor, ""),
+            styled.replace("""<a:fillRef idx="1">""", """<a:fillRef idx="4">"""),
+            styled.replace("""<a:lnRef idx="0">""", """<a:lnRef idx="2">"""),
+            styled.replace("""<a:effectRef idx="0">""", """<a:effectRef idx="1">"""),
+        )) {
+            rejected(document.replace(floating, active), "Unsupported shape content")
         }
     }
 

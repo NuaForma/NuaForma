@@ -50,12 +50,15 @@ internal object WordFramePaint {
                 reference.attribute("", "idx") == "minor" && (reference.elements().isEmpty() ||
                     reference.elements().singleOrNull()?.let { color ->
                         color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
-                            color.attributes.size == 1 && color.attribute("", "val") == "dk1" &&
+                            color.attributes.size == 1 && color.attribute("", "val") in setOf("dk1", "lt1") &&
                             color.elements().isEmpty() && !hasText(color)
                     } == true && shape != null && hasDirectTextPaint(shape))
             } else {
                 val color = reference.elements().singleOrNull()
-                reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
+                val index = reference.attribute("", "idx")
+                val inactive = index == "0" || reference.name.localPart == "fillRef" &&
+                    index in setOf("1", "2", "3") && shape?.child(wps, "spPr")?.let(::hasDirectSolidFill) == true
+                inactive && color?.name?.namespaceURI == drawing &&
                     color.elements().isEmpty() && !hasText(color) && when (color.name.localPart) {
                         "scrgbClr" -> color.attributes.size == 3 && setOf("r", "g", "b").all { color.attribute("", it) == "0" }
                         "schemeClr" -> color.attributes.size == 1 && color.attribute("", "val")?.let(WordThemeColors::drawingSlot) != null
@@ -65,14 +68,22 @@ internal object WordFramePaint {
         }
     }
 
-    private fun hasDirectTextPaint(shape: XmlElement): Boolean {
-        fun XmlElement.child(namespace: String, local: String) =
-            elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
+    private fun XmlElement.child(namespace: String, local: String) =
+        elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
 
+    private fun hasDirectSolidFill(properties: XmlElement): Boolean {
+        val fill = properties.child(drawing, "solidFill") ?: return false
+        val color = fill.elements().singleOrNull() ?: return false
+        return fill.attributes.isEmpty() && !hasText(fill) && color.name.namespaceURI == drawing &&
+            color.name.localPart in setOf("srgbClr", "schemeClr") && properties.child(drawing, "noFill") == null
+    }
+
+    private fun hasDirectTextPaint(shape: XmlElement): Boolean {
         val paint = shape.child(wps, "spPr") ?: return false
         val outline = paint.child(drawing, "ln") ?: return false
         val body = shape.child(wps, "bodyPr") ?: return false
-        if (paint.child(drawing, "noFill")?.let(::empty) != true || outline.attributes.isNotEmpty() ||
+        val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
+        if (!directFill || outline.attributes.isNotEmpty() ||
             outline.elements().size != 1 || outline.child(drawing, "noFill")?.let(::empty) != true || hasText(outline) ||
             body.child(drawing, "noAutofit")?.let(::empty) != true) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false

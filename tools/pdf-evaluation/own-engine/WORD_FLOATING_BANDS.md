@@ -14,6 +14,10 @@ This source change addresses a cleanup report that removed an anchored image, pa
 
 Wrapped page-band images and frames, overlapping footer objects, ambiguous header stacking, cell anchors, unqualified drawing effects and nonzero relative sizing remain explicit failures. Unwrapped body images with notes must not overlap the reserved footnote area. Source and physical-page bounds, cancellation, resource budgets, request-local state and independent PDF validation remain mandatory. Cleanup validates structural support. Font availability, template syntax, data and final layout are checked during generation.
 
+## Direct paint in anchored text frames
+
+A single explicit solid fill can override a valid saved theme fill reference in a qualified anchored text frame. A saved minor-font reference to the dark or light theme color is passive when fixed Latin runs specify their font and color directly. Active outline and effect references remain outside these two cases. Microsoft Word controls with and without the redundant references matched in text and rendered pixels.
+
 ## Regression coverage
 
 `WordFloatingBandsTest` derives A4/Letter documents from the public Word compatibility fixture, converts large header/smaller footer EMF logos to floating drawings, adds a body logo with Word relative-size placeholders and mark highlighting, and retains actual footnotes/endnotes. It checks cleanup followed by actual provider PDF generation, literal-marker retention, paired passive-template detachment, focused unknown-child cleanup, rejected active sizing/wrapping, a repeated footer text frame with page fields, archival validation and unchanged PDF/A-1b transparency refusal.
