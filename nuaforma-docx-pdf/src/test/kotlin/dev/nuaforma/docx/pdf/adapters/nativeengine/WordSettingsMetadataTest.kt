@@ -375,4 +375,51 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `indent suppression is inert without an object that can wrap text at its sides`() {
+        val flag = "doNotSuppressIndentation"
+        val enabled = "<w:compat><w:$flag/></w:compat>"
+        val disabled = """<w:compat><w:$flag w:val="false"/></w:compat>"""
+        val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+
+        fun drawing(wrap: String) = """<w:drawing xmlns:wp="$wp"><wp:anchor>$wrap</wp:anchor></w:drawing>"""
+
+        val inactive = listOf("<w:p/>", drawing("<wp:wrapNone/>"), drawing("<wp:wrapTopAndBottom/>"),
+            """<w:pict><v:wrap xmlns:v="urn:schemas-microsoft-com:office:word" type="none"/></w:pict>""")
+        inactive.forEach { assertTrue(normalize(enabled, it).elements().single().elements().isEmpty()) }
+
+        val active = listOf(drawing("<wp:wrapSquare/>"), drawing("<wp:wrapThrough/>"), drawing(""),
+            drawing("<wp:wrapNone/><wp:wrapTight/>"), "<w:tblpPr/>", "<w:framePr/>",
+            """<w:pict><v:wrap xmlns:v="urn:schemas-microsoft-com:office:word" type="tight"/></w:pict>""")
+        for (body in active) {
+            assertThrows(NativeDocxReadException::class.java, { normalize(enabled, body) }, body)
+            assertTrue(normalize(disabled, body).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""", "<w:$flag><w:p/></w:$flag>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>") }
+        }
+    }
+
+    @Test
+    fun `track-bottom hyphen preference is inert only without potential hyphenation`() {
+        val flag = "allowHyphenationAtTrackBottom"
+        val enabled = "<w:compat>${compat(flag)}</w:compat>"
+        val disabled = "<w:compat>${compat(flag, "0")}</w:compat>"
+        val plain = "<w:p><w:r><w:t>Simple text</w:t></w:r></w:p>"
+        assertTrue(normalize(enabled, plain).elements().single().elements().isEmpty())
+        val auto = "<w:autoHyphenation/>"
+        assertThrows(NativeDocxReadException::class.java) { normalize(auto + enabled, plain) }
+        assertThrows(NativeDocxReadException::class.java) { normalize(enabled + auto, plain) }
+        val candidates = listOf(plain.replace("Simple text", "long-term"),
+            plain.replace("Simple text", "dis\u00ADcretionary"), "<w:r><w:softHyphen/></w:r>",
+            "<w:r><w:instrText>PAGE</w:instrText></w:r>", "<w:fldSimple/>", "<w:sym/>")
+        for (content in candidates) {
+            assertThrows(NativeDocxReadException::class.java, { normalize(enabled, content) }, content)
+            assertTrue(normalize(disabled, content).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf(compat(flag) + compat(flag), compat(flag, "unknown"), compat(flag, extra = """w:extra="1""""))) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", plain) }
+        }
+    }
+
 }

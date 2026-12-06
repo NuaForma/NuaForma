@@ -163,6 +163,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         settings.children.removeAll(settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "docVars" }.toSet())
         val compatibility = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "compat" }
         if (compatibility.size > 1) throw failure(part, compatibility[1])
+        val automaticHyphenation = settings.elements().any {
+            it.name.namespaceURI == word && it.name.localPart == "autoHyphenation" &&
+                it.attribute(word, "val") !in setOf("0", "false", "off")
+        }
         var formatting = Formatting()
         var gutterAtTop = false
         val headerDefaults = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "hdrShapeDefaults" }
@@ -218,6 +222,16 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     "noLineBreaksAfter", "noLineBreaksBefore", "sym" -> true
                     else -> false
                 }
+            }
+            "doNotSuppressIndentation" -> parts.values.none { root ->
+                root.descendants().any { node ->
+                    context.checkActive()
+                    canWrapFloatingObject(node)
+                }
+            }
+            "allowHyphenationAtTrackBottom" -> !automaticHyphenation && !containsWordNode { node ->
+                node.name.localPart in setOf("softHyphen", "sym", "fldSimple", "instrText") ||
+                    node.name.localPart == "t" && containsText(node) { it == '-' || it == '\u00AD' || it == '\u2010' }
             }
             "shapeLayoutLikeWW8" -> parts.values.none { root ->
                 root.descendants().any { node ->
@@ -377,6 +391,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return active
     }
 
+    private fun canWrapFloatingObject(node: XmlElement): Boolean = when (node.name.namespaceURI) {
+        word -> node.name.localPart in setOf("framePr", "tblpPr")
+        vmlWord -> node.name.localPart == "wrap" && node.attribute("", "type") !in setOf("none", "topAndBottom")
+        wordDrawing -> node.name.localPart == "anchor" && node.elements().filter {
+            it.name.namespaceURI == wordDrawing && it.name.localPart.startsWith("wrap")
+        }.singleOrNull()?.name?.localPart !in setOf("wrapNone", "wrapTopAndBottom")
+        else -> false
+    }
+
     private fun canUseWord97Wrapping(node: XmlElement): Boolean {
         val name = node.name.localPart
         if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
@@ -433,7 +456,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
-                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8")) {
+                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -443,6 +466,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 additive = boolean(setting.attribute(word, "val"), ::reject)
+                root.children.remove(setting)
+            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == "allowHyphenationAtTrackBottom") {
+                namedCompatibility(setting, names, ::reject)
+                if (boolean(setting.attribute(word, "val"), ::reject) && !inactiveLegacyProperty("allowHyphenationAtTrackBottom")) reject()
                 root.children.remove(setting)
             } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") in compatibilityNames) {
                 namedCompatibility(setting, names, ::reject)
