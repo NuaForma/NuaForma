@@ -132,6 +132,14 @@ edge stays at the text margin. Both use the same flow exclusion as wide
 centered anchors. The adapter checks the outer border against both
 physical page edges.
 
+A right-aligned table in Word compatibility mode 14 can extend past the
+right text margin by its right cell padding. The supported anchor has no
+vertical offset and cannot overlap other anchors. Five Word and native
+PDF/A-3b controls with different padding and uniform borders placed the
+table and following text within 0.05 pt of the Word markers. An all-zero
+row-level look mask has no effect when the table has no conditional style
+regions. The controls with and without that mask rendered identically.
+
 ## Optional hyphens in automatic cells
 
 An optional hyphen contributes to the minimum width only when its break is

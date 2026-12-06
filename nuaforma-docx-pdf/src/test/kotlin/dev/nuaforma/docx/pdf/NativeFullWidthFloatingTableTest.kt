@@ -348,6 +348,66 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `legacy right aligned anchors retain the extra right cell padding`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val settings = "word/settings.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_000))
+        val positioned = parts.getValue(part).decodeToString().replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+        val legacySettings = parts.getValue(settings).decodeToString()
+            .replace(Regex("""(w:name="compatibilityMode"[^>]+w:val=")15""")) { match -> match.groupValues[1] + "14" }
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()) + (settings to legacySettings.toByteArray()))
+        val translated = source(positioned)
+        val reader = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+        val table = reader.read(translated).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-44.6f, table.leftIndent, .01f)
+        assertEquals(5.4f, table.rightOverflow)
+        Loader.loadPDF(support.generate(translated, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x - 44.6f + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+        val changedOffset = source(positioned.replace("w:tblpY=\"1\"", "w:tblpY=\"601\""))
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(changedOffset)
+        }
+    }
+
+    @Test
+    fun `an inactive row look mask has no effect without conditional table styles`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val styles = "word/styles.xml"
+        val baseline = template(support, floating = false, full = true)
+        val parts = PdfFixture.unzip(baseline)
+        val document = parts.getValue(part).decodeToString()
+        val rowLook = """<w:tblPrEx><w:tblLook w:val="0000" w:firstRow="0" w:noHBand="off"/></w:tblPrEx>"""
+        val positioned = document.replace("<w:tr>", "<w:tr>$rowLook")
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()))
+        Loader.loadPDF(support.generate(baseline, "standard")).use { expected ->
+            Loader.loadPDF(support.generate(source(positioned), "standard")).use { actual ->
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val activeMask = source(positioned.replace("w:val=\"0000\"", "w:val=\"0020\""))
+        val style = """<w:style w:type="table" w:styleId="RowLookStyle"><w:name w:val="Row look"/>
+            <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>"""
+        val conditionalStyles = parts.getValue(styles).decodeToString().replace("</w:styles>", "$style</w:styles>")
+        val conditionalTable = positioned.replace("<w:tblPr>", """<w:tblPr><w:tblStyle w:val="RowLookStyle"/>""")
+        val activeStyle = PdfFixture.zip(parts + (part to conditionalTable.toByteArray()) + (styles to conditionalStyles.toByteArray()))
+        for (invalid in listOf(activeMask, activeStyle)) {
+            val problem = assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(invalid)
+            }
+            assertEquals("A row table-look exception requires an inactive mask and no conditional table styles", problem.message)
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()

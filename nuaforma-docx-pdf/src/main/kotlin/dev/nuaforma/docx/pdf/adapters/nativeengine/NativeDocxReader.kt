@@ -1733,6 +1733,8 @@ internal class NativeDocxReader(
                         else -> null
                     }
                 }
+            val legacyRightAnchor = edgeAlignment == PdfTableAlignment.RIGHT &&
+                compatibilityModes.singleOrNull()?.value("val") == "14"
             val floatingMarginOffset = position?.let { anchor ->
                 anchor.value("tblpX")?.let { saved ->
                     source.current = anchor
@@ -2160,6 +2162,18 @@ internal class NativeDocxReader(
                 val options = exceptions.singleOrNull() ?: return@map null
                 source.current = options
                 attributes(options, emptySet())
+                options.one("tblLook")?.let { look ->
+                    children(options, setOf("tblLook"))
+                    source.current = look
+                    val flags = setOf("firstRow", "lastRow", "firstColumn", "lastColumn", "noHBand", "noVBand")
+                    attributes(look, flags + "val")
+                    children(look, emptySet())
+                    check(!regions.active && look.value("val") in setOf(null, "0000") &&
+                        flags.all { look.value(it) in setOf(null, "0", "false", "off") } &&
+                        look.children.filterIsInstance<XmlText>().all { it.text.isBlank() },
+                        "A row table-look exception requires an inactive mask and no conditional table styles")
+                    return@map null
+                }
                 if (options.one("jc") != null) {
                     children(options, setOf("jc"))
                     val justification = requireNotNull(options.one("jc"))
@@ -2978,9 +2992,10 @@ internal class NativeDocxReader(
                 centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
                     page.margins.right - physicalIndent - halfBorder) && (!automaticLayout || savedAnchoredWidth))
                 centeredHalfOverhang + physicalIndent else 0f
+            val legacyAnchorOverflow = if (legacyRightAnchor) padding.right else 0f
             val edgeOffset = when (edgeAlignment) {
                 PdfTableAlignment.LEFT -> 0f
-                PdfTableAlignment.RIGHT -> spareWidth
+                PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow
                 else -> null
             }
             if (position != null) {
@@ -2989,19 +3004,22 @@ internal class NativeDocxReader(
                 val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
                     ranges.any { (_, blocks) -> table in blocks }
                 val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
-                    modernTableAlignment && alignment == PdfTableAlignment.LEFT && indent == 0f
+                    (modernTableAlignment || legacyRightAnchor) && alignment == PdfTableAlignment.LEFT && indent == 0f
                 if (edgeAlignment != null) {
-                    check(ordinaryBody, "A margin-aligned floating table requires ordinary body flow with modern table alignment")
+                    check(ordinaryBody, "A margin-aligned floating table requires ordinary body flow and a qualified compatibility mode")
+                    check(!legacyRightAnchor || !regions.active && !customBorders && !sparseBorders &&
+                        position.value("tblpY") == "1" && overlap?.value("val") == "never",
+                        "A legacy right-aligned table requires an ordinary grid, zero vertical offset and nonoverlap")
                     check(!automaticLayout || savedAnchoredWidth, "A margin-aligned floating table requires a fixed or resolved physical grid")
                     val leftStroke = rows.maxOf { it.cells.firstOrNull()?.borders?.left?.border?.width ?: 0f }
                     val rightStroke = rows.maxOf { it.cells.lastOrNull()?.borders?.right?.border?.width ?: 0f }
                     check(page.margins.left + requireNotNull(edgeOffset) >= maxOf(halfBorder, leftStroke / 2f) &&
-                        page.margins.right >= maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
+                        page.margins.right >= legacyAnchorOverflow + maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
                         "A margin-aligned floating table cannot extend beyond the physical page")
                 }
                 val widthFits = when {
                     edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
-                    edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth <= 0f
+                    edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
                     centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || spareWidth in 24f..72f &&
                         blankFlowToPageBreak(table)
                     floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
@@ -3046,7 +3064,7 @@ internal class NativeDocxReader(
             }
             val fixedOverflow = when {
                 centeredOverhang > 0f -> centeredOverhang
-                edgeOffset != null -> 0f
+                edgeOffset != null -> legacyAnchorOverflow
                 depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
                     (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)
                 else -> 0f
