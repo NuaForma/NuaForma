@@ -507,6 +507,31 @@ class NativeTextFramePlacementTest {
         }
     }
 
+    @Test
+    fun `anchored implicit text frames retain geometry with arrowhead and grouping editing locks`() {
+        val nonvisual = Regex("""<wps:cNvSpPr\b[^>]*/>""")
+        val baseline = read(document)
+        fun input(locks: String) = document.replace(floating,
+            floating.replaceFirst(nonvisual, "<wps:cNvSpPr>$locks</wps:cNvSpPr>"))
+        for (locks in listOf(
+            """<a:spLocks noChangeArrowheads="1"/>""",
+            """<a:spLocks noGrp="1"/>""",
+            """<a:spLocks noChangeArrowheads="true" noGrp="false"/>""",
+        )) {
+            val actual = read(input(locks))
+            assertEquals(baseline.padding, actual.padding)
+            assertEquals(baseline.fill, actual.fill)
+            assertEquals(baseline.border, actual.border)
+            assertEquals(baseline.anchor, actual.anchor)
+            assertEquals(baseline.paragraphs.single().runs, actual.paragraphs.single().runs)
+        }
+        for (invalid in listOf(
+            """<a:spLocks noChangeArrowheads="2"/>""",
+            """<a:spLocks noGrp="1"><a:extLst/></a:spLocks>""",
+            """<a:spLocks noGrp="1"/><a:spLocks noChangeArrowheads="1"/>""",
+        )) rejected(input(invalid), "Text frame required")
+    }
+
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
         fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"

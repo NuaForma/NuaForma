@@ -3250,8 +3250,16 @@ internal class NativeDocxReader(
             check(contentChildren.size == shapeChildren.size &&
                 contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
             val nonvisual = one(shape, wps, "cNvSpPr")
-            val implicitTextRole = !inline && nonvisual.attributes.isEmpty() && nonvisual.elements().isEmpty() &&
-                nonvisual.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+            val passiveLocks = nonvisual.elements()
+            val implicitTextRole = !inline && nonvisual.attributes.isEmpty() && passiveLocks.size <= 1 &&
+                nonvisual.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && passiveLocks.all { lock ->
+                    lock.name == javax.xml.namespace.QName(drawing, "spLocks") && lock.elements().isEmpty() &&
+                        lock.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                        lock.attributes.isNotEmpty() && lock.attributes.all { (key, value) ->
+                            key.namespaceURI.isEmpty() && key.localPart in setOf("noChangeArrowheads", "noGrp") &&
+                                value in setOf("0", "1", "false", "true")
+                        }
+                }
             check(plainBackdrop || implicitTextRole || nonvisual.attribute("", "txBox") in setOf("1", "true"), "Text frame required")
             if (inline) check(nonvisual.attributes.size == 1 && nonvisual.elements().size <= 1 &&
                 nonvisual.elements().all { lock -> lock.name.namespaceURI == drawing && lock.name.localPart == "spLocks" &&
