@@ -45,6 +45,7 @@ class WordFramePaintBoundaryTest {
     @Test
     fun `only plain fixed Latin text can use the dark frame fallback`() {
         assertTrue(inactive(shape))
+        assertTrue(inactive(shape.replace("<w:p>$wordRun</w:p>", "<w:p/>")))
         for ((before, after) in listOf(
             fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
             fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
@@ -65,7 +66,6 @@ class WordFramePaintBoundaryTest {
             "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:spAutoFit/>",
             "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:noAutofit>text</a:noAutofit>",
             "<w:txbxContent><w:p>$wordRun</w:p></w:txbxContent>" to "<w:txbxContent/>",
-            "<w:p>$wordRun</w:p>" to "<w:p/>",
             "<w:p>$wordRun</w:p>" to "<f:p>$wordRun</f:p>",
             "<w:p>$wordRun</w:p>" to "<w:tbl/>",
             "<w:p>$wordRun</w:p>" to "<w:p><f:bookmarkStart/>$wordRun</w:p>",

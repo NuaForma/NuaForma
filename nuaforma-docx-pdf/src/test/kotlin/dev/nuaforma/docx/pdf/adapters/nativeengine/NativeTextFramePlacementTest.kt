@@ -405,6 +405,35 @@ class NativeTextFramePlacementTest {
         rejected(document.replace(floating, autofitting.replace("""wrap="square"""", """wrap="none"""")), "Unsupported shape content")
     }
 
+    @Test
+    fun `fixed frame keeps hidden compound outline clearance and paints an empty themed text box`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val sourceLine = Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL)
+        val ordinary = floating.replaceFirst(sourceLine, noOutline)
+        val hidden = """<a:ln w="76200" cmpd="dbl"><a:noFill/><a:miter lim="800000"/><a:headEnd/><a:tailEnd/></a:ln>"""
+        val baseline = read(document.replace(floating, ordinary))
+        val compound = read(document.replace(floating, ordinary.replace(noOutline, hidden)))
+        val padding = baseline.padding
+        assertEquals(PdfMargins(padding.top + 3f, padding.right + 3f, padding.bottom + 3f, padding.left + 3f), compound.padding)
+        assertNull(compound.border)
+        assertEquals(baseline.fill, compound.fill)
+        assertEquals(baseline.paragraphs.single().runs, compound.paragraphs.single().runs)
+        rejected(document.replace(floating, ordinary.replace(noOutline,
+            hidden.replace("<a:noFill/>", """<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"""))),
+            "Only centered solid frame strokes are qualified")
+
+        val references = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+            """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+        }
+        val themeStyle = """<wps:style>$references<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"""
+        val empty = ordinary.replace(Regex("""<w:r>.*?</w:r>""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace("<wps:txbx>", "$themeStyle<wps:txbx>")
+        val qualified = read(document.replace(floating, empty))
+        assertEquals(baseline.fill, qualified.fill)
+        assertEquals(baseline.padding, qualified.padding)
+        assertTrue(qualified.paragraphs.flatMap { it.runs }.filterIsInstance<PdfTextRun>().all { it.text.isBlank() })
+    }
+
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
         fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"

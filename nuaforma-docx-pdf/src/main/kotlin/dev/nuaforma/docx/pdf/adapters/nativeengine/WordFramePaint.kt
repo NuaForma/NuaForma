@@ -34,7 +34,10 @@ internal object WordFramePaint {
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
                 passivePaintMetadata(properties, reject)
-                properties.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }.forEach { strokePaint(it, reject) }
+                properties.childrenNamed("ln").forEach { line ->
+                    if (!hasFrameHeightPolicy(shape, allowAutoFit = false) || hiddenCompoundInset(line) == null)
+                        strokePaint(line, reject)
+                }
             }
         }
     }
@@ -93,6 +96,7 @@ internal object WordFramePaint {
 
     private fun hasHiddenTextOutline(shape: XmlElement, allowAutoFit: Boolean): Boolean {
         val outline = shape.child(wps, "spPr")?.child(drawing, "ln") ?: return false
+        if (hiddenCompoundInset(outline) != null) return hasFrameHeightPolicy(shape, allowAutoFit = false)
         val width = outline.attribute("", "w")
         return outline.attributes.size == (if (width == null) 0 else 1) &&
             (width == null || width.toIntOrNull() in 0..50_800) && outline.elements().size == 1 && !hasText(outline) &&
@@ -109,6 +113,19 @@ internal object WordFramePaint {
         return body.child(drawing, "noAutofit")?.let(::empty) == true ||
             allowAutoFit && body.attribute("", "wrap") in setOf(null, "square") &&
             body.child(drawing, "spAutoFit")?.let(::empty) == true
+    }
+
+    fun hiddenCompoundInset(line: XmlElement): Float? {
+        val width = line.attribute("", "w")?.takeIf { it.matches(Regex("[0-9]{1,5}")) }?.toIntOrNull() ?: return null
+        if (width !in 0..76_200 || line.attributes.size != 2 || line.attribute("", "cmpd") != "dbl" || hasText(line)) return null
+        val children = line.elements()
+        if (children.size != 4 || line.child(drawing, "noFill")?.let(::empty) != true ||
+            line.child(drawing, "headEnd")?.let(::empty) != true ||
+            line.child(drawing, "tailEnd")?.let(::empty) != true) return null
+        val miter = line.child(drawing, "miter") ?: return null
+        if (miter.attributes.size != 1 || miter.attribute("", "lim") != "800000" ||
+            miter.elements().isNotEmpty() || hasText(miter)) return null
+        return width / 25_400f
     }
 
     data class TextOutline(val border: PdfBorder?, val inset: Float = 0f)
@@ -136,11 +153,11 @@ internal object WordFramePaint {
         val paint = shape.child(wps, "spPr") ?: return false
         val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
         if (!directFill || !(hasHiddenTextOutline(shape, allowAutoFit = allowOutlineWidth) || allowOutlineWidth && hasInheritedTextOutline(shape))) return false
-        if (!allowOutlineWidth && paint.child(drawing, "ln")?.attributes?.isNotEmpty() == true) return false
+        val line = paint.child(drawing, "ln")
+        if (!allowOutlineWidth && line?.attributes?.isNotEmpty() == true && hiddenCompoundInset(line) == null) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
         val paragraphs = content.elements()
-        if (paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" } ||
-            paragraphs.none { it.elements().any { node -> node.name == QName(word, "r") } }) return false
+        if (paragraphs.isEmpty() || paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" }) return false
         return paragraphs.all { paragraph ->
             val nodes = paragraph.elements()
             val runs = nodes.filter { it.name.localPart == "r" }
