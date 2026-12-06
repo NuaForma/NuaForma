@@ -29,7 +29,7 @@ internal object WordFramePaint {
             for (shape in anchor.descendants().filter { it.name.namespaceURI == wps && it.name.localPart == "wsp" }) {
                 if (shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
                 val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single(), shape)))
+                if (styles.isNotEmpty() && (styles.size != 1 || !hasQualifiedShapeStyle(styles.single(), shape)))
                     reject(styles.getOrNull(1) ?: styles.first(), "Unsupported text frame style references")
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
@@ -39,7 +39,7 @@ internal object WordFramePaint {
         }
     }
 
-    fun hasInactiveShapeStyle(style: XmlElement, shape: XmlElement? = null): Boolean {
+    fun hasQualifiedShapeStyle(style: XmlElement, shape: XmlElement? = null): Boolean {
         val references = style.elements()
         if (style.name.namespaceURI != wps || style.name.localPart != "style" || style.attributes.isNotEmpty() ||
             hasText(style) || references.size != 4 || references.map { it.name.localPart }.toSet() !=
@@ -52,10 +52,13 @@ internal object WordFramePaint {
                         color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
                             color.attributes.size == 1 && color.attribute("", "val") in setOf("dk1", "lt1") &&
                             color.elements().isEmpty() && !hasText(color)
-                    } == true && shape != null && hasDirectTextPaint(shape))
+                    } == true && shape != null && hasDirectTextPaint(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
             } else {
                 val color = reference.elements().singleOrNull()
                 val index = reference.attribute("", "idx")
+                if (reference.name.localPart == "lnRef" && index in setOf("1", "2", "3")) {
+                    return@all shape?.let(::hasHiddenTextOutline) == true && color?.let(::qualifiedOutlineReference) == true
+                }
                 val inactive = index == "0" || reference.name.localPart == "fillRef" &&
                     index in setOf("1", "2", "3") && shape?.child(wps, "spPr")?.let(::hasDirectSolidFill) == true
                 inactive && color?.name?.namespaceURI == drawing &&
@@ -78,14 +81,42 @@ internal object WordFramePaint {
             color.name.localPart in setOf("srgbClr", "schemeClr") && properties.child(drawing, "noFill") == null
     }
 
-    private fun hasDirectTextPaint(shape: XmlElement): Boolean {
-        val paint = shape.child(wps, "spPr") ?: return false
-        val outline = paint.child(drawing, "ln") ?: return false
+    private fun qualifiedOutlineReference(color: XmlElement): Boolean {
+        if (color.name.namespaceURI != drawing || color.name.localPart != "schemeClr" || color.attributes.size != 1 ||
+            hasText(color) || color.attribute("", "val")?.let(WordThemeColors::drawingSlot) == null) return false
+        if (color.elements().isEmpty()) return true
+        val shade = color.child(drawing, "shade") ?: return false
+        return color.elements().size == 1 && shade.attributes.size == 1 && shade.elements().isEmpty() && !hasText(shade) &&
+            shade.attribute("", "val")?.takeIf { it.matches(Regex("[0-9]{1,6}")) }?.toIntOrNull() in 0..100_000
+    }
+
+    private fun hasHiddenTextOutline(shape: XmlElement): Boolean {
+        val outline = shape.child(wps, "spPr")?.child(drawing, "ln") ?: return false
         val body = shape.child(wps, "bodyPr") ?: return false
+        val width = outline.attribute("", "w")
+        return outline.attributes.size == (if (width == null) 0 else 1) &&
+            (width == null || width.toIntOrNull() in 0..50_800) && outline.elements().size == 1 && !hasText(outline) &&
+            outline.child(drawing, "noFill")?.let(::empty) == true &&
+            body.child(drawing, "noAutofit")?.let(::empty) == true
+    }
+
+    /** A hidden stroke still contributes half its width to the text inset. */
+    fun hiddenTextOutlineInset(shape: XmlElement, style: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): Float {
+        val reference = style?.child(drawing, "lnRef") ?: return 0f
+        if (reference.attribute("", "idx") == "0") return 0f
+        val line = shape.child(wps, "spPr")?.child(drawing, "ln") ?: reject(shape, "Missing hidden text-frame outline")
+        val directWidth = line.attribute("", "w")?.toIntOrNull()
+        if (directWidth != null) return directWidth / 25_400f
+        val inherited = outline(reference, null, theme, colors, reject) ?: reject(line, "Missing hidden text-frame outline width")
+        return inherited.width / 2f
+    }
+
+    private fun hasDirectTextPaint(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
+        val paint = shape.child(wps, "spPr") ?: return false
         val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
-        if (!directFill || outline.attributes.isNotEmpty() ||
-            outline.elements().size != 1 || outline.child(drawing, "noFill")?.let(::empty) != true || hasText(outline) ||
-            body.child(drawing, "noAutofit")?.let(::empty) != true) return false
+        if (!directFill || !hasHiddenTextOutline(shape)) return false
+        if (!allowOutlineWidth && paint.child(drawing, "ln")?.attributes?.isNotEmpty() == true) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
         val paragraphs = content.elements()
         if (paragraphs.isEmpty() || paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" }) return false

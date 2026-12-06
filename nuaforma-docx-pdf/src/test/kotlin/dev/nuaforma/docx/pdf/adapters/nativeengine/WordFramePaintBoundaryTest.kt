@@ -127,7 +127,7 @@ class WordFramePaintBoundaryTest {
 
     private fun inactive(value: String): Boolean {
         val node = xml.read(value.toByteArray())
-        return WordFramePaint.hasInactiveShapeStyle(node.elements().single { it.name.localPart == "style" }, node)
+        return WordFramePaint.hasQualifiedShapeStyle(node.elements().single { it.name.localPart == "style" }, node)
     }
 
     private fun element(value: String): XmlElement =

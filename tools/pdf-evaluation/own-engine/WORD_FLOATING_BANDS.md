@@ -26,6 +26,8 @@ A single explicit solid fill can override a valid saved theme fill reference in 
 
 `PdfPageBandsTest` checks the visible paint order and rejects an ambiguous stack. A4 and Letter Word exports matched the expected colors at all eighteen sampled points across the two rectangles and their overlap, including a header object explicitly placed behind another object.
 
+A fixed anchored text frame may hide its DrawingML outline with direct no-fill while retaining the line width from an embedded theme. An explicit width overrides the theme width. The line remains unpainted and adds half its width to the text inset on each side. In Word and native PDF/A-3b exports, a 1 pt theme line and a direct 1 pt override of a 3 pt theme line produced pixel-identical pairs within each exporter. The native text displacement relative to the zero-width control differed from Word by at most 0.10 pt per axis across the 1, 3 and 4 pt probes. See the [DrawingML outline](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.outline) and [line reference](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.linereference).
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.

@@ -185,7 +185,6 @@ class NativeTextFramePlacementTest {
             styled.replace(fill, "<a:noFill/>"),
             styled.replace(directColor, ""),
             styled.replace("""<a:fillRef idx="1">""", """<a:fillRef idx="4">"""),
-            styled.replace("""<a:lnRef idx="0">""", """<a:lnRef idx="2">"""),
             styled.replace("""<a:effectRef idx="0">""", """<a:effectRef idx="1">"""),
         )) {
             rejected(document.replace(floating, active), "Unsupported shape content")
@@ -295,23 +294,7 @@ class NativeTextFramePlacementTest {
             .replace("<wps:bodyPr ", """<wps:bodyPr fromWordArt="0" """)
         val payload = document.replace(floating, rectangle)
             .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_OUTLINE</w:t></w:r></w:p>")
-        val themePart = "word/theme/theme1.xml"
-        val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
-        val line = """<a:ln w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
-            """</a:solidFill><a:prstDash val="solid"/></a:ln>"""
-        val theme = PdfFixture.unzip(template).getValue(themePart).decodeToString()
-            .replace(Regex("""<a:accent1>.*?</a:accent1>""", RegexOption.DOT_MATCHES_ALL), """<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>""")
-            .replace(Regex("""<a:lnStyleLst>.*?</a:lnStyleLst>""", RegexOption.DOT_MATCHES_ALL), "<a:lnStyleLst>$line$line$line</a:lnStyleLst>")
-        val types = "[Content_Types].xml"
-        val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
-        val relationships = "word/_rels/document.xml.rels"
-        val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
-        fun model(xml: String, themeXml: String = theme) = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-            .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to themeXml.toByteArray(),
-                types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
-                relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))
-
-        val outlined = model(payload)
+        val outlined = readWithThemeOutline(payload, 25_400)
         val box = outlined.blocks.filterIsInstance<PdfTextBox>().single()
         assertEquals(PdfBorder(2f, PdfColor(28, 51, 78)), box.border)
         assertNull(box.fill)
@@ -328,12 +311,59 @@ class NativeTextFramePlacementTest {
             assertEquals(1, pdf.numberOfPages)
             assertTrue(PDFStreamParser(pdf.getPage(0)).parse().any { it is Operator && it.name == "re" })
         }
-        val unpainted = model(payload.replace(outline, colorReference("lnRef", "0", "accent1"))).blocks.filterIsInstance<PdfTextBox>().single()
+        val unpainted = readWithThemeOutline(payload.replace(outline, colorReference("lnRef", "0", "accent1")), 25_400)
+            .blocks.filterIsInstance<PdfTextBox>().single()
         assertNull(unpainted.border)
         assertEquals(PdfBoxWrap.BOTH, unpainted.wrap)
         assertEquals("Dashed frame strokes are not qualified", assertThrows(NativeDocxReadException::class.java) {
-            model(payload, theme.replace("""val="solid"""", """val="dash""""))
+            readWithThemeOutline(payload, 25_400, dash = "dash")
         }.message)
+    }
+
+    @Test
+    fun `a hidden rectangular outline can inherit its inset or override it directly`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val direct = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), noOutline)
+        val insetReference = """<a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef>"""
+        val style = """<wps:style>$insetReference
+            <a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+            <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"/></wps:style>"""
+        val payload = document.replace(floating, direct.replace("<wps:txbx>", "$style<wps:txbx>"))
+        val baseline = read(document.replace(floating, direct))
+
+        for ((width, directWidth) in listOf(12_700 to null, 38_100 to null, 50_800 to 12_700, 50_800 to 0)) {
+            val xml = if (directWidth == null) payload else payload.replace(noOutline, """<a:ln w="$directWidth"><a:noFill/></a:ln>""")
+            val box = readWithThemeOutline(xml, width).blocks.filterIsInstance<PdfTextBox>().single()
+            val inset = (directWidth ?: width) / 25_400f
+            assertNull(box.border)
+            assertEquals(PdfMargins(baseline.padding.top + inset, baseline.padding.right + inset,
+                baseline.padding.bottom + inset, baseline.padding.left + inset), box.padding)
+            assertEquals(baseline.paragraphs.single().runs, box.paragraphs.single().runs)
+        }
+
+        rejected(payload, "Theme outline requires an embedded document theme")
+        rejected(payload.replace(noOutline, """<a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"""),
+            "Unsupported shape content")
+        rejected(payload.replace("""val="50000"""", """val="100001""""), "Unsupported shape content")
+        rejected(payload.replace(noOutline, """<a:ln w="50801"><a:noFill/></a:ln>"""), "Unsupported shape content")
+    }
+
+    private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid"): PdfDocument {
+        val themePart = "word/theme/theme1.xml"
+        val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
+        val line = """<a:ln w="$width" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
+            """</a:solidFill><a:prstDash val="$dash"/></a:ln>"""
+        val theme = PdfFixture.unzip(template).getValue(themePart).decodeToString()
+            .replace(Regex("""<a:accent1>.*?</a:accent1>""", RegexOption.DOT_MATCHES_ALL), """<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>""")
+            .replace(Regex("""<a:lnStyleLst>.*?</a:lnStyleLst>""", RegexOption.DOT_MATCHES_ALL), "<a:lnStyleLst>$line$line$line</a:lnStyleLst>")
+        val types = "[Content_Types].xml"
+        val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
+        val relationships = "word/_rels/document.xml.rels"
+        val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
+        return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to theme.toByteArray(),
+                types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
+                relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))
     }
 
     @Test

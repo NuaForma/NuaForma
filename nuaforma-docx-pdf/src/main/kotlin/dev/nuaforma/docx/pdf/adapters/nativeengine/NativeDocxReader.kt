@@ -3216,10 +3216,10 @@ internal class NativeDocxReader(
             val outlinedRectangle = square != null && bodyOwner != null && unlabelled
             val shapeChildren = if (plainBackdrop || outlinedRectangle) setOf("cNvSpPr", "spPr", "style", "bodyPr")
                 else setOf("cNvSpPr", "spPr", "txbx", "bodyPr")
-            val inactiveStyle = if (plainBackdrop || outlinedRectangle || inline) null else shape.elements()
+            val qualifiedStyle = if (plainBackdrop || outlinedRectangle || inline) null else shape.elements()
                 .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                ?.takeIf { WordFramePaint.hasInactiveShapeStyle(it, shape) }
-            val contentChildren = shape.elements().filterNot { it === inactiveStyle }
+                ?.takeIf { WordFramePaint.hasQualifiedShapeStyle(it, shape) }
+            val contentChildren = shape.elements().filterNot { it === qualifiedStyle }
             check(contentChildren.size == shapeChildren.size &&
                 contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
             val nonvisual = one(shape, wps, "cNvSpPr")
@@ -3338,12 +3338,19 @@ internal class NativeDocxReader(
                 return null
             }
 
+            val outlineInset = WordFramePaint.hiddenTextOutlineInset(shape, qualifiedStyle, theme, themeColors) { origin, message ->
+                source.current = origin
+                throw source.failure(message, provenance[origin] ?: activePart)
+            }
+
             fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
                 wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
                 source.current = node
                 val padding = if (outlinedRectangle) PdfMargins(0f, 0f, 0f, 0f)
-                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700, numeric(bodyProps.attribute("", "rIns")) / 12700,
-                        numeric(bodyProps.attribute("", "bIns")) / 12700, numeric(bodyProps.attribute("", "lIns")) / 12700)
+                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700 + outlineInset,
+                        numeric(bodyProps.attribute("", "rIns")) / 12700 + outlineInset,
+                        numeric(bodyProps.attribute("", "bIns")) / 12700 + outlineInset,
+                        numeric(bodyProps.attribute("", "lIns")) / 12700 + outlineInset)
                 val vertical = when (bodyProps.attribute("", "anchor")) {
                     null, "t" -> PdfVerticalAlignment.TOP
                     "ctr" -> PdfVerticalAlignment.CENTER
