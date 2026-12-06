@@ -271,6 +271,31 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `full-width wrapping anchors clear colliding body paragraphs and ordinary tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_500))
+        val xml = parts.getValue(part).decodeToString()
+            .replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="437"""")
+        val carrier = paragraph("AFTER_TABLE")
+        val ordinaryTable = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr>${cell(4000, "WRAP_BELOW")}</w:tr></w:tbl>"""
+        for (follower in listOf(paragraph("WRAP_BELOW"), ordinaryTable)) {
+            val source = PdfFixture.zip(parts + (part to xml.replace(carrier, carrier + follower).toByteArray()))
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source)
+            assertTrue(model.blocks.filterIsInstance<PdfTable>().first().fullWidthAnchorWrap)
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE|WRAP_BELOW"))
+                assertTrue(markers.getValue("AFTER_TABLE").y < markers.getValue("FIRST_CELL").y)
+                assertTrue(markers.getValue("WRAP_BELOW").y >= markers.getValue("FIRST_CELL").y + 13.9f)
+            }
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()

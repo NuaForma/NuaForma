@@ -60,7 +60,8 @@ internal object DocumentTransforms {
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
                         .withExactHeight(row.exactHeight)
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace))
+                    .withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace)
+                    .withFullWidthAnchorWrap(block.fullWidthAnchorWrap))
                 }
             }
         }

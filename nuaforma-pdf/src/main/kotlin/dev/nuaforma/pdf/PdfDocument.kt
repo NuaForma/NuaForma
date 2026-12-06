@@ -355,7 +355,8 @@ class PdfTable private constructor(
     val preferredWidth: PdfPreferredWidth?, overflow: TableOptions,
 ) : PdfBlock {
     private class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
-        val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false)
+        val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
+        val fullWidthAnchorWrap: Boolean = false)
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -376,12 +377,15 @@ class PdfTable private constructor(
     /** Keep following body content below the anchored table rather than flowing independently of its height. */
     val reserveAnchoredTableSpace: Boolean = overflow.reserveAnchoredTableSpace
 
+    /** A positioned table covering the body column may admit flow above and below it. */
+    val fullWidthAnchorWrap: Boolean = overflow.fullWidthAnchorWrap
+
     /** Alignment is resolved after width negotiation; leftIndent remains an offset from that origin. */
     fun withAlignment(value: PdfTableAlignment): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(rightOverflow, value, textRelativeTopOffset, reserveAnchoredTableSpace))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(rightOverflow, value, textRelativeTopOffset, reserveAnchoredTableSpace, fullWidthAnchorWrap))
 
     fun withRightOverflow(points: Float): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(points, alignment, textRelativeTopOffset, reserveAnchoredTableSpace))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(points, alignment, textRelativeTopOffset, reserveAnchoredTableSpace, fullWidthAnchorWrap))
 
     fun withTextRelativeTopOffset(points: Float?): PdfTable =
         withTextRelativeTopOffset(points, reserveAnchoredTableSpace && points != null)
@@ -390,7 +394,13 @@ class PdfTable private constructor(
         require(points != null || !reserveFlowSpace) { "Flow space requires a positioned table" }
         if (points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
-            semantics, preferredWidth, TableOptions(rightOverflow, alignment, points, reserveFlowSpace))
+            semantics, preferredWidth, TableOptions(rightOverflow, alignment, points, reserveFlowSpace, fullWidthAnchorWrap && points != null && !reserveFlowSpace))
+    }
+
+    fun withFullWidthAnchorWrap(enabled: Boolean): PdfTable {
+        if (enabled == fullWidthAnchorWrap) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, TableOptions(rightOverflow, alignment, textRelativeTopOffset, reserveAnchoredTableSpace, enabled))
     }
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
@@ -410,6 +420,9 @@ class PdfTable private constructor(
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }
         require(textRelativeTopOffset == null || textRelativeTopOffset.isFinite() && textRelativeTopOffset in 0f..14_400f &&
             widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) { "Invalid text-relative table position" }
+        require(!fullWidthAnchorWrap || textRelativeTopOffset != null && !reserveAnchoredTableSpace) {
+            "Full-width anchor wrap requires positioned flow without reserved height"
+        }
         if (this.rows.any { it.continuationParagraph != null }) {
             val origin = this.rows.first().cells.singleOrNull()
             require(this.columnWidths.size == 1 && this.rows.size == 2 && this.rows.last().continuationParagraph != null &&

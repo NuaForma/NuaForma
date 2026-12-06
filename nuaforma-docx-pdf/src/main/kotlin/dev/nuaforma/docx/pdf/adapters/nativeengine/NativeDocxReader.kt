@@ -3083,6 +3083,7 @@ internal class NativeDocxReader(
                     .withAlignment(alignment)
                     // Until the anchor starts, Word can retain body content above the wide centered table.
                     .withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
+                    .withFullWidthAnchorWrap(centeredOverhang > 0f)
         }
 
         fun readBox(pict: XmlElement, partRelations: Map<String, String>, fields: Boolean = false): PdfTextBox {

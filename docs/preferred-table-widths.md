@@ -117,6 +117,13 @@ its saved point widths match the complete grid. Four Word and native
 PDF/A-3b controls retained the same text order. The table marker's relative
 position differed by at most 0.84 pt horizontally and 0.04 pt vertically.
 
+When the anchored table covers the complete text column, a paragraph
+line or following ordinary table that would intersect it moves below it.
+Content that fits above the anchor retains its position. Three Word and
+native PDF/A-3b controls preserved the positions relative to preceding
+text within 0.08 pt vertically, including the case where an ordinary
+table starts immediately after a paragraph above the anchor.
+
 ## Optional hyphens in automatic cells
 
 An optional hyphen contributes to the minimum width only when its break is
