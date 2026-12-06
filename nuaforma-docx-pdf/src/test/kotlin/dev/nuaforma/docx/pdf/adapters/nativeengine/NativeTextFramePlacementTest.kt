@@ -434,6 +434,33 @@ class NativeTextFramePlacementTest {
         assertTrue(qualified.paragraphs.flatMap { it.runs }.filterIsInstance<PdfTextRun>().all { it.text.isBlank() })
     }
 
+    @Test
+    fun `rounded shape retains printable corners and adjusts the text rectangle`() {
+        val ordinary = read(document)
+        val shortSide = minOf(ordinary.width, ordinary.height)
+        val baseline = ordinary.padding
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        val rounded = floating.replace("""prst="rect"""", """prst="roundRect"""")
+        for ((adjustment, factor) in listOf(null to 0.16667f, 0 to 0f, 25_000 to .25f)) {
+            val shape = if (adjustment == null) rounded else rounded.replace("<a:avLst/>",
+                """<a:avLst><a:gd name="adj" fmla="val $adjustment"/></a:avLst>""")
+            val xml = document.replace(floating, shape)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(shortSide * factor, box.cornerRadius, .001f)
+            val adjustmentInset = box.cornerRadius * 0.29289f + (ordinary.border?.width ?: 0f) / 2f
+            assertEquals(baseline.left + adjustmentInset, box.padding.left, .001f)
+            assertEquals(baseline.top + adjustmentInset, box.padding.top, .001f)
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                val drawsCurves = PDFStreamParser(pdf.getPage(0)).parse().filterIsInstance<Operator>().any { it.name == "c" }
+                assertEquals(factor != 0f, drawsCurves)
+            }
+        }
+        val badFormula = rounded.replace("<a:avLst/>", """<a:avLst><a:gd name="adj" fmla="val 50001"/></a:avLst>""")
+        rejected(document.replace(floating, badFormula), "Invalid rounded rectangle corner value")
+    }
+
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
         fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
         val themePart = "word/theme/theme1.xml"

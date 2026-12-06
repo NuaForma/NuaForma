@@ -126,7 +126,7 @@ internal object PageBandObjects {
         val top = headerOrigin + box.top
         val bottom = top + box.height
         return box.anchor == PdfBoxAnchor.PARAGRAPH && box.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
-            box.wrap == PdfBoxWrap.NONE && box.rotation == 0f && box.autoFit == null && box.border == null &&
+            box.wrap == PdfBoxWrap.NONE && box.rotation == 0f && box.autoFit == null && box.border == null && box.cornerRadius == 0f &&
             box.fill != null && (box.semantics == null || box.semantics.role == PdfSemanticRole.FRAME &&
                 box.semantics.parentId == null) && box.left in -72f..0f && top in -1f..0f &&
             box.left + box.width in (page.width - .001f)..(page.width + 72f) && bottom in 1f..(page.height / 4f) &&

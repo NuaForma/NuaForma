@@ -3247,7 +3247,11 @@ internal class NativeDocxReader(
             check(origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0", "Unsupported local transform")
             val size = one(transform, drawing, "ext")
             val geometry = one(props, drawing, "prstGeom")
-            check(size.attributes == extent.attributes && geometry.attribute("", "prst") == "rect", "Inconsistent frame geometry")
+            val rounding = if (geometry.attribute("", "prst") == "roundRect") {
+                WordFramePaint.roundedCornerScale(geometry) { origin, message -> source.current = origin; reject(message) }
+            } else null
+            check(size.attributes == extent.attributes && (geometry.attribute("", "prst") == "rect" || rounding != null),
+                "Inconsistent frame geometry")
             if (outlinedRectangle) {
                 source.current = geometry
                 val adjustments = one(geometry, drawing, "avLst")
@@ -3261,6 +3265,11 @@ internal class NativeDocxReader(
             val autoFit = if (plainBackdrop) null else WordFrameTextMetadata.validate(bodyProps, rotation == 0f) { origin, message ->
                 source.current = origin
                 reject(message)
+            }
+            if (rounding != null) {
+                source.current = geometry
+                check(!inline && !plainBackdrop && !outlinedRectangle && wrapped == null && autoFit == null && rotation == 0f,
+                    "Rounded rectangles require a fixed anchored frame without wrap")
             }
             if (autoFit == null && !plainBackdrop) {
                 source.current = bodyProps
@@ -3351,16 +3360,19 @@ internal class NativeDocxReader(
                 return null
             }
 
-            val outlineInset = textOutline?.inset ?: hiddenCompoundInset ?: 0f
+            val cornerRadius = (rounding ?: 0f) * minOf(width, height)
+            // The preset text rectangle follows the diagonal tangent inside each corner.
+            val cornerInset = cornerRadius * 0.29289f
+            val outlineInset = textOutline?.inset ?: hiddenCompoundInset ?: if (rounding != null) (border?.width ?: 0f) / 2f else 0f
 
             fun frame(left: Float, top: Float, placement: PdfBoxAnchor,
                 wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
                 source.current = node
                 val padding = if (outlinedRectangle) PdfMargins(0f, 0f, 0f, 0f)
-                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700 + outlineInset,
-                        numeric(bodyProps.attribute("", "rIns")) / 12700 + outlineInset,
-                        numeric(bodyProps.attribute("", "bIns")) / 12700 + outlineInset,
-                        numeric(bodyProps.attribute("", "lIns")) / 12700 + outlineInset)
+                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700 + outlineInset + cornerInset,
+                        numeric(bodyProps.attribute("", "rIns")) / 12700 + outlineInset + cornerInset,
+                        numeric(bodyProps.attribute("", "bIns")) / 12700 + outlineInset + cornerInset,
+                        numeric(bodyProps.attribute("", "lIns")) / 12700 + outlineInset + cornerInset)
                 val vertical = when (bodyProps.attribute("", "anchor")) {
                     null, "t" -> PdfVerticalAlignment.TOP
                     "ctr" -> PdfVerticalAlignment.CENTER
@@ -3371,6 +3383,7 @@ internal class NativeDocxReader(
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
                 return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
+                    .withCornerRadius(cornerRadius)
             }
 
             if (inlineHost != null) {

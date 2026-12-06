@@ -46,7 +46,8 @@ internal object DocumentTransforms {
                     block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, metadata(block, key, PdfSemanticRole.FRAME))
                     .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
                     .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
-                    .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets).withAnchorParagraph(block.anchorParagraphId))
+                    .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets).withAnchorParagraph(block.anchorParagraphId)
+                    .withCornerRadius(block.cornerRadius))
                 }
                 is PdfTable -> {
                     if (block.textRelativeTopOffset != null && (scope != Scope.BODY || document.flow == null))

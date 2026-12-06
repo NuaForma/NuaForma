@@ -34,6 +34,8 @@ A fixed rectangular frame can paint its embedded solid theme outline when it has
 
 A fixed anchored text frame may explicitly hide a double outline with no-fill while retaining the stored width, standard miter and empty end markers. The text inset is half the stored outline width on each side. A visible double outline remains outside this profile. An empty anchored text box preserves its fill even when its saved font reference cannot affect visible text. The 6 pt hidden stroke moved the marker by approximately 3 pt on each axis in Word and native PDF/A-3b. The empty frame with and without its font reference rendered pixel-identically within each exporter.
 
+Fixed, unrotated anchored rectangles with no surrounding text wrap may use the DrawingML rounded rectangle preset. The converter keeps the default corner adjustment or one literal corner adjustment and applies the preset's inset to the text area. The corner radius survives the PDF model's layout transformations and applies to the fill and outline. In the native PDF/A-3b checks, a zero adjustment reproduced the ordinary rectangle exactly. Three nonzero adjustments visibly changed the corners and moved the text to within 0.16 pt per axis of the relative displacement in Word.
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.

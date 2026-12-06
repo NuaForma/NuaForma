@@ -313,16 +313,42 @@ internal object PdfBoxWriter {
                                 }
                                 is PositionedRectangle -> {
                                     if (element.paragraph != null) continue
+                                    val x = element.x
+                                    val y = canvasHeight - element.top - element.height
+                                    fun outline() {
+                                        val radius = element.cornerRadius
+                                        if (radius == 0f) {
+                                            command("re", number(x), number(y), number(element.width), number(element.height))
+                                            return
+                                        }
+                                        val right = x + element.width
+                                        val top = y + element.height
+                                        val joining = radius * 0.5522848f
+                                        fun line(px: Float, py: Float) = command("l", number(px), number(py))
+                                        fun arc(x1: Float, y1: Float, x2: Float, y2: Float, px: Float, py: Float) =
+                                            command("c", number(x1), number(y1), number(x2), number(y2), number(px), number(py))
+
+                                        command("m", number(x + radius), number(y))
+                                        line(right - radius, y)
+                                        arc(right - radius + joining, y, right, y + radius - joining, right, y + radius)
+                                        line(right, top - radius)
+                                        arc(right, top - radius + joining, right - radius + joining, top, right - radius, top)
+                                        line(x + radius, top)
+                                        arc(x + radius - joining, top, x, top - radius + joining, x, top - radius)
+                                        line(x, y + radius)
+                                        arc(x, y + radius - joining, x + radius - joining, y, x + radius, y)
+                                        command("h")
+                                    }
                                     command("q")
                                     element.fill?.let { color ->
                                         command("rg", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
-                                        command("re", number(element.x), number(canvasHeight - element.top - element.height), number(element.width), number(element.height))
+                                        outline()
                                         command("f")
                                     }
                                     element.border?.let { border ->
                                         command("RG", number(border.color.red / 255f), number(border.color.green / 255f), number(border.color.blue / 255f))
                                         command("w", number(border.width))
-                                        command("re", number(element.x), number(canvasHeight - element.top - element.height), number(element.width), number(element.height))
+                                        outline()
                                         command("S")
                                     }
                                     command("Q")

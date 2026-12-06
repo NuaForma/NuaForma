@@ -115,6 +115,24 @@ internal object WordFramePaint {
             body.child(drawing, "spAutoFit")?.let(::empty) == true
     }
 
+    fun roundedCornerScale(geometry: XmlElement, reject: (XmlElement, String) -> Nothing): Float {
+        if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != "roundRect" || hasText(geometry))
+            reject(geometry, "Invalid preset rounded rectangle")
+        val adjustments = geometry.child(drawing, "avLst")
+        if (geometry.elements().isEmpty()) return 0.16667f
+        if (adjustments == null || geometry.elements().size != 1 || adjustments.attributes.isNotEmpty() || hasText(adjustments))
+            reject(geometry, "Invalid rounded rectangle adjustment list")
+        if (adjustments.elements().isEmpty()) return 0.16667f
+        val guide = adjustments.child(drawing, "gd")
+        if (guide == null || adjustments.elements().size != 1 || guide.elements().isNotEmpty() || hasText(guide) ||
+            guide.attributes.size != 2 || guide.attribute("", "name") != "adj")
+            reject(adjustments, "Rounded rectangles support one corner adjustment")
+        val value = guide.attribute("", "fmla")?.let { Regex("val ([0-9]{1,5})").matchEntire(it) }
+        val raw = value?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..50_000 }
+            ?: reject(guide, "Invalid rounded rectangle corner value")
+        return raw / 100_000f
+    }
+
     fun hiddenCompoundInset(line: XmlElement): Float? {
         val width = line.attribute("", "w")?.takeIf { it.matches(Regex("[0-9]{1,5}")) }?.toIntOrNull() ?: return null
         if (width !in 0..76_200 || line.attributes.size != 2 || line.attribute("", "cmpd") != "dbl" || hasText(line)) return null

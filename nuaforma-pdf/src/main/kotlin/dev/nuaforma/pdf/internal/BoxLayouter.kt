@@ -75,7 +75,9 @@ internal object BoxLayouter {
         }
         val local = PageLayouter.layout(PdfDocument(PdfPage(resolved.width, layoutHeight,
             padding.copy(top = padding.top + extra, bottom = 0f)), resolved.paragraphs), measurer)
-        val elements = listOf(PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border)) + local.elements
+        val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
+            cornerRadius = resolved.cornerRadius)
+        val elements = listOf(outline) + local.elements
         return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight)
     }
 
