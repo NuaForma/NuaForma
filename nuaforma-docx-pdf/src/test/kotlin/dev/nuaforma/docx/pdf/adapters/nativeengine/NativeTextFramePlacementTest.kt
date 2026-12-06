@@ -481,19 +481,30 @@ class NativeTextFramePlacementTest {
         val firstHost = host(upper)
         val secondHost = host(lower, "<w:r><w:t>Body after frames</w:t></w:r>")
         val body = Regex("""<w:body>.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)
-        val xml = document.replace(body) { "<w:body>$firstHost$secondHost$section</w:body>" }
-        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-            .read(PdfFixture.zip(source + (part to xml.toByteArray())))
-        val frames = model.blocks.take(2).filterIsInstance<PdfTextBox>()
-        val (first, second) = frames
-        assertEquals(model.page.margins.top, first.top)
-        assertEquals(first.top + first.height, second.top)
-        assertEquals(first.left, second.left)
-        assertEquals(PdfDrawingLayer.BACKGROUND, second.drawingOrder?.layer)
-        assertTrue(frames.all { it.anchor == PdfBoxAnchor.PAGE && it.wrap == PdfBoxWrap.TOP_BOTTOM })
-        val paragraphs = model.blocks.drop(2).filterIsInstance<PdfParagraph>()
-        assertEquals(2, paragraphs.size)
-        assertEquals("Body after frames", paragraphs.last().runs.filterIsInstance<PdfTextRun>().single().text)
+        val stylesPart = "word/styles.xml"
+        val styles = source.getValue(stylesPart).decodeToString()
+        val outline = """<w:outlineLvl w:val="0"/>"""
+        val inheritedStyle = """<w:style w:type="paragraph" w:styleId="ProbeOutline">
+            <w:name w:val="Probe outline"/><w:pPr>$outline</w:pPr></w:style>"""
+        for (properties in listOf("", outline, """<w:pStyle w:val="ProbeOutline"/>""")) {
+            val leading = firstHost.replaceFirst("<w:p>", "<w:p><w:pPr>$properties</w:pPr>")
+            val xml = document.replace(body) { "<w:body>$leading$secondHost$section</w:body>" }
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + mapOf(
+                    part to xml.toByteArray(),
+                    stylesPart to styles.replace("</w:styles>", "$inheritedStyle</w:styles>").toByteArray(),
+                )))
+            val frames = model.blocks.take(2).filterIsInstance<PdfTextBox>()
+            val (first, second) = frames
+            assertEquals(model.page.margins.top, first.top)
+            assertEquals(first.top + first.height, second.top)
+            assertEquals(first.left, second.left)
+            assertEquals(PdfDrawingLayer.BACKGROUND, second.drawingOrder?.layer)
+            assertTrue(frames.all { it.anchor == PdfBoxAnchor.PAGE && it.wrap == PdfBoxWrap.TOP_BOTTOM })
+            val paragraphs = model.blocks.drop(2).filterIsInstance<PdfParagraph>()
+            assertEquals(2, paragraphs.size)
+            assertEquals("Body after frames", paragraphs.last().runs.filterIsInstance<PdfTextRun>().single().text)
+        }
     }
 
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",

@@ -38,6 +38,8 @@ Fixed, unrotated anchored rectangles with no surrounding text wrap may use the D
 
 A leading, unrotated fixed text frame centered on the Word text margins can reserve the full width of the body when the saved square wrap covers the complete text column. Its top follows the top text margin. Leading frames move down to clear an earlier frame if either one disallows overlap. Paint order remains independent of the reserved body space. In eight PDF/A-3b checks against Word, the frame markers matched within 0.20 pt per axis. The body displacement caused by the frames matched within 0.11 pt after comparison against corresponding no-frame controls. Those controls retained the existing difference in paragraph spacing.
 
+A blank paragraph hosting a leading margin frame can retain its direct or style-inherited outline level. The outline level does not make the paragraph visible or end the leading frame group. Word and native PDF/A-3b exports matched their corresponding no-outline controls pixel for pixel in both cases.
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.

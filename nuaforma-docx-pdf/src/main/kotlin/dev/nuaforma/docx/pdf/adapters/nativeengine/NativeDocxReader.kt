@@ -3718,7 +3718,7 @@ internal class NativeDocxReader(
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup) }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
-                            unprintedBand(listOf(paragraph))
+                            unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         placedBoxes + paragraph.copy(anchoredImages = images.map {
@@ -4486,9 +4486,10 @@ internal class NativeDocxReader(
         return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
     }
 
-    private fun unprintedBand(blocks: List<PdfBlock>): Boolean = blocks.all { block ->
+    private fun unprintedBand(blocks: List<PdfBlock>, allowOutlineMetadata: Boolean = false): Boolean = blocks.all { block ->
         block is PdfParagraph && block.borders == null && block.lines.isEmpty() && block.anchoredImages.isEmpty() &&
-            block.contents == null && block.listLabel == null && block.format.outlineLevel == null && block.runs.all { inline ->
+            block.contents == null && block.listLabel == null && (allowOutlineMetadata || block.format.outlineLevel == null) &&
+            block.runs.all { inline ->
                 inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
                     !inline.style.underline && !inline.style.strikethrough
             }
