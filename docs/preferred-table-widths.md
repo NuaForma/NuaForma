@@ -124,6 +124,14 @@ native PDF/A-3b controls preserved the positions relative to preceding
 text within 0.08 pt vertically, including the case where an ordinary
 table starts immediately after a paragraph above the anchor.
 
+A single text-relative table that almost fills the text column can use
+Word's default left margin or its explicit left margin alignment. The
+stored vertical offset and a resolved automatic grid are retained. For
+right alignment, a wide table can use the left margin while its right
+edge stays at the text margin. Both use the same flow exclusion as wide
+centered anchors. The adapter checks the outer border against both
+physical page edges.
+
 ## Optional hyphens in automatic cells
 
 An optional hyphen contributes to the minimum width only when its break is

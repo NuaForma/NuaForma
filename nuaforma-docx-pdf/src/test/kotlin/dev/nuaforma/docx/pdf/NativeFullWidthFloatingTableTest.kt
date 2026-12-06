@@ -296,6 +296,58 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `a full-width floating table defaults to the left margin and keeps its vertical offset`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 10))
+        val positioned = parts.getValue(part).decodeToString()
+            .replace("tblpY=\"1\"", "tblpY=\"149\"")
+            .replace("<w:tblOverlap w:val=\"never\"/>", "")
+            .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+            .replace(Regex("""<w:tblW w:w="[0-9]+" w:type="dxa"/>"""), """<w:tblW w:w="0" w:type="auto"/>""")
+        val input = PdfFixture.zip(parts + (part to positioned.toByteArray()))
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(0f, table.leftIndent)
+        assertEquals(7.4f, table.textRelativeTopOffset)
+        assertTrue(table.fullWidthAnchorWrap)
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+    }
+
+    @Test
+    fun `a right-anchored overwide table ends at the right margin with no clipping`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun input(spareTwips: Int): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val positioned = parts.getValue(part).decodeToString()
+                .replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+                .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+            return PdfFixture.zip(parts + (part to positioned.toByteArray()))
+        }
+        val source = input(-1_000)
+        val reader = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+        val table = reader.read(source).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-50f, table.leftIndent, .01f)
+        assertEquals(0f, table.rightOverflow)
+        assertTrue(table.fullWidthAnchorWrap)
+        Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x - 50f + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+        for (invalid in listOf(-4_000, 1_000)) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(invalid))
+            }
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()

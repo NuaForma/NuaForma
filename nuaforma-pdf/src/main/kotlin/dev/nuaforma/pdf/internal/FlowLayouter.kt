@@ -363,7 +363,8 @@ internal object FlowLayouter {
                             floatingTables[pages.lastIndex] = start..start + height
                             if (block.fullWidthAnchorWrap) {
                                 val right = measured.table.leftIndent + measured.table.columnWidths.sum()
-                                if (measured.table.leftIndent > .001f || right < width - .001f)
+                                // The qualified Word anchors reserve at least one point of side clearance.
+                                if (measured.table.leftIndent > .001f || right < width - 1.001f)
                                     fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width wrapping table must cover the text column")
                                 val exclusion = start to start + height
                                 wrappingTables[pages.lastIndex] = exclusion
