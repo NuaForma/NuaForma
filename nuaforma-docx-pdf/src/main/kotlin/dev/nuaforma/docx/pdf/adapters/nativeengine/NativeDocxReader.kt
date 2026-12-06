@@ -2960,16 +2960,21 @@ internal class NativeDocxReader(
                             cell.blocks.all { it is PdfParagraph }
                     }
                 }
+            val spareWidth = contentWidth - savedWidth
+            val centeredHalfOverhang = -spareWidth / 2f
+            val centeredOverhang = if (centeredFloating && centeredHalfOverhang > 0f && floatingOffset != null &&
+                centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
+                    page.margins.right - physicalIndent - halfBorder) && (!automaticLayout || savedCenteredWidth))
+                centeredHalfOverhang + physicalIndent else 0f
             if (position != null) {
                 source.current = position
-                val spareWidth = contentWidth - widths.sum()
                 val floating = body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
                 val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
                     ranges.any { (_, blocks) -> table in blocks }
                 val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
                     modernTableAlignment && alignment == PdfTableAlignment.LEFT && indent == 0f
                 val widthFits = when {
-                    centeredFloating -> spareWidth in 0f..24f || spareWidth in 24f..72f &&
+                    centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || spareWidth in 24f..72f &&
                         blankFlowToPageBreak(table)
                     floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
                     floatingOffset == null -> spareWidth in 0f..0.25f
@@ -3011,8 +3016,12 @@ internal class NativeDocxReader(
                 check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
                     "An overwide table cannot extend beyond the physical page")
             }
-            val fixedOverflow = if (depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth))
-                (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f) else 0f
+            val fixedOverflow = when {
+                centeredOverhang > 0f -> centeredOverhang
+                depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
+                    (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)
+                else -> 0f
+            }
             val savedCompoundTableWidth = savedWidth.takeIf {
                 compoundTable && automaticLayout && !naturalWidths && tableWidth?.value("type") == "auto" &&
                     tableWidth.value("w") == "0" && rows.all { row ->
@@ -3070,8 +3079,10 @@ internal class NativeDocxReader(
                     else -> PdfTableWidthPolicy.FIXED
                 },
                 preferredWidth = finalTableWidth)
-                    .withRightOverflow(maxOf(maxOf(legacyOverflow, fixedOverflow), savedGridOverflow, pageBandOverflow)).withAlignment(alignment)
-                    .withTextRelativeTopOffset(floatingOffset, centeredFloating)
+                    .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow))
+                    .withAlignment(alignment)
+                    // Until the anchor starts, Word can retain body content above the wide centered table.
+                    .withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
         }
 
         fun readBox(pict: XmlElement, partRelations: Map<String, String>, fields: Boolean = false): PdfTextBox {

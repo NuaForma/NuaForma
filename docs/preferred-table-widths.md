@@ -107,9 +107,15 @@ a source diagnostic.
 A centered table that reserves space in ordinary body flow can continue
 onto the next page. When its first row moves to a fresh page, the table
 keeps its starting offset. Once rows have already printed, continuation
-rows start at the normal top of the body area. The wider centered profile
-requires blank paragraphs followed by an explicit page break, so there is
-no visible text to wrap beside the table.
+rows start at the normal top of the body area. A centered table with larger
+side gaps inside the text column requires blank flow to an explicit page break.
+
+A centered text-relative table can extend into both margins when the grid
+and border fit within the physical page. Word retains ordinary body text
+that fits above its anchor. This also applies to an automatic table when
+its saved point widths match the complete grid. Four Word and native
+PDF/A-3b controls retained the same text order. The table marker's relative
+position differed by at most 0.84 pt horizontally and 0.04 pt vertically.
 
 ## Optional hyphens in automatic cells
 

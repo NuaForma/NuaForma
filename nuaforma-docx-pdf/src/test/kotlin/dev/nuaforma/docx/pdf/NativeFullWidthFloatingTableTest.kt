@@ -225,6 +225,52 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
+    @Test
+    fun `centered anchored tables can occupy both margins while staying within the physical page`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun input(spareTwips: Int, layout: String, bordered: Boolean = false): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val xml = parts.getValue(part).decodeToString()
+                .replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="437"""")
+                .replace("""<w:tblLayout w:type="fixed"/>""", """<w:tblLayout w:type="$layout"/>""")
+            val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+                """<w:$it w:val="single" w:sz="12" w:color="000000"/>"""
+            }
+            val styled = if (bordered) xml.replace("</w:tblPr>", "<w:tblBorders>$sides</w:tblBorders></w:tblPr>") else xml
+            return PdfFixture.zip(parts + (part to styled.toByteArray()))
+        }
+
+        for (layout in listOf("fixed", "autofit")) {
+            val source = input(-1_500, layout)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source)
+            val table = model.blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(-37.5f, table.leftIndent, .01f)
+            assertEquals(37.5f, table.rightOverflow, .01f)
+            assertEquals(21.8f, table.textRelativeTopOffset)
+            assertEquals(false, table.reserveAnchoredTableSpace)
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+                val before = markers.getValue("BEFORE_TABLE")
+                val first = markers.getValue("FIRST_CELL")
+                val after = markers.getValue("AFTER_TABLE")
+                assertEquals(before.x - 37.5f + table.cellMargins.left, first.x, .2f)
+                assertEquals(before.x, after.x, .01f)
+                assertTrue(after.y < first.y)
+            }
+        }
+        val borderedSource = input(-1_500, "autofit", bordered = true)
+        val bordered = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(borderedSource)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-36.75f, bordered.leftIndent, .01f)
+        assertEquals(38.25f, bordered.rightOverflow, .01f)
+        Loader.loadPDF(support.generate(borderedSource, "standard")).use { assertEquals(1, it.numberOfPages) }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(-4_000, "fixed"))
+        }
+    }
+
     private fun template(support: NativeWordFeatureSupport, floating: Boolean, full: Boolean,
         automatic: Boolean = false, spareTwips: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
