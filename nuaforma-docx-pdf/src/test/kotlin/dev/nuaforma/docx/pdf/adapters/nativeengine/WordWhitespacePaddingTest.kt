@@ -1,9 +1,12 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -25,6 +28,35 @@ class WordWhitespacePaddingTest {
         for (attribute in listOf("xml:space=\"invalid\"", "w:space=\"preserve\"", "space=\"preserve\"")) {
             val node = xml.read("""<w:t xmlns:w="$word" $attribute> content </w:t>""".toByteArray())
             assertThrows(NativeDocxReadException::class.java) { WordTextWhitespace.validateSource(node, context, ::reject) }
+        }
+    }
+
+    @Test
+    fun `left-to-right marks inside or between ordinary text runs retain visible text and destinations`() {
+        val parts = PdfFixture.parts()
+        val document = "word/document.xml"
+        val original = parts.getValue(document).decodeToString()
+        val body = """<w:p><w:r><w:t>Start&#x200E;</w:t></w:r><w:bookmarkStart w:id="1" w:name="detail"/>
+            <w:r><w:t>&#x200E;</w:t></w:r><w:r><w:t xml:space="preserve"> detail</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"""
+        parts[document] = (original.substringBefore("<w:body>") + "<w:body>" + body +
+            "<w:sectPr>" + original.substringAfter("<w:sectPr>")).toByteArray()
+        val model = NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+        val runs = (model.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("Start", " detail"), runs.map { it.text })
+        assertEquals("detail", runs.last().navigation?.destinations?.single()?.name)
+
+        parts[document] = parts.getValue(document).decodeToString().replace("<w:r><w:t>&#x200E;</w:t></w:r>",
+            """<w:r><w:rPr><w:sz w:val="64"/></w:rPr><w:t>&#x200E;</w:t></w:r>""").toByteArray()
+        val styled = NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+        val styledRuns = (styled.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>()
+        assertTrue(styledRuns.any { it.text == "\u200E" })
+    }
+
+    @Test
+    fun `other directional controls and right-to-left text prevent dropping direction marks`() {
+        for (text in listOf("abc&#x200E;&#x200F;", "abc&#x200E;&#x202E;", "&#x05D0;&#x200E;", "&#x0661;&#x200E;")) {
+            val paragraph = xml.read("""<w:p xmlns:w="$word"><w:r><w:t>$text</w:t></w:r></w:p>""".toByteArray())
+            assertFalse(WordAuthoringMetadata.supportsInertLeftToRightMarks(paragraph, context))
         }
     }
 

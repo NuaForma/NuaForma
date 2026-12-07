@@ -796,6 +796,18 @@ internal class NativeDocxReader(
             }
 
             val pendingDestinations = mutableListOf<PdfDestination>()
+            val inertLeftToRightMarks by lazy {
+                geometry.direction != PdfTextDirection.RIGHT_TO_LEFT && WordAuthoringMetadata.supportsInertLeftToRightMarks(paragraph, context)
+            }
+            val hasUnstyledVisibleText by lazy {
+                paragraph.elements().any { sibling ->
+                    sibling.name.namespaceURI == word && sibling.name.localPart == "r" && sibling.one("rPr") == null &&
+                        sibling.elements().any { text ->
+                            text.name.namespaceURI == word && text.name.localPart == "t" && text.children.filterIsInstance<XmlText>()
+                                .any { segment -> segment.text.any { it != '\u200E' && !it.isWhitespace() } }
+                        }
+                }
+            }
             var contents: PdfContents? = null
 
             var emittedTextRuns = 0
@@ -1107,7 +1119,13 @@ internal class NativeDocxReader(
                             "-"
                         } else {
                             check(item.elements().isEmpty(), "Invalid text node")
-                            WordTextWhitespace.visible(item, item.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                            val visible = WordTextWhitespace.visible(item, item.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                            if ('\u200E' !in visible || face.rtl == true || !inertLeftToRightMarks) visible else {
+                                val stripped = visible.replace("\u200E", "")
+                                // A differently styled mark-only run can change Word's automatic line height.
+                                if (stripped.isNotEmpty() || properties == null && storedFormat == null && hasUnstyledVisibleText) stripped
+                                else visible
+                            }
                         }
                         if (text.isEmpty()) return@mapNotNull null
                         check('\u00AD' !in text, "Use a Word soft-hyphen control for discretionary hyphenation")

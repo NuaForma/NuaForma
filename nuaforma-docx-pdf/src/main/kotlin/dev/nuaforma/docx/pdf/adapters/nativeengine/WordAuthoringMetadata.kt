@@ -1,5 +1,6 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
+import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 
@@ -270,4 +271,18 @@ internal object WordAuthoringMetadata {
                 setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC) }
         }
     } }
+
+    fun supportsInertLeftToRightMarks(paragraph: XmlElement, context: GenerationContext): Boolean =
+        paragraph.descendants().none { node ->
+            context.checkActive()
+            node.name.namespaceURI == W && node.name.localPart == "t" && node.children.filterIsInstance<XmlText>().any { text ->
+                text.text.codePoints().anyMatch { point ->
+                    point != 0x200E && (Character.getType(point) == Character.FORMAT.toInt() || when (Character.getDirectionality(point)) {
+                        Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+                        Character.DIRECTIONALITY_ARABIC_NUMBER -> true
+                        else -> false
+                    })
+                }
+            }
+        }
 }
