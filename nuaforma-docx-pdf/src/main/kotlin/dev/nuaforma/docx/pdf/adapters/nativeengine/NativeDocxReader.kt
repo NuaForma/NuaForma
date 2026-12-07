@@ -595,6 +595,16 @@ internal class NativeDocxReader(
         val defaultTables = definedTableStyles.filter { it.value("default") in setOf("1", "true", "on") }
         check(defaultTables.size <= 1, "Multiple default table styles are not qualified")
         val defaultTable = defaultTables.singleOrNull()?.value("styleId")
+        val ordinaryDefaultTable by lazy {
+            defaultTables.singleOrNull()?.elements()?.all { property ->
+                property.name.namespaceURI == word && when (property.name.localPart) {
+                    "name", "uiPriority", "semiHidden", "unhideWhenUsed" -> true
+                    "tblPr" -> property.elements().all { it.name.namespaceURI == word &&
+                        (it.name.localPart == "tblCellMar" || it.name.localPart == "tblInd" && it.value("w") == "0") }
+                    else -> false
+                }
+            } != false
+        }
         val hasDefaultCharacterStyle by lazy {
             styles.values.any { style -> style.value("type") == "character" &&
                 (style.value("default") in setOf("1", "true", "on") ||
@@ -1901,6 +1911,9 @@ internal class NativeDocxReader(
             source.current = table
             check(depth <= 1, "Only one nested table level is supported")
             children(table, setOf("tblPr", "tblGrid", "tr", "bookmarkEnd"))
+            if (modernTableAlignment && !fields && depth == 0 && ordinaryDefaultTable) {
+                WordTableOmittedGrid.trimUnpaintedOverwideTail(table, page.width, page.width - page.margins.left - page.margins.right)
+            }
             val properties = table.one("tblPr") ?: reject("Explicit table properties required")
             children(properties, setOf("tblStyle", "tblW", "tblInd", "jc", "tblLayout", "tblBorders", "tblCellMar", "tblLook",
                 "tblStyleRowBandSize", "tblStyleColBandSize", "shd", "tblpPr", "tblOverlap"))

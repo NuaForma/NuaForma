@@ -156,7 +156,7 @@ internal class WordThemeColors(
             "accent5" to "A02B93", "accent6" to "4EA72E", "hlink" to "467886", "folHlink" to "96607D",
         )
         private val drawingAliases = mapOf("bg1" to "lt1", "bg2" to "lt2", "tx1" to "dk1", "tx2" to "dk2")
-        private val cellPercentages = listOf(5, 10, 20, 25, 50, 75).associateBy { "pct$it" }
+        private val cellPercentages = listOf(5, 10, 15, 20, 25, 50, 75).associateBy { "pct$it" }
 
         fun drawingSlot(value: String): String? = drawingAliases[value] ?: value.takeIf { it in roles.values }
 

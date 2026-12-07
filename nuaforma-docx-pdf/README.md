@@ -400,7 +400,7 @@ A literal SET assignment may retain its result value for ordinary references whe
 
 An ordinary title sharing the opening field-code paragraph stays in its original place when the saved contents start in the next paragraph.
 
-Qualified percentage cell shading blends the stored RGB colors into Word's PDF shade.
+Qualified percentage cell shading, including 15% shading, blends the stored RGB colors into Word's PDF shade.
 
 A fixed Word grid may retain a subpoint column when its actual spanning cells all have room for their margins.
 
@@ -538,5 +538,7 @@ A plain empty paragraph immediately after the final table can stay on that page 
 A qualified full-width percentage table can preserve its saved physical grid and explicit cell borders when those borders take precedence over a redundant single or outset table outline. An empty continuation of a vertical merge uses the alignment of the cell that owns its content.
 
 A fixed body table with matching saved widths and a saved trailing omitted column can keep bounded mixed solid borders across horizontal and vertical spans. Both the inherited outline and direct cell strokes remain available to the shared border resolver.
+
+A left-aligned automatic table with a saved grid wider than the paper can retain its full visible prefix when the trailing slots are omitted or explicitly unpainted, empty cells. The renderer requires the saved cell widths and empty paragraph metrics to agree before excluding those slots from the print layout.
 
 Automatic table widths can measure a consecutive group of default tabs before or between ordinary text fields in a left-aligned or justified paragraph. Background shading retains the same spacing and follows the resolved tab advances. In a tab-only cell, plain tabs add no intrinsic width, and shaded tabs contribute width through the last shaded advance. Explicit stops, links, underlining and strikethrough remain outside this automatic-width qualification. When the first default tab on an ordinary text line points past the right edge, its field can continue at a default stop on the following line. The tab background moves with the field. A shaded tab at the paragraph end can occupy a continuation line on its own. If an overflowing tab precedes a manual line break, the break still starts the following line.

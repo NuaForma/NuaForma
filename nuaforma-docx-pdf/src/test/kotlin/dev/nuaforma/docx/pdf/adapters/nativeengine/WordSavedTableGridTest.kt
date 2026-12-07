@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,6 +11,33 @@ import org.junit.jupiter.api.Test
 class WordSavedTableGridTest {
     private val xml = ConversionXml(GenerationContext())
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+    @Test
+    fun `only empty unpainted overwide tail cells with matching row metrics are discarded`() {
+        val border = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+            """<w:$it w:val="single" w:sz="4"/>"""
+        }
+        val nil = listOf("top", "bottom", "right").joinToString("") { """<w:$it w:val="nil"/>""" }
+        val blank = """<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:rFonts/><w:sz w:val="22"/></w:rPr></w:pPr></w:p>"""
+        val tail = """<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:tcBorders>$nil</w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:tcPr>$blank</w:tc>"""
+        val regular = cell(1600) + cell(2400).replace("<w:p/>", blank)
+        fun table(tailCell: String): XmlElement = xml.read("""<w:tbl xmlns:w="$word"><w:tblPr><w:tblW w:w="5000" w:type="dxa"/><w:tblBorders>$border</w:tblBorders></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="2400"/><w:gridCol w:w="1000"/></w:tblGrid>
+            <w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="1000" w:type="dxa"/></w:trPr>$regular</w:tr>
+            <w:tr>$regular$tailCell</w:tr></w:tbl>""".toByteArray())
+        fun columns(table: XmlElement) = table.elements().single { it.name.localPart == "tblGrid" }.elements().size
+
+        val valid = table(tail)
+        WordTableOmittedGrid.trimUnpaintedOverwideTail(valid, 230f, 200f)
+        assertEquals(2, columns(valid))
+        assertEquals(listOf(2, 2), valid.elements().filter { it.name.localPart == "tr" }.map { it.elements().size })
+        for (invalid in listOf(tail.replace("w:fill=\"auto\"", "w:fill=\"FF0000\""),
+            tail.replace("</w:p>", "<w:r><w:t>Visible</w:t></w:r></w:p>"), tail.replace("w:val=\"22\"", "w:val=\"24\""))) {
+            val source = table(invalid)
+            WordTableOmittedGrid.trimUnpaintedOverwideTail(source, 230f, 200f)
+            assertEquals(3, columns(source))
+        }
+    }
 
     @Test
     fun `proportional column scaling requires equal outer spans and consistent complete interior rows`() {
