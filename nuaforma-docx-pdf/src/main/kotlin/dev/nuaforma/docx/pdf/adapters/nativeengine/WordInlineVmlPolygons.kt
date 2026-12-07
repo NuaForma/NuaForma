@@ -12,9 +12,12 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfImage
 import dev.nuaforma.pdf.PdfAnchoredImage
 import dev.nuaforma.pdf.PdfBoxAnchor
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfDrawingOrder
 import dev.nuaforma.pdf.PdfImageWrap
+import dev.nuaforma.pdf.PdfLineDrawing
+import dev.nuaforma.pdf.PdfLineStroke
 import dev.nuaforma.pdf.PdfPage
 import java.awt.Color
 import java.awt.RenderingHints
@@ -43,7 +46,8 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
 
         fun matchesHeader(picture: XmlElement): Boolean =
             picture.name == QName(word, "pict") && picture.elements().singleOrNull()?.let { group ->
-                group.name == QName(vml, "group") && group.elements().firstOrNull()?.name == QName(vml, "rect") &&
+                group.name == QName(vml, "group") &&
+                    group.elements().dropWhile { it.name == QName(vml, "line") }.firstOrNull()?.name == QName(vml, "rect") &&
                     group.attribute("", "style")?.contains("mso-position-vertical-relative:page") == true
             } == true
 
@@ -53,7 +57,9 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
 
     private data class ViewBox(val x: Int, val y: Int, val width: Int, val height: Int)
     private data class PaintedPath(val fill: Color, val path: Path2D.Double)
-    private val savedHeaders = mutableMapOf<Pair<XmlElement, Boolean>, List<PdfAnchoredImage>>()
+    data class HeaderArt(val images: List<PdfAnchoredImage>, val edge: PdfLineDrawing?)
+
+    private val savedHeaders = mutableMapOf<Pair<XmlElement, Boolean>, HeaderArt>()
     private var pixels = 0L
     private var bytes = 0L
 
@@ -78,14 +84,14 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     fun readHeader(picture: XmlElement, page: PdfPage, inspect: Boolean, png: (String) -> ByteArray?,
-                   reject: (XmlElement, String) -> Nothing): List<PdfAnchoredImage> {
+                   reject: (XmlElement, String) -> Nothing): HeaderArt {
         val group = picture.elements().single()
         val css = style(group, reject)
         if (!matchesHeader(picture) || picture.attributes.isNotEmpty() || !blank(picture) ||
             !attributes(group, "style", "coordorigin", "coordsize") || !blank(group) ||
             css.keys != setOf("position", "margin-left", "margin-top", "width", "height", "z-index",
                 "mso-position-horizontal-relative", "mso-position-vertical-relative") || css["position"] != "absolute" ||
-            css["margin-left"] != "0pt" || css["margin-top"] != "0pt" ||
+            css["margin-left"] !in setOf("0pt", ".0pt") || css["margin-top"] != "0pt" ||
             listOf("horizontal", "vertical").any { css["mso-position-$it-relative"] != "page" }) {
             reject(group, "Unsupported page-relative VML header group")
         }
@@ -104,37 +110,49 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         val view = viewBox(group, reject)
         val children = group.elements()
         val wrap = children.last()
-        if (children.size !in 3..7 || wrap.name != QName(word10, "wrap") ||
+        if (children.size !in 3..10 || wrap.name != QName(word10, "wrap") ||
             wrap.attributes != mapOf(QName("type") to "none") || wrap.elements().isNotEmpty() || !blank(wrap)) {
             reject(group, "VML header group requires unwrapped artwork")
         }
-        val background = children.first()
+        val line = children.first().takeIf { it.name == QName(vml, "line") }
+        val background = children[if (line == null) 0 else 1]
         val fill = background.elements().singleOrNull()
         if (background.name != QName(vml, "rect") ||
             !attributes(background, "style", "filled", "fillcolor", "stroked") || !blank(background) ||
             background.attribute("", "filled") !in setOf("true", "t") ||
             background.attribute("", "stroked") !in setOf("false", "f") ||
             fill?.name != QName(vml, "fill") || fill.attributes != mapOf(QName("type") to "solid") ||
-            fill.elements().isNotEmpty() || !blank(fill) ||
-            placement(background, view, reject) != ViewBox(0, 0, view.width, view.height)) {
+            fill.elements().isNotEmpty() || !blank(fill)) {
             reject(background, "VML header group requires a solid background rectangle")
         }
-        val shape = children[1]
-        if (shape.name != QName(vml, "shape")) reject(shape, "VML header polygon required")
-        var pointCount = 0
-        val polygon = paintedPath(shape, view, reject, implicitClose = true) {
-            if (++pointCount > 512) reject(shape, "VML polygon point budget exceeded")
-        }
+        val rectangle = placement(background, view, reject)
+        if (rectangle.x != 0 || rectangle.y != 0 || rectangle.height != view.height ||
+            (view.width - rectangle.width) * width / view.width > .301f)
+            reject(background, "VML header background does not cover its group")
+        val edge = line?.let { readHeaderEdge(it, background, view, width, height, reject) }
         val canvas = Path2D.Double().apply {
             moveTo(0.0, 0.0)
-            lineTo(view.width.toDouble(), 0.0)
-            lineTo(view.width.toDouble(), view.height.toDouble())
-            lineTo(0.0, view.height.toDouble())
+            lineTo(rectangle.width.toDouble(), 0.0)
+            lineTo(rectangle.width.toDouble(), rectangle.height.toDouble())
+            lineTo(0.0, rectangle.height.toDouble())
             closePath()
         }
-        val backdrop = rasterize(view, width, height, density = 6f,
-            listOf(PaintedPath(color(background, reject), canvas), polygon), inspect)
-        val decorations = children.subList(2, children.lastIndex).mapIndexed { index, image ->
+        val paths = mutableListOf(PaintedPath(color(background, reject), canvas))
+        val imageFrames = mutableListOf<ViewBox>()
+        val decorations = mutableListOf<PdfAnchoredImage>()
+        var pointCount = 0
+        val artwork = children.drop(if (line == null) 1 else 2).dropLast(1)
+        if (artwork.count { it.attribute("", "path") != null } !in 1..3)
+            reject(group, "VML header polygon required")
+        for (image in artwork) {
+            val frame = placement(image, view, reject)
+            if (image.name == QName(vml, "shape") && image.attribute("", "path") != null) {
+                if (imageFrames.any { it.intersects(frame) }) reject(image, "VML header polygon overlaps an earlier picture")
+                paths += paintedPath(image, view, reject, implicitClose = true) {
+                    if (++pointCount > 512) reject(image, "VML polygon point budget exceeded")
+                }
+                continue
+            }
             val data = image.elements().singleOrNull()
             val id = data?.attribute(rel, "id")
             val title = data?.attribute(office, "title")
@@ -146,18 +164,46 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 reject(image, "Unsupported VML header picture")
             }
             val source = png(id)?.takeIf(::boundedPng) ?: reject(data, "Missing or oversized internal VML header PNG")
-            val frame = placement(image, view, reject)
             val pixels = DocxImages.normalize(source, context)
             bytes += pixels.size
             resource(bytes <= minOf(16_777_216L, context.limits.maxExpandedBytes))
-            PdfAnchoredImage(PdfImage(pixels, frame.width * width / view.width, frame.height * height / view.height),
+            imageFrames += frame
+            decorations += PdfAnchoredImage(PdfImage(pixels, frame.width * width / view.width, frame.height * height / view.height),
                 frame.x * width / view.width, frame.y * height / view.height, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
-                .withDrawingOrder(headerOrder(zIndex, index + 1))
+                .withDrawingOrder(headerOrder(zIndex, imageFrames.size))
         }
+        val backdrop = rasterize(view, width, height, density = 6f, paths, inspect)
         val images = listOf(PdfAnchoredImage(backdrop, 0f, 0f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
             .withDrawingOrder(headerOrder(zIndex))) + decorations
-        savedHeaders[savedKey] = images
-        return images
+        val art = HeaderArt(images, edge)
+        savedHeaders[savedKey] = art
+        return art
+    }
+
+    private fun ViewBox.intersects(other: ViewBox): Boolean =
+        x < other.x + other.width && x + width > other.x && y < other.y + other.height && y + height > other.y
+
+    private fun readHeaderEdge(line: XmlElement, background: XmlElement, view: ViewBox, width: Float, height: Float,
+        reject: (XmlElement, String) -> Nothing): PdfLineDrawing {
+        val stroke = line.elements().singleOrNull()
+        val right = view.x + view.width
+        val bottom = view.y + view.height
+        if (!attributes(line, "style", "from", "to", "stroked", "strokeweight", "strokecolor") ||
+            style(line, reject) != mapOf("position" to "absolute") || !blank(line) ||
+            line.attribute("", "from") != "$right,${view.y}" ||
+            line.attribute("", "to") !in setOf("$right,$bottom", "$right,${bottom - 1}") ||
+            line.attribute("", "stroked") !in setOf("true", "t") ||
+            line.attribute("", "strokeweight") !in setOf(".000001pt", "0.000001pt") ||
+            line.attribute("", "strokecolor") != background.attribute("", "fillcolor") ||
+            stroke?.name != QName(vml, "stroke") || stroke.attributes != mapOf(QName("dashstyle") to "solid") ||
+            stroke.elements().isNotEmpty() || !blank(stroke)) {
+            reject(line, "Unsupported VML header group edge")
+        }
+        val color = color(background, reject)
+        val end = if (line.attribute("", "to") == "$right,$bottom") height else height * (view.height - 1) / view.height
+        // Word's PDF export paints this saved near-zero weight with a 0.14 point stroke.
+        return PdfLineDrawing(width, 0f, width, end, PdfLineStroke(.14f, PdfColor(color.red, color.green, color.blue)),
+            pageX = true, pageY = true, behindText = false)
     }
 
     private fun rasterize(view: ViewBox, width: Float, height: Float, density: Float,

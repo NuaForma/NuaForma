@@ -4871,7 +4871,16 @@ internal class NativeDocxReader(
                             marginGroupOpen = false
                             return@flatMapIndexed frame
                         }
-                        val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { it.elements().filter { node -> node.name.namespaceURI == word && !lineReader.isLine(node) && (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any { it.name.namespaceURI == wp && it.name.localPart == "anchor" }) } }
+                        val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { run ->
+                            run.elements().filter { node ->
+                                val headerArtwork = fields && root.name == QName(word, "hdr") &&
+                                    WordInlineVmlPolygons.matchesHeader(node)
+                                node.name.namespaceURI == word && (headerArtwork || !lineReader.isLine(node) &&
+                                    (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any {
+                                        it.name.namespaceURI == wp && it.name.localPart == "anchor"
+                                    }))
+                            }
+                        }
                         source.current = block
                         val plain = XmlElement(block.name, block.attributes, block.namespaces)
                         plain.children += block.children.mapNotNull { child ->
@@ -5018,7 +5027,7 @@ internal class NativeDocxReader(
                                     ?.let { parts["word/$it"] }
                             }) { node, message -> source.current = node; reject(message) }
                             val host = PdfParagraph(paragraph.runs, format = PdfParagraphFormat(exactLineHeight = 1f),
-                                anchoredImages = art)
+                                anchoredImages = art.images, borders = null, lines = listOfNotNull(art.edge))
                             return@flatMapIndexed placedBoxes + host
                         }
                         if (savedBandHost) return@flatMapIndexed placedBoxes

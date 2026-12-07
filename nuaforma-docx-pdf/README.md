@@ -642,6 +642,7 @@ A fixed inline rectangle can carry text without an explicit text-box flag. Word 
 An unwrapped transparent VML text frame in the bottom page strip can retain its page-relative position and drawing order. A fixed legacy table with matching stored widths keeps its uniform grid when Word explicitly suppresses the top edge inside a vertical merge.
 
 The corresponding unwrapped VML text frame in a header can be drawn above a page-relative VML background group. Qualified groups preserve their solid background, filled polygons and small internal PNGs in their original order.
+The same profile retains a narrow saved edge stroke and supports interleaved polygons and pictures when a later polygon does not overlap an earlier picture.
 
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 

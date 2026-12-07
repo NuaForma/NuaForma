@@ -88,7 +88,7 @@ class WordInlineVmlPolygonsTest {
             false, { id -> data.takeIf { id == "sample" } }
         ) { _, reason -> throw IllegalArgumentException(reason) }
 
-        val (background, overlay) = render(png)
+        val (background, overlay) = render(png).images
         assertEquals(600f, background.image.width)
         val raster = ImageIO.read(ByteArrayInputStream(background.image.bytes()))
         assertEquals(Color.WHITE.rgb, raster.getRGB(25 * 6, 20 * 6))
@@ -110,6 +110,20 @@ class WordInlineVmlPolygonsTest {
         assertSame(first, sharedHeader(page))
         assertThrows(IllegalArgumentException::class.java) {
             sharedHeader(page.copy(margins = page.margins.copy(top = 60f)))
+        }
+
+        val edge = """<v:line style="position:absolute" from="600,0" to="600,69" stroked="true"
+            strokeweight=".000001pt" strokecolor="#ab0029"><v:stroke dashstyle="solid"/></v:line>"""
+        val finalShape = """<v:shape coordorigin="0,0" coordsize="30,15"
+            style="position:absolute;left:200;top:10;width:30;height:15"
+            path="m0,0l30,0,30,15,0,15e" filled="true" stroked="false" fillcolor="#ffeeaa">
+              <v:path arrowok="t"/><v:fill type="solid"/></v:shape>"""
+        val interleaved = xml.replace("<v:rect", "$edge<v:rect").replace("<w10:wrap", "$finalShape<w10:wrap")
+        val variant = render(png, interleaved)
+        assertEquals(.14f, variant.edge?.stroke?.width)
+        assertEquals(69f, variant.edge?.toY)
+        assertThrows(IllegalArgumentException::class.java) {
+            render(png, interleaved.replace("left:200", "left:105"))
         }
     }
 }
