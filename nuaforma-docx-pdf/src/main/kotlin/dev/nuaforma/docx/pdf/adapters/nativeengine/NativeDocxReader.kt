@@ -42,6 +42,7 @@ internal class NativeDocxReader(
     private val picture = "http://schemas.openxmlformats.org/drawingml/2006/picture"
     private val horizontalEastAsianScripts = setOf(Character.UnicodeScript.HAN,
         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
+    private val dottedDate = Regex("[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{4}")
 
     private val provenance = java.util.IdentityHashMap<XmlElement, String>()
     private var activePart = "package"
@@ -1185,13 +1186,13 @@ internal class NativeDocxReader(
                         if (text.isEmpty()) return@mapNotNull null
                         check('\u00AD' !in text, "Use a Word soft-hyphen control for discretionary hyphenation")
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
-                        val hebrewSeparator = face.rtl == true && !hebrew && directHebrewText &&
-                            text.all { it in " -–.," }
-                        check(face.rtl != true || hebrew || hebrewSeparator,
-                            "Only Hebrew text and its ordinary separators may force complex-script reading order")
+                        val hebrewNeutral = face.rtl == true && !hebrew && directHebrewText &&
+                            (text.all { it in " -–.," } || dottedDate.matches(text.trim(' ')))
+                        check(face.rtl != true || hebrew || hebrewNeutral,
+                            "Only Hebrew text, ordinary separators and dotted dates may force complex-script reading order")
                         if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
-                        val printableFace = if (hebrew || hebrewSeparator) {
+                        val printableFace = if (hebrew || hebrewNeutral) {
                             val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
                             val scriptSize = face.hebrewFace.size ?: reject("Hebrew text requires a resolved complex-script size")
                             check(face.bold == face.hebrewFace.bold && face.italic == face.hebrewFace.italic,
@@ -2630,6 +2631,7 @@ internal class NativeDocxReader(
                 var borders: PdfCellBorders?, val preferredWidth: PdfPreferredWidth?, val protectPreferredWidth: Boolean,
                 val keepContentUnbroken: Boolean,
                 val sourceMargins: PdfMargins, val declaredMargins: PdfMargins?, val omittedEndMark: XmlElement?,
+                val hiddenEmptyOrigin: Boolean,
                 val direction: PdfCellTextDirection,
                 var margins: PdfMargins? = declaredMargins, var rows: Int = 1,
                 val continuationSideBorders: MutableList<PdfCellBorders> = mutableListOf(),
@@ -2981,6 +2983,7 @@ internal class NativeDocxReader(
                         }
                         val merge = cp.one("vMerge")?.let { attributes(it, setOf("val")); it.value("val") ?: "continue" }
                         var omittedEndMark: XmlElement? = null
+                        var hiddenEmptyOrigin = false
                         val printable = if (hideMark != null) {
                             source.current = hideMark
                             val end = blocks.lastOrNull() as? PdfParagraph ?: reject("Cell end marks require a final paragraph")
@@ -2998,6 +3001,7 @@ internal class NativeDocxReader(
                                 end.listLabel == null && end.contents == null && end.background == null &&
                                 end.borders == null && end.anchoredImages.isEmpty() && end.lines.isEmpty()
                             val emptyMergeOrigin = merge == "restart" && plainEmptyMergeMarker && !fields && end.format.textDirection == null
+                            hiddenEmptyOrigin = emptyMergeOrigin
                             val emptyMergeContinuation = merge == "continue" && plainEmptyMergeMarker
                             check(depth == 0 && (merge == null || printedMergeOrigin || emptyMergeOrigin || emptyMergeContinuation),
                                 "Omitting cell end marks in nested or unqualified vertically merged cells is unsupported")
@@ -3066,9 +3070,15 @@ internal class NativeDocxReader(
                                 val sparseExterior = (uniformSparseGrid || legacyMixedFixedGrid) && initialBorders != null && cellBorders != null &&
                                     origin.sourceMargins == effectiveMargins && (legacyMixedFixedGrid ||
                                         initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right)
+                                val emptyMergeExterior = depth == 0 && !fields && modernTableAlignment && position == null &&
+                                    origin.hiddenEmptyOrigin && hideMark != null &&
+                                    origin.sourceMargins == effectiveMargins && origin.declaredMargins == ownMargins &&
+                                    initialBorders?.left != null && initialBorders.right != null && cellBorders?.bottom != null &&
+                                    initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right &&
+                                    continuationEdges.size == 4 && continuationEdges.any { it.name.localPart == "top" && it.value("val") == "nil" }
                                 check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
-                                    directExterior || uniformContinuationEdges || sparseExterior, "Inconsistent vertical continuation borders")
-                                val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior)) {
+                                    directExterior || uniformContinuationEdges || sparseExterior || emptyMergeExterior, "Inconsistent vertical continuation borders")
+                                val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior || emptyMergeExterior)) {
                                     val last = requireNotNull(cellBorders)
                                     // Only the first top edge and last bottom edge bound the merged cell.
                                     origin.borders = (initialBorders ?: fallbackBorders).copy(bottom = last.bottom)
@@ -3084,7 +3094,7 @@ internal class NativeDocxReader(
                             }
                             null, "restart" -> {
                                 val spec = CellSpec(printable, background, span, alignment, cellBorders, preferredCellWidth, protectPreferredWidth,
-                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark, direction)
+                                    keepContentUnbroken, effectiveMargins, ownMargins, omittedEndMark, hiddenEmptyOrigin, direction)
                                 cells += spec
                                 if (merge == "restart") active[column] = spec
                             }

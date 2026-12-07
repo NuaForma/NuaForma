@@ -65,7 +65,7 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
-    @Test fun `explicit Hebrew separators retain the complex-script family and size`() {
+    @Test fun `explicit Hebrew separators and dotted dates retain the complex-script family and size`() {
         val latin = "Liberation Sans"
         val script = "Hebrew Reference"
         fun source(separator: String, forceRtl: Boolean = true) = mutate("word/document.xml") { xml ->
@@ -79,14 +79,15 @@ class OwnEngineHebrewTest {
             when (family) { latin -> "latin"; script -> "hebrew"; else -> error("Unexpected family") }
         }.read(bytes).blocks.filterIsInstance<PdfParagraph>().first().runs.filterIsInstance<PdfTextRun>().first()
 
-        for (separator in listOf(" - ", "–", ".", ",", " ")) {
+        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026")) {
             val run = model(source(separator))
             assertEquals(separator, run.text)
             assertEquals("hebrew", run.style.fontId)
             assertEquals(13f, run.style.size)
         }
         assertEquals("latin", model(source(" - ", forceRtl = false)).style.fontId)
-        for (unsupported in listOf("M", "123")) assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
+        for (unsupported in listOf("M", "123", "12.11.26"))
+            assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
     }
 
     @Test fun `ordinary Hebrew body paragraphs map signed Word indents to physical page sides`() {

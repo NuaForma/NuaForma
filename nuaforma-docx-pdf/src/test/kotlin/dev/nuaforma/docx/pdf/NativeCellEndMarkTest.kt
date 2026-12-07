@@ -1,7 +1,10 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
@@ -106,6 +109,33 @@ class NativeCellEndMarkTest {
                 threshold = 1
             }
         } }
+    }
+
+    @Test
+    fun `an empty merged cell keeps the origin top and the continuation bottom`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        val settings = "word/settings.xml"
+        parts[settings] = parts.getValue(settings).decodeToString().replace("</w:settings>",
+            """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""").toByteArray()
+        fun edge(side: String, width: Int) = """<w:$side w:val="single" w:sz="$width" w:color="000000"/>"""
+        val sides = edge("left", 8) + edge("right", 8)
+        val hideMark = "<w:hideMark/>"
+        val originEdges = "<w:tcBorders>${edge("top", 4)}$sides${edge("bottom", 8)}</w:tcBorders>"
+        val lastEdges = """<w:tcBorders><w:top w:val="nil"/>$sides${edge("bottom", 4)}</w:tcBorders>"""
+        val merged = row(paragraph("\u00a0", 22), """<w:vMerge w:val="restart"/>$hideMark$originEdges""", 500) +
+            row(paragraph("", 22), "<w:vMerge/>$hideMark$lastEdges", 500)
+        val source = fixture(original, "", 22, false, 500, false)
+            .replace(row(paragraph("", 22), "", 500), merged)
+        parts[part] = source.toByteArray()
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfTable>().single()
+        val cell = table.rows[1].cells.single()
+        assertEquals(2, cell.rowSpan)
+        assertEquals(.5f, cell.borders?.top?.border?.width)
+        assertEquals(.5f, cell.borders?.bottom?.border?.width)
+        assertEquals(1f, cell.borders?.left?.border?.width)
     }
 
     @Test
