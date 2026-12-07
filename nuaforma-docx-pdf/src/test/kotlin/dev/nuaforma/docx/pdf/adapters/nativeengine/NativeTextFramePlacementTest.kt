@@ -24,8 +24,11 @@ class NativeTextFramePlacementTest {
     private val inline = "<wp:inline>" + floating.substring(floating.indexOf("<wp:extent"))
         .replace("<wp:wrapNone/>", "").replace("</wp:anchor>", "</wp:inline>")
 
-    private fun read(xml: String): PdfTextBox = NativeDocxReader(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))) { _, _, _ -> "fixture" }
-        .read(PdfFixture.zip(source + (part to xml.toByteArray()))).blocks.filterIsInstance<PdfTextBox>().single()
+    private fun readModel(xml: String): PdfDocument =
+        NativeDocxReader(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+
+    private fun read(xml: String): PdfTextBox = readModel(xml).blocks.filterIsInstance<PdfTextBox>().single()
 
     private fun rejected(xml: String, reason: String) {
         assertNotEquals(document, xml)
@@ -104,6 +107,36 @@ class NativeTextFramePlacementTest {
             inline.replace("<a:noAutofit/>", "<a:spAutoFit/>") to "Inline text frames require fixed unrotated body geometry",
         )
         for ((shape, reason) in cases) rejected(body.replace(inline, shape), reason)
+    }
+
+    @Test
+    fun `inline frames keep a leading soft line break and tolerate unpainted terminal space`() {
+        val props = """<w:pPr><w:spacing w:before="120" w:after="80" w:line="240" w:lineRule="auto"/></w:pPr>"""
+        val plain = document.replace(floating, inline)
+            .replaceFirst(Regex("<w:body><w:p><w:pPr>.*?</w:pPr>"), "<w:body><w:p>$props")
+            .replaceFirst(Regex("</w:drawing></w:r><w:r>.*?F00_BODY</w:t></w:r>"), "</w:drawing></w:r>")
+        val space = """<w:r><w:t xml:space="preserve"> </w:t></w:r>"""
+        val decorated = plain.replaceFirst("</w:drawing></w:r>", "</w:drawing></w:r>$space")
+        val expected = requireNotNull(read(plain).inlineParagraph)
+        val same = requireNotNull(read(decorated).inlineParagraph)
+        assertEquals(expected.runs, same.runs)
+        assertEquals(expected.spaceBefore, same.spaceBefore)
+        assertEquals(expected.spaceAfter, same.spaceAfter)
+
+        val line = """<w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:br/></w:r>"""
+        val withBreak = decorated.replaceFirst("<w:r><w:drawing>", "$line<w:r><w:drawing>")
+        val blocks = readModel(withBreak).blocks
+        val prefix = blocks[0] as PdfParagraph
+        val frame = requireNotNull((blocks[1] as PdfTextBox).inlineParagraph)
+        assertEquals(16f, prefix.minimumLineStyle?.size)
+        assertEquals(6f, prefix.spaceBefore)
+        assertEquals(0f, prefix.spaceAfter)
+        assertTrue(prefix.format.keepWithNext)
+        assertEquals(0f, frame.spaceBefore)
+        assertEquals(4f, frame.spaceAfter)
+
+        val underline = """<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"""
+        rejected(decorated.replace(space, underline), "Inline text frames require a dedicated body paragraph")
     }
 
     @Test

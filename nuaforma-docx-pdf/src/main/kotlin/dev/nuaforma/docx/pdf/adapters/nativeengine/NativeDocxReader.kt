@@ -13,6 +13,7 @@ import dev.nuaforma.pdf.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.ZipInputStream
+import javax.xml.namespace.QName
 
 /** Bounded Transitional OOXML profile. Unsupported visible constructs fail before rendering. */
 internal class NativeDocxReader(
@@ -3735,6 +3736,68 @@ internal class NativeDocxReader(
                 "An empty zero-height paragraph must have no paint, leading space or pagination effect")
         }
 
+        fun inlineBodyFrame(block: XmlElement, partRelations: Map<String, String>): List<PdfBlock>? {
+            val frameNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+            val paragraphRuns = block.elements().filter { it.name == QName(word, "r") }
+            val inlineDrawing = paragraphRuns.flatMap { run ->
+                run.elements().filter { drawing -> drawing.name == QName(word, "drawing") &&
+                    drawing.elements().singleOrNull { it.name == QName(wp, "inline") }?.descendants()
+                        ?.any { it.name == QName(frameNamespace, "wsp") } == true &&
+                    !vectorReader.isVector(drawing) && !WordInlineRectangle.matches(drawing)
+                }.map { run to it }
+            }.singleOrNull() ?: return null
+            val (ownerRun, drawingNode) = inlineDrawing
+            source.current = drawingNode
+            val elements = block.elements().filter { it.name != QName(word, "pPr") }
+            val ownerIndex = elements.indexOf(ownerRun)
+            val leading = elements.take(ownerIndex)
+            val trailing = elements.drop(ownerIndex + 1)
+            fun runContent(run: XmlElement): List<XmlElement> =
+                run.elements().filter { it.name != QName(word, "rPr") }
+
+            check(elements.all { it.name == QName(word, "r") } &&
+                runContent(ownerRun).singleOrNull() === drawingNode &&
+                (leading.isEmpty() || leading.singleOrNull()?.let { runContent(it).singleOrNull()?.name } == QName(word, "br")) &&
+                trailing.all { run -> runContent(run).all { it.name == QName(word, "t") } },
+                "Inline text frames require a dedicated body paragraph")
+            val placeholder = XmlElement(block.name, block.attributes, block.namespaces)
+            placeholder.children.addAll(block.children.filter { it !is XmlElement || it.name == QName(word, "pPr") })
+            numbering.alias(block, placeholder)
+            neighbors[placeholder] = neighbors[block] ?: (null to null)
+            val host = readParagraph(placeholder, partRelations)
+            if (leading.isEmpty() && trailing.isEmpty()) {
+                return listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host))
+            }
+            val controls = XmlElement(block.name, block.attributes, block.namespaces)
+            controls.children.addAll(block.children.filterNot { it === ownerRun })
+            neighbors[controls] = neighbors[block] ?: (null to null)
+            val runs = readParagraph(controls, partRelations).runs
+            source.current = drawingNode
+            val start = runs.firstOrNull() as? PdfLineBreak
+            val mark = (host.runs.singleOrNull() as? PdfTextRun)?.style
+            check(mark != null && (leading.isEmpty() || start != null) && host.format.alignment == PdfAlignment.LEFT &&
+                host.format.outlineLevel == null && host.format.textDirection == null && host.format.exactLineHeight == null &&
+                !host.format.keepWithNext && host.background == null && host.borders == null &&
+                host.listLabel == null && host.endDestinations.isEmpty() &&
+                runs.drop(if (start == null) 0 else 1).all { run ->
+                    run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
+                        !run.style.underline && !run.style.strikethrough && run.style.background == null &&
+                        run.style.fontId == mark.fontId && run.style.size == mark.size &&
+                        run.style.baselineShift == 0f && run.style.additionalLineLeading == mark.additionalLineLeading
+                }, "Inline text frames require a dedicated body paragraph")
+            val frameHost = if (start == null) host else host.copy(
+                spaceBefore = 0f,
+                format = host.format.copy(firstLineIndent = 0f, pageBreakBefore = false),
+            )
+            val frame = readDrawingBox(drawingNode, partRelations, inlineHost = frameHost)
+            val blankLine = start?.let {
+                host.copy(runs = listOf(PdfTextRun(" ", it.style)), spaceAfter = 0f,
+                    format = host.format.copy(keepWithNext = true), semantics = null)
+                    .withMinimumLineStyle(it.style).withParagraphMarkStyle(null)
+            }
+            return listOfNotNull(blankLine, frame)
+        }
+
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
             val emptyFollowers = if (fields) emptyMap() else WordZeroHeightParagraphs.tableFollowers(root)
             val leadingMarginFrames = mutableListOf<Pair<PdfTextBox, Boolean>>()
@@ -3747,23 +3810,9 @@ internal class NativeDocxReader(
                             verifyEmptyTableFollower(block, spacing, partRelations)
                             return@flatMapIndexed emptyList()
                         }
-                        val frameNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
-                        val ownerRun = block.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "r" }
-                        val drawingNode = ownerRun?.elements()?.singleOrNull { it.name.namespaceURI == word && it.name.localPart == "drawing" }
-                        val inlineFrame = drawingNode?.elements()?.singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "inline" }
-                        if (!fields && inlineFrame?.descendants()?.any { it.name.namespaceURI == frameNamespace && it.name.localPart == "wsp" } == true &&
-                            !vectorReader.isVector(requireNotNull(drawingNode)) && !WordInlineRectangle.matches(drawingNode)) {
-                            source.current = requireNotNull(drawingNode)
-                            check(block.elements().all { it === ownerRun || it.name.namespaceURI == word && it.name.localPart == "pPr" } &&
-                                ownerRun.elements().all { it === drawingNode || it.name.namespaceURI == word && it.name.localPart == "rPr" },
-                                "Inline text frames require a dedicated body paragraph")
-                            val placeholder = XmlElement(block.name, block.attributes, block.namespaces)
-                            placeholder.children.addAll(block.children.filterNot { it === ownerRun })
-                            numbering.alias(block, placeholder)
-                            neighbors[placeholder] = neighbors[block] ?: (null to null)
-                            val host = readParagraph(placeholder, partRelations)
+                        if (!fields) inlineBodyFrame(block, partRelations)?.let { frame ->
                             marginGroupOpen = false
-                            return@flatMapIndexed listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host))
+                            return@flatMapIndexed frame
                         }
                         val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { it.elements().filter { node -> node.name.namespaceURI == word && !lineReader.isLine(node) && (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any { it.name.namespaceURI == wp && it.name.localPart == "anchor" }) } }
                         source.current = block

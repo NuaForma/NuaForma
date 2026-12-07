@@ -127,3 +127,14 @@ box and leaves the unused host line out of the footer flow. The qualification
 requires page-relative positions on both axes and no painted content,
 spacing or pagination effect in the host. Changing that line to ordinary
 spacing in Word produced identical output on both pages of the control.
+
+An ordinary left-aligned inline body frame can follow a single soft line
+break. The blank line uses the break run's font metrics, and the frame
+keeps the host's after-spacing. An unpainted trailing space with the
+host's font metrics leaves the layout unchanged.
+
+Separate Microsoft Word and native PDF/A-3b controls matched the
+trailing-space variant pixel for pixel. Normal and larger leading
+breaks matched equivalent split-paragraph controls in both renderers.
+The measured movement of the frame and surrounding text differed by
+at most 0.10 pt between Word and the engine.
