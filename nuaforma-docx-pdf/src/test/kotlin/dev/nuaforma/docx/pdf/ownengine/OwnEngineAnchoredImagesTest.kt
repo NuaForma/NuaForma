@@ -155,6 +155,44 @@ class OwnEngineAnchoredImagesTest {
         assertTrue(exception.message.orEmpty().contains("Unsupported square wrapping effect"), exception.message)
     }
 
+    @Test
+    fun `centered top and bottom pictures include their right effect when calculating the physical center`() {
+        fun picture(right: Int): PdfAnchoredImage {
+            val docx = rewrite("top-bottom") { xml ->
+                xml.replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>""")
+                    .replace("<wp:wrapTopAndBottom/>",
+                        """<wp:effectExtent l="0" t="0" r="$right" b="0"/><wp:wrapTopAndBottom/>""")
+            }
+            return OwnEngineDocxReader().read(docx).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+        val baseline = picture(0)
+        val withEffect = picture(4_445)
+        assertEquals(baseline.left - .175f, withEffect.left, .001f)
+        assertEquals(baseline.top, withEffect.top)
+        assertEquals(baseline.distances, withEffect.distances)
+        assertArrayEquals(baseline.image.bytes(), withEffect.image.bytes())
+        val error = assertThrows(IllegalArgumentException::class.java) { picture(6_351) }
+        assertTrue(error.message.orEmpty().contains("effectExtent/@r"), error.message)
+    }
+
+    @Test
+    fun `a square wrapped body picture resolves its vertical offset from the top margin`() {
+        val drawing = rewrite("both-sides") { xml ->
+            xml.replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
+                .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="2540" b="635"/><wp:wrapSquare """)
+        }
+        val model = OwnEngineDocxReader().read(drawing)
+        val picture = model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        val baseline = OwnEngineDocxReader().read(source("both-sides"))
+            .blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+        assertEquals(model.page.margins.top + 24f, picture.top, .001f)
+        assertEquals(baseline.distances.right + .2f, picture.distances.right, .001f)
+        assertEquals(baseline.distances.bottom + .05f, picture.distances.bottom, .001f)
+    }
+
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {
         for (kind in listOf("left", "right", "largest", "top-bottom", "page", "boundary", "letter", "crop", "both-sides", "multipage")) {
             val model = OwnEngineDocxReader().read(source(kind))

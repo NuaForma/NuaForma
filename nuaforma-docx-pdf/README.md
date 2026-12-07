@@ -622,3 +622,5 @@ A large square-wrapped picture on a dedicated first-page cover can retain its or
 A full-width square-wrapped picture in an otherwise empty two-paragraph footer reserves space for the picture and the following blank paragraph. An isolated transparent, empty vertical-text marker that fits entirely above the body can be omitted from the header.
 
 A fixed inline rectangle can carry text without an explicit text-box flag. Word places a rectangle alone on a justified line at the left edge. Its horizontal drawing mode determines text direction when Word saves a redundant vertical paragraph marker inside the rectangle.
+
+A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.

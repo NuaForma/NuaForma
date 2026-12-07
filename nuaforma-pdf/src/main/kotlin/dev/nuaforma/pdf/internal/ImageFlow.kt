@@ -35,7 +35,8 @@ internal object ImageFlow {
             }
         }
         if (restriction != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, restriction)
-        if (p.borders != null || p.lines.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph borders and lines beside floating images are not qualified")
+        if (p.borders != null && p.borders != PdfParagraphBorders() || p.lines.isNotEmpty())
+            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph borders and lines beside floating images are not qualified")
         if (p.background != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds beside floating images are not qualified")
         val clean = p.copy(spaceBefore = 0f, spaceAfter = 0f, anchoredImages = emptyList(), borders = null, lines = emptyList())
         val width = page.width - page.margins.left - page.margins.right

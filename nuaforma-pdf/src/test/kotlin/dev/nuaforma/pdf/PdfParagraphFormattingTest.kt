@@ -141,4 +141,25 @@ class PdfParagraphFormattingTest {
         assertEquals("Paragraph backgrounds beside floating images are not qualified", failure.message)
     }
 
+    @Test
+    fun `nil inherited paragraph borders do not obstruct floating image layout`() {
+        val page = PdfPage(200f, 150f, PdfMargins(10f, 10f, 10f, 10f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 22f, 30f)
+        val line = PdfParagraphFormat(exactLineHeight = 16f)
+        val start = PdfParagraph(listOf(PdfTextRun("Picture owner", style)), format = line,
+            anchoredImages = listOf(PdfAnchoredImage(image, 120f, 0f, wrap = PdfImageWrap.BOTH)))
+        val tail = PdfParagraph(listOf(PdfTextRun("Text below the anchor", style)), format = line)
+        fun render(first: PdfParagraph, next: PdfParagraph): ByteArray =
+            PdfEngine().render(PdfDocument(page, listOf(first, next), PdfFlow()), FoundationLetter.fonts())
+        fun pixels(pdf: ByteArray): IntArray = Loader.loadPDF(pdf).use {
+            val raster = PDFRenderer(it).renderImageWithDPI(0, 72f)
+            raster.getRGB(0, 0, raster.width, raster.height, null, 0, raster.width)
+        }
+        assertArrayEquals(pixels(render(start, tail)), pixels(render(start.copy(borders = PdfParagraphBorders()),
+            tail.copy(borders = PdfParagraphBorders()))))
+        assertThrows(PdfRenderException::class.java) {
+            render(start, tail.copy(borders = PdfParagraphBorders(top = PdfParagraphEdge(PdfLineStroke()))))
+        }
+    }
+
 }
