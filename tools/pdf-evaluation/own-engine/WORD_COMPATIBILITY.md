@@ -141,3 +141,18 @@ The separate and combined switches left all 30 pages of the Word control
 pixel-identical. The synthetic table with explicit cell margins was also
 pixel-identical within Word and within native PDF/A-3b with both switches
 on or off.
+
+
+## Legacy text frame alignment and column cache
+
+The legacy text box alignment switch puts text at the top of supported
+horizontal VML rectangles, including saved footer rectangles. Word
+compatibility mode 15 retains the stored alignment. Non-top DrawingML
+frames with the effective switch remain outside this qualification.
+Cached column balancing is inactive in sections with a single column.
+[Word's text box alignment switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotverticallyalignintextbox?view=openxml-3.0.1)
+
+The saved frame with the switch enabled and an explicitly top-aligned
+frame were pixel-identical within Word and within native PDF/A-3b. The
+footer glyph positions agree within 0.18 pt. The modern mode retained
+its bottom alignment with and without the switch in both renderers.

@@ -84,6 +84,38 @@ class NativeInactiveWrappingPreferencesTest {
         }
     }
 
+    @Test
+    fun `legacy frames honor the top alignment override and modern Word retains the saved anchor`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val footerText = Regex("VISIBLE_FOOTER_TEXT")
+        fun position(enabled: Boolean, mode: Int, anchor: String): NativeWordFeatureSupport.Position {
+            val flags = """<w:compatSetting w:name="compatibilityMode" w:uri="$compatibilityUri" w:val="$mode"/>
+                <w:doNotVertAlignInTxbx w:val="${if (enabled) 1 else 0}"/><w:cachedColBalance/>"""
+            val source = fixture(flags) {
+                this["word/document.xml"] = getValue("word/document.xml").decodeToString().replace("<w:sectPr>",
+                    """<w:sectPr><w:footerReference w:type="default" xmlns:r="$office" r:id="footer"/>""")
+                    .replace("<w:pgMar ", """<w:pgMar w:footer="220" """).toByteArray()
+                this["word/footer1.xml"] = """<w:ftr xmlns:w="${PdfFixture.W}" xmlns:v="${PdfFixture.V}">
+                    <w:p><w:r><w:pict><v:rect filled="f" stroked="f"
+                    style="position:absolute;margin-left:0pt;margin-top:758pt;width:612pt;height:28pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;v-text-anchor:$anchor">
+                    <v:textbox inset="7.2pt,0pt,7.2pt,0pt"><w:txbxContent><w:p><w:r><w:t>VISIBLE_FOOTER_TEXT</w:t></w:r></w:p>
+                    </w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p></w:ftr>""".toByteArray()
+                this["word/_rels/document.xml.rels"] = getValue("word/_rels/document.xml.rels").decodeToString()
+                    .replace("</Relationships>", """<Relationship Id="footer" Type="$office/footer" Target="footer1.xml"/></Relationships>""")
+                    .toByteArray()
+                this["[Content_Types].xml"] = getValue("[Content_Types].xml").decodeToString()
+                    .replace("</Types>", """<Override PartName="/word/footer1.xml"
+                        ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>""")
+                    .toByteArray()
+            }
+            return Loader.loadPDF(support.generate(source, "pdfa-3b")).use { support.positions(it, footerText).getValue("VISIBLE_FOOTER_TEXT") }
+        }
+        val legacyTop = position(true, 12, "bottom")
+        assertEquals(position(false, 12, "top"), legacyTop)
+        assertTrue(position(false, 12, "bottom").y > legacyTop.y)
+        assertEquals(position(false, 15, "bottom"), position(true, 15, "bottom"))
+    }
+
     private fun fixture(flags: String, document: MutableMap<String, ByteArray>.() -> Unit = {}): ByteArray = PdfFixture.zip(PdfFixture.parts().apply {
         this["word/document.xml"] = getValue("word/document.xml").decodeToString()
             .replace("Hello {name}", "Visible indented text")

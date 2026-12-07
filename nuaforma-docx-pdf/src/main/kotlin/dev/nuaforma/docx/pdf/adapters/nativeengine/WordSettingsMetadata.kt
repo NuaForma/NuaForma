@@ -12,7 +12,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
         val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
-        val splitPageBreakAndParagraphMark: Boolean = false)
+        val splitPageBreakAndParagraphMark: Boolean = false, val ignoreTextBoxVerticalAlignment: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -242,6 +242,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 node.name.localPart == "tc" && hasPotentialFloatingCellContent(node)
             }
             "doNotBreakConstrainedForcedTable" -> !containsWordNode { it.name.localPart == "tblpPr" }
+            "cachedColBalance" -> !containsWordNode { node ->
+                node.name.localPart == "cols" &&
+                    (node.attribute(word, "num") !in setOf(null, "1") || node.elements().isNotEmpty())
+            }
             "displayHangulFixedWidth" -> !containsWordNode { node ->
                 when (node.name.localPart) {
                     "sym" -> true
@@ -492,6 +496,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var ignoreNumberingIndentTab = false
         var preserveSameStyleSpacingInTables = false
         var splitPageBreakAndParagraphMark = false
+        var ignoreTextBoxVerticalAlignment = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -500,7 +505,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
                     "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable",
-                    "splitPgBreakAndParaMark")) {
+                    "splitPgBreakAndParaMark", "doNotVertAlignInTxbx")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
@@ -512,6 +517,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
                 if (setting.name.localPart == "allowSpaceOfSameStyleInTable") preserveSameStyleSpacingInTables = enabled
                 if (setting.name.localPart == "splitPgBreakAndParaMark") splitPageBreakAndParagraphMark = enabled
+                if (setting.name.localPart == "doNotVertAlignInTxbx") ignoreTextBoxVerticalAlignment = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
             } else if (setting.name.localPart == "useNormalStyleForList") {
@@ -522,7 +528,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
                     "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
                     "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth",
-                    "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable")) {
+                    "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable", "cachedColBalance")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -555,7 +561,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
             lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
             ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables,
-            splitPageBreakAndParagraphMark = splitPageBreakAndParagraphMark)
+            splitPageBreakAndParagraphMark = splitPageBreakAndParagraphMark, ignoreTextBoxVerticalAlignment = ignoreTextBoxVerticalAlignment)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

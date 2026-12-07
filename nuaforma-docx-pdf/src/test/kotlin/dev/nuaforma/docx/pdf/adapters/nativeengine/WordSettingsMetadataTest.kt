@@ -494,4 +494,15 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `cached column balance needs a single column and a valid toggle`() {
+        val flag = "cachedColBalance"
+        val one = """<w:sectPr><w:cols w:num="1"/></w:sectPr>"""
+        val two = one.replace("w:num=\"1\"", "w:num=\"2\"")
+        assertTrue(normalize("<w:compat><w:$flag/></w:compat>", one).elements().single().elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/></w:compat>", two) }
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", one) }
+        assertTrue(normalize("""<w:compat><w:$flag w:val="0"/></w:compat>""", two).elements().single().elements().isEmpty())
+    }
+
 }

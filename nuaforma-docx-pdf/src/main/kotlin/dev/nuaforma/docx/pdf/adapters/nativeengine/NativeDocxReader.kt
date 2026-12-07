@@ -208,6 +208,7 @@ internal class NativeDocxReader(
         if (compatibilityModes.size > 1) throw NativeDocxReadException("Ambiguous document compatibility mode", "word/settings.xml")
         val wordCompatibilityMode = compatibilityModes.singleOrNull()?.value("val")
         val modernTableAlignment = wordCompatibilityMode == "15"
+        val forceLegacyTextBoxTop = formatting.ignoreTextBoxVerticalAlignment && wordCompatibilityMode != "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
         val hasHebrew = complexText && parsed.values.any { part ->
             part.descendants().any { node ->
@@ -3240,6 +3241,12 @@ internal class NativeDocxReader(
             check(angle == 0f, "VML rotation/text-flow combinations are not qualified; use a DrawingML frame")
             val paragraphs = content.elements().map { readParagraph(it, partRelations, fields, allowPageBreak = false) }
             source.current = shape
+            val storedAlignment = when (css["v-text-anchor"]) {
+                "top" -> PdfVerticalAlignment.TOP
+                "middle" -> PdfVerticalAlignment.CENTER
+                "bottom" -> PdfVerticalAlignment.BOTTOM
+                else -> reject("Unsupported frame vertical alignment")
+            }
             return PdfTextBox(points(css["margin-left"]) + if (horizontal == "page") 0f else page.margins.left,
                 points(css["margin-top"]) + if (vertical == "margin") page.margins.top else 0f,
                 points(css["width"]), points(css["height"]), paragraphs,
@@ -3247,7 +3254,7 @@ internal class NativeDocxReader(
                 PdfMargins(inset[1], inset[2], inset[3], inset[0]),
                 if (shape.attribute("", "filled") == "f") null else color(shape.attribute("", "fillcolor")?.removePrefix("#") ?: reject("Explicit frame fill required")),
                 if (shape.attribute("", "stroked") == "f") null else PdfBorder(points(shape.attribute("", "strokeweight")), color(shape.attribute("", "strokecolor")?.removePrefix("#") ?: reject("Explicit frame border required"))),
-                when (css["v-text-anchor"]) { "top" -> PdfVerticalAlignment.TOP; "middle" -> PdfVerticalAlignment.CENTER; "bottom" -> PdfVerticalAlignment.BOTTOM; else -> reject("Unsupported frame vertical alignment") },
+                if (forceLegacyTextBoxTop) PdfVerticalAlignment.TOP else storedAlignment,
                 if (wrapNode == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM)
                 .let { frame -> savedFooterFrames[pict]?.let(frame::withDrawingOrder) ?: frame }
         }
@@ -3530,6 +3537,8 @@ internal class NativeDocxReader(
                     "b" -> PdfVerticalAlignment.BOTTOM
                     else -> reject("Unsupported vertical alignment")
                 }
+                check(!forceLegacyTextBoxTop || vertical == PdfVerticalAlignment.TOP,
+                    "Ignoring vertical alignment is qualified only for ordinary VML text frames")
                 val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
