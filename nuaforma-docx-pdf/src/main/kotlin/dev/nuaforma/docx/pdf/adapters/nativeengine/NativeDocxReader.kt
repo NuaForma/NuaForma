@@ -1487,7 +1487,19 @@ internal class NativeDocxReader(
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
                     it is PdfPageBreak || it is PdfTab || it is PdfNoteCall }, "This inline list content is outside the qualified profile")
                 val markerProperties = entry.level.one("rPr")
-                val markerFace = resolveRun(markerProperties, base.copy(highlight = markerBaseHighlight))
+                val directMark = direct?.one("rPr")
+                val markFonts = directMark?.one("rFonts")
+                val markLatinFamily = markFonts?.value("ascii")
+                val decimalMarkerUsesMarkFont = topLevelBody && geometry.direction == null &&
+                    entry.level.one("numFmt")?.value("val") == "decimal" && directMark != null &&
+                    directMark.one("sz") != null && markFonts != null && !markLatinFamily.isNullOrBlank() &&
+                    markLatinFamily == markFonts.value("hAnsi") &&
+                    markFonts.value("asciiTheme") == null && markFonts.value("hAnsiTheme") == null &&
+                    directMark.elements().all { it.name.namespaceURI == word && it.name.localPart in
+                        setOf("rFonts", "b", "bCs", "i", "iCs", "sz", "szCs", "lang", "noProof", "highlight") }
+                // Word resolves ordinary decimal marker typography from the paragraph mark, then the list level.
+                val markerBase = if (decimalMarkerUsesMarkFont) markFace ?: base else base
+                val markerFace = resolveRun(markerProperties, markerBase.copy(highlight = markerBaseHighlight))
                 val markerSegments = if (mixedFonts(markerFace)) WordLatinFontSelection.segments(entry.value.text, context, ::reject, ::fontRunsBound) else emptyList()
                 check(markerSegments.size <= 1, "Mixed font selection within one list label is not qualified")
                 val selected = if (markerSegments.singleOrNull()?.highAnsi == true) markerFace.copy(family = markerFace.highAnsiFamily) else markerFace

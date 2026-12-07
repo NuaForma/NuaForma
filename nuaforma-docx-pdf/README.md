@@ -467,6 +467,8 @@ Consecutive undecorated terminal tabs can occupy blank continuation lines when t
 
 A final explicit left tab with an underscore leader can use its saved stop within one eighth of a point of the right text edge. In ordinary left-aligned text, this retains the leader on a blank line and suppresses it after visible text, as Word does at this boundary. The physical page limit still applies.
 
+Ordinary decimal list numbers in body paragraphs inherit font and emphasis from a paragraph mark that sets the same explicit family for both Latin font slots and specifies its size. Explicit properties on the numbering level take precedence.
+
 A row can split at ordinary line boundaries when its own sides and surrounding joins match the fixed table outline.
 
 A visible run without a resolved font family reports the missing declaration at its source location.

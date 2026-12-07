@@ -71,6 +71,57 @@ class NativeNumberingStylesTest {
     }
 
     @Test
+    fun `decimal markers take their size and face from the paragraph mark unless the level sets them`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
+        val document = parts.getValue("word/document.xml").decodeToString()
+        val originalStyles = parts.getValue("word/styles.xml").decodeToString()
+        val styles = originalStyles.replace("</w:styles>", """
+            <w:style w:type="paragraph" w:styleId="MarkerTitle">
+              <w:name w:val="MarkerTitle"/>
+              <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:sz w:val="74"/></w:rPr>
+            </w:style></w:styles>
+        """.trimIndent())
+        val mark = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b w:val="0"/><w:sz w:val="22"/></w:rPr>"""
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        fun marker(direct: String, level: String) = run {
+            val item = """<w:p><w:pPr><w:pStyle w:val="MarkerTitle"/>
+                <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>$direct</w:pPr>
+                <w:r>$mark<w:t>Numbered line</w:t></w:r></w:p>"""
+            val body = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
+                "<w:body>$item$section</w:body>"
+            }
+            val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
+              <w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>
+              <w:pPr><w:ind w:left="567" w:hanging="567"/></w:pPr>$level</w:lvl></w:abstractNum>
+              <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+              </w:numbering>""".trimIndent()
+            val source = PdfFixture.zip(parts + mapOf("word/styles.xml" to styles.toByteArray(),
+                "word/document.xml" to body.toByteArray(), "word/numbering.xml" to numbering.toByteArray()))
+            val model = NativeDocxReader(GenerationContext()) { family, bold, _ ->
+                family.lowercase() + if (bold) "-bold" else "-regular"
+            }.read(source)
+            requireNotNull(model.blocks.filterIsInstance<PdfParagraph>().single().listLabel).style
+        }
+
+        val direct = marker(mark, "")
+        assertEquals(11f, direct.size)
+        assertEquals("arial-regular", direct.fontId)
+        val inherited = marker("", "")
+        assertEquals(37f, inherited.size)
+        assertEquals("calibri-bold", inherited.fontId)
+        val sizeOnly = marker("""<w:rPr><w:sz w:val="22"/></w:rPr>""", "")
+        assertEquals(inherited, sizeOnly)
+        val sizeOverride = marker(mark, """<w:rPr><w:sz w:val="28"/></w:rPr>""")
+        assertEquals(14f, sizeOverride.size)
+        assertEquals("arial-regular", sizeOverride.fontId)
+        val faceOverride = marker(mark, """<w:rPr><w:rFonts w:ascii="Verdana" w:hAnsi="Verdana"/></w:rPr>""")
+        assertEquals(11f, faceOverride.size)
+        assertEquals("verdana-regular", faceOverride.fontId)
+    }
+
+    @Test
     fun `inert names do not activate templates or disappear from cleanup output`() {
         val support = NativeWordFeatureSupport(temporary)
         val context = GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))
