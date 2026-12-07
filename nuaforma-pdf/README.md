@@ -207,4 +207,6 @@ The selected alpha.5 release adds immutable single strikeout through `PdfTextSty
 
 Source #235 adds `PdfAlignment.JUSTIFY` for bounded LTR paragraphs, with wrapped-line space expansion, unstretched final lines and retained indentation. See [qualification and limits](../docs/word-justification-metadata.md).
 
+Explicit right-to-left Hebrew paragraphs can also expand inter-word spaces on wrapped lines. Final lines align to the right, and soft line breaks follow the paragraph's justification setting. This route applies to unadorned Hebrew text.
+
 Unreleased #298 lets a naturally sized, splittable first table row begin with a legal fragment in the available page space. The existing allowSplit policy, repeated headers, active minimum-height floors and span/border/alignment restrictions remain authoritative. See the [independent Word controls and source-adapter scope](../docs/word-cell-pagination-defaults.md). No public model or dependency is added.

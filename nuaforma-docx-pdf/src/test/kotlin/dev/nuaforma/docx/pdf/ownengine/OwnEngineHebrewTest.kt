@@ -128,6 +128,31 @@ class OwnEngineHebrewTest {
         }.code)
     }
 
+    @Test fun `justified Hebrew paragraphs retain their indents and Word soft-break policy`() {
+        val source = mutate("word/document.xml") { xml ->
+            val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val newLine = """<w:r><w:rPr><w:rFonts w:cs="Liberation Sans"/><w:szCs w:val="36"/><w:bCs/><w:iCs w:val="0"/><w:rtl/></w:rPr><w:br/><w:t>שלום עולם</w:t></w:r>"""
+            val changed = first.value.replace(Regex("<w:jc[^>]*/>"), "")
+                .replace("</w:pPr>", """<w:jc w:val="both"/><w:ind w:left="232" w:right="140"/></w:pPr>""")
+                .replace("</w:p>", "$newLine</w:p>")
+            xml.replaceRange(first.range, changed)
+        }
+        val withoutExpansion = mutate("word/settings.xml", source) { xml ->
+            if ("<w:compat>" in xml) xml.replaceFirst("<w:compat>", "<w:compat><w:doNotExpandShiftReturn/>")
+            else xml.replace("</w:settings>", "<w:compat><w:doNotExpandShiftReturn/></w:compat></w:settings>")
+        }
+        for ((bytes, expand) in listOf(source to true, withoutExpansion to false)) {
+            val model = read(bytes)
+            val paragraph = model.blocks.filterIsInstance<PdfParagraph>().first()
+            assertEquals(PdfAlignment.JUSTIFY, paragraph.format.alignment)
+            assertEquals(7f, paragraph.format.leftIndent, .001f)
+            assertEquals(11.6f, paragraph.format.rightIndent, .001f)
+            assertEquals(expand, paragraph.justifySoftLineBreaks)
+            assertTrue(paragraph.runs.any { it is PdfLineBreak })
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { assertEquals(2, it.numberOfPages) }
+        }
+    }
+
     @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
         fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
         val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""

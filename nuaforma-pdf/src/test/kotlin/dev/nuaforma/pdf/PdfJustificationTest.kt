@@ -55,4 +55,37 @@ class PdfJustificationTest {
         }.code)
     }
 
+    @Test
+    fun `Hebrew justified lines distribute spaces in visual order and end at the right edge`() {
+        val plain = style.copy(underline = false)
+        val page = PdfPage(50f, 100f, PdfMargins(0f, 0f, 0f, 0f))
+        val format = PdfParagraphFormat(PdfAlignment.JUSTIFY, exactLineHeight = 12f,
+            textDirection = PdfTextDirection.RIGHT_TO_LEFT)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("אב גד הו זח טי", plain)), format = format)
+        val layout = PageLayouter.layout(PdfDocument(page, listOf(paragraph)), measurer)
+        val lines = layout.elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+        assertEquals(listOf("וה", " ", "דג", " ", "בא"), lines.first().map { it.text })
+        assertEquals(listOf(0f, 10f, 20f, 30f, 40f), lines.first().map { it.x })
+        assertEquals(listOf(25f, 35f, 40f), lines.last().map { it.x })
+    }
+
+    @Test
+    fun `Hebrew soft breaks only expand spaces when the source enables it`() {
+        val plain = style.copy(underline = false)
+        val page = PdfPage(100f, 100f, PdfMargins(0f, 0f, 0f, 0f))
+        val format = PdfParagraphFormat(PdfAlignment.JUSTIFY, exactLineHeight = 12f,
+            textDirection = PdfTextDirection.RIGHT_TO_LEFT)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("אב גד הו", plain), PdfLineBreak(plain),
+            PdfTextRun("זח טי", plain)), format = format)
+        fun text(expanded: Boolean) = PageLayouter.layout(
+            PdfDocument(page, listOf(paragraph.withSoftLineBreakJustification(expanded))), measurer,
+        ).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+        val expanded = text(true)
+        val ragged = text(false)
+        assertEquals(listOf(0f, 10f, 45f, 55f, 90f), expanded.first().map { it.x })
+        assertEquals(listOf(60f, 70f, 75f, 85f, 90f), ragged.first().map { it.x })
+        assertEquals(listOf(75f, 85f, 90f), ragged.last().map { it.x })
+        assertEquals(ragged.last(), expanded.last())
+    }
+
 }

@@ -1535,7 +1535,13 @@ internal class NativeDocxReader(
                 !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
             val rtlBodyIndent = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && topLevelBody && currentNoteKind == null &&
                 label == null && !geometry.mirror && contents == null && geometry.background == null &&
-                geometry.borders == null && lineDrawings.isEmpty() && content.all { it is PdfTextRun && it.navigation == null }
+                geometry.borders == null && lineDrawings.isEmpty() && content.all {
+                    when (it) {
+                        is PdfTextRun -> it.navigation == null
+                        is PdfLineBreak -> geometry.alignment == PdfAlignment.JUSTIFY
+                        else -> false
+                    }
+                }
             check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || rtlBodyIndent ||
                 geometry.left == 0f && geometry.right == 0f,
                 "RTL source indentation is not qualified")

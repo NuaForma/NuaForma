@@ -101,7 +101,13 @@ internal object PageLayouter {
                         permitMarginOverflow && lineArea == null
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
-                    if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null)
+                    val rtlJustification = format.alignment == PdfAlignment.JUSTIFY &&
+                        format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && label == null && lineArea == null &&
+                        block.runs.all { run ->
+                            run is PdfLineBreak || run is PdfTextRun && !run.style.underline && !run.style.strikethrough &&
+                                run.style.background == null && run.style.runBorder == null
+                        } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
+                    if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null && !rtlJustification)
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi justification is not qualified")
                     if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && (block.runs.any { it is PdfTextRun && it.style.characterSpacing != 0f } ||
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
@@ -377,7 +383,6 @@ internal object PageLayouter {
                             PdfAlignment.CENTER -> remaining / 2
                             PdfAlignment.RIGHT -> remaining
                         }
-                        val lineStartX = x
                         val lastTab = line.indexOfLast { it.tab != null }
                         val firstContent = line.indices.firstOrNull { index ->
                             index > lastTab && line[index].lineBreak == null && line[index].text.any { it != ' ' }
@@ -390,14 +395,21 @@ internal object PageLayouter {
                             else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
                         val extraPerSpace = if (spaceCount == 0) 0f else remaining / spaceCount
+                        if (rtlJustification && spaceCount == 0) x += remaining
+                        val lineStartX = x
                         if (line.all { it.lineBreak != null }) {
                             elements += PositionedText("", requireNotNull(line.first().style), x, baseline)
                         } else if (paragraphBidi != null) {
                             val slices = line.filter { it.lineBreak == null }.map { LogicalTextSlice(it.text, requireNotNull(it.style), it.sourceStart) }
+                            // Justified gaps belong to logical source positions even after visual reordering.
+                            val gapWidths = if (rtlJustification && spaceCount > 0) line.indices
+                                .filter { stretch[it] > 0 }.associate { line[it].sourceStart to stretch[it] * extraPerSpace }
+                            else emptyMap()
                             for (run in BidiLine.visualRuns(paragraphBidi, slices)) {
+                                val width = measurer.measure(run.text, run.style).width + (gapWidths[run.sourceStart] ?: 0f)
                                 elements += PositionedText(run.text, run.style, x, baseline, logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix }, requiresPhysicalBounds = deferInkBounds,
-                                    background = background(run.style, measurer.measure(run.text, run.style).width))
-                                x += measurer.measure(run.text, run.style).width
+                                    background = background(run.style, width))
+                                x += width
                             }
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {
                             if (fragment.lineBreak != null) continue
