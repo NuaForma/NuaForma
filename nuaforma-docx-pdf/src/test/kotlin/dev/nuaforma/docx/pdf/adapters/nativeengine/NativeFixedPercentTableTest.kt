@@ -2,11 +2,13 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import kotlin.math.roundToInt
 
 class NativeFixedPercentTableTest {
     @Test
@@ -44,8 +46,40 @@ class NativeFixedPercentTableTest {
         assertEquals(PdfTableWidthPolicy.AUTO_FIT, read("4680", "dxa", indent = 80, automatic = true).widthPolicy)
     }
 
+    @Test
+    fun `legacy full-width fixed tables preserve corroborated percentage columns`() {
+        val table = read("5000", compatibility = "14", narrowPage = true, percentCells = true)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(listOf(120f, 114f), table.columnWidths)
+        assertEquals(14f, table.rightOverflow, .01f)
+        val padded = read("5000", compatibility = "14", narrowPage = true,
+            percentCells = true, indent = 0, cellEdgePadding = 140)
+        assertEquals(-7f, padded.leftIndent, .01f)
+        assertEquals(234f, padded.columnWidths.sum(), .01f)
+        assertEquals(7f, padded.rightOverflow, .01f)
+        for (invalid in listOf(
+            { read("5000", cellWidth = 2100, compatibility = "14", narrowPage = true, percentCells = true) },
+            { read("5000", compatibility = "14", indent = 80, narrowPage = true, percentCells = true) },
+            { read("5000", compatibility = "14", percentCells = true) },
+        )) assertThrows(NativeDocxReadException::class.java) { invalid() }
+    }
+
+    @Test
+    fun `legacy fixed percentage spans retain solid cell outlines and different horizontal widths`() {
+        val table = read("5000", compatibility = "14", narrowPage = true,
+            percentCells = true, mixedBorders = true)
+        val spanning = table.rows.first().cells.single()
+        val following = table.rows[1].cells.first()
+        assertEquals(1, table.repeatedHeaderRows)
+        assertEquals(2, spanning.columnSpan)
+        assertEquals(3f, spanning.borders?.top?.border?.width)
+        assertEquals(1f, following.borders?.top?.border?.width)
+        assertEquals(PdfColor(255, 255, 255), following.borders?.right?.border?.color)
+    }
+
     private fun read(width: String, kind: String = "pct", cellWidth: Int = 2280, compatibility: String = "15",
-        indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false): PdfTable {
+        indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false,
+        percentCells: Boolean = false, mixedBorders: Boolean = false, cellEdgePadding: Int? = null): PdfTable {
         val parts = PdfFixture.parts()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -59,15 +93,29 @@ class NativeFixedPercentTableTest {
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$compatibility"/>
             </w:compat></w:settings>""".toByteArray()
 
-        fun cell(value: Int) = """<w:tc><w:tcPr><w:tcW w:w="$value" w:type="dxa"/></w:tcPr>
-            <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"""
+        fun cell(value: Int, span: Int = 1): String {
+            val units = if (percentCells) (5000f * value / 4680f).roundToInt() else value
+            val type = if (percentCells) "pct" else "dxa"
+            val spanElement = if (span > 1) """<w:gridSpan w:val="$span"/>""" else ""
+            val frame = if (!mixedBorders) "" else listOf("top", "bottom", "left", "right").joinToString(
+                separator = "", prefix = "<w:tcBorders>", postfix = "</w:tcBorders>") { side ->
+                val size = if (side == "top" && span > 1) 24 else 8
+                """<w:$side w:val="single" w:sz="$size" w:color="FFFFFF"/>"""
+            }
+            val padding = cellEdgePadding?.let {
+                """<w:tcMar><w:left w:w="$it" w:type="dxa"/><w:right w:w="$it" w:type="dxa"/></w:tcMar>"""
+            }.orEmpty()
+            return """<w:tc><w:tcPr><w:tcW w:w="$units" w:type="$type"/>$spanElement$frame$padding</w:tcPr>
+                <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>"""
+        }
         val indentation = indent?.let { """<w:tblInd w:w="$it" w:type="dxa"/>""" }.orEmpty()
         val layout = if (automatic) "" else """<w:tblLayout w:type="fixed"/>"""
+        val spanning = if (mixedBorders) "<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(4680, 2)}</w:tr>" else ""
         val body = """<w:tbl><w:tblPr><w:tblW w:w="$width" w:type="$kind"/>$indentation$layout
             <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>
             <w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>
             <w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2280"/></w:tblGrid>
-            <w:tr>${cell(2400)}${cell(2280)}</w:tr><w:tr>${cell(2400)}${cell(cellWidth)}</w:tr></w:tbl>"""
+            $spanning<w:tr>${cell(2400)}${cell(2280)}</w:tr><w:tr>${cell(2400)}${cell(cellWidth)}</w:tr></w:tbl>"""
         var section = "<w:sectPr" + original.substringAfter("<w:sectPr")
         if (narrowPage) section = section.replace("w:left=\"1440\"", "w:left=\"3920\"")
             .replace("w:right=\"1440\"", "w:right=\"3920\"")

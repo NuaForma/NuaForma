@@ -551,6 +551,8 @@ A fixed margin-offset table can retain direct thin horizontal rules and explicit
 
 Word compatibility mode 14 can fit a styled 100%-width table to the current text area when its saved grid and cell percentages agree. Horizontal spans preserve row shading and solid horizontal rules, including different rule colors and widths. The qualified grid keeps the legacy side padding when a zero indent specifies it. Rows with conflicting rules still require an intact placement.
 
+An ordinary fixed 100%-width body table in compatibility mode 14 can also retain a corroborated percentage grid with merged cells and one repeating header row. With an explicit zero indent and direct outer cell margins, Word positions the grid using the first row's padding. Solid cell outlines can use 1–3 point strokes of the same color.
+
 A fixed table that covers the body column can use an explicit top offset from the physical page. A bounded sequence of full-width left-margin anchors can share a page, with body text flowing in the remaining space and consecutive tables keeping their vertical positions clear of each other.
 
 A full-width automatic margin anchor can reuse a saved two-column grid with a spanning first row when all physical widths agree. A neutral automatic row shading exception preserves the underlying table fill.

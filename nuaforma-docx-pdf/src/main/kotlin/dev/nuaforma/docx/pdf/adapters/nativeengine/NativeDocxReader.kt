@@ -2359,6 +2359,27 @@ internal class NativeDocxReader(
             val centeredSavedFit = centeredPhysicalWidths?.let { it.sum() > sectionWidth } == true &&
                 sectionWidth - savedWidths.sum() in 0f..1f
             val savedGridWidth = savedWidths.sum()
+            val legacyFixedPercentageGrid = layout == "fixed" && compatibilityModes.singleOrNull()?.value("val") == "14" &&
+                !fields && depth == 0 && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                tableWidth?.value("type") == "pct" && tableWidth.value("w") == "5000" &&
+                regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } != false &&
+                savedGridWidth - sectionWidth in -.051f..(page.margins.right - 1.5f) &&
+                WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
+            val legacyFixedEdgePadding = if (legacyFixedPercentageGrid && regions.indentation() != null) {
+                val firstRowCells = rowNodes.first().elements().filter { it.name == javax.xml.namespace.QName(word, "tc") }
+                fun inset(cell: XmlElement, side: String): Float? {
+                    val margin = cell.one("tcPr")?.one("tcMar")?.one(side) ?: return null
+                    return margin.value("w")?.toIntOrNull()?.takeIf { margin.value("type") == "dxa" && it >= 0 }?.div(20f)
+                }
+                val left = inset(firstRowCells.first(), "left")
+                val right = inset(firstRowCells.last(), "right")
+                if (left != null && right != null) {
+                    source.current = grid
+                    check(left <= page.margins.left - 1.5f && right <= page.margins.right - 1.5f,
+                        "A fixed percentage table's outer cell padding crosses the physical page")
+                    left to right
+                } else null
+            } else null
             val legacyGridWidth = if (compatibilityModes.singleOrNull()?.value("val") == "14" &&
                 automaticLayout && !fields && depth == 0 && position == null && !naturalWidths &&
                 alignment == PdfTableAlignment.LEFT && regions.active && regions.supportsHorizontalSpans() &&
@@ -2380,7 +2401,13 @@ internal class NativeDocxReader(
             val fittedLegacyWidths = legacyGridWidth?.takeIf { legacyStyledPercentageGrid }?.let { target ->
                 savedWidths.map { it * target / savedGridWidth }
             }
-            val widths = fittedLegacyWidths ?: explicitRows ?: centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
+            // Legacy Word anchors its first cell's text at the margin and includes both outer paddings in the grid.
+            val fixedPercentageWidths = legacyFixedEdgePadding?.let { (left, right) ->
+                val target = sectionWidth + left + right
+                savedWidths.map { it * target / savedGridWidth }
+            }
+            val widths = fittedLegacyWidths ?: fixedPercentageWidths ?: explicitRows ?:
+                centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
 
             fun dimension(node: XmlElement): Float {
                 attributes(node, setOf("w", "type"))
@@ -2442,7 +2469,7 @@ internal class NativeDocxReader(
                     val percent = requireNotNull(preferredWidth(fixedWidth)?.percent)
                     val textWidth = page.width - page.margins.left - page.margins.right
                     val indentation = regions.indentation()
-                    check(modernTableAlignment && depth == 0 && !fields && position == null &&
+                    check(legacyFixedPercentageGrid || modernTableAlignment && depth == 0 && !fields && position == null &&
                         alignment == PdfTableAlignment.LEFT &&
                         (indentation == null || indentation.value("type") == "dxa" && indentation.value("w") == "0") &&
                         rowNodes.none { it.one("tblPrEx") != null } &&
@@ -3180,7 +3207,7 @@ internal class NativeDocxReader(
                             when (node.value("val")) { "top" -> PdfVerticalAlignment.TOP; "center" -> PdfVerticalAlignment.CENTER; "bottom" -> PdfVerticalAlignment.BOTTOM; else -> reject("Unsupported cell vertical alignment") }
                         } ?: PdfVerticalAlignment.TOP
                         val cellWidth = cp.one("tcW")
-                        var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
+                        var preferredCellWidth = if (automaticLayout || legacyFixedPercentageGrid) preferredWidth(cellWidth) else null
                         if (centeredSavedFit || savedPercentageCellGrid || centeredCompleteHeading &&
                             (fittedCenteredSpan || centeredSavedSpanningGrid && cellWidth?.value("type") == "auto")) {
                             preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
@@ -3218,7 +3245,7 @@ internal class NativeDocxReader(
                         else if (!automaticLayout && cellWidth == null) {
                             val savedWidth = savedFixedWidths && span == 1 && cp.one("vMerge") == null
                             check(independentPhysicalEdges || fixedNestedMargins || savedWidth, "Missing cell width")
-                        } else if (!automaticLayout) {
+                        } else if (!automaticLayout && !legacyFixedPercentageGrid) {
                             val preferred = dimension(requireNotNull(cellWidth))
                             val declared = widths.subList(column, column + span).sum()
                             val difference = declared - preferred
@@ -3624,9 +3651,20 @@ internal class NativeDocxReader(
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 val legacyMixedHorizontalRules = passiveLegacyInnerRules &&
                     cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f }
+                val fixedPercentageCellRules = legacyFixedPercentageGrid && border == null &&
+                    !hasVerticalMerges && headerCount <= 1 && styles.map { it.color }.distinct().size == 1 &&
+                    rows.all { row -> row.cells.all { cell ->
+                        cell.borders?.let { edges ->
+                            edges.left == edges.right &&
+                                listOf(edges.left, edges.right, edges.top, edges.bottom).all {
+                                    it != null && it.lineStyle == PdfLineStyle.SOLID && it.border.width in 1f..3f
+                                }
+                        } == true
+                    } }
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor || floatingColorEdges ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                     legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
+                    fixedPercentageCellRules ||
                     fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
@@ -3667,7 +3705,7 @@ internal class NativeDocxReader(
                 PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f
                 PdfTableAlignment.LEFT -> if (depth == 0 && !modernTableAlignment) {
                     // Legacy Word distinguishes an omitted indent from an explicitly declared zero.
-                    if (declaredIndent == null) 0f else indent - padding.left
+                    if (declaredIndent == null) 0f else indent - (legacyFixedEdgePadding?.first ?: padding.left)
                 } else effectiveIndent + halfBorder
             }
             val legacyOverflow = if (depth == 0 && !modernTableAlignment) when {
@@ -3827,7 +3865,8 @@ internal class NativeDocxReader(
                         }
                     }
             }
-            val finalTableWidth = if (legacyStyledPercentageGrid || savedPercentageCellGrid || centeredMergedEdges && automaticLayout && mergedMonoEdges ||
+            val finalTableWidth = if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
+                centeredMergedEdges && automaticLayout && mergedMonoEdges ||
                 centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
             else tableWidthFloor?.let { minimum ->
                 PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))
