@@ -214,6 +214,33 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `centered automatic grids retain a full heading and preserve independently painted cell rules`() {
+        val inset = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right", "insideV").joinToString("", transform = ::simpleBorder)
+        val top = simpleBorder("top").replace("sz=\"4\"", "sz=\"6\"")
+        fun cell(width: Int, extra: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$extra</w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val heading = cell(3900, """<w:gridSpan w:val="2"/><w:tcBorders>$top</w:tcBorders>""")
+        val body = cell(2000, "<w:tcBorders>$top</w:tcBorders>") + cell(1900)
+        val fixture = """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:jc w:val="center"/>
+            <w:tblBorders>$outline${absentBorder("insideH")}</w:tblBorders><w:tblCellMar>$inset</w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="1900"/></w:tblGrid><w:tr>$heading</w:tr>
+            <w:tr>$body</w:tr><w:tr>$body</w:tr></w:tbl>"""
+        val table = readTable(fixture, mode = 15)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        assertEquals(PdfTableWidthPolicy.AUTO_FIT, table.widthPolicy)
+        assertEquals(195f, table.preferredWidth?.points)
+        assertEquals(2, table.rows.first().cells.single().columnSpan)
+        assertEquals(.75f, table.rows.first().cells.single().borders?.top?.border?.width)
+        assertEquals(.5f, table.rows[1].cells[0].borders?.right?.border?.width)
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(fixture.replace("""w:tcW w:w="1900"""", """w:tcW w:w="1902""""), mode = 15)
+        }
+    }
+
+    @Test
     fun `legacy borderless automatic columns retain intermittent trailing omissions`() {
         fun cell(width: Int, span: String = "") = """
             <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$span</w:tcPr>

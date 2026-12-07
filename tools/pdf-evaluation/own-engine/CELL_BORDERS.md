@@ -57,3 +57,9 @@ This remains true when the cell width preferences differ from the saved grid.
 Automatic width measurement still uses the cell preferences and current text.
 Word and native A/B exports are identical within each renderer for the isolated
 proof, including the variant with an explicit suppressed vertical rule.
+
+Centered two-column automatic tables with a full-width heading can also retain
+sparse inherited outer rules and independently painted cell outlines when their
+explicit cell widths match the saved grid. The fixed and automatic variants of
+the qualified example rendered identically within both Word and the native
+PDF/A-3b converter.

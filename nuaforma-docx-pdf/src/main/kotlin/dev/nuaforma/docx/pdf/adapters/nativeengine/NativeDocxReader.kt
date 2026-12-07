@@ -2097,6 +2097,14 @@ internal class NativeDocxReader(
                     borderValues.size == 1, "Compound cell borders require an ordinary uniform body grid")
             }
             val sparseBorders = borderValues.size > 1 && !overriddenOutline
+            val centeredMergedEdges = sparseBorders && modernTableAlignment && depth == 0 && !fields && !naturalWidths &&
+                position == null && alignment == PdfTableAlignment.CENTER && headerCount == 0 &&
+                tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                tableBorders["insideH"] == null && tableBorders["top"]?.let { outline ->
+                    outline.width == .5f && marginSides.all { tableBorders[it] == outline } &&
+                        tableBorders["insideV"] in setOf(null, outline)
+                } == true && regions.supportsHorizontalSpans() && rowNodes.none { it.one("tblPrEx") != null } &&
+                WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
             val bottomOnly = sparseBorders && tableBorders["bottom"] != null &&
                 tableBorders.entries.none { (side, stroke) -> side != "bottom" && stroke != null }
             val bandCells = rowNodes.singleOrNull()?.elements()?.filter { it.name.localPart == "tc" }.orEmpty()
@@ -2212,7 +2220,7 @@ internal class NativeDocxReader(
                 val legacyHorizontalRules = !modernTableAlignment && roundedStoredGrid && alignment == PdfTableAlignment.CENTER &&
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
-                check(ordinaryBodyEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
+                check(ordinaryBodyEdges || centeredMergedEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
                     legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
@@ -2486,7 +2494,7 @@ internal class NativeDocxReader(
                                 regions.layers(rowIndex, slot) == cellStyles
                             }
                         check(!regions.active || cp.one("vMerge") == null &&
-                            (span == 1 || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
+                            (span == 1 || centeredMergedEdges || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
                             "Merged conditional table regions are not qualified")
                         val cellProperties = cellStyles.mapNotNull { it.one("tcPr") } + cp
                         val marginDeclarations = cellProperties.mapNotNull { it.one("tcMar") }
@@ -2573,6 +2581,15 @@ internal class NativeDocxReader(
                                 }
                             val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
                                 cp.one("vMerge") == null && uniformDirectHorizontal)
+                            val centeredCellEdges = centeredMergedEdges && edgePolicies.all { policy ->
+                                policy.elements().all { edge -> edge.name.namespaceURI == word &&
+                                    edge.name.localPart in outlineSides && edge.value("val") in setOf("single", "nil", "none") }
+                            } && declaredCellBorders?.let { edges ->
+                                listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { stroke ->
+                                    stroke.lineStyle == PdfLineStyle.SOLID && stroke.border.color == tableBorders["top"]?.color &&
+                                        stroke.border.width in .5f.. .75f
+                                }
+                            } != false
                             val legacyDirectEdges = legacyMixedFixedGrid && direct != null && edgePolicies.size == 1 &&
                                 edgePolicies.single() === direct && direct.elements().all {
                                     it.name.namespaceURI == word && it.name.localPart in outlineSides && it.value("val") == "single"
@@ -2581,7 +2598,7 @@ internal class NativeDocxReader(
                                         it.border.color == tableBorders["top"]?.color && it.border.width in .5f..1.5f
                                     }
                                 } == true
-                            check(uniformMergedCell || legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
+                            check(uniformMergedCell || centeredCellEdges || legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
                                 cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
                                 (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
                                     (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
@@ -2598,6 +2615,7 @@ internal class NativeDocxReader(
                                 else -> null
                             }
                             when {
+                                centeredCellEdges -> edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
                                 independentStroke || uniformDirectHorizontal || legacyDirectEdges -> readCellBorders(requireNotNull(direct), inherited)
                                 overridingEdges != null -> inherited.copy(
                                     top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
@@ -3022,7 +3040,7 @@ internal class NativeDocxReader(
                         }
                     } == true
                 mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
-                    depth == 0 && !fields && !naturalWidths && border == null && !sparseBorders &&
+                    depth == 0 && !fields && !naturalWidths && border == null && (!sparseBorders || centeredMergedEdges) &&
                     position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
                     (!hasVerticalMerges || headerFlags.none { it }) &&
                     rows.any { row -> row.cells.any { it.columnSpan > 1 || it.rowSpan > 1 } } &&
@@ -3193,7 +3211,7 @@ internal class NativeDocxReader(
             }
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid ||
+            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid || centeredMergedEdges ||
                 savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null
             if (overwidePercent != null) {
                 source.current = tableWidth
@@ -3219,7 +3237,8 @@ internal class NativeDocxReader(
                         }
                     }
             }
-            val finalTableWidth = tableWidthFloor?.let { minimum ->
+            val finalTableWidth = if (centeredMergedEdges && automaticLayout && mergedMonoEdges) PdfPreferredWidth.points(widths.sum())
+            else tableWidthFloor?.let { minimum ->
                 PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))
             } ?: resolvedTableWidth ?: savedCompoundTableWidth?.let(PdfPreferredWidth::points)
             val positionedIndent = edgeOffset ?: (physicalIndent + (floatingMarginOffset

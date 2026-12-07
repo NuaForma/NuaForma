@@ -304,6 +304,14 @@ internal object WordTableWidths {
                 allowVerticalContinuations = allowVerticalContinuations)
         }
 
+    fun matchesTwoColumnsWithFullHeading(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (widths.size != 2 || rows.size < 2) return false
+        val firstCells = rows.first().elements().filter { it.name == QName(word, "tc") }
+        if (firstCells.singleOrNull()?.child("tcPr")?.child("gridSpan")?.attribute(word, "val") != "2") return false
+        return rows.drop(1).all { row -> row.elements().count { it.name == QName(word, "tc") } == 2 } &&
+            matchesExactSpanningGrid(rows, widths, allowCellBorders = true)
+    }
+
     private fun matchesSpanningRow(
         row: XmlElement,
         widths: List<Float>,
