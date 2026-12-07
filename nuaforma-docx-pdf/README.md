@@ -288,6 +288,7 @@ A background header picture can retain a closed tight wrapping contour that sits
 
 Qualified fixed table cells can suppress the end mark while retaining visible text and ordinary tab layout.
 An ordinary vertically merged origin can also suppress the final end mark while retaining all of its printed paragraphs.
+An empty merged origin can suppress its only paragraph mark, with the specified row height still governing the minimum.
 
 Existing external-link targets can remain clickable inside a fixed unrotated text frame. Annotations use translated physical page coordinates.
 
@@ -540,6 +541,7 @@ An ordinary modern automatic body table can protect a merged cell’s physical p
 
 Explicit script theme roles in regular and high-ANSI run slots can select a script face according to the saved `themeFontLang` setting. This covers qualified Arabic, Hebrew and East Asian theme choices for otherwise ordinary text. Complex shaping and font permissions retain their existing rules.
 Explicitly directed separators in a Hebrew paragraph use the saved complex-script font and size, including spaces, dashes, periods, and commas.
+Ordinary right-to-left body paragraphs map Word's signed indents to the physical starting and ending sides of the page.
 With explicit default fonts for every script and no theme font assignments, a validated theme language leaves the selected faces unchanged.
 
 Ordinary paginated body text can use a bounded negative right paragraph indent when the printed glyphs remain inside the physical page. For an ordinary exact-height body line, `suppressBottomSpacing` may remove trailing space at a page boundary if the measured text fits. Word’s first-line suppression is accepted when no exact or minimum body line heights are active and there are no notes. For a single-column body, the section may explicitly use one footnote column or the default.

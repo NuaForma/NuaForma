@@ -89,6 +89,20 @@ class OwnEngineHebrewTest {
         for (unsupported in listOf("M", "123")) assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
     }
 
+    @Test fun `ordinary Hebrew body paragraphs map signed Word indents to physical page sides`() {
+        fun indented(right: Int) = read(mutate("word/document.xml") {
+            it.replaceFirst("<w:pPr>", """<w:pPr><w:ind w:left="232" w:right="$right"/>""")
+        })
+        val document = indented(-709)
+        val format = document.blocks.filterIsInstance<PdfParagraph>().first().format
+        assertEquals(-35.45f, format.leftIndent, .001f)
+        assertEquals(11.6f, format.rightIndent, .001f)
+        Loader.loadPDF(PdfEngine().render(document, fonts())).use { assertEquals(2, it.numberOfPages) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(indented(-2800), fonts())
+        }.code)
+    }
+
     @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
         fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
         val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""

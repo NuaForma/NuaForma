@@ -1516,12 +1516,17 @@ internal class NativeDocxReader(
             } else geometry.alignment
             val rtlList = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null &&
                 !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
-            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || geometry.left == 0f && geometry.right == 0f,
+            val rtlBodyIndent = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && topLevelBody && currentNoteKind == null &&
+                label == null && !geometry.mirror && geometry.first == 0f && contents == null && geometry.background == null &&
+                geometry.borders == null && lineDrawings.isEmpty() && content.all { it is PdfTextRun && it.navigation == null }
+            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || rtlBodyIndent ||
+                geometry.left == 0f && geometry.right == 0f,
                 "RTL source indentation is not qualified")
             if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null)
                 check(rtlList, "RTL lists require ordinary body text")
-            val leftIndent = if (rtlList) geometry.right else geometry.left
-            val rightIndent = if (rtlList) geometry.left else geometry.right
+            val logicalRtlIndent = rtlList || rtlBodyIndent
+            val leftIndent = if (logicalRtlIndent) geometry.right else geometry.left
+            val rightIndent = if (logicalRtlIndent) geometry.left else geometry.right
             val pageOffset = if (geometry.mirror) {
                 check(label == null && content.none { it is PdfTab } && contents == null && geometry.direction != PdfTextDirection.RIGHT_TO_LEFT,
                     "Mirrored lists, tab stops, contents and RTL indentation are not qualified")
@@ -2988,11 +2993,13 @@ internal class NativeDocxReader(
                                         block.contents == null && block.anchoredImages.isEmpty() && block.lines.isEmpty() &&
                                         block.runs.all { it is PdfTextRun } && block.runs.any { it is PdfTextRun && it.text.isNotBlank() }
                                 }
-                            val plainEmptyContinuation = merge == "continue" && blocks.size == 1 && !visible &&
+                            val plainEmptyMergeMarker = blocks.size == 1 && !visible &&
                                 end.runs.all { it is PdfTextRun && it.text.isBlank() } && end.endDestinations.isEmpty() &&
                                 end.listLabel == null && end.contents == null && end.background == null &&
                                 end.borders == null && end.anchoredImages.isEmpty() && end.lines.isEmpty()
-                            check(depth == 0 && (merge == null || printedMergeOrigin || plainEmptyContinuation),
+                            val emptyMergeOrigin = merge == "restart" && plainEmptyMergeMarker && !fields && end.format.textDirection == null
+                            val emptyMergeContinuation = merge == "continue" && plainEmptyMergeMarker
+                            check(depth == 0 && (merge == null || printedMergeOrigin || emptyMergeOrigin || emptyMergeContinuation),
                                 "Omitting cell end marks in nested or unqualified vertically merged cells is unsupported")
                             val simpleLabel = end.listLabel == null || ordinaryPrintedText && end.runs.all { it is PdfTextRun }
                             check(simpleLabel && end.contents == null && end.runs.all {
@@ -3000,7 +3007,8 @@ internal class NativeDocxReader(
                                     it is PdfNoteCall && ordinaryPrintedText && end.listLabel == null && it.navigation == null
                             } && (!terminalBreak || visible && end.endDestinations.isEmpty()),
                                 "Omitting the end mark of this cell paragraph is not qualified")
-                            if (merge == null && end.runs.all { it is PdfTextRun && it.text.all { c -> c == ' ' } }) omittedEndMark = hideMark
+                            if ((merge == null || emptyMergeOrigin) && end.runs.all { it is PdfTextRun && it.text.all { c -> c == ' ' } })
+                                omittedEndMark = hideMark
                             // An explicit final soft break creates an empty line for the paragraph mark.
                             // An omitted mark removes that last line while earlier explicit breaks remain.
                             val content = if (terminalBreak) end.copy(runs = end.runs.dropLast(1)) else end

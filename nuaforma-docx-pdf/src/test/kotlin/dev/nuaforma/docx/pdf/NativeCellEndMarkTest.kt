@@ -84,6 +84,31 @@ class NativeCellEndMarkTest {
     }
 
     @Test
+    fun `an empty merged origin can omit its mark while retaining the row floor`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        fun render(mark: Int, hide: Boolean) = Loader.loadPDF(support.generate(PdfFixture.zip(parts.apply {
+            val base = fixture(original, "", mark, false, 900, false)
+            val ordinary = row(paragraph("", mark), "", 900)
+            val toggle = if (hide) "<w:hideMark/>" else ""
+            val merge = row(paragraph("", mark), """<w:vMerge w:val="restart"/>$toggle""", 900) +
+                row(paragraph("", 22), "<w:vMerge/>", 400)
+            put(part, base.replace(ordinary, merge).toByteArray())
+        }), "standard"))
+        render(22, false).use { expected -> render(120, true).use { actual ->
+            assertEquals(1, actual.numberOfPages)
+            fun visibleText(pdf: org.apache.pdfbox.pdmodel.PDDocument) = PDFTextStripper().getText(pdf).lines().filter(String::isNotBlank)
+            assertEquals(visibleText(expected), visibleText(actual))
+            assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        } }
+    }
+
+    @Test
     fun `invalid original cell mark toggles are diagnosed on the cell property`() {
         val support = NativeWordFeatureSupport(temporary)
         for (invalid in listOf("""<w:hideMark val="1"/>""", """<w:hideMark w:val="unknown"/>""",
