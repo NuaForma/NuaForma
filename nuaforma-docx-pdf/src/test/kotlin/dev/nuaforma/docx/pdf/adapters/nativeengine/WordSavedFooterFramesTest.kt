@@ -66,4 +66,28 @@ class WordSavedFooterFramesTest {
             assertThrows(NativeDocxReadException::class.java) { checkWrapSetting(invalid) }
         }
     }
+
+    @Test fun `ordinary unwrapped footer frames retain physical offsets and negative stacking order`() {
+        fun frame(left: String, top: String, stack: Int) = """
+            <w:r><w:pict><v:shape type="#_x0000_t202" filled="false" stroked="false"
+                style="position:absolute;margin-left:$left;margin-top:$top;width:100pt;height:16pt;
+                mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:$stack">
+              <v:textbox inset="0,0,0,0"><w:txbxContent><w:p><w:r><w:t>Footer</w:t></w:r></w:p></w:txbxContent></v:textbox>
+              <w10:wrap type="none"/></v:shape></w:pict></w:r>"""
+        fun footer(left: String, top: String) = xml.read("""
+            <w:ftr xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <w:p>${frame("350pt", "798pt", -6040)}${frame(left, top, -6016)}</w:p>
+            </w:ftr>""".trimIndent().toByteArray())
+
+        val source = parts()
+        val normalized = WordSavedFooterFrames(context).normalize(source + (footerPath to footer("58pt", "800pt")))
+        assertEquals(listOf(2_147_477_608L, 2_147_477_632L), normalized.values.map { it.stackingOrder })
+        assertTrue(normalized.values.all { it.layer == PdfDrawingLayer.BACKGROUND })
+        val frames = normalized.keys.map { it.elements().single() }
+        assertTrue(frames.all { it.elements().single().attribute("", "inset") == "0pt,0pt,0pt,0pt" })
+        assertTrue(frames.last().attribute("", "style")!!.contains("margin-left:58pt"))
+
+        assertTrue(WordSavedFooterFrames(context).normalize(source + (footerPath to footer("360pt", "800pt"))).isEmpty())
+        assertTrue(WordSavedFooterFrames(context).normalize(source + (footerPath to footer("58pt", "740pt"))).isEmpty())
+    }
 }

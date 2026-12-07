@@ -639,6 +639,8 @@ A full-width square-wrapped picture in an otherwise empty two-paragraph footer r
 
 A fixed inline rectangle can carry text without an explicit text-box flag. Word places a rectangle alone on a justified line at the left edge. Its horizontal drawing mode determines text direction when Word saves a redundant vertical paragraph marker inside the rectangle. In ordinary table cells, bounded groups of solid VML polygons keep their recorded inline size, stacking order and holes.
 
+An unwrapped transparent VML text frame in the bottom page strip can retain its page-relative position and drawing order. A fixed legacy table with matching stored widths keeps its uniform grid when Word explicitly suppresses the top edge inside a vertical merge.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

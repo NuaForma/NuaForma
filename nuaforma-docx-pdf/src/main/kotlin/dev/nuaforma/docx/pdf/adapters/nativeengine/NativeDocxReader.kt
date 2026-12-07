@@ -2672,6 +2672,9 @@ internal class NativeDocxReader(
                 tableWidth?.value("type") == "dxa" &&
                 declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val exactPhysicalGrid by lazy { WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths) }
+            val exactSpanningMergeGrid by lazy {
+                WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
+            }
             val fixedBandBorderGrid = fields && modernTableAlignment && depth == 0 && !automaticLayout &&
                 position == null && alignment == PdfTableAlignment.LEFT && widths.size in 2..8 && bandCells.size == widths.size &&
                 tableWidth?.value("type") == "dxa" && cellMargins != null && exactPhysicalGrid &&
@@ -3420,6 +3423,14 @@ internal class NativeDocxReader(
                                     initialBorders != null && cellBorders != null && origin.sourceMargins == effectiveMargins
                                 // Interior edges cannot interrupt a merged cell. The final bottom edge still prints.
                                 val continuationEdges = cp.one("tcBorders")?.elements().orEmpty()
+                                val hiddenInteriorTop = continuationEdges.singleOrNull()?.let { edge ->
+                                    edge.name == QName(word, "top") && edge.attributes == mapOf(QName(word, "val") to "nil") &&
+                                        edge.elements().isEmpty()
+                                } == true && depth == 0 && !fields && !modernTableAlignment && layout == "fixed" &&
+                                    position == null && !regions.active && !sparseBorders && !compoundTable &&
+                                    edgePolicies.size == 1 && origin.declaredMargins == ownMargins &&
+                                    origin.sourceMargins == effectiveMargins && initialBorders == null &&
+                                    cellBorders == fallbackBorders.copy(top = null) && exactSpanningMergeGrid
                                 val uniformContinuationEdges = originSuppliesFill && !sparseBorders && !compoundTable &&
                                     border != null && origin.sourceMargins == effectiveMargins &&
                                     continuationEdges.isNotEmpty() && continuationEdges.all { edge ->
@@ -3438,7 +3449,8 @@ internal class NativeDocxReader(
                                     initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right &&
                                     continuationEdges.size == 4 && continuationEdges.any { it.name.localPart == "top" && it.value("val") == "nil" }
                                 check(cellBorders == null || initialBorders == cellBorders || boundedContinuation ||
-                                    directExterior || uniformContinuationEdges || sparseExterior || emptyMergeExterior, "Inconsistent vertical continuation borders")
+                                    directExterior || uniformContinuationEdges || sparseExterior || emptyMergeExterior || hiddenInteriorTop,
+                                    "Inconsistent vertical continuation borders")
                                 val exterior = if (!boundedContinuation && (directExterior || uniformContinuationEdges || sparseExterior || emptyMergeExterior)) {
                                     val last = requireNotNull(cellBorders)
                                     // Only the first top edge and last bottom edge bound the merged cell.
@@ -4980,6 +4992,12 @@ internal class NativeDocxReader(
                         }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
+                        val savedFooterHost = fields && root.name.localPart == "ftr" && root.elements().size == 1 &&
+                            boxes.isNotEmpty() && boxes.size == frames.size && boxes.all {
+                                savedFooterFrames[it]?.layer == PdfDrawingLayer.BACKGROUND
+                            } && unprintedBand(listOf(paragraph)) && paragraph.background == null &&
+                            paragraph.endDestinations.isEmpty()
+                        if (savedFooterHost) return@flatMapIndexed placedBoxes
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         // The stored contours can only affect the host or later body text.

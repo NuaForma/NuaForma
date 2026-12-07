@@ -487,6 +487,33 @@ class NativeIndependentTableEdgesTest {
 
     private fun absentBorder(side: String) = """<w:$side w:val="nil"/>"""
 
+    @Test
+    fun `fixed legacy tables accept an explicitly hidden interior merge edge in a uniform grid`() {
+        fun table(top: String, tableBorders: String): String {
+            val first = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
+            val origin = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr>
+                <w:p><w:r><w:t>Origin</w:t></w:r></w:p></w:tc>"""
+            val continuation = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/>
+                <w:tcBorders>$top</w:tcBorders></w:tcPr><w:p/></w:tc>"""
+            return """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/>$tableBorders
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                    <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+                <w:tr>$first$origin</w:tr><w:tr>$first$continuation</w:tr></w:tbl>"""
+        }
+
+        val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV")
+        val uniform = "<w:tblBorders>${sides.joinToString("", transform = ::simpleBorder)}</w:tblBorders>"
+        for (grid in listOf("", uniform)) {
+            val document = readTable(table(absentBorder("top"), grid), 14)
+            val merged = document.rows.first().cells.last()
+            assertEquals(2, merged.rowSpan)
+            assertNull(merged.borders)
+            assertEquals(if (grid.isEmpty()) null else .5f, document.border?.width)
+        }
+        assertThrows(NativeDocxReadException::class.java) { readTable(table(simpleBorder("top"), ""), 14) }
+    }
+
     private fun simpleBorder(side: String) = """<w:$side w:val="single" w:sz="4" w:color="000000"/>"""
     private fun partialDirectBorders(layout: String, firstWidth: Int = 2000, merging: String = ""): String = """
         <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/><w:tblLayout w:type="$layout"/>

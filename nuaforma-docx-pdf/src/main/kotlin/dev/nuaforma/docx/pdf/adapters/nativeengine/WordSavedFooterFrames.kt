@@ -20,23 +20,76 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
         "mso-position-horizontal-relative", "mso-position-vertical-relative", "v-text-anchor")
 
     private data class Geometry(val width: Float, val height: Float, val bodyBottom: Float)
+    private data class SavedFrame(val rectangle: XmlElement, val order: PdfDrawingOrder,
+        val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        fun overlaps(other: SavedFrame): Boolean =
+            left < other.right && right > other.left && top < other.bottom && bottom > other.top
+    }
 
     fun normalize(parts: Map<String, XmlElement>): Map<XmlElement, PdfDrawingOrder> {
         val sections = parts["word/document.xml"]?.descendants()?.filter { it.name == QName(word, "sectPr") }?.toList().orEmpty()
         if (sections.size !in 1..32) return emptyMap()
         val bounds = sections.map { geometry(it) ?: return emptyMap() }
+        val standardType by lazy {
+            parts.values.asSequence().onEach { context.checkActive() }.flatMap { it.descendants() }.filter {
+                it.name == QName(vml, "shapetype") && it.attribute("", "id") == "_x0000_t202"
+            }.all(::validType)
+        }
         val ordered = mutableMapOf<XmlElement, PdfDrawingOrder>()
         for ((path, footer) in parts) {
             context.checkActive()
             if (!footerPath.matches(path) || footer.name != QName(word, "ftr")) continue
             val drawings = footer.descendants().filter { it.name in setOf(QName(word, "pict"), QName(word, "drawing")) }.toList()
-            val picture = drawings.singleOrNull()?.takeIf { it.name == QName(word, "pict") } ?: continue
-            val (rectangle, order) = rectangle(picture, bounds) ?: continue
-            picture.children.removeAll(picture.elements().toSet())
-            picture.children.add(rectangle)
-            ordered[picture] = order
+            if (drawings.size !in 1..4 || drawings.any { it.name != QName(word, "pict") }) continue
+            val ordinary = drawings.singleOrNull()?.let { rectangle(it, bounds) }
+            if (ordinary != null) {
+                install(drawings.single(), ordinary.first, ordinary.second, ordered)
+                continue
+            }
+            val frames = drawings.mapNotNull { standardUnwrappedFrame(it, bounds) }
+            if (frames.size != drawings.size || !standardType ||
+                frames.indices.any { index -> frames.take(index).any(frames[index]::overlaps) }) continue
+            drawings.zip(frames).forEach { (picture, frame) -> install(picture, frame.rectangle, frame.order, ordered) }
         }
         return ordered
+    }
+
+    private fun install(picture: XmlElement, rectangle: XmlElement, order: PdfDrawingOrder,
+        ordered: MutableMap<XmlElement, PdfDrawingOrder>) {
+        picture.children.removeAll(picture.elements().toSet())
+        picture.children.add(rectangle)
+        ordered[picture] = order
+    }
+
+    private fun standardUnwrappedFrame(picture: XmlElement, bounds: List<Geometry>): SavedFrame? {
+        if (picture.attributes.isNotEmpty() || !blank(picture)) return null
+        val shape = picture.elements().singleOrNull() ?: return null
+        if (shape.name != QName(vml, "shape") || !blank(shape) || shape.attributes.keys !=
+            setOf(QName("style"), QName("type"), QName("filled"), QName("stroked")) ||
+            shape.attribute("", "type") != "#_x0000_t202" || shape.attribute("", "filled") !in setOf("f", "false") ||
+            shape.attribute("", "stroked") !in setOf("f", "false")) return null
+        val css = declarations(shape) ?: return null
+        if (css.keys != styleKeys - "v-text-anchor" || css["position"] != "absolute" ||
+            css["mso-position-horizontal-relative"] != "page" || css["mso-position-vertical-relative"] != "page") return null
+        val left = points(css["margin-left"]) ?: return null
+        val top = points(css["margin-top"]) ?: return null
+        val width = points(css["width"])?.takeIf { it >= 1f } ?: return null
+        val height = points(css["height"])?.takeIf { it >= 1f } ?: return null
+        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 } ?: return null
+        // These transparent frames are fixed in the bottom page strip even when a section
+        // explicitly reserves a smaller margin. The page-band layouter measures their extent.
+        if (bounds.any { top < it.height * .94f || top + height > it.height + .001f ||
+                left + width > it.width + .001f }) return null
+        if (shape.elements().size != 2) return null
+        val (textbox, wrap) = shape.elements()
+        if (textbox.name != QName(vml, "textbox") || !blank(textbox) ||
+            textbox.attributes != mapOf(QName("inset") to "0,0,0,0") ||
+            textbox.elements().singleOrNull()?.name != QName(word, "txbxContent") ||
+            !leaf(wrap, word10, "wrap", mapOf(QName("type") to "none"))) return null
+
+        val normalized = rectangleShape(shape, textbox, css + ("v-text-anchor" to "top"), "0pt,0pt,0pt,0pt")
+        return SavedFrame(normalized, PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE),
+            left, top, left + width, top + height)
     }
 
     private fun geometry(section: XmlElement): Geometry? {
@@ -61,9 +114,8 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
             shape.attribute(office, "allowincell") != "f" ||
             shape.attribute("", "alt")?.let { it.length > 2_048 || it.any(Char::isISOControl) } == true ||
             shape.attribute(office, "spid")?.let { !identity.matches(it) } == true) return null
-        val entries = shape.attribute("", "style")?.split(';')?.filter { it.isNotBlank() } ?: return null
-        val css = entries.associate { it.substringBefore(':').trim() to it.substringAfter(':', "").trim() }
-        if (css.keys != styleKeys || css.size != entries.size || css["position"] != "absolute" ||
+        val css = declarations(shape) ?: return null
+        if (css.keys != styleKeys || css["position"] != "absolute" ||
             css["margin-left"] !in setOf("0", "0pt") || css["mso-position-horizontal-relative"] != "page" ||
             css["mso-position-vertical-relative"] != "page" || css["v-text-anchor"] != "bottom") return null
         val top = points(css["margin-top"]) ?: return null
@@ -81,16 +133,27 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
             textbox.elements().singleOrNull()?.name != QName(word, "txbxContent") ||
             !leaf(wrap, word10, "wrap", mapOf(QName("anchorx") to "page", QName("anchory") to "page"))) return null
 
-        val style = (css - "z-index" + ("margin-left" to "0pt")).entries.joinToString(";") { (k, v) -> "$k:$v" }
-        val ordinary = XmlElement(QName(vml, "rect", "v"), linkedMapOf(QName("style") to style,
+        return rectangleShape(shape, textbox, css + ("margin-left" to "0pt"), "7.2pt,0pt,7.2pt,0pt") to
+            PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, zIndex)
+    }
+
+    private fun declarations(shape: XmlElement): Map<String, String>? {
+        val entries = shape.attribute("", "style")?.split(';')?.filter { it.isNotBlank() } ?: return null
+        return entries.associate { it.substringBefore(':').trim() to it.substringAfter(':', "").trim() }
+            .takeIf { it.size == entries.size }
+    }
+
+    private fun rectangleShape(shape: XmlElement, textbox: XmlElement, css: Map<String, String>, inset: String): XmlElement {
+        val style = (css - "z-index").entries.joinToString(";") { (key, value) -> "$key:$value" }
+        val rectangle = XmlElement(QName(vml, "rect", "v"), linkedMapOf(QName("style") to style,
             QName("filled") to "f", QName("stroked") to "f")).also {
             it.sourceLine = shape.sourceLine
             it.sourceColumn = shape.sourceColumn
         }
-        ordinary.children += XmlElement(QName(vml, "textbox", "v"), linkedMapOf(QName("inset") to "7.2pt,0pt,7.2pt,0pt")).also {
+        rectangle.children += XmlElement(QName(vml, "textbox", "v"), linkedMapOf(QName("inset") to inset)).also {
             it.children += textbox.children
         }
-        return ordinary to PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, zIndex)
+        return rectangle
     }
 
     private fun validType(node: XmlElement): Boolean {
