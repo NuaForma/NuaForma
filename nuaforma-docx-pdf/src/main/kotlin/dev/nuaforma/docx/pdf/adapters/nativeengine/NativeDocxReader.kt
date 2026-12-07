@@ -6133,6 +6133,8 @@ internal class NativeDocxReader(
         val height = renderedSize?.second ?: fit?.height ?: number(extent.attribute("", "cy")) / 12700
         source.current = blip
         val original = parts["word/$target"] ?: reject("Missing image bytes")
+        val jpeg = if (target.endsWith(".jpg", true) || target.endsWith(".jpeg", true))
+            jpegs.decode(original, "word/$target", allowPreservation = duotone == null) else null
         val pixels = if (target.endsWith(".emf", true)) try { metafiles.decode(original, width, height) }
         catch (error: dev.nuaforma.docx.pdf.adapters.nativeengine.emf.EmfFailure) {
             throw NativeDocxReadException(error.message ?: "Unsupported EMF image", "word/$target",
@@ -6150,11 +6152,16 @@ internal class NativeDocxReader(
             svgPictureBytes += image.size
             NativeConversionBudget.SVG_IMAGES.check(context, svgPictureBytes, minOf(8_388_608L, context.limits.maxExpandedBytes))
             image
-        } else if (target.endsWith(".jpg", true) || target.endsWith(".jpeg", true)) jpegs.decode(original, "word/$target") else original
+        } else jpeg?.bytes ?: original
         val sourceCrop = try {
             PdfImageCrop(fraction("t"), fraction("r"), fraction("b"), fraction("l"))
         } catch (_: IllegalArgumentException) {
             reject("Combined image crops remove the entire visible source")
+        }
+        jpeg?.normalizationFailure?.let { failure ->
+            val image = try { PdfImage.fromBaselineJfif(jpeg.bytes, width, height, sourceCrop) }
+            catch (_: IllegalArgumentException) { throw failure }
+            return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
         }
         val colored = duotone?.let { effect ->
             duotonePictures.getOrPut(target to effect) {

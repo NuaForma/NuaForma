@@ -16,6 +16,7 @@ import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.common.PDStream
 import org.apache.pdfbox.pdmodel.font.PDType0Font
+import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -501,15 +502,31 @@ internal object PdfBoxWriter {
                                     }
                                     val image = images.getOrPut(element.image.rasterIdentity) {
                                         val bytes = element.image.bytes()
-                                        validatePng(bytes)
-                                        val dimensions = ByteBuffer.wrap(bytes, 16, 8).order(ByteOrder.BIG_ENDIAN)
-                                        val bytesPerPixel = if ((bytes[24].toInt() and 255) > 8) 8 else 4
-                                        val decoded = dimensions.int.toLong() * dimensions.int.toLong() * bytesPerPixel
+                                        val jpeg = element.image.jpeg
+                                        val decoded = if (jpeg == null) {
+                                            validatePng(bytes)
+                                            val dimensions = ByteBuffer.wrap(bytes, 16, 8).order(ByteOrder.BIG_ENDIAN)
+                                            val bytesPerPixel = if ((bytes[24].toInt() and 255) > 8) 8 else 4
+                                            dimensions.int.toLong() * dimensions.int.toLong() * bytesPerPixel
+                                        } else jpeg.width.toLong() * jpeg.height * 4
                                         if (decoded > control.maxDecodedImageBytes - decodedImageBytes) fail(PdfFailureCode.RESOURCE_LIMIT, "Decoded image budget exceeded")
                                         decodedImageBytes += decoded
-                                        if (options.profile == PdfOutputProfile.PDFA_1B && pngHasTransparency(bytes)) fail(PdfFailureCode.UNSUPPORTED_OUTPUT, "PDF/A-1b does not support transparent PNG resources")
-                                        try { PDImageXObject.createFromByteArray(pdf, bytes, "image") }
-                                        catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied PNG") }
+                                        if (jpeg == null) {
+                                            if (options.profile == PdfOutputProfile.PDFA_1B && pngHasTransparency(bytes))
+                                                fail(PdfFailureCode.UNSUPPORTED_OUTPUT, "PDF/A-1b does not support transparent PNG resources")
+                                            try { PDImageXObject.createFromByteArray(pdf, bytes, "image") }
+                                            catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied PNG") }
+                                        } else try {
+                                            PDImageXObject(pdf, ByteArrayInputStream(bytes), COSName.DCT_DECODE,
+                                                jpeg.width, jpeg.height, 8, PDDeviceRGB.INSTANCE).also { xobject ->
+                                                val decodedImage = xobject.image
+                                                    ?: fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied JPEG")
+                                                try {
+                                                    if (decodedImage.width != jpeg.width || decodedImage.height != jpeg.height)
+                                                        fail(PdfFailureCode.INVALID_RESOURCE, "JPEG dimensions differ from their declaration")
+                                                } finally { decodedImage.flush() }
+                                            }
+                                        } catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied JPEG") }
                                     }
                                     command("q")
                                     element.clip?.let { clip ->

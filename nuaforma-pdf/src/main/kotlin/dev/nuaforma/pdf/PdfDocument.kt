@@ -2,6 +2,7 @@ package dev.nuaforma.pdf
 
 import java.util.Collections
 import dev.nuaforma.pdf.internal.placements
+import dev.nuaforma.pdf.internal.OpaqueJfif
 
 /** Bounded document model. Parsers and source-format semantics belong to format adapters. */
 class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>, val maxPages: Int = 32, referenceTargets: List<PdfReferenceTarget> = emptyList(), notes: List<PdfNote> = emptyList()) {
@@ -1131,12 +1132,12 @@ class PdfFont @JvmOverloads constructor(val id: String, bytes: ByteArray, val em
     internal val byteSize: Int get() = content.size
 }
 
-/** PNG bytes and explicit physical dimensions; no external resource lookup. */
+/** Embedded raster bytes and explicit physical dimensions; no external resource lookup. */
 class PdfImage private constructor(
     private val raster: Raster, val width: Float, val height: Float, val crop: PdfImageCrop,
     override val semantics: PdfBlockSemantics?,
 ) : PdfBlock {
-    private class Raster(bytes: ByteArray) {
+    private class Raster(bytes: ByteArray, val jpeg: OpaqueJfif.Dimensions? = null) {
         private val content: ByteArray
         init {
             require(bytes.size in 24..4_194_304) { "PNG exceeds the foundation limit" }
@@ -1149,9 +1150,22 @@ class PdfImage private constructor(
     @get:JvmSynthetic
     internal val rasterIdentity: Any get() = raster
 
+    @get:JvmSynthetic
+    internal val jpeg: OpaqueJfif.Dimensions? get() = raster.jpeg
+
     @JvmOverloads
     constructor(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop(), semantics: PdfBlockSemantics? = null) :
         this(Raster(bytes), width, height, crop, semantics)
+
+    companion object {
+        /** Preserve a bounded, opaque baseline JFIF raster while stripping non-image metadata. */
+        @JvmStatic
+        @JvmOverloads
+        fun fromBaselineJfif(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop()): PdfImage {
+            val jpeg = OpaqueJfif.read(bytes)
+            return PdfImage(Raster(jpeg.bytes, jpeg.dimensions), width, height, crop, null)
+        }
+    }
 
     init {
         require(width.isFinite() && height.isFinite() && width in 1f..14_400f && height in 1f..14_400f) { "Invalid image dimensions" }

@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.pdf.*
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.awt.Color
@@ -13,9 +16,11 @@ import javax.imageio.stream.MemoryCacheImageOutputStream
 
 class NativeJpegImagesTest {
 
-    private fun jpeg(progressive: Boolean = false, gray: Boolean = false): ByteArray {
+    private fun jpeg(progressive: Boolean = false, gray: Boolean = false, noisy: Boolean = false): ByteArray {
         val image = BufferedImage(80, 40, if (gray) BufferedImage.TYPE_BYTE_GRAY else BufferedImage.TYPE_INT_RGB)
-        for (y in 0 until 40) for (x in 0 until 80) image.setRGB(x, y, if (x < 40) 0x008b90 else 0x253954)
+        val random = java.util.Random(57)
+        for (y in 0 until 40) for (x in 0 until 80) image.setRGB(x, y,
+            if (noisy) random.nextInt(0x1000000) else if (x < 40) 0x008b90 else 0x253954)
         val output = ByteArrayOutputStream()
         val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
         try {
@@ -33,7 +38,7 @@ class NativeJpegImagesTest {
     fun `baseline progressive and grayscale JPEG retain decoded pixels without alpha or metadata`() {
         for (progressive in listOf(false, true)) for (gray in listOf(false, true)) {
             val bytes = jpeg(progressive, gray)
-            val normalized = NativeJpegImages(GenerationContext()).decode(bytes, "word/media/logo.jpeg")
+            val normalized = NativeJpegImages(GenerationContext()).decode(bytes, "word/media/logo.jpeg").bytes
             val expected = ImageIO.read(bytes.inputStream())
             val actual = ImageIO.read(normalized.inputStream())
             assertEquals(80, actual.width)
@@ -49,7 +54,7 @@ class NativeJpegImagesTest {
         val bytes = requireNotNull(javaClass.getResourceAsStream("/fixtures/native-adobe-cmyk-swatches.jpg"))
             .use { it.readBytes() }
         val part = "word/media/swatches.jpg"
-        val image = ImageIO.read(NativeJpegImages(GenerationContext()).decode(bytes, part).inputStream())
+        val image = ImageIO.read(NativeJpegImages(GenerationContext()).decode(bytes, part).bytes.inputStream())
         assertEquals(240, image.width)
         assertEquals(140, image.height)
         assertFalse(image.colorModel.hasAlpha())
@@ -104,11 +109,44 @@ class NativeJpegImagesTest {
         val exceeded = assertThrows(GenerationException::class.java) { decoder.decode(bytes, "word/media/two.jpg") }
         assertEquals(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, exceeded.diagnostics.single().code)
         val repeated = NativeJpegImages(GenerationContext(GenerationLimits(maxExpandedBytes = 64_000)))
-        val encodedSize = repeated.decode(bytes, "word/media/repeated.jpg").size
+        val encodedSize = repeated.decode(bytes, "word/media/repeated.jpg").bytes.size
         val repeatedLimit = assertThrows(GenerationException::class.java) {
             repeat(64_000 / encodedSize) { repeated.decode(bytes, "word/media/repeated.jpg") }
         }
         assertEquals(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, repeatedLimit.diagnostics.single().code)
+    }
+
+    @Test
+    fun `a fitted baseline JPEG remains compressed when its PNG crosses the same byte limit`() {
+        val source = jpeg(noisy = true)
+        val jfifEnd = 4 + ((source[4].toInt() and 255) * 256 + (source[5].toInt() and 255))
+        val comment = "test image comment".toByteArray()
+        val bytes = source.copyOfRange(0, jfifEnd) + byteArrayOf(-1, -2, 0, (comment.size + 2).toByte()) +
+            comment + source.copyOfRange(jfifEnd, source.size)
+        val context = GenerationContext(GenerationLimits(maxOutputBytes = bytes.size.toLong()))
+        val decoder = NativeJpegImages(context)
+        val raster = decoder.decode(bytes, "word/media/photo.jpg", allowPreservation = true)
+        assertNotNull(raster.normalizationFailure)
+        assertThrows(GenerationException::class.java) { decoder.decode(bytes, "word/media/photo.jpg") }
+        val image = PdfImage.fromBaselineJfif(raster.bytes, 80f, 40f)
+        assertArrayEquals(source, image.bytes())
+
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val model = PdfDocument(page, listOf(image))
+        val pdf = PdfEngine().render(model, emptyList())
+        Loader.loadPDF(pdf).use {
+            val resources = it.getPage(0).resources
+            val xobject = resources.getXObject(resources.xObjectNames.single()) as PDImageXObject
+            assertEquals(80, xobject.width)
+            assertEquals(40, xobject.height)
+            assertArrayEquals(source, xobject.cosObject.createRawInputStream().use { stream -> stream.readBytes() })
+        }
+        val limited = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(model, emptyList(), PdfOutputOptions(), PdfRenderControl(maxDecodedImageBytes = 12_799))
+        }
+        assertEquals(PdfFailureCode.RESOURCE_LIMIT, limited.code)
+        assertThrows(IllegalArgumentException::class.java) { PdfImage.fromBaselineJfif(jpeg(progressive = true), 80f, 40f) }
+        assertThrows(IllegalArgumentException::class.java) { PdfImage.fromBaselineJfif(source + 0, 80f, 40f) }
     }
 
     @Test
@@ -127,6 +165,6 @@ class NativeJpegImagesTest {
             NativeJpegImages(GenerationContext()).decode(bytes, "word/media/logo.jpg")
         } }
         val first = tasks.first().get()
-        tasks.drop(1).forEach { assertArrayEquals(first, it.get()); assertNotSame(first, it.get()) }
+        tasks.drop(1).forEach { assertArrayEquals(first.bytes, it.get().bytes); assertNotSame(first, it.get()) }
     }
 }

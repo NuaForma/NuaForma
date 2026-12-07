@@ -3,33 +3,43 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.*
 import dev.nuaforma.docx.DocxImages
 
-/** Request-local Java SE JPEG decoding into the existing opaque PNG print resources. */
+/** Request-local JPEG decoding, with a bounded fallback when the PNG representation is too large. */
 internal class NativeJpegImages(private val context: GenerationContext) {
-    private val cache = mutableMapOf<String, ByteArray>()
+    data class Raster(val bytes: ByteArray, val normalizationFailure: GenerationException? = null)
+    private data class Header(val components: Int, val pixels: Long)
+
+    private val cache = mutableMapOf<String, Raster>()
     private var pixels = 0L
     private var encodedBytes = 0L
 
-    fun decode(bytes: ByteArray, part: String): ByteArray = cache.getOrPut(part) {
+    fun decode(bytes: ByteArray, part: String, allowPreservation: Boolean = false): Raster = cache.getOrPut(part) {
         context.checkActive()
-        val cmyk = validate(bytes, part)
-        val normalized = try { if (cmyk) DocxImages.normalizeCmykJpeg(bytes, context) else DocxImages.normalize(bytes, context) }
-        catch (error: GenerationException) {
-            if (error.diagnostics.any { it.code in setOf(DiagnosticCodes.CANCELLED, DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED) }) throw error
-            invalid(part)
+        val header = validate(bytes, part)
+        try {
+            Raster(if (header.components == 4) DocxImages.normalizeCmykJpeg(bytes, context) else DocxImages.normalize(bytes, context))
         }
-        normalized
-    }.also { normalized ->
+        catch (error: GenerationException) {
+            if (error.diagnostics.any { it.code == DiagnosticCodes.CANCELLED }) throw error
+            if (error.diagnostics.none { it.code == DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED }) invalid(part)
+            val expanded = context.limits.maxExpandedBytes
+            if (header.components != 3 || bytes.size > minOf(expanded / 2, context.limits.maxOutputBytes) ||
+                header.pixels > (expanded - bytes.size.toLong() * 2) / 12) throw error
+            Raster(bytes, error)
+        }
+    }.also { raster ->
         context.checkActive()
-        resource(normalized.size <= minOf(16_777_216L, context.limits.maxExpandedBytes) - encodedBytes)
-        encodedBytes += normalized.size
+        if (!allowPreservation) raster.normalizationFailure?.let { throw it }
+        resource(raster.bytes.size <= minOf(16_777_216L, context.limits.maxExpandedBytes) - encodedBytes)
+        encodedBytes += raster.bytes.size
     }
 
-    private fun validate(bytes: ByteArray, part: String): Boolean {
+    private fun validate(bytes: ByteArray, part: String): Header {
         if (bytes.size !in 4..4_194_304 || byte(bytes, 0) != 255 || byte(bytes, 1) != 216) invalid(part)
         var offset = 2
         var frame = false
         var scan = false
         var components = 0
+        var pixelCount = 0L
         var adobeMarkers = 0
         var adobeTransform = -1
         var expectedComponents = false
@@ -42,7 +52,7 @@ internal class NativeJpegImages(private val context: GenerationContext) {
             if (marker == 217) {
                 if (!frame || !scan || offset != bytes.size) invalid(part)
                 if (components == 4 && (adobeMarkers != 1 || adobeTransform !in setOf(0, 2) || !expectedComponents)) invalid(part)
-                return components == 4
+                return Header(components, pixelCount)
             }
             if (marker in 208..216 || marker == 0 || offset > bytes.size - 2) invalid(part)
             val length = (byte(bytes, offset) shl 8) + byte(bytes, offset + 1)
@@ -61,6 +71,7 @@ internal class NativeJpegImages(private val context: GenerationContext) {
                 resource(width in 1..8192 && height in 1..8192 && count in 1..16_000_000 &&
                     count <= minOf(16_000_000L, context.limits.maxExpandedBytes / 12) - pixels)
                 pixels += count
+                pixelCount = count
                 frame = true
             } else if (marker == 238 && length >= 7 && String(bytes, offset + 2, 5, Charsets.US_ASCII) == "Adobe") {
                 adobeMarkers++
