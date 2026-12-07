@@ -103,6 +103,34 @@ class PdfReferencesTest {
         assertEquals("\uFFFC", LogicalStructureBuilder.paragraphText(pictureHeading))
     }
 
+    @Test fun `number only headings have destinations and contents entries without inventing heading text`() {
+        fun heading(id: String, marker: String, runs: List<PdfInline>, newPage: Boolean = false) =
+            p(runs, PdfBlockSemantics(id, PdfSemanticRole.HEADING, 0), breakBefore = newPage, level = 0).copy(
+                listLabel = PdfListLabel(PdfListValue("list", 0, null, marker), style, suffix = PdfListSuffix.SPACE))
+        val contents = p(listOf(PdfTextRun(" ", style)), PdfBlockSemantics("toc", PdfSemanticRole.CONTENTS)).copy(
+            contents = PdfContents(listOf(PdfContentsLevel(0, style, PdfParagraphFormat(exactLineHeight = 14f)))))
+        val blank = heading("unprinted", "", listOf(PdfTextRun(" ", style)))
+        val first = heading("first", "1.", listOf(PdfTextRun(" ", style)))
+        val second = heading("second", "2.", listOf(PdfTextRun("  ", style)), newPage = true)
+        val link = p(listOf(PdfTextRun("See section ", style), PdfReferenceField("section-page", PdfReferenceKind.PAGE, style, "second")))
+        val document = PdfDocument(page, listOf(contents, blank, first, second, link), PdfFlow())
+
+        Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val firstItem = pdf.documentCatalog.documentOutline.firstChild
+            assertEquals("1.", firstItem.title)
+            assertEquals("2.", firstItem.nextSibling.title)
+            assertNull(firstItem.nextSibling.nextSibling)
+            val destinations = pdf.documentCatalog.names.dests.names
+            assertEquals(setOf("first", "second"), destinations.keys)
+            assertEquals(1, destinations.getValue("second").retrievePageNumber())
+            val contentsTargets = pdf.getPage(0).annotations.filterIsInstance<PDAnnotationLink>()
+                .mapNotNull { (it.destination as? PDNamedDestination)?.namedDestination }.distinct()
+            assertEquals(listOf("first", "second"), contentsTargets)
+            assertTrue(PDFTextStripper().getText(pdf).contains("See section 2"))
+        }
+    }
+
     @Test fun `decimal sequences support explicit restarts repeats and continued increments`() {
         val fields = listOf(PdfSequenceField("a", "example", style, restart = 4), PdfSequenceField("b", "example", style, repeat = true),
             PdfSequenceField("c", "example", style), PdfSequenceField("d", "example", style, restart = 0), PdfSequenceField("e", "example", style))

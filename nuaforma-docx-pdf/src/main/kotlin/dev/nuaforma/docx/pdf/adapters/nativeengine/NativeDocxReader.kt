@@ -4171,7 +4171,7 @@ internal class NativeDocxReader(
                     activePart = provenance[selection.field] ?: "word/document.xml"
                     fun level(paragraph: PdfParagraph): Int? {
                         // Word omits empty headings from the contents, including headings that only carry a break.
-                        if (paragraph.listLabel == null && paragraph.anchoredImages.isEmpty() && paragraph.runs.all { run ->
+                        if (paragraph.listLabel?.value?.text.isNullOrBlank() && paragraph.anchoredImages.isEmpty() && paragraph.runs.all { run ->
                                 run is PdfLineBreak || run is PdfPageBreak || run is PdfTextRun && run.text.isBlank()
                             }) return null
                         val paragraphId = paragraph.semantics?.id

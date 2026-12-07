@@ -29,3 +29,9 @@ inherited heading level and retains its text styling. Word reports the same
 outline level for a direct reset and for the equivalent derived body style.
 Their page appearance is identical in each renderer. Stored levels outside
 Word's 0–9 range and direct resets in other stories retain the existing checks.
+
+A one-line heading that contains only its printed list number creates a PDF
+bookmark and can appear in the generated contents. Its destination is on the
+same line as the number. If the heading has no printed number or text, it is
+omitted from the contents. Word exports confirm both cases for direct and
+style-based heading levels.
