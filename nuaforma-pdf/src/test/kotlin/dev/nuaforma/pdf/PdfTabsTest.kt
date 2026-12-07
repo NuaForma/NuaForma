@@ -85,6 +85,40 @@ class PdfTabsTest {
     }
 
     @Test
+    fun `a shaded terminal default tab beyond the right edge keeps its continuation line`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val first = PdfTextRun("M".repeat(20), style)
+        val shade = PdfColor(219, 229, 241)
+        val tab = PdfTab(style.withBackground(shade))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val elements = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(listOf(first, tab), format = format))), metrics)
+            .elements.filterIsInstance<PositionedText>()
+        val paint = elements.single { it.background != null }
+        assertEquals(20f, paint.x, .001f)
+        assertEquals(24f, paint.background!!.width, .001f)
+        assertEquals(14f, paint.baseline - elements.first().baseline, .001f)
+    }
+
+    @Test
+    fun `a default tab that wraps before a manual break keeps the following text on its own line`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val first = PdfTextRun("M".repeat(20), style)
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        for (shade in listOf(null, PdfColor(219, 229, 241))) {
+            val tab = PdfTab(style.withBackground(shade))
+            val runs = listOf(first, tab, PdfTextRun("  ", style), PdfLineBreak(style), PdfTextRun("Next", style))
+            val texts = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>()
+            val last = texts.single { it.text == "Next" }
+            assertEquals(20f, last.x, .001f)
+            assertEquals(28f, last.baseline - texts.first().baseline, .001f)
+            assertEquals(if (shade == null) 0 else 1, texts.count { it.background != null })
+        }
+    }
+
+    @Test
     fun `default leading tabs participate in centered and right aligned line width`() {
         val engine = PdfEngine()
         val mark = PdfTextRun("Body", style)

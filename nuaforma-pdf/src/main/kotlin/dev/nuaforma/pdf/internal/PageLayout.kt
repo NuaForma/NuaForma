@@ -548,7 +548,9 @@ internal object PageLayouter {
                             line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
                             val settings = format.tabs ?: PdfTabSettings()
                             var cursor = lineLeft() + lineWidth
-                            val following = groups.drop(groupIndex + 1).takeWhile { group -> group.none { it.tab != null || it.lineBreak != null } }.flatten()
+                            val followingGroups = groups.subList(groupIndex + 1, groups.size)
+                            val fieldGroups = followingGroups.takeWhile { group -> group.none { it.tab != null || it.lineBreak != null } }
+                            val following = fieldGroups.flatten()
                             val payloadWidth = following.sumOf { it.metrics.width.toDouble() }.toFloat()
                             var decimalWidth = 0f
                             var decimalPrefix = DecimalTabs.prefixLength(following.joinToString("") { it.text }, settings)
@@ -644,12 +646,16 @@ internal object PageLayouter {
                                 }
                             }
                             lineContainsAnchoredTab = lineContainsAnchoredTab || anchored
+                            val nextControl = followingGroups.getOrNull(fieldGroups.size)?.singleOrNull()
+                            val continuesToManualBreak = nextControl?.lineBreak != null && !nextControl.pageBreak
+                            val paintedAtParagraphEnd = nextControl == null && control.style.background != null
                             if (start > fieldEdge + .001f && explicit == null && settings.stops.isEmpty() &&
                                 defaultTabHyphenation && format.textDirection == null && !block.eastAsianCharacterWrapping &&
                                 !block.explicitLineBreaksOnly && control.style.runBorder == null &&
-                                line.none { it.tab != null } && line.any { it.text.isNotBlank() } && following.any { it.text.isNotBlank() } &&
+                                line.none { it.tab != null } && line.any { it.text.isNotBlank() } &&
+                                (continuesToManualBreak || paintedAtParagraphEnd || following.any { it.text.isNotBlank() }) &&
                                 following.all { it.style != null && it.navigation == null }) {
-                                // An overflowing default tab moves with the following text to the continuation line.
+                                // Move an overflowing default tab and its field before handling any following break.
                                 val next = nextDefaultTab(format.leftIndent, settings.defaultInterval)
                                 if (next <= fieldEdge + .001f) {
                                     flush()
