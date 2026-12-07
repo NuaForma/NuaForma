@@ -236,7 +236,7 @@ internal object WordAuthoringMetadata {
             val name = setting.attribute(W, "name") ?: reject(setting)
             if (!names.add(name)) reject(setting)
             val accepted = when (name) {
-                "compatibilityMode" -> setting.attribute(W, "val") in setOf("12", "14", "15")
+                "compatibilityMode" -> setting.attribute(W, "val") in setOf("11", "12", "14", "15")
                 "useWord2013TrackBottomHyphenation" -> setting.attribute(W, "val") in setOf("0", "1")
                 else -> false
             }

@@ -20,7 +20,7 @@ class WordCompatibilityModeTest {
 
     @Test
     fun `qualified mode values retain other effective settings in either script context`() {
-        for (mode in listOf("12", "14", "15")) for (complex in listOf(false, true)) {
+        for (mode in listOf("11", "12", "14", "15")) for (complex in listOf(false, true)) {
             val source = root("<w:compat>${setting(value = mode)}${setting("useWord2013TrackBottomHyphenation", "1")}</w:compat>")
             WordAuthoringMetadata.normalize(source, "word/settings.xml", complex)
             assertEquals(listOf("defaultTabStop"), source.elements().map { it.name.localPart })
@@ -47,7 +47,7 @@ class WordCompatibilityModeTest {
 
     @Test
     fun `unqualified modes and unknown policies remain explicit failures`() {
-        for (mode in listOf("0", "11", "13", "16", "014", " 14", "", "invalid"))
+        for (mode in listOf("0", "10", "13", "16", "014", " 14", "", "invalid"))
             reject("<w:compat>${setting(value = mode)}</w:compat>")
         reject("<w:compat>${setting("unknownPolicy", "1")}</w:compat>")
         reject("<w:compat>${setting("useWord2013TrackBottomHyphenation", "true")}</w:compat>")

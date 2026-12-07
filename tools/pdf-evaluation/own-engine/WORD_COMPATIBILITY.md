@@ -156,3 +156,18 @@ The saved frame with the switch enabled and an explicitly top-aligned
 frame were pixel-identical within Word and within native PDF/A-3b. The
 footer glyph positions agree within 0.18 pt. The modern mode retained
 its bottom alignment with and without the switch in both renderers.
+
+
+## Word 2003 compatibility and ANSI kerning
+
+Mode 11 uses the qualified legacy layout. Existing rules still validate
+the individual Word settings and visible content. The legacy ANSI
+kerning switch is qualified for classic pair kerning on Windows-1252
+text and for runs where kerning is inactive. Unresolved text references
+and active OpenType kerning require separate qualification.
+[Word's ANSI kerning switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.useansikerningpairs?view=openxml-3.0.1)
+
+The 30-page Word export was pixel-identical in modes 11 and 12. Six
+synthetic comparison PDFs cover the ANSI switch in modes 11, 12 and 15.
+Each pair is pixel-identical within its renderer, and the Word and native
+glyph positions differ by at most 0.18 pt.

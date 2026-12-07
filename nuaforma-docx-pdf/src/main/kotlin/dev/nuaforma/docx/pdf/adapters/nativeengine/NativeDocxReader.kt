@@ -1438,6 +1438,11 @@ internal class NativeDocxReader(
                     .withDecimalPolicy(PdfDecimalTabPolicy.FIRST_NUMBER, if (decimalSeparator == ",") "." else ",")
                 else -> null
             }
+            if (formatting.ansiKerningPairs && wordCompatibilityMode != "15" && !qualifiesAnsiKerning(content, label, contents)) {
+                source.current = paragraph
+                activePart = provenance[paragraph] ?: activePart
+                reject("Legacy ANSI kerning requires Windows-1252 text in runs with active classic kerning")
+            }
             val terminalPageBreak = content.lastOrNull() as? PdfPageBreak
             val splitTerminalMark = formatting.splitPageBreakAndParagraphMark && wordCompatibilityMode != "15" &&
                 terminalPageBreak != null
@@ -4180,6 +4185,28 @@ internal class NativeDocxReader(
 
     private fun fontRunsBound(condition: Boolean) {
         check(condition, "Mixed font selection exceeds the paragraph run limit")
+    }
+
+    private fun qualifiesAnsiKerning(runs: List<PdfInline>, label: PdfListLabel?, contents: PdfContents?): Boolean {
+        val windowsAnsi = java.nio.charset.Charset.forName("windows-1252").newEncoder()
+        fun supported(style: PdfTextStyle, text: String? = null): Boolean = when (style.fontFeatures.kerning) {
+            PdfKerning.NONE -> true
+            PdfKerning.PAIRS -> text != null && windowsAnsi.canEncode(text)
+            PdfKerning.OPENTYPE -> false
+        }
+
+        return (label == null || supported(label.style, label.value.text)) &&
+            contents?.levels.orEmpty().all { supported(it.style) } && runs.all { run ->
+                when (run) {
+                    is PdfTextRun -> supported(run.style, run.text)
+                    is PdfReferenceField -> supported(run.style, "0".takeIf { run.kind != PdfReferenceKind.TEXT })
+                    is PdfPageField -> supported(run.style, "0")
+                    is PdfSequenceField -> supported(run.style, "0")
+                    is PdfNoteCall -> supported(run.style)
+                    is PdfNoteLabel -> supported(run.style)
+                    else -> true
+                }
+            }
     }
 
     private fun couldRequireAutomaticHyphenation(content: List<PdfInline>, label: PdfListLabel?, contents: PdfContents?): Boolean {
