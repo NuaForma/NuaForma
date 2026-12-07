@@ -55,6 +55,29 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a right aligned full width autofit frame positions its visible right edge at the margin`() {
+        val fullWidth = 6_094_730 // Two points narrower than the fixture's text area.
+        val anchor = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")
+            .replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:align>right</wp:align>")
+            .replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+            .replace("cx=\"2286000\"", "cx=\"$fullWidth\"")
+            .replace("distL=\"0\"", "distL=\"114300\"")
+            .replace("distR=\"0\"", "distR=\"114300\"")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("<a:noAutofit/>", "<a:spAutoFit/>")
+        fun frame(rightEffect: Int): PdfTextBox {
+            val drawing = anchor.replace("r=\"0\" b=\"0\"", "r=\"$rightEffect\" b=\"0\"")
+            return read(document.replace(floating, drawing))
+        }
+        val plain = frame(0)
+        val extended = frame(25_400)
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, extended.autoFit)
+        assertEquals(PdfBoxWrap.TOP_BOTTOM, extended.wrap)
+        assertEquals(plain.width, extended.width)
+        assertEquals(2f, plain.left - extended.left, .001f)
+    }
+
+    @Test
     fun `nonvisual frame identity preserves geometry while a hidden frame remains explicit`() {
         val xml = document.replace("<wps:cNvSpPr", """<wps:cNvPr id="1" name="Footer frame" descr="Editing description"/><wps:cNvSpPr""")
         val original = read(document)

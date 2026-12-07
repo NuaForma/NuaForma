@@ -4159,8 +4159,12 @@ internal class NativeDocxReader(
                     bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(inlineHost, exterior)
             }
 
-            val (left, horizontalPageAlignment) = horizontal(width)
+            val (savedLeft, horizontalPageAlignment) = horizontal(width)
             fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
+            val rightAlignedFullWidth = square != null && autoFit == PdfTextBoxAutoFit.HEIGHT &&
+                isolatedBodyFrame && hasMarginAlignment("H", "right") &&
+                savedLeft - clearance("distL") <= page.margins.left + .01f
+            val left = savedLeft - if (rightAlignedFullWidth) exterior.right else 0f
             if (shapedWrap?.extendsBeyondFrame == true) {
                 source.current = contour
                 check(autoFit == null, "A saved contour extending beyond its frame requires fixed dimensions")
@@ -4263,7 +4267,8 @@ internal class NativeDocxReader(
                 val forwardOwnerWrap = bodySpaceBefore == 0f || bodyOwner != null && top >= padding.top
                 val fullWidth = isolatedBodyFrame && forwardOwnerWrap && (topAndBottom != null ||
                     square != null && wrapLeft <= page.margins.left + .01f && wrapRight >= page.width - page.margins.right - .01f)
-                val fitsHeight = autoFit == null || sideWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
+                val fitsHeight = autoFit == null || autoFit == PdfTextBoxAutoFit.HEIGHT &&
+                    (sideWrap || fullWidth && square != null && reference == "paragraph")
                 check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) &&
                     (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) &&
                     pageAlignment == null && exterior.top == 0f &&
@@ -4278,7 +4283,7 @@ internal class NativeDocxReader(
                 }
                 val frame = positioned(PdfBoxWrap.TOP_BOTTOM)
                 return frame.withWrapPadding(padding.copy(left = 0f, right = 0f))
-                    .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)
+                    .withVisibleTextOverflow(autoFit == null && frame.verticalAlignment == PdfVerticalAlignment.TOP)
                     .withAnchorParagraph(bodyOwner.takeIf { bodySpaceBefore > 0f })
             }
             val frame = positioned()

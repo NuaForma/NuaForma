@@ -1,6 +1,8 @@
 package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.BoxLayouter
+import dev.nuaforma.pdf.internal.DocumentLayouter
+import dev.nuaforma.pdf.internal.PositionedBox
 import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
@@ -33,6 +35,32 @@ class PdfTextBoxAutoFitTest {
             assertEquals(40f, placed.top)
             assertEquals(14.25f, placed.elements.filterIsInstance<PositionedText>().first().baseline, .002f)
         }
+    }
+
+    @Test
+    fun `full width exclusion and pagination use measured frame height`() {
+        fun layout(savedHeight: Float, addLine: Boolean = false): Pair<Float, Float> {
+            val contents = listOf(paragraph("FIRST"), paragraph("SECOND")) +
+                if (addLine) listOf(paragraph("THIRD")) else emptyList()
+            val frame = PdfTextBox(20f, 0f, 260f, savedHeight, contents, PdfBoxAnchor.PARAGRAPH,
+                padding = padding, border = border, wrap = PdfBoxWrap.TOP_BOTTOM)
+                .withAutoFit(PdfTextBoxAutoFit.HEIGHT)
+                .withWrapPadding(PdfMargins(0f, 0f, 5f, 0f))
+            val blocks = List(5) { paragraph("ABOVE") } + frame + paragraph("BELOW")
+            val pages = DocumentLayouter.plain(PdfDocument(page, blocks, PdfFlow()), measurer, PdfRenderControl()).pages
+            val elements = pages.single().elements
+            val frameHeight = elements.filterIsInstance<PositionedBox>().single().box.height
+            val bodyBaseline = elements.filterIsInstance<PositionedText>().last().baseline
+            return frameHeight to bodyBaseline
+        }
+
+        val short = layout(12f)
+        val tall = layout(110f)
+        val extra = layout(12f, addLine = true)
+        assertEquals(short, tall)
+        assertEquals(36.5f, short.first, .002f)
+        assertEquals(15f, extra.first - short.first, .002f)
+        assertEquals(15f, extra.second - short.second, .002f)
     }
 
     @Test

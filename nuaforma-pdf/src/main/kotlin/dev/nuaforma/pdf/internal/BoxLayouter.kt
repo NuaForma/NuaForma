@@ -97,6 +97,11 @@ internal object BoxLayouter {
         return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight)
     }
 
+    fun placeAtParagraph(frame: PositionedBox, page: PdfPage, paragraphTop: Float): PositionedBox {
+        val (left, top) = locate(frame.box, page, paragraphTop, (frame.box.border?.width ?: 0f) / 2f)
+        return frame.copy(x = left, top = top)
+    }
+
     private fun locate(box: PdfTextBox, page: PdfPage, paragraphTop: Float, halfStroke: Float): Pair<Float, Float> {
         val horizontal = box.pageAlignment?.horizontal
         val vertical = box.pageAlignment?.vertical

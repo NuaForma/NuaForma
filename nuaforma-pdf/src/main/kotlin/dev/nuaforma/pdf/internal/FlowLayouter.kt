@@ -146,21 +146,27 @@ internal object FlowLayouter {
                         top += line.height + after
                         continue
                     }
+                    val fitted = if (block.wrap == PdfBoxWrap.TOP_BOTTOM && block.autoFit == PdfTextBoxAutoFit.HEIGHT) {
+                        val minimumTop = maxOf(0f, (block.border?.width ?: 0f) / 2f - block.top)
+                        BoxLayouter.layout(block, page, minimumTop, measurer)
+                    } else null
                     if (block.wrap == PdfBoxWrap.TOP_BOTTOM) {
-                        val trailingEdge = block.top + block.height + block.wrapPadding.bottom
+                        val height = fitted?.box?.height ?: block.height
+                        val trailingEdge = block.top + height + block.wrapPadding.bottom
                         if (block.anchor == PdfBoxAnchor.PARAGRAPH) {
                             if (trailingEdge > freshHeight(trailingEdge)) overflow()
                             if (!fits(trailingEdge)) nextPage()
                         } else if (block.top - block.wrapPadding.top < top - .001f || trailingEdge > bottom) overflow()
                     }
-                    val placed = BoxLayouter.layout(block, page, top, measurer)
+                    val placed = fitted?.let { BoxLayouter.placeAtParagraph(it, page, top) }
+                        ?: BoxLayouter.layout(block, page, top, measurer)
                     if (block.rotation != 0f && pages.lastIndex in floatingTables)
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated frames beside floating tables are not qualified")
-                    checkFloatingTableOverlap(placed.top, maxOf(block.height, placed.contentHeight))
+                    checkFloatingTableOverlap(placed.top, maxOf(fitted?.box?.height ?: block.height, placed.contentHeight))
                     pages.last() += placed
                     if (block.wrap == PdfBoxWrap.TOP_BOTTOM) {
                         exclusions.getOrPut(pages.lastIndex) { mutableListOf() } +=
-                            (placed.top - block.wrapPadding.top) to (placed.top + block.height + block.wrapPadding.bottom)
+                            (placed.top - block.wrapPadding.top) to (placed.top + placed.box.height + block.wrapPadding.bottom)
                     }
                 }
                 is PdfParagraph -> {
