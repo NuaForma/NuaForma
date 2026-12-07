@@ -584,8 +584,10 @@ internal object PageLayouter {
                                     else "Centered tab fields require their explicit stops in order"
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
                             }
-                            val position = explicit?.position
-                                ?: nextDefaultTab(stopCursor, settings.defaultInterval)
+                            val position = explicit?.position ?: if (firstLine && defaultTabHyphenation &&
+                                format.textDirection == null && !block.eastAsianCharacterWrapping) {
+                                defaultTabFieldStart(format, stopCursor, settings.defaultInterval, 1)
+                            } else nextDefaultTab(stopCursor, settings.defaultInterval)
                             val alignment = explicit?.alignment ?: PdfTabAlignment.LEFT
                             val leader = explicit?.leader ?: PdfTabLeader.NONE
                             val paragraphEdge = width - format.rightIndent
@@ -1012,6 +1014,13 @@ internal object PageLayouter {
     private fun nextDefaultTab(cursor: Float, interval: Float): Float =
         (kotlin.math.floor((cursor + .001f) / interval) + 1) * interval
 
+    private fun defaultTabFieldStart(format: PdfParagraphFormat, cursor: Float, interval: Float, tabs: Int): Float {
+        // The first default tab before a hanging indent lands at that indent, then resumes the ordinary grid.
+        val first = if (format.firstLineIndent < 0f && cursor < format.leftIndent - .001f) format.leftIndent
+            else nextDefaultTab(cursor, interval)
+        return if (tabs == 1) first else nextDefaultTab(first, interval) + (tabs - 2) * interval
+    }
+
     private fun blankDefaultTabWidths(paragraph: PdfParagraph, tabIndex: Int): IntrinsicWidths? {
         val format = paragraph.format
         val settings = format.tabs ?: PdfTabSettings()
@@ -1025,7 +1034,7 @@ internal object PageLayouter {
             }) return null
         val lastPaintedTab = tabs.indexOfLast { it.style.background != null }
         val end = if (lastPaintedTab < 0) firstLineLeft
-            else nextDefaultTab(firstLineLeft, settings.defaultInterval) + lastPaintedTab * settings.defaultInterval
+            else defaultTabFieldStart(format, firstLineLeft, settings.defaultInterval, lastPaintedTab + 1)
         val width = end + format.rightIndent
         return IntrinsicWidths(width, width, 0f)
     }
@@ -1056,8 +1065,9 @@ internal object PageLayouter {
         fun groups(runs: List<PdfInline>): List<List<Fragment>> =
             words(runs, measurer, bidi = false, eastAsianWrap = false)
 
-        val tabStart = nextDefaultTab(left + maximumLineWidth(groups(prefix)), settings.defaultInterval) +
-            (tabs.size - 1) * settings.defaultInterval
+        val cursor = left + maximumLineWidth(groups(prefix))
+        val tabStart = if (paragraph.listLabel == null) defaultTabFieldStart(format, cursor, settings.defaultInterval, tabs.size)
+            else nextDefaultTab(cursor, settings.defaultInterval) + (tabs.size - 1) * settings.defaultInterval
         val fieldGroups = groups(tabField)
         val tabbedWidth = tabStart + maximumLineWidth(fieldGroups)
         if (format.leftIndent < 0f) {

@@ -63,6 +63,23 @@ class PdfTabsTest {
     }
 
     @Test
+    fun `the first default tab before a hanging indent lands at that indent`() {
+        val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f,
+            tabs = PdfTabSettings(defaultInterval = 24f))
+        val tab = PdfTab(style.withBackground(PdfColor(219, 229, 241)))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun fieldStart(prefix: String, tabs: Int, paragraphFormat: PdfParagraphFormat = format): Float {
+            val runs = listOf(PdfTextRun(prefix, style)) + List(tabs) { tab } + PdfTextRun("Field", style)
+            return PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = paragraphFormat))), metrics)
+                .elements.filterIsInstance<PositionedText>().single { it.text == "Field" }.x
+        }
+        assertEquals(40f, fieldStart("A", 1), .001f)
+        assertEquals(44f, fieldStart("A", 2), .001f)
+        assertEquals(44f, fieldStart("MMMM", 1), .001f)
+        assertEquals(35f, fieldStart("A", 1, format.copy(tabs = PdfTabSettings(listOf(PdfTabStop(15f))))), .001f)
+    }
+
+    @Test
     fun `a default tab beyond the right edge moves with its text and paint`() {
         val narrow = PdfPage(150f, 160f, page.margins)
         val prefix = "M".repeat(20)
