@@ -552,6 +552,8 @@ An eligible left-aligned picture on its own body line can extend into the free r
 
 Two non-overlapping pictures with saved rectangular tight contours can retain their behind-text drawing order and paragraph offsets in an unprinted closing sequence. Their contours leave the remaining empty paragraphs clear.
 
+A centered, single-row page-band table with symmetric side edges can follow Word's right-to-left visual order. Fixed, unwrapped pictures can use the first unprinted paragraph in either outer cell as their position reference.
+
 A validated shadow occlusion flag leaves an unshadowed raster unchanged. A single pair of differently cased identifiers for the same inactive flag is also qualified. Actual shadow effects and unknown extension payloads remain subject to profile checks.
 
 Page-fixed background pictures with explicit page offsets can extend beyond the physical page. The painted picture is clipped at the page edge while retaining its scale and source crop. Completely off-page pictures remain unsupported.

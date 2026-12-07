@@ -1186,11 +1186,12 @@ internal class NativeDocxReader(
                         if (text.isEmpty()) return@mapNotNull null
                         check('\u00AD' !in text, "Use a Word soft-hyphen control for discretionary hyphenation")
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
-                        val hebrewNeutral = face.rtl == true && !hebrew && directHebrewText &&
+                        val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
+                        val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew && directHebrewText &&
                             (text.all { it in " -–.," } || dottedDate.matches(text.trim(' ')))
                         check(face.rtl != true || hebrew || hebrewNeutral,
                             "Only Hebrew text, ordinary separators and dotted dates may force complex-script reading order")
-                        if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
+                        if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew || hebrewNeutral) {
                             val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
@@ -1657,7 +1658,8 @@ internal class NativeDocxReader(
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
-            footer: Boolean = false, trailingPicturePair: Boolean = false): PdfAnchoredImage {
+            footer: Boolean = false, trailingPicturePair: Boolean = false,
+            paragraphRelativeBandCell: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1712,8 +1714,13 @@ internal class NativeDocxReader(
                     "Unsupported image reference area")
                 val text = value.children.filterIsInstance<XmlText>().joinToString("") { it.text }
                 if (cellRelative) {
-                    check(relative == (if (horizontal) "column" else "page") && value.name.localPart == "posOffset",
-                        "Cell-relative pictures require column and page offsets")
+                    val expected = when {
+                        horizontal -> "column"
+                        paragraphRelativeBandCell -> "paragraph"
+                        else -> "page"
+                    }
+                    check(relative == expected && value.name.localPart == "posOffset",
+                        "Unsupported positioning for a cell-relative picture in a page band")
                 }
                 val base = when {
                     bandPrintMargin -> page.margins.top
@@ -1871,6 +1878,9 @@ internal class NativeDocxReader(
                 source.current = anchor
                 check(pageBand && policy == PdfImageWrap.NONE && link == null && !tightContour,
                     "Only unwrapped inert cell-relative pictures are qualified in page bands")
+                if (paragraphRelativeBandCell) check(horizontal == 0f && vertical.first >= 0f &&
+                    sourceOrder.layer == PdfDrawingLayer.BACKGROUND && relativeSizes.isEmpty(),
+                    "A paragraph-relative band cell picture requires fixed behind-text geometry")
                 return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order)
             }
             val pageFixed = vertical.second == PdfBoxAnchor.PAGE
@@ -1901,7 +1911,7 @@ internal class NativeDocxReader(
         }
 
         fun readBandCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
-                                  allowCellPictures: Boolean): PdfParagraph {
+                                  allowCellPictures: Boolean, paragraphRelativePicture: Boolean = false): PdfParagraph {
             val runs = if (!allowCellPictures) emptyList() else paragraph.elements().filter { run ->
                 run.name.namespaceURI == word && run.name.localPart == "r" && run.elements().any { element ->
                     element.name.namespaceURI == word && element.name.localPart == "drawing" &&
@@ -1923,8 +1933,14 @@ internal class NativeDocxReader(
             numbering.alias(paragraph, plain)
             neighbors[plain] = neighbors[paragraph] ?: (null to null)
             val text = readParagraph(plain, partRelations, true, cellStyles, allowPageBreak = false, tableCell = true)
+            val blank = if (paragraphRelativePicture) text.copy(runs = text.runs.map {
+                if (it is PdfTextRun && it.text == "\u00A0") it.copy(text = " ") else it
+            }) else text
+            check(!paragraphRelativePicture || drawings.size == 1 && unprintedBand(listOf(blank)) && text.background == null,
+                "A paragraph-relative cell picture requires a single unprinted anchor")
             return text.copy(anchoredImages = drawings.map {
-                readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true)
+                readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true,
+                    paragraphRelativeBandCell = paragraphRelativePicture)
             })
         }
 
@@ -1969,7 +1985,9 @@ internal class NativeDocxReader(
             }
             val properties = table.one("tblPr") ?: reject("Explicit table properties required")
             children(properties, setOf("tblStyle", "tblW", "tblInd", "jc", "tblLayout", "tblBorders", "tblCellMar", "tblLook",
-                "tblStyleRowBandSize", "tblStyleColBandSize", "shd", "tblpPr", "tblOverlap"))
+                "tblStyleRowBandSize", "tblStyleColBandSize", "shd", "tblpPr", "tblOverlap", "bidiVisual"))
+            val visualDirection = properties.one("bidiVisual")
+            val reverseBandGrid = visualDirection?.let(::pageToggle) == true
             val position = properties.one("tblpPr")
             val overlap = properties.one("tblOverlap")
             if (position == null && overlap != null) {
@@ -2054,12 +2072,38 @@ internal class NativeDocxReader(
                 check(styleReference.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid table style reference")
                 emptyList()
             } else tableStyleId?.let { chain(it, "table") }.orEmpty()
-            val rowNodes = table.elements().filter { it.name.localPart == "tr" }
+            val sourceRows = table.elements().filter { it.name.localPart == "tr" }
+            val rowNodes = if (reverseBandGrid) {
+                source.current = requireNotNull(visualDirection)
+                val row = sourceRows.singleOrNull()
+                val cells = row?.elements().orEmpty().filter { it.name == javax.xml.namespace.QName(word, "tc") }
+                val rowProperties = row?.one("trPr")
+                fun symmetricEdges(edges: XmlElement?): Boolean =
+                    edges?.one("left")?.attributes == edges?.one("right")?.attributes &&
+                        edges?.elements().orEmpty().none { it.name.localPart in setOf("start", "end") }
+                check(fields && depth == 0 && position == null && styleReference == null && ordinaryDefaultTable &&
+                    tableStyles.all { symmetricEdges(it.one("tblPr")?.one("tblCellMar")) } &&
+                    properties.one("tblW")?.value("type") == "dxa" && properties.one("jc")?.value("val") == "center" &&
+                    properties.one("tblBorders") == null && symmetricEdges(properties.one("tblCellMar")) &&
+                    row != null && row.elements().size == cells.size + (if (rowProperties == null) 0 else 1) &&
+                    rowProperties?.elements().orEmpty().all { it.name == javax.xml.namespace.QName(word, "jc") } &&
+                    cells.size in 2..4 && cells.all { cell ->
+                        val cellProperties = cell.one("tcPr")
+                        cell.name == javax.xml.namespace.QName(word, "tc") && cellProperties?.one("tcW")?.value("type") == "dxa" &&
+                            cellProperties.one("gridSpan") == null && cellProperties.one("vMerge") == null &&
+                            symmetricEdges(cellProperties.one("tcMar")) && symmetricEdges(cellProperties.one("tcBorders")) &&
+                            cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("p", "tcPr") }
+                    }, "Right-to-left table order requires a centered, single-row page-band grid with symmetric cell edges")
+                listOf(XmlElement(requireNotNull(row).name, row.attributes, row.namespaces).also { physical ->
+                    rowProperties?.let { physical.children += it }
+                    physical.children.addAll(cells.asReversed())
+                })
+            } else sourceRows
             val headerCount = rowNodes.takeWhile { row -> row.one("trPr")?.one("tblHeader")?.let { it.value("val") in setOf(null, "1", "true", "on") } == true }.size
             val grid = table.one("tblGrid")
             val savedWidths = if (grid != null) {
                 check(grid.elements().all { it.name.namespaceURI == word && it.name.localPart == "gridCol" }, "Unsupported table grid")
-                grid.elements().map { twips(it.value("w")) }
+                grid.elements().let { if (reverseBandGrid) it.asReversed() else it }.map { twips(it.value("w")) }
             } else {
                 if (!minimalPackage || depth != 0 || fields || position != null) reject("Missing table grid")
                 WordTableWidths.gridFromPhysicalRows(rowNodes) ?: reject("A missing table grid requires consistent physical cell widths")
@@ -2079,6 +2123,13 @@ internal class NativeDocxReader(
             }
             check(!naturalWidths || depth == 0, "Natural widths in nested tables are not qualified")
             val tableWidth = regions.property("tblW")
+            if (reverseBandGrid) {
+                source.current = requireNotNull(visualDirection)
+                val declaredWidth = tableWidth?.value("w")?.toIntOrNull()?.div(20f)
+                check(declaredWidth != null && kotlin.math.abs(declaredWidth - savedWidths.sum()) < .01f &&
+                    WordTableWidths.matchesExactPhysicalGrid(rowNodes, savedWidths),
+                    "Right-to-left page-band tables require the exact saved physical grid")
+            }
             val legacyOmittedAnchorGrid = legacyRightAnchor && !fields && depth == 0 && !regions.active && headerCount == 0 &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
@@ -2097,7 +2148,8 @@ internal class NativeDocxReader(
                     tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
                     rowNodes.none { it.one("tblPrEx") != null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, savedWidths)
             }?.let { borders -> WordTableBorders.uniformDoubleTable(borders) { origin, message -> source.current = origin; reject(message) } }
-            val automaticLayout = layout != "fixed" && !savedOmissionGrid && !legacyOmittedAnchorGrid && doubleTableBorder == null
+            val automaticLayout = layout != "fixed" && !reverseBandGrid && !savedOmissionGrid &&
+                !legacyOmittedAnchorGrid && doubleTableBorder == null
             val explicitRows = if (!automaticLayout && !fields && depth == 0 && !regions.active && position == null &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)
@@ -2667,7 +2719,7 @@ internal class NativeDocxReader(
                 }
 
                 for ((rowIndex, row) in rowNodes.withIndex()) {
-                    bookmarksBefore(row)
+                    bookmarksBefore(sourceRows[rowIndex])
                     source.current = row
                     children(row, setOf("trPr", "tc", "tblPrEx"))
                     val rowProperties = row.one("trPr")
@@ -2956,14 +3008,16 @@ internal class NativeDocxReader(
                         val hideMark = cp.one("hideMark")?.takeIf { node ->
                             WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
                         }
-                        val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 && column == 0 &&
+                        val allowCellPictures = fields && depth == 0 && rowNodes.size == 1 &&
+                            (column == 0 || reverseBandGrid && column == widths.lastIndex) &&
                             span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP
                         val allowCellRectangle = !fields && depth == 0 && position == null && span == 1 && cp.one("vMerge") == null &&
                             alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
                         val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
-                        val blocks = sourceBlocks.map { child ->
+                        val blocks = sourceBlocks.mapIndexed { blockIndex, child ->
                             when (child.name.localPart) {
-                                "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles, allowCellPictures)
+                                "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles,
+                                    allowCellPictures && (!reverseBandGrid || blockIndex == 0), paragraphRelativePicture = reverseBandGrid)
                                     else readBodyCellParagraph(child, partRelations, cellStyles,
                                         allowRectangle = allowCellRectangle,
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
@@ -3547,6 +3601,15 @@ internal class NativeDocxReader(
                 (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
             val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
                 savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
+            val centeredBandOverflow = if (reverseBandGrid) maxOf(0f, (savedWidth - contentWidth) / 2f) else 0f
+            if (centeredBandOverflow > 0f) {
+                source.current = requireNotNull(visualDirection)
+                val leftStroke = rows.single().cells.first().borders?.left?.border?.width ?: border?.width ?: 0f
+                val rightStroke = rows.single().cells.last().borders?.right?.border?.width ?: border?.width ?: 0f
+                check(centeredBandOverflow + leftStroke / 2f <= page.margins.left + .001f &&
+                    centeredBandOverflow + rightStroke / 2f <= page.margins.right + .001f,
+                    "The centered right-to-left page-band table exceeds the physical page")
+            }
             val layoutRows = if (savedFullWidthBorderGrid) {
                 val defaultWidth = requireNotNull(border).width
                 val bottomWidths = FloatArray(rows.size) { defaultWidth }
@@ -3583,7 +3646,7 @@ internal class NativeDocxReader(
                     else -> PdfTableWidthPolicy.FIXED
                 },
                 preferredWidth = finalTableWidth)
-                    .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow))
+                    .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow, centeredBandOverflow))
                     .withAlignment(alignment)
                     // Until the anchor starts, Word can retain body content above the wide centered table.
                     .let { result ->
