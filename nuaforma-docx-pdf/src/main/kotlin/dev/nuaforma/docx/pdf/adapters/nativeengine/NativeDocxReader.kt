@@ -4227,6 +4227,10 @@ internal class NativeDocxReader(
         val footerReferences = mutableMapOf<String, XmlElement>()
         val sequences = ranges.mapIndexed { index, (section, content) ->
             sequenceIndex = index
+            // Word uses the saved section restart for numbering existing calls. A document-level
+            // eachSect preference alone leaves an existing section's sequence continuous.
+            val footnoteRestart = section.one("footnotePr")?.one("numRestart")?.value("val")
+            if (footnoteRestart == "eachSect") sourceNotes.restartFootnoteNumbering()
             val geometry = readGeometry(section); page = geometry.first; margins = geometry.second
             sectionGrid = section.one("docGrid")
             for ((name, references) in listOf("header" to headerReferences, "footer" to footerReferences)) {
@@ -4302,16 +4306,9 @@ internal class NativeDocxReader(
                 val policy = section.one("footnotePr") ?: continue
                 source.current = policy
                 val restart = policy.one("numRestart")
-                // A restart cannot change the number of the only referenced footnote.
-                check(notes.size == 1 && restart?.value("val") == "eachSect" && policy.elements().singleOrNull() === restart,
+                check(restart != null && policy.elements().singleOrNull() === restart,
                     "Multiple sections require the same document-wide footnote policy")
                 NativeDocxNotes.properties(policy, PdfNoteKind.FOOTNOTE, noteNumbering.getValue(PdfNoteKind.FOOTNOTE), ::reject)
-            }
-            val restart = parsed["word/settings.xml"]?.one("footnotePr")?.one("numRestart")
-            if (restart != null && restart.value("val") != "continuous") {
-                source.current = restart
-                activePart = "word/settings.xml"
-                reject("Footnotes across sections require continuous numbering")
             }
         }
         if (missingContentsStyles.isNotEmpty()) {

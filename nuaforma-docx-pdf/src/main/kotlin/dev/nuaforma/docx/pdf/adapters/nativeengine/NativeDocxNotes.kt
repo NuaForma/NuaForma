@@ -94,6 +94,10 @@ internal class NativeDocxNotes(
         return PdfNoteCall("$id-call", id, style, navigation)
     }
 
+    fun restartFootnoteNumbering() {
+        counts.remove(PdfNoteKind.FOOTNOTE)
+    }
+
     fun readDefinitions(read: (XmlElement, PdfNoteKind) -> List<PdfParagraph>): List<PdfNote> {
         val notice = blankFootnoteNotice?.takeIf { used.values.any { it.definition.kind == PdfNoteKind.FOOTNOTE } }
             ?.let { read(it, PdfNoteKind.FOOTNOTE).single() }
@@ -139,8 +143,8 @@ internal class NativeDocxNotes(
                 when (name) {
                     "pos" -> if (value != if (kind == PdfNoteKind.FOOTNOTE) "pageBottom" else "docEnd") fail("Unsupported note placement")
                     "numStart" -> result = result.copy(start = value?.toIntOrNull()?.takeIf { it in 1..9_999 } ?: fail("Invalid note numbering start"))
-                    // Active notes are bounded to one section by the reader. Physical pages
-                    // do not restart either policy; multi-section notes remain explicit failures.
+                    // The reader applies section resets while it visits the owning note calls.
+                    // Neither supported policy restarts when a physical page changes.
                     "numRestart" -> if (value !in setOf("continuous", "eachSect")) fail("Note numbering restarts are not yet qualified")
                     "numFmt" -> result = result.copy(chicago = value == "chicago", format = when (value) {
                         "chicago" -> PdfNumberFormat.DECIMAL

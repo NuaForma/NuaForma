@@ -24,7 +24,7 @@ The independent image probe uses a 14-point floor with an 8-point and a 40-point
 
 ## Note restart boundary
 
-The existing one-paginated-section limit remains. Within that section, `numRestart="eachSect"` has the same numbering sequence as `continuous`, including when physical pages change. It does not restart on each page. Active notes spanning multiple source sections and `eachPage` remain explicit failures. This is not general section-dependent note pagination. Both footnotes and endnotes retain the existing placement, content and resource limits.
+Footnotes normally continue numbering across pages and sections. An explicit section `numRestart="eachSect"` restarts numbering at the document's starting value, as shown by Word exports with multiple paginated sections. A document-level `eachSect` setting alone retains continuous numbering for those saved sections. Each-page restarts and different starting values or formats across sections remain outside the qualified profile. Endnotes still require one paginated section. All existing placement, content and resource limits apply.
 
 ## Independent evidence and reproduction
 
