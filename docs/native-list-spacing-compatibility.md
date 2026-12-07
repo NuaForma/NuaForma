@@ -42,3 +42,17 @@ The independent 250-document local corpus is a compatibility probe, not a Word v
 ## Hebrew numeral lists in right-to-left paragraphs
 
 The shared PDF renderer supports ordinary right-aligned body paragraphs with a hanging tab and a Hebrew numeral marker or decimal marker. `hebrew1` uses Hebrew numerals from 1 through 299, including the conventional forms for 15 and 16. The marker is placed from the right and its terminal parenthesis mirrors without changing the saved list value. The paragraph text follows its existing explicit Hebrew font and direction requirements. Signed margin overhangs, mixed-script marker patterns, and the active `hebrew2` and `chosung` formats remain outside this profile.
+
+## Legacy list stops near a cell edge
+
+For an ordinary fixed body cell with the legacy ignore-indent setting, an
+explicit list stop positions the first part of the word. If the remaining
+space holds fewer characters than the word, the rest continues at the cell's
+paragraph indent. Word places one initial character at the stop even when it
+falls past the cell edge. This placement still obeys the physical page bounds.
+
+Nine Word controls cover a stop inside the right edge, stops beyond the edge,
+one-letter and multi-letter words, a hanging marker, a vertically merged cell,
+and the same inputs with the legacy behavior inactive. The initial text and marker positions agree
+within 0.05 points. Line spacing differs in some controls with the existing
+fonts and table spacing policies.

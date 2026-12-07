@@ -58,7 +58,8 @@ internal object PageLayouter {
     private val unshapedForbiddenTypes = setOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(), Character.UNASSIGNED.toInt(), Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
-        permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f): PageLayout {
+        permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f,
+        fixedBodyCell: Boolean = false): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -206,7 +207,14 @@ internal object PageLayouter {
                         return maxOf(edge, rightTabEdge ?: edge) - lineLeft()
                     }
 
-                    if (availableWidth() <= 0) overflow("Line start leaves no content width", lineLeft(), lineLeft() + availableWidth())
+                    val legacyListTab = fixedBodyCell && lineArea == null && label?.ignoreIndentTab == true &&
+                        label.suffix == PdfListSuffix.TAB && label.tabStop == firstTextLeft && !label.highlightSuffix &&
+                        format.alignment == PdfAlignment.LEFT && format.textDirection == null &&
+                        format.leftIndent == 0f && format.rightIndent == 0f && !block.explicitLineBreaksOnly &&
+                        block.runs.all { it is PdfTextRun && !it.style.fontFeatures.active } &&
+                        (block.runs.first() as PdfTextRun).text.first() != ' '
+                    if (availableWidth() <= 0 && !legacyListTab)
+                        overflow("Line start leaves no content width", lineLeft(), lineLeft() + availableWidth())
                     if (width - format.leftIndent - format.rightIndent <= 0) overflow("Paragraph indents leave no content width", format.leftIndent + format.rightIndent, width)
                     var line = mutableListOf<Fragment>()
                     var lineWidth = 0f
@@ -356,7 +364,8 @@ internal object PageLayouter {
                                     trailingDecorationWidth = if (extra > 0f) fragment.metrics.width + extra else null,
                                     requiresPhysicalBounds = deferInkBounds || (rightTabEdge ?: width) > width + .001f,
                                     background = background(style, fragment.metrics.width + extra, -fragment.paintOffset),
-                                    tabLinkArea = fragment.tab?.navigation?.let { TabLinkArea(-fragment.paintOffset, fragment.metrics.width) })
+                                    tabLinkArea = fragment.tab?.navigation?.let { TabLinkArea(-fragment.paintOffset, fragment.metrics.width) },
+                                    checkHorizontalInk = legacyListTab && firstLine && (rightTabEdge ?: width) > width + .001f)
                                 if (tabUnderline && fragment.metrics.width > 0f) {
                                     elements += PositionedText("", style.withStrikethrough(false), x, baseline, decoration = true,
                                         trailingDecorationWidth = fragment.metrics.width, requiresPhysicalBounds = deferInkBounds)
@@ -622,6 +631,20 @@ internal object PageLayouter {
                         }
                         val wordWidth = word.sumOf { it.metrics.width.toDouble() }.toFloat()
                         val spaceWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        if (legacyListTab && firstLine && line.isEmpty() && spaces.isEmpty() && wordWidth > availableWidth() + .001f) {
+                            // A stored cell list tab leaves room for as many initial glyphs as fit.
+                            // Word places one even if the tab reaches beyond the cell's right edge.
+                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer)
+                            do {
+                                val parts = breaks.next(availableWidth(), atLeastOne = firstLine)
+                                    .map { slice -> word[slice.run].withSlice(slice) }
+                                line += parts
+                                lineWidth = parts.sumOf { it.metrics.width.toDouble() }.toFloat()
+                                if (firstLine && lineWidth > availableWidth()) rightTabEdge = lineLeft() + lineWidth
+                                if (breaks.hasMore) flush()
+                            } while (breaks.hasMore)
+                            continue
+                        }
                         if (!block.breakLongWords && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val movesToNextLine = line.isNotEmpty() && lineWidth + spaceWidth + wordWidth > availableWidth() + .001f
                         if (movesToNextLine) {

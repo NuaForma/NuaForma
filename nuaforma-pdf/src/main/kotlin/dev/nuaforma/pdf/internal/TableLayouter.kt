@@ -185,7 +185,8 @@ internal object TableLayouter {
                         }
                         val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
-                            leftMarkerAllowance = leftMarkerAllowance)
+                            leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = !band && depth == 0 &&
+                                source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1)
                         if (p.lines.size > 1 && block.format.keepLines) {
                             val onlyVisibleLastParagraph = placement.row == table.rows.lastIndex && placement.column == 0 &&
                                 blocks.size == 1 && table.rows[placement.row].cells.all { neighbor ->
