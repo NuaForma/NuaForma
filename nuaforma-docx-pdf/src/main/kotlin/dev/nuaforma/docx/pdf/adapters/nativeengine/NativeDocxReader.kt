@@ -43,7 +43,7 @@ internal class NativeDocxReader(
     private val horizontalEastAsianScripts = setOf(Character.UnicodeScript.HAN,
         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
     private val dottedDate = Regex("[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{4}")
-    private val hebrewNumberSeparator = Regex("[0-9] +–")
+    private val hebrewNumberSeparator = Regex("[0-9](?: +–)?")
 
     private val provenance = java.util.IdentityHashMap<XmlElement, String>()
     private var activePart = "package"
@@ -849,10 +849,10 @@ internal class NativeDocxReader(
 
             var emittedTextRuns = 0
 
-            fun textRuns(run: PdfTextRun, face: Face): List<PdfTextRun> {
+            fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
                 val usesSmallCaps = face.smallCaps && !face.capitals
-                val mixed = mixedFonts(face)
+                val mixed = !scriptFaceResolved && mixedFonts(face)
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
                     face.rtl != true && geometry.direction == null && '\u25A2' in text) face.family?.let(roundedSquareFallback) else null
                 if (!usesSmallCaps && !mixed && symbolFont == null) {
@@ -1193,7 +1193,7 @@ internal class NativeDocxReader(
                                 dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
                             })
                         check(face.rtl != true || hebrew || hebrewNeutral,
-                            "Only Hebrew text, ordinary separators, dotted dates and single digits followed by a spaced en dash may force complex-script reading order")
+                            "Only Hebrew text, ordinary separators, dotted dates and single digits with an optional spaced en dash may force complex-script reading order")
                         if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew || hebrewNeutral) {
@@ -1271,7 +1271,12 @@ internal class NativeDocxReader(
                             .withLineClipping(true)
                     } }
                     else -> reject("Unsupported run content")
-                } }.flatMap { inline -> if (inline is PdfTextRun) textRuns(inline, face) else listOf(inline) }
+                } }.flatMap { inline ->
+                    // Plain RTL text has already selected the validated complex-script face.
+                    if (inline is PdfTextRun) textRuns(inline, face,
+                        scriptFaceResolved = face.rtl == true && contents.all { it.name.localPart == "t" })
+                    else listOf(inline)
+                }
             }
 
             val parsedRuns = paragraph.elements().flatMap { node -> when (node.name.localPart) {

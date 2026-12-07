@@ -68,9 +68,9 @@ class OwnEngineHebrewTest {
     @Test fun `explicit Hebrew separators and qualified numeric marks retain the complex-script family and size`() {
         val latin = "Liberation Sans"
         val script = "Hebrew Reference"
-        fun source(separator: String, forceRtl: Boolean = true) = mutate("word/document.xml") { xml ->
+        fun source(separator: String, forceRtl: Boolean = true, highAnsi: String = latin) = mutate("word/document.xml") { xml ->
             val rtl = if (forceRtl) "<w:rtl/>" else ""
-            val run = """<w:r><w:rPr><w:rFonts w:ascii="$latin" w:hAnsi="$latin" w:cs="$script"/>
+            val run = """<w:r><w:rPr><w:rFonts w:ascii="$latin" w:hAnsi="$highAnsi" w:cs="$script"/>
                 <w:b w:val="0"/><w:bCs w:val="0"/><w:i w:val="0"/><w:iCs w:val="0"/>
                 <w:sz w:val="22"/><w:szCs w:val="26"/>$rtl</w:rPr><w:t xml:space="preserve">$separator</w:t></w:r>"""
             xml.replaceFirst("</w:pPr>", "</w:pPr>$run")
@@ -79,11 +79,14 @@ class OwnEngineHebrewTest {
             when (family) { latin -> "latin"; script -> "hebrew"; else -> error("Unexpected family") }
         }.read(bytes).blocks.filterIsInstance<PdfParagraph>().first().runs.filterIsInstance<PdfTextRun>().first()
 
-        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026", "4 – ")) {
+        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026", "4", "4 – ")) {
             val run = model(source(separator))
             assertEquals(separator, run.text)
             assertEquals("hebrew", run.style.fontId)
             assertEquals(13f, run.style.size)
+        }
+        for (value in listOf("שלום", "4", "4 – ")) {
+            assertEquals(model(source(value)), model(source(value, highAnsi = "Unused High ANSI Face")))
         }
         assertEquals("latin", model(source(" - ", forceRtl = false)).style.fontId)
         for (unsupported in listOf("M", "123", "12.11.26", "12 – ", "4 – M"))
