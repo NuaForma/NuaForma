@@ -1434,14 +1434,15 @@ internal class NativeDocxReader(
                 val implicitIndentTab = entry.value.text.isEmpty() || bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
-                // Word prints the Symbol .notdef outline for this saved list marker.
-                val symbolBox = entry.value.text == "\uF0FF" && entry.level.one("numFmt")?.value("val") == "bullet" &&
+                val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
+                    entry.level.one("numFmt")?.value("val") == "bullet" &&
                     selected.family.equals("Symbol", ignoreCase = true) && selected.highAnsiFamily.equals("Symbol", ignoreCase = true) &&
                     geometry.direction == null && !selected.bold && !selected.italic
                 val resolvedMarkerStyle = textStyle(selected)
-                val markerStyle = if (symbolBox && markerProperties?.one("sz") == null && markStyle != null)
+                val markerStyle = if (symbolBullet && markerProperties?.one("sz") == null && markStyle != null)
                     resolvedMarkerStyle.copy(size = markStyle.size) else resolvedMarkerStyle
-                val outline = if (symbolBox && markerStyle.size >= 6.4f &&
+                // Word prints the Symbol .notdef outline for this saved list marker.
+                val outline = if (symbolBullet && entry.value.text == "\uF0FF" && markerStyle.size >= 6.4f &&
                     markerStyle.background == null && !markerStyle.underline && !markerStyle.strikethrough &&
                     markerStyle.baselineShift == 0f && markerFace.highlight == null) {
                     val unit = markerStyle.size / 2048f

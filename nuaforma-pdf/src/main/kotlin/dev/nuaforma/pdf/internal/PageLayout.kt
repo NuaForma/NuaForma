@@ -738,8 +738,24 @@ internal object PageLayouter {
                             continue
                         }
                         if (!block.breakLongWords && placeWebAddress(word, wordWidth, spaceWidth)) continue
-                        val exceedsRoom = wordWidth > remainingBeforeWrap + .001f &&
-                            !fitsByCompressingTabbedSpaces(word, wordWidth - remainingBeforeWrap)
+                        val excess = wordWidth - remainingBeforeWrap
+                        // A small trailing glyph bearing can reach past the edge without painting outside it.
+                        val finalWordFitsByInk = excess > .001f && excess <= .25f &&
+                            permitMarginOverflow && lineArea == null && !lineContainsAnchoredTab &&
+                            label == null && format.alignment == PdfAlignment.LEFT && format.textDirection == null &&
+                            format.firstLineIndent < 0f && block.endDestinations.isEmpty() && spaces.isNotEmpty() &&
+                            block.runs.count { it is PdfTab } == 1 && block.runs.all { run ->
+                                (run is PdfTab && run.navigation == null) || (run is PdfTextRun && run.navigation == null)
+                            } && groups.subList(groupIndex + 1, groups.size).all { trailing ->
+                                trailing.all { fragment -> fragment.text.isNotEmpty() && fragment.text.all { it == ' ' } }
+                            } &&
+                            word.singleOrNull()?.let { fragment ->
+                                val style = fragment.style
+                                style != null && style.background == null && style.runBorder == null &&
+                                    !style.underline && !style.strikethrough &&
+                                    measurer.ink(fragment.text, style).inkRight <= remainingBeforeWrap + .001f
+                            } == true
+                        val exceedsRoom = excess > .001f && !finalWordFitsByInk && !fitsByCompressingTabbedSpaces(word, excess)
                         val movesToNextLine = line.isNotEmpty() && exceedsRoom
                         if (movesToNextLine) {
                             flush(justify = true)

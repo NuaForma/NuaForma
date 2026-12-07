@@ -1,8 +1,10 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -107,6 +109,30 @@ class NativeNumberingCompatibilityTest {
         assertEquals("\u007f", label("Arial"))
         assertEquals("\u007f", label("Times New Roman", """w:asciiTheme="minorHAnsi""""))
         assertEquals("\uf0ff", label("Symbol", pattern = "&#61695;"))
+    }
+
+    @Test
+    fun `Symbol bullet size follows the paragraph mark unless numbering supplies its own size`() {
+        for ((size, expected) in listOf("" to 14f, """<w:sz w:val="26"/>""" to 13f)) {
+            val parts = PdfFixture.parts()
+            parts["word/numbering.xml"] = """<w:numbering xmlns:w="$word"><w:abstractNum w:abstractNumId="0">
+                ${level(0, "bullet", "&#61623;", """<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>$size</w:rPr>""")}
+                </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>""".toByteArray()
+            parts["word/_rels/document.xml.rels"] = parts.getValue("word/_rels/document.xml.rels").decodeToString()
+                .replace("</Relationships>", """<Relationship Id="numbering" Target="numbering.xml"
+                    Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"/></Relationships>""").toByteArray()
+            parts["[Content_Types].xml"] = parts.getValue("[Content_Types].xml").decodeToString()
+                .replace("</Types>", """<Override PartName="/word/numbering.xml"
+                    ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>""").toByteArray()
+            val item = paragraph().replace("</w:pPr>", """<w:rPr><w:sz w:val="28"/></w:rPr></w:pPr>""")
+                .replace("<w:r><w:t>", """<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>""")
+            parts["word/document.xml"] = parts.getValue("word/document.xml").decodeToString()
+                .replace(Regex("<w:p>.*?</w:p>")) { item }.toByteArray()
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            val label = requireNotNull((model.blocks.single() as PdfParagraph).listLabel)
+            assertEquals(expected, label.style.size)
+            assertNull(label.markerOutline)
+        }
     }
 
     @Test
