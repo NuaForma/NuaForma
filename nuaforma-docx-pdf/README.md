@@ -348,6 +348,10 @@ Existing hyperlink relationship diagnostics report their source part and relatio
 
 Dedicated fixed horizontal inline text frames can retain their visible rectangle and body-line metrics.
 
+Qualified DrawingML text frames accept passive nonvisual identity properties. A fixed frame anchored to an ordinary body paragraph can reserve the full line width above and below its bounds, including when painted behind text.
+
+Qualified square-wrapped side frames can grow vertically to fit their text. When height-only autofit determines the height, the adapter accepts a saved percentage relative to the margin.
+
 Fixed square-wrapped body frames can reach the left or right text margin. Two such frames anchored to the same ordinary paragraph can share the page when their painted bounds are disjoint, with text flowing through the remaining column space.
 
 The first body paragraph can own both page-positioned and paragraph-positioned side frames. An inline picture can keep its own full line when its painted bounds clear the side-frame exclusions.

@@ -3658,7 +3658,7 @@ internal class NativeDocxReader(
 
             val extent = one(anchor, wp, "extent")
             val paintProperties = setOf("extent", "effectExtent", "docPr", "cNvGraphicFramePr")
-            val wrapKinds = setOf("wrapNone", "wrapSquare", "wrapTight", "wrapThrough")
+            val wrapKinds = setOf("wrapNone", "wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom")
             val allowed = if (inline) paintProperties else paintProperties + setOf("simplePos", "positionH", "positionV") + wrapKinds
             check(anchor.elements().all { it.name.namespaceURI == wp && it.name.localPart in allowed ||
                 it.name.namespaceURI == drawing && it.name.localPart == "graphic" ||
@@ -3667,7 +3667,8 @@ internal class NativeDocxReader(
             check(inline || wrapping.size == 1, "A floating text frame requires one wrap policy")
             val wrapped = wrapping.singleOrNull()?.takeUnless { it.name.localPart == "wrapNone" }
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
-            val contour = wrapped?.takeUnless { it === square }
+            val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
+            val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
             val marginFrame = square != null && footer && maySkipEmptyMarginFrame &&
                 one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (square != null) {
@@ -3676,6 +3677,12 @@ internal class NativeDocxReader(
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
                     square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && (marginAligned || order?.layer == PdfDrawingLayer.FOREGROUND),
                     "Square-wrapped frames require one ordinary body anchor")
+            }
+            topAndBottom?.let {
+                source.current = it
+                check(isolatedBodyFrame && !fields && it.attributes.isEmpty() && it.elements().isEmpty() &&
+                    it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() } && order != null,
+                    "Top-and-bottom frames require one ordinary body anchor")
             }
             val wrapInsets = contour?.let {
                 source.current = it
@@ -3696,8 +3703,17 @@ internal class NativeDocxReader(
                 .singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "style" }
                 ?.takeIf { WordFramePaint.hasQualifiedShapeStyle(it, shape) }
             val contentChildren = shape.elements().filterNot { it === qualifiedStyle }
-            check(contentChildren.size == shapeChildren.size &&
-                contentChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
+            val identity = contentChildren.singleOrNull { it.name == javax.xml.namespace.QName(wps, "cNvPr") }
+            identity?.let {
+                source.current = it
+                check(it.attributes.keys.all { name -> name.namespaceURI.isEmpty() && name.localPart in setOf("id", "name", "descr", "title", "hidden") } &&
+                    it.attribute("", "id")?.toLongOrNull() in 0L..4_294_967_295L && it.attribute("", "name") != null &&
+                    it.attribute("", "hidden") in setOf(null, "0", "false") && it.elements().isEmpty() &&
+                    it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Unsupported nonvisual frame properties")
+            }
+            val visibleChildren = contentChildren.filterNot { it === identity }
+            check(visibleChildren.size == shapeChildren.size &&
+                visibleChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
             val nonvisual = one(shape, wps, "cNvSpPr")
             val passiveLocks = nonvisual.elements()
             val implicitTextRole = !inline && nonvisual.attributes.isEmpty() && passiveLocks.size <= 1 &&
@@ -3899,7 +3915,7 @@ internal class NativeDocxReader(
             val wrapLeft = left + width * (wrapInsets?.left ?: 0f) - (wrapPadding?.left ?: 0f)
             val wrapRight = left + width * (1f - (wrapInsets?.right ?: 0f)) + (wrapPadding?.right ?: 0f)
             val remainingRight = page.width - page.margins.right - wrapRight
-            val rightWrap = wrapped != null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
+            val rightWrap = wrapped != null && topAndBottom == null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
                 remainingRight <= 18.001f
             val leftWrap = square != null && bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
                 wrapRight > page.margins.left + .01f && remainingRight > .01f
@@ -3972,8 +3988,8 @@ internal class NativeDocxReader(
                 val padding = requireNotNull(wrapPadding)
                 // This exclusion starts after the host's anchor, before its paragraph spacing is applied.
                 val forwardOwnerWrap = bodySpaceBefore == 0f || bodyOwner != null && top >= padding.top
-                val fullWidth = square != null && isolatedBodyFrame && forwardOwnerWrap && wrapLeft <= page.margins.left + .01f &&
-                    wrapRight >= page.width - page.margins.right - .01f
+                val fullWidth = isolatedBodyFrame && forwardOwnerWrap && (topAndBottom != null ||
+                    square != null && wrapLeft <= page.margins.left + .01f && wrapRight >= page.width - page.margins.right - .01f)
                 val fitsHeight = autoFit == null || sideWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
                 check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) &&
                     (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) &&

@@ -54,6 +54,18 @@ class NativeTextFramePlacementTest {
         rejected(xml.replace("508076", "509000"), "Inconsistent frame geometry")
     }
 
+    @Test
+    fun `nonvisual frame identity preserves geometry while a hidden frame remains explicit`() {
+        val xml = document.replace("<wps:cNvSpPr", """<wps:cNvPr id="1" name="Footer frame" descr="Editing description"/><wps:cNvSpPr""")
+        val original = read(document)
+        val named = read(xml)
+        assertEquals(original.left, named.left)
+        assertEquals(original.top, named.top)
+        assertEquals(original.paragraphs.single().runs, named.paragraphs.single().runs)
+        rejected(xml.replace("id=\"1\" name=\"Footer frame\"", "id=\"1\" name=\"Footer frame\" hidden=\"1\""),
+            "Unsupported nonvisual frame properties")
+    }
+
     private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {
         val attributes = document.substringAfter("<w:document").substringBefore(">")
         val parts = source.toMutableMap()
@@ -641,6 +653,15 @@ class NativeTextFramePlacementTest {
         }
         rejected(payload(frame.replace("347345", "38100")),
             "Square-wrapped text frames must reach a text-area margin")
+        val topAndBottom = frame.replace("""<wp:wrapSquare wrapText="bothSides"/>""", "<wp:wrapTopAndBottom/>")
+            .replace("6832600", "3000000")
+        for ((anchor, layer) in listOf(topAndBottom to PdfDrawingLayer.FOREGROUND,
+            topAndBottom.replace("behindDoc=\"0\"", "behindDoc=\"1\"") to PdfDrawingLayer.BACKGROUND)) {
+            val box = read(payload(anchor))
+            assertEquals(PdfBoxWrap.TOP_BOTTOM, box.wrap)
+            assertEquals(27.35f, box.top, .01f)
+            assertEquals(layer, box.drawingOrder?.layer)
+        }
     }
 
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
