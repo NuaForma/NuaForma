@@ -5,7 +5,8 @@ import kotlin.math.*
 
 internal object BoxLayouter {
 
-    fun layout(box: PdfTextBox, page: PdfPage, paragraphTop: Float, measurer: TextMeasurer): PositionedBox {
+    fun layout(box: PdfTextBox, page: PdfPage, paragraphTop: Float, measurer: TextMeasurer,
+        inlineBodyNavigation: Boolean = false): PositionedBox {
         if (box.inlineParagraph != null)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require ordinary body flow")
         if (box.paragraphs.any { paragraph ->
@@ -13,7 +14,7 @@ internal object BoxLayouter {
                     when (run) {
                         is PdfTextRun -> run.navigation?.let { link ->
                             box.rotation != 0f || box.anchor != PdfBoxAnchor.PAGE ||
-                                link.link !is PdfLink.External || link.destinations.isNotEmpty()
+                                !inlineBodyNavigation && (link.link !is PdfLink.External || link.destinations.isNotEmpty())
                         } ?: false
                         is PdfTab -> run.navigation != null
                         else -> false

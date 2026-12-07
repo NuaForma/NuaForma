@@ -17,3 +17,9 @@ The local full build/publication checks pass 812 JVM tests and all five independ
 The bounded profile rejects navigation in text frames, bidi paragraphs, linked tabs/pictures, complex HYPERLINK fields, nested hyperlink content and bookmark starts with no following visible paragraph text. Only single run underlining is qualified; alternate underline styles/colors and unresolved theme formatting reject. Source hyperlinks need exactly one target, and external relationship targets must use the hyperlink relationship type. No remote images, active PDF actions, scripts, embedded files or new dependency are enabled. Heading-based hierarchical outlines, TOCs and computed references remain part 12. General Unicode bookmark names, arbitrary source field grammars and accessibility tagging remain outside this increment.
 
 Budgets allow at most 2,000 navigation-bearing runs, 1,000 unique named destinations, 32 destinations on one run and 4,000 placed link fragments per PDF. Underlines must remain inside the supplied font's qualified bounds; underlining tabs or pictures rejects explicitly.
+
+Fixed inline body text frames preserve text destinations and hyperlinks
+at their final page coordinates. Headings in these frames can provide
+PDF outline entries. Three Word and native PDF/A-3b controls showed
+identical pixels with navigation enabled. The native link control
+retained both links and their named destinations.

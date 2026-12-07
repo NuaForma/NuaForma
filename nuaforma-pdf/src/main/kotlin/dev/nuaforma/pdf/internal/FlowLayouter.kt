@@ -131,7 +131,7 @@ internal object FlowLayouter {
                         }
                         top += before
                         val atLine = block.positionedInline(line.left, top + line.top)
-                        val placed = BoxLayouter.layout(atLine, page, top, measurer)
+                        val placed = BoxLayouter.layout(atLine, page, top, measurer, inlineBodyNavigation = true)
                         checkFloatingTableOverlap(top, maxOf(line.height, placed.top - top + placed.contentHeight))
                         pages.last() += placed
                         after = inline.spaceAfter
