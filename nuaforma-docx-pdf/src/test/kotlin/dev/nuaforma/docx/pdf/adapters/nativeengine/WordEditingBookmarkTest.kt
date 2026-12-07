@@ -83,4 +83,31 @@ class WordEditingBookmarkTest {
         val second = document("<w:p>${pair.replace("701", "702")}</w:p>")
         assertThrows(IllegalStateException::class.java) { normalize(listOf(first, second)) }
     }
+
+    @Test
+    fun `only an unused hidden zero-column selection at the end of a frame is omitted`() {
+        val selection = pair.replace("w:name=\"_GoBack\"", """w:name="_FramePoint" w:colFirst="0" w:colLast="0"""")
+        val run = "<w:r><w:t>Cover title</w:t></w:r>"
+        fun frame(range: String) = document("<w:p><w:r><w:txbxContent><w:p>$run$range</w:p></w:txbxContent></w:r></w:p>")
+        fun omit(root: XmlElement, vararg other: XmlElement) {
+            val content = root.descendants().single { it.name.localPart == "txbxContent" }
+            NativeDocxBookmarks(context).omitTerminalFrameSelection(content, listOf(root) + other)
+        }
+
+        val unlinked = frame(selection)
+        omit(unlinked)
+        assertArrayEquals(xml.write(frame("")), xml.write(unlinked))
+
+        val link = document("<w:p><w:hyperlink w:anchor=\"_framepoint\">$run</w:hyperlink></w:p>")
+        val linked = frame(selection)
+        omit(linked, link)
+        assertArrayEquals(xml.write(frame(selection)), xml.write(linked))
+
+        for (different in listOf(selection.replace("colLast=\"0\"", "colLast=\"1\""), selection + run,
+            selection.replace("/><w:bookmarkEnd", "/>$run<w:bookmarkEnd"))) {
+            val retained = frame(different)
+            omit(retained)
+            assertArrayEquals(xml.write(frame(different)), xml.write(retained))
+        }
+    }
 }

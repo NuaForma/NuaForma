@@ -46,7 +46,7 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
             context.checkActive()
             validateSource(root, focus, reject)
         }
-        if (roots.any(::referencesEditingBookmark)) return
+        if (roots.any { referencesBookmark(it, "_GoBack") }) return
         val start = starts.single()
         val owner = roots.single { root -> root.descendants().any { it === start } }
         val end = owner.descendants().single { isWord(it, "bookmarkEnd") && it.attribute(word, "id") == start.attribute(word, "id") }
@@ -63,13 +63,42 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
         requireNotNull(endParent).children.remove(end)
     }
 
-    private fun referencesEditingBookmark(root: XmlElement): Boolean {
+    /** A zero-length hidden selection at the end of one frame paragraph does not affect its printed text. */
+    fun omitTerminalFrameSelection(content: XmlElement, roots: Collection<XmlElement>) {
+        val candidates = content.elements().mapNotNull { paragraph ->
+            val nodes = paragraph.elements()
+            val start = nodes.getOrNull(nodes.lastIndex - 1) ?: return@mapNotNull null
+            val end = nodes.last()
+            val id = start.attribute(word, "id")
+            val name = start.attribute(word, "name")
+            if (!isWord(paragraph, "p") || !isWord(start, "bookmarkStart") || !isWord(end, "bookmarkEnd") ||
+                id?.matches(Regex("[0-9]{1,9}")) != true || id != end.attribute(word, "id") ||
+                name?.matches(Regex("_[A-Za-z0-9_]{1,39}")) != true ||
+                !columnFields.all { start.attribute(word, it) == "0" } ||
+                start.attributes.size != 4 || end.attributes.size != 1 ||
+                listOf(start, end).any { it.elements().isNotEmpty() || it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotBlank() } })
+                return@mapNotNull null
+            Triple(paragraph, start, end)
+        }
+        val (paragraph, start, end) = candidates.singleOrNull() ?: return
+        val name = requireNotNull(start.attribute(word, "name"))
+        val id = requireNotNull(start.attribute(word, "id"))
+        val owner = roots.singleOrNull { root -> root.descendants().any { it === start } } ?: return
+        if (owner.descendants().count { bookmark(it) && it.attribute(word, "id") == id } != 2 ||
+            roots.asSequence().flatMap { it.descendants() }.count {
+                isWord(it, "bookmarkStart") && it.attribute(word, "name")?.equals(name, ignoreCase = true) == true
+            } != 1 || roots.any { referencesBookmark(it, name) }) return
+        paragraph.children.remove(start)
+        paragraph.children.remove(end)
+    }
+
+    private fun referencesBookmark(root: XmlElement, name: String): Boolean {
         val nodes = root.descendants().toList()
-        if (nodes.any { isWord(it, "fldSimple") && it.attribute(word, "instr")?.contains("_GoBack", ignoreCase = true) == true ||
-                isWord(it, "hyperlink") && it.attribute(word, "anchor")?.equals("_GoBack", ignoreCase = true) == true }) return true
+        if (nodes.any { isWord(it, "fldSimple") && it.attribute(word, "instr")?.contains(name, ignoreCase = true) == true ||
+                isWord(it, "hyperlink") && it.attribute(word, "anchor")?.equals(name, ignoreCase = true) == true }) return true
         return nodes.filter { isWord(it, "instrText") }.joinToString("") { node ->
             node.children.filterIsInstance<XmlText>().joinToString("") { it.text }
-        }.contains("_GoBack", ignoreCase = true)
+        }.contains(name, ignoreCase = true)
     }
 
     /** Return block-ended ranges that require paragraph-aware text-reference resolution. */

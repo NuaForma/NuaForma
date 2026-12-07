@@ -612,3 +612,5 @@ A paragraph-anchored, full-width square-wrap frame with height-only autofit rese
 An ordinary table can stay above a paragraph-anchored frame when it fits in the available space. If the frame blocks the first row, the table starts below it. Splitting a table across the frame on the same page remains outside the profile.
 
 A narrow floating table with a fixed saved grid can use the left margin when its anchor paragraph and the flow up to an explicit page break are blank. A small negative vertical offset uses space within the preceding blank paragraph.
+
+A foreground text frame on a dedicated picture cover keeps its placement and stacking order. The picture's wrap is retained. An unused hidden zero-length Word selection at the end of the frame can be omitted from the PDF layout.

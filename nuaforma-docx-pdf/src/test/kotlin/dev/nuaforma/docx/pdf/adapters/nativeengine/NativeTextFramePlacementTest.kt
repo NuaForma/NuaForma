@@ -78,6 +78,36 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a foreground overlay on a dedicated picture cover retains only the picture wrapping`() {
+        val photoSource = requireNotNull(javaClass.getResourceAsStream("/own-engine-anchored-images/left/source.docx"))
+            .use { PdfFixture.unzip(it.readBytes()) }
+        val photoDocument = photoSource.getValue(part).decodeToString()
+        val section = requireNotNull(Regex("<w:sectPr\\b[^>]*>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(photoDocument)).value
+        val photo = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(photoDocument)).value
+            .replace("cx=\"1219200\" cy=\"1219200\"", "cx=\"7264400\" cy=\"10185400\"")
+            .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>"), """<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>"), """<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+        val box = floating.replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("relativeHeight=\"0\"", "relativeHeight=\"262144\"")
+        val preamble = photoDocument.substringBefore("<w:body>").replace("<w:document ",
+            """<w:document xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" """)
+        fun readCover(extraText: String = ""): PdfDocument {
+            val body = "<w:p><w:pPr>$section</w:pPr>$photo<w:r><w:drawing>$box</w:drawing></w:r>$extraText</w:p>" +
+                "<w:p><w:r><w:t>Second page</w:t></w:r></w:p>$section"
+            val xml = "$preamble<w:body>$body</w:body></w:document>"
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(photoSource + (part to xml.toByteArray())))
+        }
+
+        val cover = readCover().pageSequences.first().blocks
+        assertEquals(PdfBoxWrap.NONE, cover.filterIsInstance<PdfTextBox>().single().wrap)
+        assertEquals(PdfImageWrap.BOTH, cover.filterIsInstance<PdfParagraph>().single().anchoredImages.single().wrap)
+        assertThrows(NativeDocxReadException::class.java) { readCover("<w:r><w:t>Visible cover flow</w:t></w:r>") }
+    }
+
+    @Test
     fun `nonvisual frame identity preserves geometry while a hidden frame remains explicit`() {
         val xml = document.replace("<wps:cNvSpPr", """<wps:cNvPr id="1" name="Footer frame" descr="Editing description"/><wps:cNvSpPr""")
         val original = read(document)
