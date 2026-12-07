@@ -419,6 +419,12 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
                               failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
+        val allowTrackBottomHyphenation = "allowHyphenationAtTrackBottom"
+        val word2013TrackBottomHyphenation = "useWord2013TrackBottomHyphenation"
+        val allowTrackBottom = root.elements().singleOrNull {
+            it.name.namespaceURI == word && it.name.localPart == "compatSetting" &&
+                it.attribute(word, "name") == allowTrackBottomHyphenation
+        }?.attribute(word, "val")
         var additive = false
         var flipMirror = false
         var overrideNormal = false
@@ -467,9 +473,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 toggle(setting, word, ::reject)
                 additive = boolean(setting.attribute(word, "val"), ::reject)
                 root.children.remove(setting)
-            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == "allowHyphenationAtTrackBottom") {
+            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == allowTrackBottomHyphenation) {
                 namedCompatibility(setting, names, ::reject)
-                if (boolean(setting.attribute(word, "val"), ::reject) && !inactiveLegacyProperty("allowHyphenationAtTrackBottom")) reject()
+                root.children.remove(setting)
+            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == word2013TrackBottomHyphenation &&
+                allowTrackBottom != null) {
+                namedCompatibility(setting, names, ::reject)
+                // The renderer permits supported discretionary breaks at the bottom of a track.
+                // Word ignores its secondary setting when explicitly allowed to break there.
+                if (!boolean(allowTrackBottom, ::reject) && !inactiveLegacyProperty(allowTrackBottomHyphenation)) reject()
                 root.children.remove(setting)
             } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") in compatibilityNames) {
                 namedCompatibility(setting, names, ::reject)

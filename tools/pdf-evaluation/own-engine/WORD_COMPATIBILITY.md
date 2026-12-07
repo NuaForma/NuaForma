@@ -77,3 +77,19 @@ of the retained controls displays a placeholder. The adapter validates the
 boolean setting and guards displayed placeholders separately. A four-page
 Word control was pixel-identical with that setting removed.
 [OOXML placeholder resave setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.formsdesign?view=openxml-3.0.1)
+
+
+## Hyphenation at a page boundary
+
+When Word explicitly allows a hyphenated word on the last line of a page,
+the adapter preserves the renderer's supported discretionary breaks. The
+secondary Word 2013 setting is overridden by this permission. When both
+settings are present and the permission is disabled, the adapter requires
+proof that hyphenation cannot affect pagination.
+[Word's permission setting](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/e0c0663e-a5e7-4a44-8360-b0b5df1f43e6)
+[Word's secondary setting](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/e6cd53b7-89ac-4c64-a6b2-cd1df8b08228)
+
+The two-page Word export and native PDF/A-3b place the two fragments of a
+soft-hyphenated word on the same pages. Sample glyph positions differ by
+at most 0.12 pt. Changing the overridden setting preserves all pixels
+within each renderer.

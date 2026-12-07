@@ -401,23 +401,35 @@ class WordSettingsMetadataTest {
     }
 
     @Test
-    fun `track-bottom hyphen preference is inert only without potential hyphenation`() {
+    fun `explicit permission overrides the secondary track-bottom preference regardless of property order`() {
         val flag = "allowHyphenationAtTrackBottom"
+        val secondary = "useWord2013TrackBottomHyphenation"
         val enabled = "<w:compat>${compat(flag)}</w:compat>"
         val disabled = "<w:compat>${compat(flag, "0")}</w:compat>"
         val plain = "<w:p><w:r><w:t>Simple text</w:t></w:r></w:p>"
         assertTrue(normalize(enabled, plain).elements().single().elements().isEmpty())
-        val auto = "<w:autoHyphenation/>"
-        assertThrows(NativeDocxReadException::class.java) { normalize(auto + enabled, plain) }
-        assertThrows(NativeDocxReadException::class.java) { normalize(enabled + auto, plain) }
+        assertTrue(normalize(disabled, plain).elements().single().elements().isEmpty())
         val candidates = listOf(plain.replace("Simple text", "long-term"),
             plain.replace("Simple text", "dis\u00ADcretionary"), "<w:r><w:softHyphen/></w:r>",
             "<w:r><w:instrText>PAGE</w:instrText></w:r>", "<w:fldSimple/>", "<w:sym/>")
         for (content in candidates) {
-            assertThrows(NativeDocxReadException::class.java, { normalize(enabled, content) }, content)
+            for (alternate in listOf(compat(secondary), compat(secondary, "0"))) {
+                for (settings in listOf(compat(flag) + alternate, alternate + compat(flag))) {
+                    assertTrue(normalize("<w:compat>$settings</w:compat>", content).elements().single().elements().isEmpty())
+                }
+                assertThrows(NativeDocxReadException::class.java) {
+                    normalize("<w:compat>${compat(flag, "0")}$alternate</w:compat>", content)
+                }
+                assertEquals(secondary, normalize("<w:compat>$alternate</w:compat>", content).elements().single().elements().single()
+                    .attribute(word, "name"))
+            }
             assertTrue(normalize(disabled, content).elements().single().elements().isEmpty())
         }
-        for (invalid in listOf(compat(flag) + compat(flag), compat(flag, "unknown"), compat(flag, extra = """w:extra="1""""))) {
+        val invalidSettings = listOf(compat(flag) + compat(flag), compat(flag, "unknown"),
+            compat(flag, extra = """w:extra="1""""),
+            compat(flag) + compat(secondary) + compat(secondary), compat(flag) + compat(secondary, "invalid"),
+            compat(flag) + compat(secondary).replace("http://schemas.microsoft.com/office/word", "urn:invalid"))
+        for (invalid in invalidSettings) {
             assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", plain) }
         }
     }
