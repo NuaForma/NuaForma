@@ -757,7 +757,8 @@ class PdfParagraph private constructor(
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
-        val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f)
+        val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
+        val wrapOverwideLeadingSpaces: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -802,6 +803,12 @@ class PdfParagraph private constructor(
 
     fun withJustifiedSpaceCompression(fraction: Float): PdfParagraph =
         if (fraction == justifiedSpaceCompression) this else withDecoration(decoration.copy(justifiedSpaceCompression = fraction))
+
+    /** Let an overwide undecorated space prefix occupy one empty line in an ordinary body table cell. */
+    val wrapOverwideLeadingSpaces: Boolean = decoration.wrapOverwideLeadingSpaces
+
+    fun withOverwideLeadingSpaceWrapping(enabled: Boolean): PdfParagraph =
+        if (enabled == wrapOverwideLeadingSpaces) this else withDecoration(decoration.copy(wrapOverwideLeadingSpaces = enabled))
 
     /** Allow horizontal line breaks between full-width East Asian characters. */
     val eastAsianCharacterWrapping: Boolean = decoration.eastAsianCharacterWrapping

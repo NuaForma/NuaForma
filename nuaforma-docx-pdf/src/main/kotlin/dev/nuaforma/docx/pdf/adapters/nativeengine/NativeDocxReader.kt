@@ -1713,6 +1713,8 @@ internal class NativeDocxReader(
                 .withLineGridPitch(gridPitch)
                 .withSoftLineBreakJustification(alignment != PdfAlignment.JUSTIFY || formatting.justifySoftLineBreaks)
                 .withJustifiedSpaceCompression(if (usesWordSpaceCompression) .245f else 0f)
+                .withOverwideLeadingSpaceWrapping(modernTableAlignment && bodyCell && !fields && !complexText &&
+                    (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly)
         }

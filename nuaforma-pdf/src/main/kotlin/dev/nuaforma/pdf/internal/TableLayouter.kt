@@ -228,7 +228,8 @@ internal object TableLayouter {
                         }
                         val content = when {
                             blankBandCell -> normalizeBlankBandCell(shapeFree, layoutWidth, measurer)
-                            depth == 0 && !band -> suppressOverwideBlankSpaces(shapeFree, layoutWidth, measurer)
+                            depth == 0 && !band -> wrapOverwideLeadingSpaces(
+                                suppressOverwideBlankSpaces(shapeFree, layoutWidth, measurer), layoutWidth, measurer)
                             else -> shapeFree
                         }
                         val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
@@ -362,6 +363,35 @@ internal object TableLayouter {
         val available = width - format.leftIndent - format.rightIndent - format.firstLineIndent
         val measured = paragraph.runs.sumOf { measurer.measure((it as PdfTextRun).text, it.style).width.toDouble() }
         return if (measured > available && available > 0f) paragraph.withUnderlineTrailingSpaces(false) else paragraph
+    }
+
+    private fun wrapOverwideLeadingSpaces(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
+        val format = paragraph.format
+        if (!paragraph.wrapOverwideLeadingSpaces || format.alignment != PdfAlignment.LEFT || format.textDirection != null ||
+            paragraph.listLabel != null || paragraph.contents != null || paragraph.background != null || paragraph.borders != null ||
+            paragraph.lines.isNotEmpty() || paragraph.endDestinations.isNotEmpty() || paragraph.explicitLineBreaksOnly)
+            return paragraph
+
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        if (runs.size != paragraph.runs.size) return paragraph
+        val firstTextIndex = runs.indexOfFirst { run -> run.text.any { it != ' ' } }
+        if (firstTextIndex < 0) return paragraph
+        val firstText = runs[firstTextIndex]
+        val leading = firstText.text.takeWhile { it == ' ' }
+        val prefix = runs.take(firstTextIndex) + listOfNotNull(leading.takeIf { it.isNotEmpty() }?.let { firstText.copy(text = it) })
+        val style = prefix.firstOrNull()?.style ?: return paragraph
+        if (prefix.any { run -> run.navigation != null || run.semantics != null || run.style != style } ||
+            style.size != firstText.style.size || style.runBorder != null ||
+            style.baselineShift != 0f || style.background != null || style.underline || style.strikethrough)
+            return paragraph
+        val available = width - format.leftIndent - format.rightIndent - format.firstLineIndent
+        if (available <= 0f) return paragraph
+        val measured = prefix.sumOf { measurer.measure(it.text, style).width.toDouble() }
+        if (measured <= available + .001f || measured > 2f * available) return paragraph
+
+        // Word advances one empty line when an unpainted prefix consumes the entire first line.
+        return paragraph.copy(runs = listOf(PdfLineBreak(style), firstText.copy(text = firstText.text.drop(leading.length))) +
+            runs.drop(firstTextIndex + 1))
     }
 
     private fun resolvedHorizontalInsets(table: PdfTable): List<Float> {

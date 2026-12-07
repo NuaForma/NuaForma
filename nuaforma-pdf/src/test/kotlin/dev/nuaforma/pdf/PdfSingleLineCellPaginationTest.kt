@@ -26,9 +26,32 @@ class PdfSingleLineCellPaginationTest {
             render(runs, keep = true, widow = false, finalRow = false))
     }
 
-    private fun render(runs: List<PdfInline>, keep: Boolean, widow: Boolean, finalRow: Boolean = true): List<*> {
+    @Test
+    fun `fitting cell padding is preserved and overwide padding advances one empty line`() {
+        val text = PdfTextRun("CELL", font)
+        val fitting = listOf(text.copy(text = "    CELL"))
+        assertEquals(render(fitting, keep = false, widow = false),
+            render(fitting, keep = false, widow = false, wrapLeadingSpaces = true))
+        assertNotEquals(render(listOf(text), keep = false, widow = false),
+            render(fitting, keep = false, widow = false, wrapLeadingSpaces = true))
+
+        val paddingFace = PdfTextStyle("italic", 10f)
+        val overwide = listOf(PdfTextRun(" ".repeat(44), paddingFace), text)
+        assertEquals(render(listOf(PdfLineBreak(paddingFace), text), keep = false, widow = false),
+            render(overwide, keep = false, widow = false, wrapLeadingSpaces = true))
+        assertThrows(PdfRenderException::class.java) { render(overwide, keep = false, widow = false) }
+    }
+
+    private fun render(
+        runs: List<PdfInline>,
+        keep: Boolean,
+        widow: Boolean,
+        finalRow: Boolean = true,
+        wrapLeadingSpaces: Boolean = false
+    ): List<*> {
         val paragraph = PdfParagraph(runs,
             format = PdfParagraphFormat(exactLineHeight = 20f, keepLines = keep, widowControl = widow))
+            .withOverwideLeadingSpaceWrapping(wrapLeadingSpaces)
         val cell = PdfTableCell(listOf(paragraph), columnSpan = 2)
         val firstRow = PdfTableRow(listOf(cell))
         val rows = if (finalRow) listOf(firstRow) else listOf(firstRow,
