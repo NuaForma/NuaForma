@@ -302,6 +302,25 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `a justified standalone picture keeps its size when only trailing effect space exceeds the line`() {
+        val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY)
+        val padding = PdfMargins(0f, .125f, .25f, 0f)
+        val picture = PdfImageRun(PdfImage(ByteArray(24), 80f, 8f)).withPadding(padding)
+        fun layout(vararg runs: PdfInline): PageLayout =
+            PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs.toList(), format = format))), measurer)
+
+        val saved = layout(picture).elements.filterIsInstance<PositionedImage>().single()
+        val control = layout(picture.withPadding(PdfMargins(0f, 0f, .25f, 0f))).elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(control, saved)
+        failure("Inline image exceeds line width", 80.25f, 80f) {
+            layout(picture.copy(image = PdfImage(ByteArray(24), 80.125f, 8f)))
+        }
+        failure("Inline image exceeds line width", 80.125f, 80f) {
+            layout(picture, PdfTextRun("X", style))
+        }
+    }
+
+    @Test
     fun `automatic line geometry reports finite limits and nonfinite calculations`() {
         val p = paragraph(format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
         failure("Automatic line height is below minimum", 1f, .5f) {

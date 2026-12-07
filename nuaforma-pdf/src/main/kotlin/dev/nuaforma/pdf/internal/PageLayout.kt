@@ -768,7 +768,15 @@ internal object PageLayouter {
                             spaces += word
                             continue
                         }
-                        val wordWidth = word.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        val inlineImage = word.singleOrNull()?.takeIf { it.image != null }
+                        val measuredWidth = word.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        // A dedicated picture can fill its line even if saved trailing effect space extends past it.
+                        val excessPictureWidth = measuredWidth - availableWidth()
+                        val trimPictureEffect = inlineImage != null && excessPictureWidth > .001f && excessPictureWidth <= .5f &&
+                            block.runs.singleOrNull() is PdfImageRun && lineArea == null && label == null &&
+                            (format.alignment == PdfAlignment.LEFT || format.alignment == PdfAlignment.JUSTIFY) &&
+                            requireNotNull(inlineImage.image).width + requireNotNull(inlineImage.imagePadding).left <= availableWidth() + .001f
+                        val wordWidth = if (trimPictureEffect) availableWidth() else measuredWidth
                         val spaceWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                         val remainingBeforeWrap = availableWidth() - lineWidth - spaceWidth
                         if (wordWidth > remainingBeforeWrap + .001f && word.any { fragment ->
@@ -822,7 +830,6 @@ internal object PageLayouter {
                             }
                         }
                         val oversizedWord = wordWidth > availableWidth() + .001f
-                        val inlineImage = word.singleOrNull()?.takeIf { it.image != null }
                         // A dedicated left-aligned body picture may reach into an unused page margin.
                         val bodyPicture = inlineImage?.imageClipToLine == true && permitMarginOverflow && rightMarginAllowance > 0f &&
                             block.runs.singleOrNull() is PdfImageRun && block.endDestinations.isEmpty() &&
@@ -869,7 +876,10 @@ internal object PageLayouter {
                         line += spaces
                         lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                         spaces.clear()
-                        line += word
+                        if (trimPictureEffect) {
+                            val picture = requireNotNull(inlineImage)
+                            line += picture.copy(metrics = picture.metrics.copy(width = wordWidth))
+                        } else line += word
                         lineWidth += wordWidth
                     }
                     groups.lastOrNull()?.singleOrNull()?.takeIf { it.lineBreak != null && !it.pageBreak }?.let { last ->

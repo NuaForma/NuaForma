@@ -105,8 +105,14 @@ internal object ImageFlow {
                 y + (insets?.top ?: 0f) - anchor.distances.top,
                 anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
                 y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
-            if (anchor.wrap != PdfImageWrap.NONE && (exclusion.top < start - .001f || exclusion.bottom > bottom + .001f))
-                fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped image exceeds its body flow area")
+            if (anchor.wrap != PdfImageWrap.NONE) {
+                if (exclusion.top < start - .001f)
+                    fail(PdfFailureCode.CONTENT_OVERFLOW,
+                        "Wrapped image extends above its anchor paragraph; required=${start - exclusion.top} pt; available=0.0 pt")
+                if (exclusion.bottom > bottom + .001f)
+                    fail(PdfFailureCode.CONTENT_OVERFLOW,
+                        "Wrapped image exceeds the bottom of the body area; required=${exclusion.bottom - start} pt; available=${bottom - start} pt")
+            }
             position to exclusion
         }
         val existing = pages.getOrNull(anchorPage).orEmpty()

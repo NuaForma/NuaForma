@@ -585,6 +585,8 @@ For ordinary regular text, a supplied Cambria Math face can provide the rounded-
 
 Inline pictures in body text, headers and footers preserve their position when Word stores valid text-wrap distances. Inline effect extents still contribute to layout.
 
+An inline image alone in a left-aligned or justified paragraph can use the full text width when only its saved right effect extent exceeds the line by up to half a point. The full image and its vertical effect space are preserved.
+
 Qualified modern centered two-column tables can keep a full-width merged heading and complete matching cell outlines, including when those outlines repeat a table-style border.
 
 Wider centered tables with complete matching cell outlines can preserve horizontal merges when a complete physical row confirms the saved column grid. An unmerged cell with a zero automatic width can take its preference from that grid. The renderer still measures the bound cell content when fitting the table.

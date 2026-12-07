@@ -15,6 +15,8 @@ class NativeMeasuredOverflowTest {
             "Inline image exceeds physical right boundary; required=20.0 pt; available=10.0 pt",
             "Inline image exceeds physical top boundary; required=1.0 pt; available=0.0 pt",
             "Inline image exceeds physical bottom boundary; required=20.0 pt; available=10.0 pt",
+            "Wrapped image extends above its anchor paragraph; required=7.0 pt; available=0.0 pt",
+            "Wrapped image exceeds the bottom of the body area; required=156.0 pt; available=146.0 pt",
             "Paragraph background exceeds physical left boundary; required=1.0 pt; available=0.0 pt",
             "Paragraph background exceeds physical right boundary; required=10.0 pt; available=5.0 pt",
             "Paragraph background exceeds physical top boundary; required=1.0 pt; available=0.0 pt",

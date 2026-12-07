@@ -68,6 +68,22 @@ class PdfAnchoredImageTest {
         }
     }
 
+    @Test fun `floating exclusions report measured space above the anchor or below the body`() {
+        val above = PdfAnchoredImage(image(), 20f, 27f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val below = PdfAnchoredImage(image(), 20f, 150f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val cases = listOf(
+            above to "Wrapped image extends above its anchor paragraph; required=7.0 pt; available=0.0 pt",
+            below to "Wrapped image exceeds the bottom of the body area; required=156.0 pt; available=146.0 pt",
+        )
+        for ((anchor, message) in cases) {
+            val error = assertThrows(PdfRenderException::class.java) {
+                layout(listOf(paragraph("before"), paragraph("anchor", listOf(anchor))))
+            }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+            assertEquals(message, error.message)
+        }
+    }
+
     @Test fun `an unwrapped image leaves visible tab stops and tab-only anchor spacing unchanged`() {
         val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(listOf(PdfTabStop(90f, PdfTabAlignment.RIGHT))))
         val runSets = listOf(listOf(PdfTextRun("Label", style), PdfTab(style), PdfTextRun("Tail", style)), listOf(PdfTab(style)))

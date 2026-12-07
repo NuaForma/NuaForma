@@ -38,6 +38,8 @@ internal object NativePdfFailureDiagnostics {
         "Inline image exceeds physical right boundary",
         "Inline image exceeds physical top boundary",
         "Inline image exceeds physical bottom boundary",
+        "Wrapped image extends above its anchor paragraph",
+        "Wrapped image exceeds the bottom of the body area",
         "Paragraph background exceeds physical left boundary",
         "Paragraph background exceeds physical right boundary",
         "Paragraph background exceeds physical top boundary",
