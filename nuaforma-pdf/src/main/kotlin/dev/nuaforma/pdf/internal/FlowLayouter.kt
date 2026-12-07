@@ -551,7 +551,9 @@ internal object FlowLayouter {
                             val noPieceFits = measured.rowCells(index).all { cell ->
                                 cell.pieces.none { piece -> piece.top + piece.height <= capacity + .001f }
                             }
-                            if (!row.allowSplit || minimumOwnsHeight || noPieceFits) {
+                            val belowFirstFragmentMinimum = measured.fittedCellOutlineFlow &&
+                                row.minimumHeight?.let { bottom - top - measured.fragmentClosing(index) < it - .001f } == true
+                            if (!row.allowSplit || minimumOwnsHeight || noPieceFits || belowFirstFragmentMinimum) {
                                 nextPage()
                                 headers()
                                 matchedBorderBreaks++

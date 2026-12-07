@@ -53,6 +53,18 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `fragment diagnostics disclose only the table grid geometry in development`() {
+        val message = "Conflicting borders in fragmented rows are not qualified; table row 3 of 6; grid columns=18"
+        val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+        val development = NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.DEVELOPMENT)
+        assertEquals("UNSUPPORTED_TEXT: $message", development.sourceContext?.explanation)
+        assertNull(NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.PRODUCTION).sourceContext)
+        val invalid = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "$message private text")
+        assertEquals("UNSUPPORTED_TEXT: No recognized renderer explanation is available",
+            NativePdfFailureDiagnostics.diagnostic(invalid, LoggingMode.DEVELOPMENT).sourceContext?.explanation)
+    }
+
+    @Test
     fun `failure mapping preserves validation cancellation and limit semantics without exposing arbitrary messages`() {
         for (failure in PdfFailureCode.entries) for (mode in LoggingMode.entries) {
             val diagnostic = NativePdfFailureDiagnostics.diagnostic(PdfRenderException(failure, "password=private-value /private/file.docx"), mode)

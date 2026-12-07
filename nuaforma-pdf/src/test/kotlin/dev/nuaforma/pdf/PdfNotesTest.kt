@@ -292,7 +292,7 @@ class PdfNotesTest {
         assertFalse(TableLayouter.canStartRow(measured, 0, 6f))
         assertTrue(TableLayouter.canStartRow(measured, 0, 19f))
         val error = assertThrows(PdfRenderException::class.java) { TableLayouter.cut(measured, 0, 0f, 19f) }
-        assertEquals("Conflicting borders in fragmented rows are not qualified", error.message)
+        assertEquals("Conflicting borders in fragmented rows are not qualified; table row 1 of 1; grid columns=1", error.message)
     }
 
     @Test
