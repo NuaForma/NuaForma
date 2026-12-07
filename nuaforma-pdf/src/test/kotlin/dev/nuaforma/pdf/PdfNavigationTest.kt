@@ -159,7 +159,8 @@ class PdfNavigationTest {
     }
 
     @Test fun `an unrotated page-relative frame keeps the generated heading destination at its printed position`() {
-        val heading = paragraph("Page frame heading")
+        val alias = PdfTextNavigation(destinations = listOf(PdfDestination("heading-anchor")))
+        val heading = paragraph("Page frame heading", alias)
             .copy(semantics = PdfBlockSemantics("page-frame-heading", PdfSemanticRole.HEADING, 1))
         val frame = PdfTextBox(35f, 60f, 160f, 62f, listOf(heading), PdfBoxAnchor.PAGE,
             padding = PdfMargins(5f, 6f, 5f, 6f))
@@ -169,6 +170,10 @@ class PdfNavigationTest {
             assertEquals(0, destination.retrievePageNumber())
             assertEquals(41, destination.left)
             assertTrue(destination.top in 135..160)
+            val bookmark = pdf.documentCatalog.names.dests.names.getValue("heading-anchor") as PDPageXYZDestination
+            assertEquals(destination.retrievePageNumber(), bookmark.retrievePageNumber())
+            assertEquals(destination.left, bookmark.left)
+            assertEquals(destination.top, bookmark.top)
             assertEquals("Page frame heading", pdf.documentCatalog.documentOutline.firstChild.title)
         }
     }

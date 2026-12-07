@@ -654,6 +654,8 @@ A qualified solid rectangle or straight-edged polygon behind the first body para
 
 A tight-wrapped picture anchored to the top margin can keep its printed bounds above the body. An unedited shaped contour is supported when its body portion fits entirely within the first empty anchor line. That picture and a separate fixed text frame may share the same anchor when their painted bounds are disjoint.
 
+A fixed tight-wrapped text frame can measure its vertical offset from the top text margin. Heading bookmarks inside the frame resolve to the printed text and can coexist with the generated outline destination.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

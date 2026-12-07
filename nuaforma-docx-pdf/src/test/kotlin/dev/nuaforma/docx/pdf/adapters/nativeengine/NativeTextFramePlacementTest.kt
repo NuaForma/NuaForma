@@ -78,6 +78,16 @@ class NativeTextFramePlacementTest {
             assertNotNull(box.wrapInsets)
             assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == box.anchorParagraphId })
         }
+
+        val marginStory = story.replace("<w:body>", "<w:body><w:p><w:r><w:t>Earlier body line.</w:t></w:r></w:p>")
+            .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>"""),
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>1524000</wp:posOffset></wp:positionV>""")
+        val marginModel = readModel(marginStory)
+        val marginFrame = marginModel.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(marginModel.page.margins.top + 120f, marginFrame.top, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, marginFrame.anchor)
+        assertEquals(PdfBoxWrap.BOTH, marginFrame.wrap)
+        assertNotNull(marginFrame.anchorParagraphId)
     }
 
     @Test

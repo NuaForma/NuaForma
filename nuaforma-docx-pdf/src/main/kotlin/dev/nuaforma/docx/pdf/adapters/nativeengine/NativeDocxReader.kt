@@ -4186,9 +4186,12 @@ internal class NativeDocxReader(
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
-            val firstFixedContour = contour?.name == QName(wp, "wrapTight") && firstBodyParagraph && isolatedBodyFrame &&
+            val savedVertical = anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
+            val marginContour = savedVertical?.attribute("", "relativeFrom") == "margin" &&
+                savedVertical.elements().singleOrNull()?.name == QName(wp, "posOffset")
+            val fixedBodyContour = contour?.name == QName(wp, "wrapTight") && isolatedBodyFrame &&
                 bodyOwner != null && !fields && !leavesOtherObjects &&
-                one(anchor, wp, "positionV").attribute("", "relativeFrom") == "page"
+                (marginContour || firstBodyParagraph && savedVertical?.attribute("", "relativeFrom") == "page")
             val squareHeaderFrame = square != null && isolatedHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND
             val emptyHeaderSquare = square != null && emptyHeaderHost && order?.layer == PdfDrawingLayer.BACKGROUND &&
                 hasMatchingSquareWrapDistances(square, anchor) && anchor.descendants().any { node ->
@@ -4549,7 +4552,7 @@ internal class NativeDocxReader(
             val remainingRight = page.width - page.margins.right - wrapRight
             val rightWrap = wrapped != null && topAndBottom == null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
                 remainingRight <= 18.001f
-            val leftWrap = (square != null || shapedWrap != null && (order?.layer == PdfDrawingLayer.FOREGROUND || firstFixedContour)) &&
+            val leftWrap = (square != null || shapedWrap != null && (order?.layer == PdfDrawingLayer.FOREGROUND || fixedBodyContour)) &&
                 bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
                 wrapRight > page.margins.left + .01f && remainingRight > .01f
             val sideWrap = leftWrap || rightWrap
@@ -4567,8 +4570,9 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
-            val fixedPageSideWrap = firstBodyParagraph && sideWrap && (square != null || firstFixedContour) &&
-                reference == "page" && autoFit == null
+            val fixedPageSideWrap = sideWrap && autoFit == null &&
+                (reference == "page" && firstBodyParagraph && (square != null || fixedBodyContour) ||
+                    reference == "margin" && fixedBodyContour)
             if (marginAligned) {
                 val earlier = requireNotNull(leadingMarginFrames)
                 val padding = wrapPadding ?: reject("Margin-aligned frame requires square wrapping")
@@ -4591,7 +4595,7 @@ internal class NativeDocxReader(
             val fixedLaterHeader = laterHeaderFrame && wrapped == null && rotation == 0f &&
                 autoFit == null && relativeSizes.isEmpty()
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
-                (reference == "page" || reference == "paragraph" && (firstBodyParagraph || coverOverlay || wrapped != null || owner != null ||
+                (reference == "page" || fixedPageSideWrap || reference == "paragraph" && (firstBodyParagraph || coverOverlay || wrapped != null || owner != null ||
                     fixedLaterHeader || firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
                 "Paragraph-relative frames require an ordinary body paragraph or a qualified fixed header frame")
             val verticalCoordinate = vertical.elements().single()
@@ -4613,7 +4617,11 @@ internal class NativeDocxReader(
                     (relativeHeaderFrame || one(anchor, wp, "positionH").elements().single().name.localPart == "posOffset"),
                     "A no-overlap page-band frame requires qualified fixed physical coordinates")
             }
-            val top = if (verticalPageAlignment == null) offset(vertical) else 0f
+            val savedTop = if (verticalPageAlignment == null) offset(vertical) else 0f
+            val top = if (marginContour) {
+                check(savedTop >= 0f, "Margin-relative text frames require a nonnegative offset")
+                page.margins.top + savedTop
+            } else savedTop
             val placement = if (reference == "paragraph") PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
             val pageAlignment = if (horizontalPageAlignment != null || verticalPageAlignment != null) {
                 check(reference == "page" && rotation == 0f, "Physical page alignment requires an unrotated page frame")
@@ -4621,7 +4629,7 @@ internal class NativeDocxReader(
             } else null
             fun positioned(wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox =
                 frame(left, top, placement, wrap).withDrawingOrder(
-                    if (firstFixedContour && leftWrap) order?.copy(layer = PdfDrawingLayer.FOREGROUND) else order,
+                    if (fixedBodyContour && leftWrap) order?.copy(layer = PdfDrawingLayer.FOREGROUND) else order,
                 ).withAutoFit(autoFit).withPageAlignment(pageAlignment)
             if (squareHeaderFrame) {
                 source.current = requireNotNull(square)
@@ -5012,7 +5020,7 @@ internal class NativeDocxReader(
                         }
                         val contourFrame = if (firstBodyParagraph && emptyArtHost && boxes.size in 1..3) {
                             val candidate = boxes.singleOrNull { node -> anchorWithWrap(node, "wrapTight")
-                                ?.let(::verticalReference) == "page" }
+                                ?.let(::verticalReference) in setOf("page", "margin") }
                             candidate?.takeIf { boxes.all { node -> node === candidate ||
                                 anchorWithWrap(node, "wrapNone")?.let { anchor ->
                                     verticalReference(anchor) == "page" && anchor.attribute("", "behindDoc") in setOf("1", "true")

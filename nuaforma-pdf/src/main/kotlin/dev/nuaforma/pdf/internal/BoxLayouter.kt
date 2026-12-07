@@ -16,12 +16,11 @@ internal object BoxLayouter {
                     when (run) {
                         is PdfTextRun -> run.navigation?.let { link ->
                             val heading = paragraph.semantics
-                            val outlineTarget = box.anchor == PdfBoxAnchor.PAGE && box.autoFit == null && link.link == null &&
-                                heading?.role == PdfSemanticRole.HEADING && link.destinations.singleOrNull()?.let { target ->
-                                    target.name == heading.id && target.title != null
-                                } == true
+                            val headingTargets = box.anchor == PdfBoxAnchor.PAGE && box.autoFit == null && link.link == null &&
+                                heading?.role == PdfSemanticRole.HEADING && link.destinations.isNotEmpty() &&
+                                link.destinations.all { target -> target.title == null || target.name == heading.id }
                             box.rotation != 0f || box.anchor != PdfBoxAnchor.PAGE && !sideFrameLinks ||
-                                !inlineBodyNavigation && !outlineTarget &&
+                                !inlineBodyNavigation && !headingTargets &&
                                     (link.link !is PdfLink.External || link.destinations.isNotEmpty())
                         } ?: false
                         is PdfTab -> run.navigation != null
