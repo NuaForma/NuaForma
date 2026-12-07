@@ -215,6 +215,27 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `borderless omitted columns retain fitting cells and reject oversize content`() {
+        fun measure(text: String): TableLayouter.Measured {
+            fun cell(text: String, width: Float, span: Int = 1) = PdfTableCell(listOf(paragraph(text)),
+                columnSpan = span, preferredWidth = PdfPreferredWidth.points(width))
+            val full = PdfTableRow(listOf(cell("AB", 30f), cell("CD", 45f, span = 2)))
+            val omitted = PdfTableRow(listOf(cell("EF", 30f), cell(text, 40f))).withOmittedColumns(0, 1)
+            val table = PdfTable(listOf(30f, 40f, 5f), listOf(full, omitted, full, omitted),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null, widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+            return TableLayouter.measure(table, measurer, 80f)
+        }
+        val measured = measure("ABC DEF")
+        assertEquals(listOf(30f, 40f, 5f), measured.table.columnWidths)
+        assertEquals(listOf(0, 1, 0, 1), measured.table.rows.map { it.omittedTrailingColumns })
+        val failure = assertThrows(PdfRenderException::class.java) { measure("ABCDE") }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        val widths = Regex("required=([0-9.]+) pt; available=([0-9.]+) pt").find(failure.message.orEmpty())
+        assertNotNull(widths, failure.message)
+        assertTrue(widths!!.groupValues[1].toFloat() > widths.groupValues[2].toFloat(), failure.message)
+    }
+
+    @Test
     fun `a narrow cell keeps its blank line without suppressing decorated spaces or printed text`() {
         fun table(text: String, face: PdfTextStyle = style, trim: Boolean? = null): TableLayouter.Measured =
             TableLayouter.measure(PdfTable(listOf(30f, 1.2f, 30f), listOf(PdfTableRow(listOf(

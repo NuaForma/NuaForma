@@ -214,6 +214,35 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `legacy borderless automatic columns retain intermittent trailing omissions`() {
+        fun cell(width: Int, span: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$span</w:tcPr>
+            <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val full = "<w:tr>${cell(2300)}${cell(2608, """<w:gridSpan w:val="2"/>""")}</w:tr>"
+        val partial = """<w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="108" w:type="dxa"/>
+            </w:trPr>${cell(2300)}${cell(2500)}</w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>
+            <w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2300"/><w:gridCol w:w="2500"/><w:gridCol w:w="108"/></w:tblGrid>
+            $full$partial$full$partial</w:tbl>"""
+        for (mode in listOf(11, 12)) {
+            val table = readTable(source, mode)
+            assertEquals(PdfTableWidthPolicy.AUTO_FIT, table.widthPolicy)
+            assertEquals(listOf(115f, 125f, 5.4f), table.columnWidths)
+            assertEquals(listOf(0, 1, 0, 1), table.rows.map { it.omittedTrailingColumns })
+            assertEquals(listOf(2, 1, 2, 1), table.rows.map { it.cells.last().columnSpan })
+        }
+        for (invalid in listOf(source.replace("$full$partial", partial),
+            source.replace("""w:tcW w:w="2500"""", """w:tcW w:w="2400""""),
+            source.replace("""w:wAfter w:w="108"""", """w:wAfter w:w="106""""))) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(invalid, 11) }
+        }
+        assertThrows(NativeDocxReadException::class.java) { readTable(source, 15) }
+    }
+
+    @Test
     fun `automatic grids retain a narrow leading omission when all following cells span the exact grid`() {
         fun fixture(omitted: Int = 10, firstWidth: Int = 3990, followingWidth: Int = 4000, resumedOmission: Boolean = false): String {
             val margin = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="90" w:type="dxa"/>""" }

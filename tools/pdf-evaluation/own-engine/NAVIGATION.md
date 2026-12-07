@@ -23,3 +23,9 @@ at their final page coordinates. Headings in these frames can provide
 PDF outline entries. Three Word and native PDF/A-3b controls showed
 identical pixels with navigation enabled. The native link control
 retained both links and their named destinations.
+
+A direct body-text outline level on a paragraph inside a body table clears its
+inherited heading level and retains its text styling. Word reports the same
+outline level for a direct reset and for the equivalent derived body style.
+Their page appearance is identical in each renderer. Stored levels outside
+Word's 0–9 range and direct resets in other stories retain the existing checks.

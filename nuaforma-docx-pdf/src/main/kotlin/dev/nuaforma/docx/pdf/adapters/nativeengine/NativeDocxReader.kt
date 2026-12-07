@@ -736,7 +736,8 @@ internal class NativeDocxReader(
             val initialGeometry = if (minimalPackage || implicitContinuationSpacing)
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
-                val resolved = paragraphProperties(property, result, themeColors, property !== direct && property in sourceProperties)
+                val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
+                val resolved = paragraphProperties(property, result, themeColors, allowsBodyOutline)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
             }
@@ -2309,6 +2310,10 @@ internal class NativeDocxReader(
                 tableWidth?.value("type") == "auto" && border != null
             val automaticOmissionGrid = savedAutomaticGridEligible &&
                 WordTableWidths.matchesSavedAutomaticGrid(rowNodes, widths, withOmission = true)
+            val legacyBorderlessOmissionGrid = compatibilityModes.singleOrNull()?.value("val") in setOf("11", "12") &&
+                automaticLayout && !fields && depth == 0 && position == null && !regions.active && headerCount == 0 &&
+                alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                tableBorders.values.all { it == null } && WordTableWidths.matchesLegacyBorderlessOmissions(rowNodes, widths)
             val automaticShortSpanGrid = savedAutomaticGridEligible &&
                 WordTableWidths.matchesSavedAutomaticGrid(rowNodes, widths, withOmission = false)
 
@@ -2413,8 +2418,9 @@ internal class NativeDocxReader(
                     if (leading + trailing > 0) {
                         source.current = rowProperties ?: row
                         val bottomRule = bottomOnly && !fields && position == null && regions.supportsOmittedColumns(leading, trailing)
-                        check(automaticOmissionGrid || !automaticLayout && depth == 0 && (!sparseBorders || bottomRule),
-                            "Omitted Word columns require a top-level fixed table with uniform borders or a qualified bottom rule")
+                        check(automaticOmissionGrid || legacyBorderlessOmissionGrid ||
+                            !automaticLayout && depth == 0 && (!sparseBorders || bottomRule),
+                            "Omitted Word columns require a qualified top-level table grid")
                     }
                     omissions += leading to trailing
                     val lastColumn = widths.size - trailing
@@ -3167,7 +3173,7 @@ internal class NativeDocxReader(
             }
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || automaticShortSpanGrid ||
+            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid ||
                 savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null
             if (overwidePercent != null) {
                 source.current = tableWidth
@@ -4492,7 +4498,7 @@ internal class NativeDocxReader(
         val beforeLines: Float? = null, val afterLines: Float? = null, val textAlignment: XmlElement? = null,
         val snapToGrid: Boolean = true)
 
-    private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors, styleMetadata: Boolean): Geometry {
+    private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors, allowsBodyOutline: Boolean): Geometry {
         NativeCellPagination.validateProperties(property) { node, message ->
             source.current = node
             activePart = provenance[node] ?: activePart
@@ -4522,8 +4528,9 @@ internal class NativeDocxReader(
         property.one("outlineLvl")?.let {
             attributes(it, setOf("val"))
             children(it, emptySet())
+            check(it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid outline level")
             val level = it.value("val")?.toIntOrNull()?.takeIf { raw -> raw in 0..9 } ?: reject("Unsupported outline level")
-            if (level == 9 && !styleMetadata) reject("Direct body outline overrides are not qualified")
+            if (level == 9 && !allowsBodyOutline) reject("Direct body outline overrides are not qualified")
             result = result.copy(outline = level.takeUnless { raw -> raw == 9 })
         }
         property.one("tabs")?.let { tabs ->
