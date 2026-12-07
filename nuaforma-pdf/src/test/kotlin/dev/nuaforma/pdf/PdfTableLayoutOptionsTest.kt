@@ -60,6 +60,49 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a narrow omitted first slot retains its own border coordinates`() {
+        val layout = narrowMixedBorderLayout()
+        val target = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 35f, target)
+        val sides = target.filterIsInstance<PositionedTableBorder>().filterNot { it.horizontal }
+        assertTrue(sides.any { it.stroke.lineStyle == PdfLineStyle.SOLID && it.x == 20.5f })
+        assertTrue(sides.any { it.stroke.lineStyle == PdfLineStyle.DASHED && it.x == 20f })
+        assertTrue(TableLayouter.canContinueBetweenRows(layout, 1))
+    }
+
+    @Test
+    fun `a split with one spanning cell keeps its independently styled top bottom and side strokes`() {
+        val layout = narrowMixedBorderLayout()
+        val end = layout.rowCells(1).single().contentHeight
+        val firstCut = TableLayouter.cut(layout, 1, 0f, end / 2f)
+        assertEquals(.5f, layout.fragmentClosing(1), .001f)
+        assertEquals(0f, narrowMixedBorderLayout(bottomBorder = false).fragmentClosing(1), .001f)
+        assertTrue(firstCut in .001f..<end)
+        for ((from, until) in listOf(0f to firstCut, firstCut to end)) {
+            val target = mutableListOf<PositionedElement>()
+            TableLayouter.fragment(layout, 1, from, until, 20f, 35f, target)
+            val edges = target.filterIsInstance<PositionedTableBorder>()
+            assertEquals(listOf(PdfColor(255, 0, 0), PdfColor(0, 0, 255)),
+                edges.filter { it.horizontal }.sortedBy { it.top }.map { it.stroke.border.color })
+            assertEquals(2, edges.count { !it.horizontal && it.stroke.lineStyle == PdfLineStyle.DASHED })
+        }
+    }
+
+    private fun narrowMixedBorderLayout(bottomBorder: Boolean = true): TableLayouter.Measured {
+        val black = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val top = PdfEdgeStroke(PdfBorder(.5f, PdfColor(255, 0, 0)))
+        val bottom = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 255)))
+        val side = PdfEdgeStroke(PdfBorder(.48f, PdfColor(0, 0, 0))).withLineStyle(PdfLineStyle.DASHED)
+        val host = text.copy(format = PdfParagraphFormat(exactLineHeight = 14f, widowControl = false))
+        val narrow = PdfTableCell(listOf(host), borders = PdfCellBorders(black, black, black, black))
+        val full = PdfTableCell(List(8) { host }, columnSpan = 2, borders = PdfCellBorders(top, side, bottom.takeIf { bottomBorder }, side))
+        val rows = listOf(PdfTableRow(listOf(narrow)).withOmittedColumns(1, 0), PdfTableRow(listOf(full), allowSplit = true))
+        val table = PdfTable(listOf(.5f, 119.5f), rows, border = null)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        return TableLayouter.measure(table, measurer, 160f)
+    }
+
+    @Test
     fun `protected widths can span columns within one physical row`() {
         val preferred = PdfPreferredWidth.points(80f)
         val physical = PdfTableCell(listOf(text), preferredWidth = preferred).withProtectedPreferredWidth(true)

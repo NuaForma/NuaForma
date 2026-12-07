@@ -514,7 +514,7 @@ internal object FlowLayouter {
                         val minimumOwnsHeight = row.minimumHeight?.let { it >= height - .001f } == true
                         val wholeRow = height + measured.closing
                         if (conflictingBorders && wholeRow <= freshData(wholeRow) && TableLayouter.canContinueBetweenRows(measured, index)) {
-                            val capacity = bottom - top - measured.frameAt(index) - measured.closing
+                            val capacity = bottom - top - measured.frameAt(index) - measured.fragmentClosing(index)
                             val noPieceFits = measured.rowCells(index).all { cell ->
                                 cell.pieces.none { piece -> piece.top + piece.height <= capacity + .001f }
                             }
@@ -533,7 +533,7 @@ internal object FlowLayouter {
                         val end = measured.rowCells(index).maxOf { it.contentHeight }
                         var consumed = 0f
                         while (consumed < end - 0.001f) {
-                            val capacity = bottom - top - measured.frameAt(index) - measured.closing
+                            val capacity = bottom - top - measured.frameAt(index) - measured.fragmentClosing(index)
                             val cut = TableLayouter.cut(measured, index, consumed, consumed + maxOf(0f, capacity))
                             if (cut <= consumed + 0.001f) {
                                 if (top <= page.margins.top + headerHeight + 0.001f) overflow()
