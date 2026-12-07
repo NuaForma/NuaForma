@@ -33,13 +33,13 @@ class WordTextAlignmentTest {
 
     @Test
     fun `only qualified modern Word body justification enables compact interword spacing`() {
-        fun policy(mode: Int, alignment: String, runProperties: String = "", family: String = "Verdana"): Float {
+        fun policy(mode: Int, alignment: String, runProperties: String = "", family: String = "Verdana", spacing: String = ""): Float {
             val parts = PdfFixture.parts()
             fun edit(name: String, transform: (String) -> String) {
                 parts[name] = transform(parts.getValue(name).decodeToString()).toByteArray()
             }
             edit("word/document.xml") { it.replace("<w:p><w:r><w:rPr><w:b/></w:rPr>",
-                """<w:p><w:pPr><w:jc w:val="$alignment"/></w:pPr><w:r>$runProperties""") }
+                """<w:p><w:pPr>$spacing<w:jc w:val="$alignment"/></w:pPr><w:r>$runProperties""") }
             edit("word/styles.xml") { it.replace("DejaVu Sans", family) }
             edit("[Content_Types].xml") { it.replace("</Types>",
                 """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""") }
@@ -55,6 +55,15 @@ class WordTextAlignmentTest {
         assertEquals(0f, policy(14, "both"))
         assertEquals(0f, policy(15, "both", family = "DejaVu Sans"))
         assertEquals(0f, policy(15, "both", """<w:rPr><w:u w:val="single"/></w:rPr>"""))
+        val oneAndHalfLines = """<w:spacing w:line="360" w:lineRule="auto"/>"""
+        val calibri12 = """<w:rPr><w:sz w:val="24"/></w:rPr>"""
+        val calibri12Italic = """<w:rPr><w:i/><w:sz w:val="24"/></w:rPr>"""
+        val calibri12Bold = """<w:rPr><w:b/><w:sz w:val="24"/></w:rPr>"""
+        assertEquals(.235f, policy(15, "both", calibri12, "Calibri", oneAndHalfLines))
+        assertEquals(.235f, policy(15, "both", calibri12Italic, "Calibri", oneAndHalfLines))
+        assertEquals(.235f, policy(15, "both", calibri12Bold, "Calibri", oneAndHalfLines))
+        assertEquals(0f, policy(15, "both", calibri12, "Calibri"))
+        assertEquals(0f, policy(15, "both", calibri12.replace("24", "22"), "Calibri", oneAndHalfLines))
     }
 
     @Test

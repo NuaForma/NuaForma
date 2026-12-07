@@ -633,4 +633,6 @@ A centered top-and-bottom picture anchored to a body paragraph measures its vert
 
 A fixed square-wrapped body picture can start within the space before its owning paragraph. Earlier body lines retain their layout. A long simple hyperlink whose displayed address matches its target can move to a fresh line after prose and continue across lines with the same link target.
 
+A low picture with top-and-bottom wrapping can stay on the page when the opening lines of its anchor paragraph fit above it. Qualified 12-point Calibri paragraphs in modern Word documents can use bounded interword space compression with justified, one-and-a-half line spacing.
+
 In ordinary center- or right-aligned body lists with text only, the first line and its number or bullet move together.

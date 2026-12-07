@@ -50,6 +50,21 @@ class PdfAnchoredImageTest {
         assertTrue(explicit.first().elements.none { it is PositionedImage })
     }
 
+    @Test fun `a low top and bottom picture can stay when the anchor text fits above it`() {
+        val anchor = PdfAnchoredImage(image(), 20f, 100f)
+        val owner = paragraph("owner", listOf(anchor))
+        val result = layout(listOf(paragraph("before"), owner)).single()
+        val picture = result.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(134f, picture.top)
+        assertTrue(result.elements.filterIsInstance<PositionedText>().last().baseline < picture.top)
+
+        val offPage = PdfAnchoredImage(anchor.image, 20f, 108f)
+        val moved = layout(listOf(paragraph("before"), owner.copy(anchoredImages = listOf(offPage))))
+        assertEquals(2, moved.size)
+        assertTrue(moved.first().elements.none { it is PositionedImage })
+        assertEquals(128f, moved.last().elements.filterIsInstance<PositionedImage>().single().top)
+    }
+
     @Test fun `floating image flow reports the specific conflicting paragraph feature`() {
         val anchor = PdfAnchoredImage(image(), 20f, 0f)
         val text = PdfTextRun("anchor", style)

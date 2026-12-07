@@ -49,9 +49,15 @@ internal object ImageFlow {
         var anchorPage = pages.lastIndex
         val minimumLines = minOf(base.lines.size, if (p.format.widowControl) 2 else 1)
         val paragraphImages = p.anchoredImages.filter { it.anchor == PdfBoxAnchor.PARAGRAPH }
-        fun required(leadingSpace: Float): Float = maxOf(height * minimumLines, paragraphImages.maxOfOrNull { image ->
+        val minimumTextHeight = height * minimumLines
+        val clearAbovePicture = p.anchoredImages.size == 1 && sideFrames.isEmpty() && sideTables[anchorPage].isNullOrEmpty() &&
+            exclusions[anchorPage].orEmpty().none { it.bottom > start + .001f }
+        fun required(leadingSpace: Float): Float = maxOf(minimumTextHeight, paragraphImages.maxOfOrNull { image ->
             val top = image.top - if (image.anchorBeforeParagraphSpacing) leadingSpace else 0f
-            top + image.image.height + image.distances.bottom + if (image.wrap == PdfImageWrap.TOP_BOTTOM) height * minimumLines else 0f
+            // Text can satisfy the initial line requirement above a low picture.
+            val textFitsAbove = clearAbovePicture && top - image.distances.top >= minimumTextHeight - .001f
+            val textAfterImage = image.wrap == PdfImageWrap.TOP_BOTTOM && !textFitsAbove
+            top + image.image.height + image.distances.bottom + if (textAfterImage) minimumTextHeight else 0f
         } ?: 0f)
         var frameOrigin = initialTop
         val fittedFrames = sideFrames.map { frame ->

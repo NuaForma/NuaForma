@@ -855,6 +855,7 @@ internal class NativeDocxReader(
 
             var emittedTextRuns = 0
             var onlyRegularVerdana = true
+            var onlyTwelvePointCalibri = true
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
@@ -864,6 +865,8 @@ internal class NativeDocxReader(
                     face.rtl != true && geometry.direction == null && '\u25A2' in text) face.family?.let(roundedSquareFallback) else null
                 onlyRegularVerdana = onlyRegularVerdana && face.family.equals("Verdana", true) &&
                     !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && symbolFont == null
+                onlyTwelvePointCalibri = onlyTwelvePointCalibri && face.family.equals("Calibri", true) && run.style.size == 12f &&
+                    !face.smallCaps && !face.capitals && !mixed && symbolFont == null
                 if (!usesSmallCaps && !mixed && symbolFont == null) {
                     fontRunsBound(++emittedTextRuns <= 1_000)
                     return listOf(if (text == run.text) run else run.copy(text = text))
@@ -1687,12 +1690,18 @@ internal class NativeDocxReader(
             val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
-            val usesWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY && onlyRegularVerdana &&
+            val usesWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY &&
                 topLevelBody && !fields && currentNoteKind == null && !complexText && !activeHyphenation &&
                 geometry.direction == null && gridPitch == null && label == null && contents == null &&
                 printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.baselineShift == 0f &&
                     run.style.characterSpacing == 0f && run.style.horizontalScale == 1f && run.style.runBorder == null &&
                     !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.fontFeatures == PdfFontFeatures() }
+            val wordSpaceCompression = when {
+                !usesWordSpaceCompression -> 0f
+                onlyRegularVerdana -> .245f
+                onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
+                else -> 0f
+            }
             return PdfParagraph(printableRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
@@ -1718,7 +1727,7 @@ internal class NativeDocxReader(
                 .withEndDestinations(pendingDestinations)
                 .withLineGridPitch(gridPitch)
                 .withSoftLineBreakJustification(alignment != PdfAlignment.JUSTIFY || formatting.justifySoftLineBreaks)
-                .withJustifiedSpaceCompression(if (usesWordSpaceCompression) .245f else 0f)
+                .withJustifiedSpaceCompression(wordSpaceCompression)
                 .withOverwideLeadingSpaceWrapping(modernTableAlignment && bodyCell && !fields && !complexText &&
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
