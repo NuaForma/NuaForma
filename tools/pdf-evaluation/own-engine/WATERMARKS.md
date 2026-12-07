@@ -33,3 +33,18 @@ Build test classes and `:nuaforma-pdf:prepareOwnEngineValidation`, then run `:nu
 For each generated `<case>.docx`, invoke `export_word.ps1` with a fresh `<case>.word.pdf` destination. Then run `python tools/pdf-evaluation/own-engine/audit_watermarks.py --directory <proof-directory>` using Python with pdfplumber/pypdf. The audit verifies provenance, source watermark text, exact native body preservation, Word body/font/geometry bounds and each page's logical decoration text. Raster comparisons are diagnostic, not replacements for structural or independent PDF/A checks.
 
 The runtime tests independently validate transparent and opaque output in all three supported profiles. Real HTTP/container qualification includes the same matrix and explicit PDF/A-1b rejection; both native architecture checks must pass before merge. The engine golden corpus gains four initial pages; all 26 prior PNGs and font/logo input hashes are unchanged. Existing golden comparison tolerances remain zero, without exclusions.
+
+## Text watermarks stored in Word headers
+
+The native DOCX adapter recognizes the straight, centered silver text
+shape from Word's built-in watermark gallery. It uses the declared font,
+size, rotation and opacity, and paints the watermark behind the body on
+the pages that use its header. The imported decoration is a bounded
+transparent image. Standard PDF and PDF/A-3b were exercised, and PDF/A-1b
+explicitly rejected the transparent image.
+
+Independent Word controls used short and long text and opaque and
+half-transparent variants. The rendered ink dimensions differed by
+at most 0.47 pt. Measured edge positions differed by at most 3.77 pt
+along the text axis and 0.96 pt across it. Each renderer retained its
+own body positions with and without the watermark.

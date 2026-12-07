@@ -77,7 +77,7 @@ internal class NativeDocxReader(
     fun read(bytes: ByteArray, imageFonts: ((String, Boolean, Boolean) -> java.awt.Font)? = null, inspectImages: Boolean = false,
         normalizations: MutableList<WordSourceNormalization>? = null): PdfDocument {
         metafiles = dev.nuaforma.docx.pdf.adapters.nativeengine.emf.NativeEmfImages(context, imageFonts, inspectImages)
-        return try { readDocument(bytes, normalizations, inspectImages) }
+        return try { readDocument(bytes, normalizations, inspectImages, WordVmlWatermarks(context, imageFonts, inspectImages)) }
         catch (error: GenerationException) { throw locatedFontFailure(error) }
         catch (error: NativeDocxReadException) { throw error }
         catch (_: IllegalArgumentException) { throw source.failure("Unsupported combination of native document formatting", activePart) }
@@ -99,7 +99,8 @@ internal class NativeDocxReader(
         return GenerationException(diagnostics, error)
     }
 
-    private fun readDocument(bytes: ByteArray, normalizations: MutableList<WordSourceNormalization>?, sourceInspection: Boolean): PdfDocument {
+    private fun readDocument(bytes: ByteArray, normalizations: MutableList<WordSourceNormalization>?, sourceInspection: Boolean,
+        watermarks: WordVmlWatermarks): PdfDocument {
         val parts = unpack(bytes)
         parts.filterKeys { it.endsWith(".xml") || it.endsWith(".rels") }.forEach { (name, content) -> parse(content, name) }
         normalizeReviewAnnotations()
@@ -3757,7 +3758,15 @@ internal class NativeDocxReader(
                         }
                         numbering.alias(block, plain)
                         neighbors[plain] = neighbors[block] ?: (null to null)
-                        val (images, boxes) = frames.partition { node ->
+                        val (marks, drawings) = frames.partition { node ->
+                            fields && root.name.localPart == "hdr" && node.name.namespaceURI == word && node.name.localPart == "pict" &&
+                                watermarks.matches(node)
+                        }
+                        if (marks.size > 1 || marks.isNotEmpty() && drawings.isNotEmpty()) {
+                            source.current = marks.last()
+                            reject("A WordArt watermark requires a separate header anchor")
+                        }
+                        val (images, boxes) = drawings.partition { node ->
                             node.elements().singleOrNull()?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphic" }
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
                         }
@@ -3812,11 +3821,16 @@ internal class NativeDocxReader(
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
-                        placedBoxes + paragraph.copy(anchoredImages = images.map {
+                        val anchoredImages = images.map {
                             val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
-                        })
+                        }
+                        val headerMarks = marks.map {
+                            source.current = it
+                            watermarks.read(it, page) { node, message -> source.current = node; reject(message) }
+                        }
+                        placedBoxes + paragraph.copy(anchoredImages = anchoredImages + headerMarks)
                     }
                     "tbl" -> {
                         marginGroupOpen = false
