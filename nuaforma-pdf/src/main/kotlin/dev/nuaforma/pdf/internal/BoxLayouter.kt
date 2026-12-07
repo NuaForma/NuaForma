@@ -15,8 +15,14 @@ internal object BoxLayouter {
                 paragraph.endDestinations.isNotEmpty() || paragraph.runs.any { run ->
                     when (run) {
                         is PdfTextRun -> run.navigation?.let { link ->
+                            val heading = paragraph.semantics
+                            val outlineTarget = box.anchor == PdfBoxAnchor.PAGE && box.autoFit == null && link.link == null &&
+                                heading?.role == PdfSemanticRole.HEADING && link.destinations.singleOrNull()?.let { target ->
+                                    target.name == heading.id && target.title != null
+                                } == true
                             box.rotation != 0f || box.anchor != PdfBoxAnchor.PAGE && !sideFrameLinks ||
-                                !inlineBodyNavigation && (link.link !is PdfLink.External || link.destinations.isNotEmpty())
+                                !inlineBodyNavigation && !outlineTarget &&
+                                    (link.link !is PdfLink.External || link.destinations.isNotEmpty())
                         } ?: false
                         is PdfTab -> run.navigation != null
                         else -> false

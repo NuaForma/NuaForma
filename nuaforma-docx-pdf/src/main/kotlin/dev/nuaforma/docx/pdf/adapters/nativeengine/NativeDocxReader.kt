@@ -4164,6 +4164,9 @@ internal class NativeDocxReader(
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
+            val firstFixedContour = contour?.name == QName(wp, "wrapTight") && firstBodyParagraph && isolatedBodyFrame &&
+                bodyOwner != null && !fields && !leavesOtherObjects &&
+                one(anchor, wp, "positionV").attribute("", "relativeFrom") == "page"
             val squareHeaderFrame = square != null && isolatedHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND
             val emptyHeaderSquare = square != null && emptyHeaderHost && order?.layer == PdfDrawingLayer.BACKGROUND &&
                 hasMatchingSquareWrapDistances(square, anchor) && anchor.descendants().any { node ->
@@ -4501,7 +4504,7 @@ internal class NativeDocxReader(
             val remainingRight = page.width - page.margins.right - wrapRight
             val rightWrap = wrapped != null && topAndBottom == null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
                 remainingRight <= 18.001f
-            val leftWrap = (square != null || shapedWrap != null && order?.layer == PdfDrawingLayer.FOREGROUND) &&
+            val leftWrap = (square != null || shapedWrap != null && (order?.layer == PdfDrawingLayer.FOREGROUND || firstFixedContour)) &&
                 bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
                 wrapRight > page.margins.left + .01f && remainingRight > .01f
             val sideWrap = leftWrap || rightWrap
@@ -4519,7 +4522,8 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
-            val fixedPageSideWrap = firstBodyParagraph && sideWrap && square != null && reference == "page" && autoFit == null
+            val fixedPageSideWrap = firstBodyParagraph && sideWrap && (square != null || firstFixedContour) &&
+                reference == "page" && autoFit == null
             if (marginAligned) {
                 val earlier = requireNotNull(leadingMarginFrames)
                 val padding = wrapPadding ?: reject("Margin-aligned frame requires square wrapping")
@@ -4571,7 +4575,9 @@ internal class NativeDocxReader(
                 PdfTextBoxPageAlignment(horizontalPageAlignment, verticalPageAlignment)
             } else null
             fun positioned(wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox =
-                frame(left, top, placement, wrap).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
+                frame(left, top, placement, wrap).withDrawingOrder(
+                    if (firstFixedContour && leftWrap) order?.copy(layer = PdfDrawingLayer.FOREGROUND) else order,
+                ).withAutoFit(autoFit).withPageAlignment(pageAlignment)
             if (squareHeaderFrame) {
                 source.current = requireNotNull(square)
                 val padding = requireNotNull(wrapPadding)
@@ -4945,8 +4951,16 @@ internal class NativeDocxReader(
                                 it.name == javax.xml.namespace.QName(wp, "wrapSquare")
                             } == true
                         }
+                        val firstContourFrame = firstBodyParagraph && boxes.size == 1 && frames.size == 1 &&
+                            unprintedBand(listOf(paragraph)) && paragraph.background == null &&
+                            paragraph.endDestinations.isEmpty() && boxes.single().elements().singleOrNull()?.let { anchor ->
+                                anchor.name == QName(wp, "anchor") && anchor.elements().any { it.name == QName(wp, "wrapTight") } &&
+                                    anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
+                                        ?.attribute("", "relativeFrom") == "page"
+                            } == true
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
-                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames) && images.isEmpty() && paragraph.contents == null &&
+                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || firstContourFrame) &&
+                                images.isEmpty() && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val isolatedCoverFrame = !fields && sequenceIndex == 0 && index == 0 && root.elements().singleOrNull() === block &&

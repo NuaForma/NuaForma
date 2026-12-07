@@ -648,6 +648,8 @@ Tracked Word text saved across adjacent runs can retain its interword spaces whe
 
 An ordinary body bullet can use the matching saved hanging indent for the start of its text when Word saves no compatibility mode and leaves the numbering tab implicit. This also covers a pair of ordinary tab stops one twip on either side of the indent.
 
+An unrotated fixed first-page text frame with a rectangular tight-wrap contour can leave room to its right for body text. A heading inside an unrotated page-relative frame keeps its outline destination at the printed position.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

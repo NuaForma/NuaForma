@@ -158,6 +158,21 @@ class PdfNavigationTest {
         }
     }
 
+    @Test fun `an unrotated page-relative frame keeps the generated heading destination at its printed position`() {
+        val heading = paragraph("Page frame heading")
+            .copy(semantics = PdfBlockSemantics("page-frame-heading", PdfSemanticRole.HEADING, 1))
+        val frame = PdfTextBox(35f, 60f, 160f, 62f, listOf(heading), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(5f, 6f, 5f, 6f))
+        val model = PdfDocument(page, listOf(paragraph("Intro"), frame), PdfFlow())
+        Loader.loadPDF(PdfEngine().render(model, FoundationLetter.fonts())).use { pdf ->
+            val destination = pdf.documentCatalog.names.dests.names.getValue("page-frame-heading") as PDPageXYZDestination
+            assertEquals(0, destination.retrievePageNumber())
+            assertEquals(41, destination.left)
+            assertTrue(destination.top in 135..160)
+            assertEquals("Page frame heading", pdf.documentCatalog.documentOutline.firstChild.title)
+        }
+    }
+
     @Test fun `internal links to and from an inline body frame use final physical positions`() {
         val into = PdfTextNavigation(PdfLink.Internal("inside"))
         val back = PdfTextNavigation(PdfLink.Internal("outside"), listOf(PdfDestination("inside")))

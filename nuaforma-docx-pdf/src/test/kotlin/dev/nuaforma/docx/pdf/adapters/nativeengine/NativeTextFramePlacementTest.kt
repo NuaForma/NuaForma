@@ -55,6 +55,32 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a fixed early text frame can wrap the following text along its left-side contour`() {
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon><wp:start x="275" y="0"/>
+            <wp:lineTo x="275" y="21472"/><wp:lineTo x="21325" y="21472"/><wp:lineTo x="21325" y="0"/>
+            <wp:lineTo x="275" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        val anchor = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>0</wp:posOffset>")
+            .replace("<wp:wrapNone/>", contour)
+            .replace("""cy="508000"""", """cy="1778000"""")
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val story = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
+            val host = """<w:p><w:r><w:drawing>$anchor</w:drawing></w:r></w:p>"""
+            val following = "<w:p><w:r><w:t>Body text beside the saved frame.</w:t></w:r></w:p>".repeat(10)
+            "<w:body>$host$following$section</w:body>"
+        }
+
+        for (behind in listOf("0", "1")) {
+            val model = readModel(story.replace("""behindDoc="0"""", """behindDoc="$behind""""))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(PdfBoxAnchor.PAGE, box.anchor)
+            assertEquals(PdfBoxWrap.BOTH, box.wrap)
+            assertEquals(PdfDrawingLayer.FOREGROUND, box.drawingOrder?.layer)
+            assertNotNull(box.wrapInsets)
+            assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == box.anchorParagraphId })
+        }
+    }
+
+    @Test
     fun `a right aligned full width autofit frame positions its visible right edge at the margin`() {
         val fullWidth = 6_094_730 // Two points narrower than the fixture's text area.
         val anchor = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")
