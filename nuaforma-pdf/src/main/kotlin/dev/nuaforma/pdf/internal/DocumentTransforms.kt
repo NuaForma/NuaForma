@@ -62,7 +62,8 @@ internal object DocumentTransforms {
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
                     .let { table -> block.pageRelativeTopOffset?.let(table::withPageRelativeTopOffset)
                         ?: table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace) }
-                    .withFullWidthAnchorWrap(block.fullWidthAnchorWrap))
+                    .withFullWidthAnchorWrap(block.fullWidthAnchorWrap)
+                    .withSideAnchorClearance(block.sideAnchorClearance))
                 }
             }
         }

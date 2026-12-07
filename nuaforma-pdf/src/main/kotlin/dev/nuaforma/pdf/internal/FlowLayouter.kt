@@ -29,6 +29,7 @@ internal object FlowLayouter {
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
         val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
             .filter { it.anchorParagraphId != null && it.wrap != PdfBoxWrap.TOP_BOTTOM }
             .groupBy { requireNotNull(it.anchorParagraphId) }
@@ -196,11 +197,12 @@ internal object FlowLayouter {
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
-                        if (pages.lastIndex in floatingTables)
+                        if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
+                            pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
                         if (exclusions[pages.lastIndex].orEmpty().isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
                         val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer,
-                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry)
+                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom
@@ -402,9 +404,17 @@ internal object FlowLayouter {
                                 it.top < start + height && it.top + maxOf(it.box.height, it.contentHeight) > start
                             }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
                         if (height <= available + .001f) {
-                            TableLayouter.slice(measured, 0f, measured.contentEnd, page.margins.left + measured.table.leftIndent, start, pages.last())
+                            val left = page.margins.left + measured.table.leftIndent
+                            TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pages.last())
                             val exclusion = start to start + height
                             floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                            block.sideAnchorClearance?.let { clearance ->
+                                val right = left + measured.table.columnWidths.sum()
+                                if (left - clearance <= page.margins.left + .001f || right + clearance < page.width - page.margins.right - .001f)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped table must reach the right text margin")
+                                val bounds = RectangleClip(left, start, right, start + height)
+                                sideTables.getOrPut(pages.lastIndex) { mutableListOf() } += ImageFlow.SideTable(bounds, clearance)
+                            }
                             if (block.fullWidthAnchorWrap) {
                                 val right = measured.table.leftIndent + measured.table.columnWidths.sum()
                                 // The qualified Word anchors reserve at least one point of side clearance.

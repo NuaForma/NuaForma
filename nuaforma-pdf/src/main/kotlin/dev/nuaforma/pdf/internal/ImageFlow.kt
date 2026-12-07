@@ -5,11 +5,16 @@ import dev.nuaforma.pdf.*
 /** Request-local rectangular exclusions; paragraph text is measured against each actual line region. */
 internal object ImageFlow {
     data class Exclusion(val left: Float, val top: Float, val right: Float, val bottom: Float, val wrap: PdfImageWrap)
+    data class SideTable(val bounds: RectangleClip, val clearance: Float) {
+        fun exclusion() = Exclusion(bounds.left - clearance, bounds.top, bounds.right + clearance,
+            bounds.bottom, PdfImageWrap.BOTH)
+    }
     private data class Slot(val page: Int, val top: Float, val area: ParagraphLineArea)
 
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
-                  sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null): Float {
+                  sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,
+                  sideTables: Map<Int, List<SideTable>> = emptyMap()): Float {
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
@@ -95,6 +100,7 @@ internal object ImageFlow {
         val preceding = existing.filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
         val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }
             .map { it.paintBounds() }.toMutableList()
+        val tables = sideTables[anchorPage].orEmpty()
         for ((image, _) in placements) {
             if (preceding.any { image.x < it.x + it.image.width - .001f && image.x + image.image.width > it.x + .001f &&
                     image.top < it.top + it.image.height - .001f && image.top + image.image.height > it.top + .001f })
@@ -112,6 +118,8 @@ internal object ImageFlow {
             val bounds = it.paintBounds()
             if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { bounds.overlaps(it) })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
+            if (tables.any { bounds.overlaps(it.bounds) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating table")
             precedingFrames += bounds
             val box = it.box
             val padding = box.wrapPadding
@@ -126,7 +134,7 @@ internal object ImageFlow {
         }
         val newExclusions = placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE } + frameExclusions
         val local = exclusions.mapValues { it.value.toMutableList() }.toMutableMap()
-        local.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
+        local.getOrPut(anchorPage) { mutableListOf() }.addAll(tables.map(SideTable::exclusion) + newExclusions)
         val forced = mutableSetOf<Int>()
         var slots = mutableListOf<Slot>()
 

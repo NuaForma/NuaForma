@@ -356,7 +356,8 @@ class PdfTable private constructor(
 ) : PdfBlock {
     private data class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
         val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
-        val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null)
+        val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null,
+        val sideAnchorClearance: Float? = null)
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -385,6 +386,9 @@ class PdfTable private constructor(
     /** A positioned table covering the body column may admit flow above and below it. */
     val fullWidthAnchorWrap: Boolean = overflow.fullWidthAnchorWrap
 
+    /** Symmetric side clearance in points for text flowing beside a positioned table. */
+    val sideAnchorClearance: Float? = overflow.sideAnchorClearance
+
     /** Alignment is resolved after width negotiation; leftIndent remains an offset from that origin. */
     fun withAlignment(value: PdfTableAlignment): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
         repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow.copy(alignment = value))
@@ -400,20 +404,27 @@ class PdfTable private constructor(
         if (pageRelativeTopOffset == null && points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = reserveFlowSpace,
-                fullWidthAnchorWrap = fullWidthAnchorWrap && points != null && !reserveFlowSpace, pageRelativeTopOffset = null))
+                fullWidthAnchorWrap = fullWidthAnchorWrap && points != null && !reserveFlowSpace, pageRelativeTopOffset = null,
+                sideAnchorClearance = sideAnchorClearance.takeIf { points != null && !reserveFlowSpace }))
     }
 
     fun withPageRelativeTopOffset(points: Float?): PdfTable {
         if (points == pageRelativeTopOffset && textRelativeTopOffset == null) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(textRelativeTopOffset = null, reserveAnchoredTableSpace = false,
-                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points))
+                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points, sideAnchorClearance = null))
     }
 
     fun withFullWidthAnchorWrap(enabled: Boolean): PdfTable {
         if (enabled == fullWidthAnchorWrap) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled))
+    }
+
+    fun withSideAnchorClearance(points: Float?): PdfTable {
+        if (points == sideAnchorClearance) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(sideAnchorClearance = points))
     }
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
@@ -439,6 +450,8 @@ class PdfTable private constructor(
         require(!fullWidthAnchorWrap || anchoredTopOffset != null && !reserveAnchoredTableSpace) {
             "Full-width anchor wrap requires positioned flow without reserved height"
         }
+        require(sideAnchorClearance == null || sideAnchorClearance in 0f..72f && textRelativeTopOffset != null &&
+            !reserveAnchoredTableSpace && !fullWidthAnchorWrap) { "Side wrapping requires a text-relative table and bounded clearance" }
         if (this.rows.any { it.continuationParagraph != null }) {
             val origin = this.rows.first().cells.singleOrNull()
             require(this.columnWidths.size == 1 && this.rows.size == 2 && this.rows.last().continuationParagraph != null &&

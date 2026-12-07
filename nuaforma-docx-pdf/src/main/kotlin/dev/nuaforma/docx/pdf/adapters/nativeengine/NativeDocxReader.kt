@@ -3502,6 +3502,9 @@ internal class NativeDocxReader(
             } else rows
             // These cells already carry their effective strokes, including explicitly absent shared edges.
             val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
+            val sideClearance = position?.value("leftFromText")?.toIntOrNull()?.div(20f)?.takeIf { clearance ->
+                floatingMarginOffset != null && positionedIndent > clearance && positionedIndent + savedWidth + clearance >= contentWidth
+            }
             return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
                 when {
                     naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
@@ -3518,6 +3521,7 @@ internal class NativeDocxReader(
                         if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
                         else result.withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
                             .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
+                            .withSideAnchorClearance(sideClearance)
                     }
         }
 

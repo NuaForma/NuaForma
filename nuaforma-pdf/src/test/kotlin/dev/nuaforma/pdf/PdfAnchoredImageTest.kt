@@ -128,6 +128,23 @@ class PdfAnchoredImageTest {
         assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
     }
 
+    @Test fun `body text wraps between a fixed side table and a separate anchored frame`() {
+        val table = PdfTable(listOf(60f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Table")))),
+            minimumHeight = 38f)), border = null, leftIndent = 100f)
+            .withTextRelativeTopOffset(12f).withSideAnchorClearance(5f)
+        fun frame(left: Float) = PdfTextBox(left, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 3f, 0f, 3f)).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val result = layout(listOf(table, frame(20f), owner)).single().elements.filterIsInstance<PositionedText>()
+        val corridor = result.filter { it.logicalOwner == "owner" && it.baseline in 41f..60f }
+        assertTrue(corridor.isNotEmpty())
+        assertTrue(corridor.all { it.x >= 73f && it.x + it.text.length * 5f <= 115f })
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(table, frame(90f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating table", overlap.message)
+    }
+
     @Test fun `tight side flow uses a continuation region only for words that fit`() {
         fun positioned(text: String, rightClearance: Float): List<PositionedText> {
             val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),
