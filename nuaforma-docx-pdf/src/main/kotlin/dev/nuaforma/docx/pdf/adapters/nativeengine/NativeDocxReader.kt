@@ -502,8 +502,8 @@ internal class NativeDocxReader(
         }
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
-            basicLatinOnly: Boolean = false) =
-            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew)
+            basicLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false) =
+            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew, allowVisibleBorder)
 
         val neighbors = java.util.IdentityHashMap<XmlElement, Pair<XmlElement?, XmlElement?>>()
 
@@ -767,14 +767,15 @@ internal class NativeDocxReader(
 
             check(!uniformFonts || !mixedFonts(base), "Mixed font selection in generated contents styles is not qualified")
 
-            fun faceFor(properties: XmlElement?, initial: Face = base, basicLatinOnly: Boolean = false): Face {
+            fun faceFor(properties: XmlElement?, initial: Face = base, basicLatinOnly: Boolean = false,
+                allowVisibleBorder: Boolean = false): Face {
                 val characterStyle = properties?.one("rStyle")?.value("val")
                 val inherited = characterStyle?.let { id ->
                     chain(id, "character").fold(initial) { acc, style ->
                         resolveRun(style.one("rPr"), acc, characterBase = initial)
                     }
                 } ?: initial
-                return resolveRun(properties, inherited, basicLatinOnly = basicLatinOnly)
+                return resolveRun(properties, inherited, basicLatinOnly = basicLatinOnly, allowVisibleBorder = allowVisibleBorder)
             }
 
             val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
@@ -1057,7 +1058,16 @@ internal class NativeDocxReader(
                     contents.all { node -> node.name.localPart == "t" &&
                         node.children.all { it is XmlText && it.text.all { char -> char in ' '..'~' } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotBlank() } }
-                val inheritedFace = faceFor(properties, basicLatinOnly = basicLatinOnly)
+                val directBodyText = topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
+                    link == null && pendingDestinations.isEmpty() && storedFormat == null &&
+                    contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
+                val inheritedFace = faceFor(properties, basicLatinOnly = basicLatinOnly, allowVisibleBorder = directBodyText)
+                properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
+                    source.current = border
+                    check(inheritedFace.script == null && inheritedFace.verticalPosition == 0f && inheritedFace.rtl != true &&
+                        !inheritedFace.underline && !inheritedFace.strikethrough && !mixedFonts(inheritedFace),
+                        "Run borders require ordinary text without mixed faces, baseline shifts or line decorations")
+                }
                 val runFace = if (inheritedFace.automaticColor) frameTextColor()?.let {
                     inheritedFace.copy(color = it, automaticColor = false)
                 } ?: inheritedFace else inheritedFace
@@ -4329,7 +4339,8 @@ internal class NativeDocxReader(
         val paragraphBackground: PdfColor? = null, val horizontalScale: Float = 1f, val capitals: Boolean = false, val smallCaps: Boolean = false,
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
-        val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace())
+        val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace(),
+        val runBorder: PdfRunBorder? = null)
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -4431,6 +4442,7 @@ internal class NativeDocxReader(
             .withUnderlineColor(face.underlineColor)
             .withThickUnderline(face.thickUnderline)
             .withUnderlinePattern(face.underlinePattern)
+            .withRunBorder(face.runBorder)
     }
 
     private val underscoredLocale = Regex("[A-Za-z]{2,3}_[A-Za-z]{2}")
@@ -4438,7 +4450,8 @@ internal class NativeDocxReader(
     private fun isValidScriptFont(value: String): Boolean = value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
 
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
-        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean, hasHebrew: Boolean): Face {
+        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean, hasHebrew: Boolean,
+        allowVisibleBorder: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -4447,7 +4460,10 @@ internal class NativeDocxReader(
         }
         var result = initial
         property.one("bdr")?.let { node ->
-            WordInactiveRunProperties.requireInvisibleBorder(node) { origin, message -> source.current = origin; reject(message) }
+            result = result.copy(runBorder = WordInactiveRunProperties.runBorder(node, allowVisibleBorder) { origin, message ->
+                source.current = origin
+                reject(message)
+            })
         }
         property.one("highlight")?.let { node ->
             result = result.copy(highlight = WordRunBackground.highlight(node) { origin, message -> source.current = origin; reject(message) })

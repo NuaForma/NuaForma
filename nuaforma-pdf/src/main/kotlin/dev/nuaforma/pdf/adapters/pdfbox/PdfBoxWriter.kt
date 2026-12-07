@@ -205,9 +205,11 @@ internal object PdfBoxWriter {
                                 }
                                 for (text in group.filterIsInstance<PositionedText>()) {
                                     control.checkActive()
-                                    val background = TextBackgrounds.rectangle(text, canvasWidth, canvasHeight) ?: continue
+                                    val background = TextBackgrounds.rectangle(text, canvasWidth, canvasHeight)
+                                    val border = TextBackgrounds.border(text, canvasWidth, canvasHeight)
+                                    if (background == null && border == null) continue
                                     command("BMC", COSName.ARTIFACT)
-                                    paint(listOf(background), canvasHeight, canvasWidth, originX, originTop)
+                                    paint(listOfNotNull(background, border), canvasHeight, canvasWidth, originX, originTop)
                                     command("EMC")
                                 }
                             }

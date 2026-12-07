@@ -25,7 +25,7 @@ internal data class PositionedStroke(val x: Float, val top: Float, val endX: Flo
 internal data class TabLinkArea(val offset: Float, val width: Float)
 internal data class TextBackground(val width: Float, val ascent: Float, val height: Float, val offset: Float = 0f)
 internal data class PositionedText(val text: String, val style: PdfTextStyle, val x: Float, val baseline: Float, val decoration: Boolean = false, val navigation: PdfTextNavigation? = null, val logicalOwner: String? = null, val span: PdfSpanSemantics? = null, val logicalOffset: Int? = null, val pageOffset: PdfParagraphPageOffset? = null, val trailingDecorationWidth: Float? = null, val requiresPhysicalBounds: Boolean = false, val background: TextBackground? = null,
-    val physicalLeftOverhang: Float? = null, val tabLinkArea: TabLinkArea? = null, val checkHorizontalInk: Boolean = false) : PositionedElement
+    val physicalLeftOverhang: Float? = null, val tabLinkArea: TabLinkArea? = null, val checkHorizontalInk: Boolean = false, val runBorderBox: TextBackground? = null) : PositionedElement
 internal data class PositionedImage(val image: PdfImage, val x: Float, val top: Float, val foreground: Boolean = false, val pageOffset: PdfParagraphPageOffset? = null, val pageY: Boolean = false, val requiresPhysicalBounds: Boolean = false, val clip: RectangleClip? = null, val drawingOrder: PdfDrawingOrder? = null, val link: PdfLink.External? = null, val headerUnderlay: Boolean = false) : PositionedElement
 internal data class RectangleClip(val left: Float, val top: Float, val right: Float, val bottom: Float) {
 
@@ -363,7 +363,15 @@ internal object PageLayouter {
                                     block.semantics?.takeUnless { fragment.decoration || fragment.text.isEmpty() }?.let { fragment.sourceStart + prefix },
                                     trailingDecorationWidth = if (extra > 0f) fragment.metrics.width + extra else null,
                                     requiresPhysicalBounds = deferInkBounds || (rightTabEdge ?: width) > width + .001f,
-                                    background = background(style, fragment.metrics.width + extra, -fragment.paintOffset),
+                                    background = if (style.runBorder == null) background(style, fragment.metrics.width + extra, -fragment.paintOffset)
+                                        else background(style, fragment.metrics.width - 2f * fragment.paintOffset),
+                                    runBorderBox = style.runBorder?.let { border ->
+                                        val half = border.stroke.width / 2f
+                                        val above = minOf(baseline - top, fragment.metrics.naturalAscent + border.gap + border.stroke.width) - half
+                                        val below = minOf(top + height - baseline, fragment.metrics.naturalDescent + border.gap + border.stroke.width) - half
+                                        TextBackground(fragment.metrics.width - border.stroke.width, above,
+                                            above + below, half - fragment.paintOffset)
+                                    },
                                     tabLinkArea = fragment.tab?.navigation?.let { TabLinkArea(-fragment.paintOffset, fragment.metrics.width) },
                                     checkHorizontalInk = legacyListTab && firstLine && (rightTabEdge ?: width) > width + .001f)
                                 if (tabUnderline && fragment.metrics.width > 0f) {
@@ -631,6 +639,11 @@ internal object PageLayouter {
                         }
                         val wordWidth = word.sumOf { it.metrics.width.toDouble() }.toFloat()
                         val spaceWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        val remainingBeforeWrap = availableWidth() - lineWidth - spaceWidth
+                        if (wordWidth > remainingBeforeWrap + .001f && word.any { fragment ->
+                            fragment.style?.runBorder != null &&
+                                (wordWidth > availableWidth() + .001f || ' ' in fragment.text.trim())
+                        }) overflow("A run border cannot span physical lines", wordWidth, remainingBeforeWrap.coerceAtLeast(0f))
                         if (legacyListTab && firstLine && line.isEmpty() && spaces.isEmpty() && wordWidth > availableWidth() + .001f) {
                             // A stored cell list tab leaves room for as many initial glyphs as fit.
                             // Word places one even if the tab reaches beyond the cell's right edge.
@@ -807,7 +820,14 @@ internal object PageLayouter {
             is PdfTextRun -> it.style; is PdfTab -> it.style; is PdfLineBreak -> it.style; is PdfPageBreak -> it.style; is PdfPageField -> it.style
             else -> throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
         } } + listOfNotNull(p.listLabel?.style)
-        val metrics = styles.map { measurer.measure("", it) }
+        val metrics = styles.map { style ->
+            val measured = measurer.measure("", style)
+            style.runBorder?.let { border ->
+                val padding = border.gap + border.stroke.width
+                measured.copy(naturalAscent = measured.naturalAscent + padding,
+                    naturalDescent = measured.naturalDescent + padding)
+            } ?: measured
+        }
         if (metrics.any { !it.naturalAscent.isFinite() || !it.naturalDescent.isFinite() || !it.lineGap.isFinite() })
             throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Natural font line metrics are unavailable")
         if (!allowMixed) {
@@ -1064,6 +1084,22 @@ internal object PageLayouter {
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Discretionary hyphens with bidi, tabs, shaping or destinations are not qualified")
             requireSupportedText(if (softHyphen in run.text) run.text.replace(softHyphen.toString(), "") else run.text,
                 bidi, horizontalEastAsian)
+            val border = run.style.runBorder
+            if (border != null && run.text.isNotEmpty()) {
+                if (bidi || horizontalEastAsian || run.navigation != null || run.semantics != null ||
+                    run.text.isBlank() || softHyphen in run.text || run.style.baselineShift != 0f)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Run borders require ordinary inline text")
+                val padding = border.gap + border.stroke.width
+                val metrics = measurer.measure(run.text, run.style)
+                if (!metrics.naturalAscent.isFinite() || !metrics.naturalDescent.isFinite())
+                    throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Run borders require natural font metrics")
+                if (previousSpace != false) groups += mutableListOf<Fragment>()
+                groups.last() += Fragment(run.text, run.style, metrics.copy(width = metrics.width + 2f * padding),
+                    paintOffset = padding, sourceStart = sourceOffset)
+                previousSpace = false
+                sourceOffset += run.text.length
+                continue
+            }
             for (match in wordFragments.findAll(run.text)) {
                 val space = match.value[0] == ' '
                 val end = match.range.last + 1
@@ -1105,7 +1141,8 @@ internal object PageLayouter {
     }
 
     private fun shapingRuns(runs: List<PdfInline>): List<PdfInline> {
-        if (runs.none { it is PdfTextRun && it.style.fontFeatures.active }) return runs
+        fun joinsAdjacentText(run: PdfTextRun): Boolean = run.style.fontFeatures.active || run.style.runBorder != null
+        if (runs.none { it is PdfTextRun && joinsAdjacentText(it) }) return runs
         val result = mutableListOf<PdfInline>()
         var pending: PdfTextRun? = null
         val text = StringBuilder()
@@ -1118,9 +1155,13 @@ internal object PageLayouter {
 
         for (run in runs) {
             checkCancellation()
-            if (run is PdfTextRun && run.style.fontFeatures.active) {
+            if (run is PdfTextRun && joinsAdjacentText(run)) {
                 val previous = pending
-                if (previous != null && (previous.style != run.style || previous.navigation != run.navigation || previous.semantics != run.semantics)) flush()
+                if (previous != null && (previous.style != run.style || previous.navigation != run.navigation || previous.semantics != run.semantics)) {
+                    if (run.style.runBorder != null && previous.style.runBorder == run.style.runBorder)
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A shared run border requires matching text styles")
+                    flush()
+                }
                 if (pending == null) pending = run
                 text.append(run.text)
             } else {

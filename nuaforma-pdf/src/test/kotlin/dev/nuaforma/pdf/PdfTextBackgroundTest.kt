@@ -59,6 +59,54 @@ class PdfTextBackgroundTest {
     }
 
     @Test
+    fun `neighboring identical text borders share one rule and advance following searchable text`() {
+        val page = PdfPage(200f, 150f, PdfMargins(20f, 20f, 20f, 20f))
+        val border = PdfRunBorder(PdfBorder(.5f, PdfColor(0, 0, 0)), 1f)
+        val boxed = style.withRunBorder(border)
+        val format = PdfParagraphFormat(exactLineHeight = 18f)
+        val plain = style.withBackground(null)
+        val block = PdfParagraph(listOf(PdfTextRun("A ", plain), PdfTextRun("BO", boxed),
+            PdfTextRun("X", boxed), PdfTextRun(" Z", plain)), 0f, 0f, format)
+        assertNull(style.runBorder)
+        assertEquals(border, boxed.copy(size = 11f).runBorder)
+        val document = PdfDocument(page, listOf(block))
+        val measured = PageLayouter.layout(document, TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 10f, 2f) })
+        val text = measured.elements.filterIsInstance<PositionedText>()
+        val shared = text.single { it.style.runBorder != null }
+        assertEquals("BOX", shared.text)
+        assertEquals(31.5f, shared.x)
+        assertEquals(53f, text.last().x)
+        val rectangle = requireNotNull(TextBackgrounds.border(shared, page.width, page.height))
+        assertEquals(30.25f, rectangle.x)
+        assertEquals(17.5f, rectangle.width)
+        assertEquals(border.stroke, rectangle.border)
+        val automatic = PdfDocument(page, listOf(block.copy(format = PdfParagraphFormat(
+            automaticLineSpacing = PdfAutomaticLineSpacing(1f)))))
+        val natural = PageLayouter.layout(automatic, TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 10f, 2f) })
+        assertEquals(31.5f, natural.elements.filterIsInstance<PositionedText>().first().baseline)
+        assertEquals(15f, natural.lineBoxes.single().height)
+
+        val mixed = block.copy(runs = listOf(PdfTextRun("A", boxed), PdfTextRun("B", boxed.copy(size = 12f))))
+        val rejected = assertThrows(PdfRenderException::class.java) {
+            PageLayouter.layout(PdfDocument(page, listOf(mixed)), TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 10f, 2f) })
+        }
+        assertEquals("A shared run border requires matching text styles", rejected.message)
+        val narrow = PdfPage(60f, 150f, page.margins)
+        val wrapping = block.copy(runs = listOf(PdfTextRun("AB CD", boxed)))
+        val overflow = assertThrows(PdfRenderException::class.java) {
+            PageLayouter.layout(PdfDocument(narrow, listOf(wrapping)), TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 10f, 2f) })
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+        assertTrue(overflow.message!!.contains("A run border cannot span physical lines"))
+
+        Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+            assertEquals("A BOX Z", PDFTextStripper().getText(pdf).trim().replace(Regex("""\s+"""), " "))
+            val stream = pdf.getPage(0).contents.use { it.readBytes().decodeToString() }
+            assertTrue(stream.contains("0.5 w"))
+        }
+    }
+
+    @Test
     fun `translated rectangles retain their baseline offset and reject each physical edge`() {
         val text = PositionedText("X", style, 10f, 20f, background = TextBackground(10f, 8f, 12f))
         val moved = FlowLayouter.translate(text, 5f, 7f) as PositionedText
