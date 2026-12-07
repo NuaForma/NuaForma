@@ -234,6 +234,40 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a bottom page picture keeps its print size and wraps only within the body area`() {
+        fun sourceWith(effect: Int): ByteArray = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            val bottom = drawing.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+                .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>"),
+                    """<wp:positionH relativeFrom="page"><wp:align>right</wp:align></wp:positionH>""")
+                .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>"),
+                    """<wp:positionV relativeFrom="page"><wp:align>bottom</wp:align></wp:positionV>""")
+                .replace("""cx="1219200" cy="1219200"""", """cx="7560310" cy="4937760"""")
+                .replace("""<wp:wrapSquare wrapText="bothSides"/>""",
+                    """<wp:effectExtent l="0" t="0" r="$effect" b="0"/>
+                        <wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+                        <wp:lineTo x="21600" y="0"/><wp:lineTo x="21600" y="21600"/>
+                        <wp:lineTo x="0" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>""")
+            check("<wp:wrapTight " in bottom)
+            xml.replace("<w:r>$drawing</w:r>", "").replace("<w:body>", "<w:body><w:p><w:r>$bottom</w:r></w:p>")
+        }
+        val model = OwnEngineDocxReader().read(sourceWith(2_540))
+        val picture = model.blocks.filterIsInstance<PdfParagraph>().first().anchoredImages.single()
+        assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+        assertEquals(PdfImageWrap.BOTH, picture.wrap)
+        assertEquals(0f, picture.left, .001f)
+        assertEquals(model.page.height - 388.8f, picture.top, .001f)
+        assertEquals(model.page.width - .2f, picture.image.width, .001f)
+        assertEquals(388.8f, picture.image.height, .001f)
+        assertEquals(.2f / model.page.width, picture.image.crop.left, .0001f)
+        assertEquals(model.page.margins.bottom + picture.distances.bottom, requireNotNull(picture.wrapInsets).bottom, .001f)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            assertEquals(1, pdf.getPage(0).resources.xObjectNames.count())
+        }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(sourceWith(7_620)) }
+    }
+
+    @Test
     fun `margin relative square pictures keep their saved lower wrapping clearance without resizing`() {
         fun picture(effect: Int, right: Int = 2_540): PdfAnchoredImage {
             val drawing = rewrite("both-sides") { xml ->

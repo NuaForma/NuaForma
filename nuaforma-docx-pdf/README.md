@@ -656,6 +656,8 @@ A tight-wrapped picture anchored to the top margin can keep its printed bounds a
 
 A fixed tight-wrapped text frame can measure its vertical offset from the top text margin. Heading bookmarks inside the frame resolve to the printed text and can coexist with the generated outline destination.
 
+A full-width tight-wrapped picture can align to the physical right and bottom edges of the page. A small saved right-alignment effect clips the picture at the paper. Its wrap region ends at the lower text margin, while the image remains visible down to the physical page edge.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

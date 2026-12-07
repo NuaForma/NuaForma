@@ -1842,6 +1842,15 @@ internal class NativeDocxReader(
             val marginContour = firstMarginPicture && renderedSize == null &&
                 sourceOrder.layer == PdfDrawingLayer.BACKGROUND && one("positionV").attribute("", "relativeFrom") == "margin" &&
                 anchor.elements().any { it.name == QName(wp, "wrapTight") }
+            fun pageAligned(name: String, edge: String): Boolean {
+                val position = one(name)
+                val alignment = position.elements().singleOrNull() ?: return false
+                return position.attribute("", "relativeFrom") == "page" && alignment.name == QName(wp, "align") &&
+                    alignment.children.filterIsInstance<XmlText>().joinToString("") { it.text } == edge
+            }
+            val bottomContour = !pageBand && !cellRelative && singleBodyPicture && renderedSize == null &&
+                sourceOrder.layer == PdfDrawingLayer.BACKGROUND && anchor.elements().any { it.name == QName(wp, "wrapTight") } &&
+                pageAligned("positionH", "right") && pageAligned("positionV", "bottom")
 
             fun offset(name: String, horizontal: Boolean): Pair<Float, PdfBoxAnchor> {
                 val position = one(name)
@@ -1881,7 +1890,7 @@ internal class NativeDocxReader(
                     } else {
                         source.current = value
                         val bandBackdrop = text == "top" && sourceOrder.layer == PdfDrawingLayer.BACKGROUND
-                        check(relative == "page" && (!pageBand || bandBackdrop) && renderedSize == null && unwrapped,
+                        check(relative == "page" && (!pageBand || bandBackdrop) && renderedSize == null && (unwrapped || bottomContour),
                             "Vertical image alignment requires an unwrapped picture aligned to the physical page")
                         val effect = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "effectExtent" }
                             ?.let { extent -> WordInlineImagePadding.read(extent) { origin, message -> source.current = origin; reject(message) } }
@@ -1914,7 +1923,7 @@ internal class NativeDocxReader(
                 sourceOrder.layer == PdfDrawingLayer.BACKGROUND && vertical.second == PdfBoxAnchor.PARAGRAPH &&
                 vertical.first >= number(anchor.attribute("", "distT") ?: "0") / 12700 &&
                 listOf("positionH", "positionV").all { one(it).elements().single().name.localPart == "posOffset" }
-            val bodyContour = marginContour || (tightContour || throughContour) && !pageBand && singleBodyPicture &&
+            val bodyContour = marginContour || bottomContour || (tightContour || throughContour) && !pageBand && singleBodyPicture &&
                 vertical.second == PdfBoxAnchor.PARAGRAPH
             val marginEnvelope = if (marginContour) WordImageWrapContour.firstPictureEnvelope(wrap, declaredWidth, declaredHeight) {
                 origin, message -> source.current = origin; reject(message)
@@ -1974,7 +1983,7 @@ internal class NativeDocxReader(
                             .joinToString("") { it.text } == "center"
                     }
                 }
-            val (savedRight, savedBottom, centerShift) = effects.singleOrNull()?.let { effect ->
+            val (savedRight, savedBottom, alignmentShift) = effects.singleOrNull()?.let { effect ->
                 val padding = WordInlineImagePadding.read(effect) { origin, message -> source.current = origin; reject(message) }
                 source.current = effect
                 val tinyBottom = policy == PdfImageWrap.BOTH && !pageBand &&
@@ -1997,20 +2006,22 @@ internal class NativeDocxReader(
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.5f
                 val marginContourEffect = marginContour && padding.left == 0f && padding.top == 0f &&
                     padding.right == 0f && padding.bottom in 0f..1f
+                val bottomContourEffect = bottomContour && padding.left == 0f && padding.top == 0f &&
+                    padding.bottom == 0f && padding.right in 0f..0.5f
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
                 if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
-                    !passiveTopBottomRight && !squarePictureRight && !marginPictureEffects && !marginContourEffect &&
+                    !passiveTopBottomRight && !squarePictureRight && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&
                     padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
                 Triple(if (squarePictureRight || marginPictureEffects) padding.right else 0f,
                     if (tinyBottom || footerBottom || marginPictureEffects) padding.bottom else 0f,
-                    if (centeredTopBottomBody && passiveTopBottomRight) padding.right / 2f else 0f)
+                    if (bottomContourEffect) padding.right else if (centeredTopBottomBody && passiveTopBottomRight) padding.right / 2f else 0f)
             } ?: Triple(0f, 0f, 0f)
-            val horizontal = savedLeft - centerShift
+            val horizontal = savedLeft - alignmentShift
             check(!pageBand || policy == PdfImageWrap.NONE || topBottomHeader || footerSquare &&
                 (vertical.second == PdfBoxAnchor.PAGE || isolatedFooterPicture && vertical.first >= 0f),
                 "Page-band floating image wrapping is outside the qualified profile")
@@ -2093,7 +2104,9 @@ internal class NativeDocxReader(
                         position.attribute("", "relativeFrom") == "page" &&
                             position.elements().singleOrNull()?.name?.localPart == "posOffset"
                     }
-                val canClip = policy == PdfImageWrap.NONE && (pageBand || pageFixed && bodyBackdrop)
+                val canClip = bottomContour || policy == PdfImageWrap.NONE && (pageBand || pageFixed && bodyBackdrop)
+                if (bottomContour) check(pageFixed && fitsHeight && horizontal in -.5f..0f,
+                    "A bottom picture may only clip a small saved right-alignment effect")
                 check(canClip || fitsWidth, "Anchored image exceeds the physical page width")
                 check(canClip || fitsHeight, "Anchored image exceeds the physical page height")
                 val visible = WordPageBandPictureClip.clip(converted, horizontal, vertical.first, page, clipHeight = pageFixed)
@@ -2111,6 +2124,20 @@ internal class NativeDocxReader(
                     rightEdge < page.width - page.margins.right,
                     "A first-page margin picture requires a contour crossing into the left side of the body")
                 insets.copy(top = clippedTop)
+            } else if (bottomContour) {
+                source.current = wrap
+                val insets = requireNotNull(wrapInsets)
+                val bottomMarginStart = page.height - page.margins.bottom
+                val bottomClearance = number(anchor.attribute("", "distB") ?: "0") / 12_700f
+                val clippedBottom = maxOf(insets.bottom, bounds.third + bounds.first.height - bottomMarginStart + bottomClearance)
+                val left = (insets.left - (bounds.second - horizontal)).coerceAtLeast(0f)
+                val leftClearance = number(anchor.attribute("", "distL") ?: "0") / 12_700f
+                val rightClearance = number(anchor.attribute("", "distR") ?: "0") / 12_700f
+                check(bounds.third + insets.top >= page.margins.top && clippedBottom + insets.top < bounds.first.height &&
+                    bounds.second + left - leftClearance <= page.margins.left &&
+                    bounds.second + bounds.first.width - insets.right + rightClearance >= page.width - page.margins.right,
+                    "A bottom-aligned picture requires a rectangular wrap across the text width")
+                insets.copy(left = left, bottom = clippedBottom)
             } else wrapInsets.takeUnless { unprintedTailContour }
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
                 PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
