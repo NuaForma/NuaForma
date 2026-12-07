@@ -1,9 +1,11 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.FlowLayouter
 import dev.nuaforma.pdf.internal.PositionedRectangle
 import dev.nuaforma.pdf.internal.PositionedElement
 import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.PositionedTableBorder
+import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TableBorderLayouter
 import dev.nuaforma.pdf.internal.TableLayouter
 import dev.nuaforma.pdf.internal.TextMeasurer
@@ -21,6 +23,27 @@ class PdfTableLayoutOptionsTest {
 
     private fun rejected(message: String, operation: () -> Unit) {
         assertEquals(message, assertThrows(IllegalArgumentException::class.java) { operation() }.message)
+    }
+
+    @Test
+    fun `a small upward offset uses only the space of the preceding blank paragraph`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val line = PdfParagraphFormat(exactLineHeight = 14f)
+        val bodyTable = PdfTable(listOf(100f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(text.copy(format = line)))))))
+        fun position(previous: PdfParagraph, offset: Float): PositionedText {
+            val blocks = listOf(previous.copy(format = line), bodyTable.withTextRelativeTopOffset(offset))
+            return FlowLayouter.layout(PdfDocument(page, blocks, PdfFlow()), measurer).single().elements
+                .filterIsInstance<PositionedText>().single { it.text == "Cell" }
+        }
+
+        val normal = position(blank, 0f)
+        val raised = position(blank, -2.05f)
+        assertEquals(normal.x, raised.x, .001f)
+        assertEquals(2.05f, normal.baseline - raised.baseline, .001f)
+        assertEquals(10f, position(blank, 10f).baseline - normal.baseline, .001f)
+        val collision = assertThrows(PdfRenderException::class.java) { position(text.copy(runs = listOf(PdfTextRun("Printed", style))), -2.05f) }
+        assertEquals("An upward floating table offset requires clear space in its blank anchor paragraph", collision.message)
     }
 
     @Test
@@ -229,9 +252,10 @@ class PdfTableLayoutOptionsTest {
         val positioned = table.withTextRelativeTopOffset(12f)
         assertEquals(12f, positioned.textRelativeTopOffset)
         assertSame(positioned, positioned.withTextRelativeTopOffset(12f))
-        for (height in listOf(Float.NaN, -1f, 14_401f)) {
+        for (height in listOf(Float.NaN, -4.05f, 14_401f)) {
             rejected("Invalid text-relative table position") { table.withTextRelativeTopOffset(height) }
         }
+        rejected("Invalid text-relative table position") { table.withTextRelativeTopOffset(-1f, reserveFlowSpace = true) }
         rejected("Invalid text-relative table position") { positioned.withAlignment(PdfTableAlignment.CENTER) }
         rejected("Invalid text-relative table position") {
             PdfTable(listOf(100f), listOf(row), widthPolicy = PdfTableWidthPolicy.AUTO_FIT).withTextRelativeTopOffset(0f)

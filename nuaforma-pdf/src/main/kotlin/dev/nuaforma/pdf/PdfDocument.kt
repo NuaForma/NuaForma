@@ -372,7 +372,7 @@ class PdfTable private constructor(
     /** Additional right-margin space in points; physical page and parent-cell bounds still apply. */
     val rightOverflow: Float = overflow.right
     val alignment: PdfTableAlignment = overflow.alignment
-    /** Physical top offset in points for a fixed table positioned independently of ordinary body flow. */
+    /** Top offset in points from body flow. An upward offset requires an empty preceding paragraph. */
     val textRelativeTopOffset: Float? = overflow.textRelativeTopOffset
 
     /** Top of a full-width floating table, measured from the physical page edge in points. */
@@ -442,7 +442,8 @@ class PdfTable private constructor(
         require(repeatedHeaderRows in 0..minOf(4, this.rows.size - 1)) { "Invalid repeated table headers" }
         require(leftIndent.isFinite() && leftIndent in -14_400f..14_400f) { "Invalid table indentation" }
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }
-        require(anchoredTopOffset == null || anchoredTopOffset.isFinite() && anchoredTopOffset in 0f..14_400f &&
+        val minimumAnchorOffset = if (pageRelativeTopOffset == null && !reserveAnchoredTableSpace && !fullWidthAnchorWrap && sideAnchorClearance == null) -4f else 0f
+        require(anchoredTopOffset == null || anchoredTopOffset.isFinite() && anchoredTopOffset in minimumAnchorOffset..14_400f &&
             widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) {
             if (pageRelativeTopOffset != null) "Invalid page-relative table position" else "Invalid text-relative table position"
         }

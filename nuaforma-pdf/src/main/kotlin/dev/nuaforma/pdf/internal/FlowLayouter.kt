@@ -409,6 +409,19 @@ internal object FlowLayouter {
                         } else if (block.fullWidthAnchorWrap && existing.size == wrapping.size) {
                             WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
                         } else top + offset
+                        if (offset < 0f) {
+                            val previous = document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph
+                            val emptyAnchor = previous != null && previous.listLabel == null && previous.anchoredImages.isEmpty() &&
+                                previous.lines.isEmpty() && previous.borders == null && previous.background == null &&
+                                previous.pageOffset == null && previous.endDestinations.isEmpty() && previous.runs.all { run ->
+                                    run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                                        !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
+                                }
+                            if (!emptyAnchor || start < page.margins.top - .001f ||
+                                -offset > measuredAt(blockIndex - 1).height() + .001f ||
+                                exclusions[pages.lastIndex].orEmpty().any { (left, right) -> start < right - .001f && start + height > left + .001f })
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward floating table offset requires clear space in its blank anchor paragraph")
+                        }
                         val available = bottom - start
                         if (height > available + .001f && !block.reserveAnchoredTableSpace) {
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Floating table exceeds its anchor page; required=$height pt; available=$available pt")

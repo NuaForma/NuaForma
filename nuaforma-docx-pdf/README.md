@@ -610,3 +610,5 @@ A final single-column continuous section can keep ordinary paragraphs on the sam
 A paragraph-anchored, full-width square-wrap frame with height-only autofit reserves its measured height. For an explicitly right-aligned frame, Word's saved right effect extent also determines the printed horizontal position.
 
 An ordinary table can stay above a paragraph-anchored frame when it fits in the available space. If the frame blocks the first row, the table starts below it. Splitting a table across the frame on the same page remains outside the profile.
+
+A narrow floating table with a fixed saved grid can use the left margin when its anchor paragraph and the flow up to an explicit page break are blank. A small negative vertical offset uses space within the preceding blank paragraph.
