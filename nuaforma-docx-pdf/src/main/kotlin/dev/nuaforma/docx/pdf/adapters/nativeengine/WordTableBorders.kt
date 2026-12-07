@@ -129,7 +129,7 @@ internal object WordTableBorders {
                 val span = declarations.singleOrNull { it.name.localPart == "gridSpan" }
                 val matchingSpan = if (heading) span?.attribute(word, "val")?.toIntOrNull() == grid.size else span == null
                 (verifiedSpanningGrid || width?.attribute(word, "type") == "dxa" && matchesWidth && matchingSpan) &&
-                    declarations.none { it.name.localPart == "vMerge" } &&
+                    (verifiedSpanningGrid || declarations.none { it.name.localPart == "vMerge" }) &&
                     cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
                     borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&
                     borders.all { it.name.namespaceURI == word && matchesStroke(it) }

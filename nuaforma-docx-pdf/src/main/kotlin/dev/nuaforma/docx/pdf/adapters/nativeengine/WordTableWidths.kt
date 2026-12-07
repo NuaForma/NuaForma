@@ -345,17 +345,21 @@ internal object WordTableWidths {
             matchesExactSpanningGrid(rows, widths, allowCellBorders = true)
     }
 
-    fun matchesCenteredSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean {
+    fun centeredSpanningPhysicalWidths(rows: List<XmlElement>, columns: Int): List<Float>? {
         val firstCells = rows.firstOrNull()?.elements().orEmpty().filter { it.name == QName(word, "tc") }
         val heading = firstCells.singleOrNull()?.child("tcPr")?.child("gridSpan")
-        if (heading?.attribute(word, "val")?.toIntOrNull() != widths.size) return false
+        if (heading?.attribute(word, "val")?.toIntOrNull() != columns) return null
         // A complete physical row confirms each column independently of any merged or automatic cell.
-        if (rows.none { row -> physicalRowWidths(row, widths.size)?.map { it / 20f } == widths }) return false
-        return rows.all { row ->
+        val widths = rows.firstNotNullOfOrNull { row -> physicalRowWidths(row, columns)?.map { it / 20f } } ?: return null
+        return widths.takeIf { rows.all { row ->
             row.child("tblPrEx") == null && row.child("trPr")?.elements().orEmpty().none {
                 it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter")
-            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false, allowAutomaticCells = true)
-        }
+            } && row.elements().filter { it.name == QName(word, "tc") }.none { cell ->
+                val properties = cell.child("tcPr")
+                properties?.child("vMerge") != null && properties.child("gridSpan") != null
+            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false,
+                allowVerticalContinuations = true, allowAutomaticCells = true)
+        } }
     }
 
     private fun matchesSpanningRow(

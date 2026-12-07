@@ -52,7 +52,9 @@ class NativeIndependentTableEdgesTest {
             val settings = "word/settings.xml"
             val base = original.getValue(part).decodeToString()
             fun render(inherited: Boolean, left: String = cellBorders, widthOffset: Int = 0, insideVertical: String = "",
-                heading: Boolean = false, spanning: Boolean = false, automaticCell: Boolean = false) = support.generate(PdfFixture.zip(
+                heading: Boolean = false, spanning: Boolean = false, automaticCell: Boolean = false,
+                vertical: Boolean = false, continuation: String = "", narrowPage: Boolean = false,
+                fitted: Boolean = false) = support.generate(PdfFixture.zip(
                 original.mapValues { (name, bytes) ->
                     when (name) {
                         "word/styles.xml", "word/stylesWithEffects.xml" -> {
@@ -70,15 +72,21 @@ class NativeIndependentTableEdgesTest {
                                 .let { if (span > 1) it.replace("</w:tcPr>", """<w:gridSpan w:val="$span"/></w:tcPr>""") else it }
                                 .replace("</w:tcPr>", "<w:tcBorders>$edges</w:tcBorders></w:tcPr>")
                             val widths = if (spanning) listOf(1600, 1700, 1900, 2000, 1400) else listOf(3400, 5200)
-                            val first = if (heading || spanning) bordered("FULL_HEADING", widths.sum(), left, widths.size)
+                            val preferences = if (fitted) widths.map { it + 8 } else widths
+                            val first = if (heading || spanning) bordered("FULL_HEADING", preferences.sum(), left, widths.size)
                             else bordered("TOP_LEFT", 3400 + widthOffset, left) + bordered("TOP_RIGHT", 5200, cellBorders)
                             val rows = if (spanning) {
-                                fun individualRow(automatic: Boolean) = widths.withIndex().joinToString("") { (index, width) ->
-                                    bordered("CELL_$index", if (automatic && index == 1) 0 else width)
+                                fun verticalCell(cell: String, merge: String) = cell.replace("</w:tcPr>",
+                                    """<w:vMerge w:val="$merge"/><w:hideMark/></w:tcPr>""")
+                                fun individualRow(automatic: Boolean, continued: Boolean = false) = preferences.withIndex().joinToString("") { (index, width) ->
+                                    if (continued && index == 0) verticalCell(bordered(continuation, if (automatic) 0 else width), "continue")
+                                    else bordered("CELL_$index", if (automatic && index == 1) 0 else width)
                                 }
-                                val partial = bordered("LEFT", 1600) + bordered("MERGED", 5600 + widthOffset, span = 3) +
-                                    bordered("RIGHT", 1400)
-                                "<w:tr>$partial</w:tr><w:tr>${individualRow(automaticCell)}</w:tr><w:tr>${individualRow(false)}</w:tr>"
+                                val leading = bordered("LEFT", preferences.first())
+                                val partial = (if (vertical) verticalCell(leading, "restart") else leading) +
+                                    bordered("MERGED", preferences.subList(1, 4).sum() + widthOffset, span = 3) +
+                                    bordered("RIGHT", preferences.last())
+                                "<w:tr>$partial</w:tr><w:tr>${individualRow(automaticCell, vertical)}</w:tr><w:tr>${individualRow(false)}</w:tr>"
                             } else "<w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset) + bordered("LOWER_RIGHT", 5200) + "</w:tr>"
                             val columns = widths.joinToString("") { """<w:gridCol w:w="$it"/>""" }
                             val table = """<w:tbl><w:tblPr><w:tblStyle w:val="CellOutline"/><w:tblW w:type="auto" w:w="0"/>""" +
@@ -86,8 +94,13 @@ class NativeIndependentTableEdgesTest {
                                 """<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>""" +
                                 """<w:tblLook w:val="0680"/></w:tblPr>""" +
                                 "<w:tblGrid>$columns</w:tblGrid><w:tr>$first</w:tr>$rows</w:tbl>"
-                            (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" +
-                                base.substringAfter("<w:sectPr>")).toByteArray()
+                            val section = base.substringAfter("<w:sectPr>").let { source ->
+                                if (!narrowPage) source else Regex("""w:(left|right)="\d+"""").replace(source) { margin ->
+                                    val value = if (paper == "a4") 1648 else 1815
+                                    """w:${margin.groupValues[1]}="$value""""
+                                }
+                            }
+                            (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" + section).toByteArray()
                         }
                         else -> bytes
                     }
@@ -122,6 +135,22 @@ class NativeIndependentTableEdgesTest {
             }
             val mismatchedSpan = assertThrows(GenerationException::class.java) { render(true, spanning = true, widthOffset = 120) }
             assertTrue(mismatchedSpan.diagnostics.single().sourceContext?.explanation.orEmpty().contains("independent visibility"))
+            assertImagesMatch(image(render(false, spanning = true, vertical = true)),
+                image(render(true, spanning = true, vertical = true, automaticCell = true))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+            val printedContinuation = assertThrows(GenerationException::class.java) {
+                render(true, spanning = true, vertical = true, continuation = "EXTRA_TEXT")
+            }
+            assertTrue(printedContinuation.diagnostics.single().sourceContext?.explanation.orEmpty().contains("merged cells"))
+            assertImagesMatch(image(render(true, spanning = true, vertical = true, narrowPage = true)),
+                image(render(true, spanning = true, vertical = true, automaticCell = true, narrowPage = true, fitted = true))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
             for (unmatched in listOf(cellBorders.replace(rule("left"), ""), cellBorders.replace("sz=\"4", "sz=\"6"))) {
                 val rejected = assertThrows(GenerationException::class.java) { render(true, unmatched) }
                 assertTrue(rejected.diagnostics.single().sourceContext?.explanation.orEmpty().contains("independent visibility"))

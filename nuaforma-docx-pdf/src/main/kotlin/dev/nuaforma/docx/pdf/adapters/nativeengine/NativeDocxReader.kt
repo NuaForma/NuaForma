@@ -2136,8 +2136,16 @@ internal class NativeDocxReader(
             val centeredAutomaticBody = modernTableAlignment && depth == 0 && !fields && position == null &&
                 alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths
             val noTableWidthPreference = tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0"
-            val centeredSavedSpanningGrid = centeredAutomaticBody && noTableWidthPreference && widths.size > 2 && headerCount == 0 &&
-                regions.supportsHorizontalSpans() && WordTableWidths.matchesCenteredSpanningGrid(rowNodes, widths)
+            val centeredSpanPreferences = if (centeredAutomaticBody && noTableWidthPreference && widths.size > 2 &&
+                headerCount == 0 && regions.supportsHorizontalSpans()) WordTableWidths.centeredSpanningPhysicalWidths(rowNodes, widths.size)
+            else null
+            val fittedCenteredSpan = centeredSpanPreferences?.let { preferences ->
+                val preferred = preferences.sum()
+                val stored = widths.sum()
+                preferred > sectionWidth && sectionWidth - stored in 0f..1f &&
+                    widths.zip(preferences).all { (saved, wanted) -> kotlin.math.abs(saved - wanted * stored / preferred) <= 1f }
+            } == true
+            val centeredSavedSpanningGrid = centeredSpanPreferences == widths || fittedCenteredSpan
             val centeredOverriddenOutline = centeredAutomaticBody && noTableWidthPreference &&
                 borderLayers.size == 1 && properties.one("tblBorders") == null &&
                 declarations.keys - "insideV" == marginSides + "insideH" && tableBorders["insideV"] == null &&
@@ -2574,7 +2582,8 @@ internal class NativeDocxReader(
                             position == null && modernTableAlignment && (column until column + span).all { slot ->
                                 regions.layers(rowIndex, slot) == cellStyles
                             }
-                        check(!regions.active || cp.one("vMerge") == null &&
+                        val centeredVerticalCell = centeredCompleteHeading && centeredSavedSpanningGrid && span == 1
+                        check(!regions.active || (cp.one("vMerge") == null || centeredVerticalCell) &&
                             (span == 1 || centeredMergedEdges || centeredCompleteHeading && rowIndex == 0 && span == widths.size ||
                                 bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
                             "Merged conditional table regions are not qualified")
@@ -2734,7 +2743,8 @@ internal class NativeDocxReader(
                         } ?: PdfVerticalAlignment.TOP
                         val cellWidth = cp.one("tcW")
                         var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
-                        if (centeredSavedFit || centeredCompleteHeading && centeredSavedSpanningGrid && cellWidth?.value("type") == "auto") {
+                        if (centeredSavedFit || centeredCompleteHeading &&
+                            (fittedCenteredSpan || centeredSavedSpanningGrid && cellWidth?.value("type") == "auto")) {
                             preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
                         }
                         var keepContentUnbroken = false
