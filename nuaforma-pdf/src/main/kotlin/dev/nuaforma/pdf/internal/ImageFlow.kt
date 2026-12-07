@@ -48,8 +48,10 @@ internal object ImageFlow {
         var start = initialTop + before
         var anchorPage = pages.lastIndex
         val minimumLines = minOf(base.lines.size, if (p.format.widowControl) 2 else 1)
-        val required = maxOf(height * minimumLines, p.anchoredImages.filter { it.anchor == PdfBoxAnchor.PARAGRAPH }.maxOfOrNull {
-            it.top + it.image.height + it.distances.bottom + if (it.wrap == PdfImageWrap.TOP_BOTTOM) height * minimumLines else 0f
+        val paragraphImages = p.anchoredImages.filter { it.anchor == PdfBoxAnchor.PARAGRAPH }
+        fun required(leadingSpace: Float): Float = maxOf(height * minimumLines, paragraphImages.maxOfOrNull { image ->
+            val top = image.top - if (image.anchorBeforeParagraphSpacing) leadingSpace else 0f
+            top + image.image.height + image.distances.bottom + if (image.wrap == PdfImageWrap.TOP_BOTTOM) height * minimumLines else 0f
         } ?: 0f)
         var frameOrigin = initialTop
         val fittedFrames = sideFrames.map { frame ->
@@ -67,23 +69,27 @@ internal object ImageFlow {
         val initialBottom = page.height - page.margins.bottom
         if (pageGeometry == null) {
             val capacity = initialBottom - page.margins.top
-            if (required > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
+            if (required(0f) > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
             if (frameExtent > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         }
         var anchorGeometry = page
-        if (start + required > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
+        if (start + required(start - frameOrigin) > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
             anchorPage++
             anchorGeometry = geometry(anchorPage)
             start = anchorGeometry.margins.top
             frameOrigin = start
         }
         val bottom = anchorGeometry.height - anchorGeometry.margins.bottom
-        if (start + required > bottom + .001f)
+        if (start + required(start - frameOrigin) > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
         if (frameOrigin + frameExtent > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         val placements = p.anchoredImages.map { anchor ->
-            val y = anchor.top + if (anchor.anchor == PdfBoxAnchor.PARAGRAPH) start else 0f
+            val y = anchor.top + when {
+                anchor.anchor != PdfBoxAnchor.PARAGRAPH -> 0f
+                anchor.anchorBeforeParagraphSpacing -> frameOrigin
+                else -> start
+            }
             val outside = anchor.left < -.001f || anchor.left + anchor.image.width > page.width + .001f ||
                 y < -.001f || y + anchor.image.height > page.height + .001f
             val position = if (outside) {

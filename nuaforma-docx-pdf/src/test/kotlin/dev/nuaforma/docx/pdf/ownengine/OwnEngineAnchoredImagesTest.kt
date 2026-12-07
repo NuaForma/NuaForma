@@ -170,6 +170,8 @@ class OwnEngineAnchoredImagesTest {
         val withEffect = picture(4_445)
         assertEquals(baseline.left - .175f, withEffect.left, .001f)
         assertEquals(baseline.top, withEffect.top)
+        assertTrue(baseline.anchorBeforeParagraphSpacing)
+        assertTrue(withEffect.anchorBeforeParagraphSpacing)
         assertEquals(baseline.distances, withEffect.distances)
         assertArrayEquals(baseline.image.bytes(), withEffect.image.bytes())
         val error = assertThrows(IllegalArgumentException::class.java) { picture(6_351) }
@@ -195,11 +197,11 @@ class OwnEngineAnchoredImagesTest {
 
     @Test
     fun `margin relative square pictures keep their saved lower wrapping clearance without resizing`() {
-        fun picture(effect: Int): PdfAnchoredImage {
+        fun picture(effect: Int, right: Int = 2_540): PdfAnchoredImage {
             val drawing = rewrite("both-sides") { xml ->
                 xml.replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
                     """<wp:positionV relativeFrom="margin"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
-                    .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="2540" b="$effect"/><wp:wrapSquare """)
+                    .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="$right" b="$effect"/><wp:wrapSquare """)
             }
             return OwnEngineDocxReader().read(drawing).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
         }
@@ -208,7 +210,11 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(.3f, extended.distances.bottom - baseline.distances.bottom, .001f)
         assertEquals(baseline.image.height, extended.image.height)
         assertEquals(baseline.top, extended.top)
+        val combined = picture(5_080, right = 5_080)
+        assertEquals(.2f, combined.distances.right - baseline.distances.right, .001f)
+        assertEquals(.4f, combined.distances.bottom - baseline.distances.bottom, .001f)
         assertThrows(IllegalArgumentException::class.java) { picture(6_351) }
+        assertThrows(IllegalArgumentException::class.java) { picture(3_810, right = 6_351) }
     }
 
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {

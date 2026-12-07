@@ -1897,6 +1897,13 @@ internal class NativeDocxReader(
                 source.current = duplicate
                 reject("Duplicate anchored image effect extent")
             }
+            val centeredTopBottomBody = !pageBand && !cellRelative && policy == PdfImageWrap.TOP_BOTTOM &&
+                vertical.second == PdfBoxAnchor.PARAGRAPH && one("positionH").let { position ->
+                    position.attribute("", "relativeFrom") == "margin" && position.elements().single().let { alignment ->
+                        alignment.name == QName(wp, "align") && alignment.children.filterIsInstance<XmlText>()
+                            .joinToString("") { it.text } == "center"
+                    }
+                }
             val (savedRight, savedBottom, centerShift) = effects.singleOrNull()?.let { effect ->
                 val padding = WordInlineImagePadding.read(effect) { origin, message -> source.current = origin; reject(message) }
                 source.current = effect
@@ -1910,13 +1917,6 @@ internal class NativeDocxReader(
                 val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
                     wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
                     kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
-                val centeredTopBottomBody = !pageBand && !cellRelative && policy == PdfImageWrap.TOP_BOTTOM &&
-                    vertical.second == PdfBoxAnchor.PARAGRAPH && one("positionH").let { position ->
-                        position.attribute("", "relativeFrom") == "margin" && position.elements().single().let { alignment ->
-                            alignment.name == QName(wp, "align") && alignment.children.filterIsInstance<XmlText>()
-                                .joinToString("") { it.text } == "center"
-                        }
-                    }
                 // Top-and-bottom wrapping ignores horizontal clearance, but Word centers the picture with its right effect.
                 val passiveTopBottomRight = (topBottomHeader || centeredTopBottomBody) && padding.left == 0f && padding.top == 0f &&
                     padding.bottom == 0f && padding.right in 0f..0.5f
@@ -1924,7 +1924,7 @@ internal class NativeDocxReader(
                     policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
                     padding.bottom == 0f && padding.right in 0f..1f
                 val marginPictureEffects = marginBodySquare && padding.left == 0f && padding.top == 0f &&
-                    padding.right in 0f..0.25f && padding.bottom in 0f..0.5f
+                    padding.right in 0f..0.5f && padding.bottom in 0f..0.5f
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
@@ -2033,6 +2033,7 @@ internal class NativeDocxReader(
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
                     number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
                 .withWrapInsets(wrapInsets.takeUnless { unprintedTailContour })
+                .withAnchorBeforeParagraphSpacing(centeredTopBottomBody)
         }
 
         fun readBandCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
