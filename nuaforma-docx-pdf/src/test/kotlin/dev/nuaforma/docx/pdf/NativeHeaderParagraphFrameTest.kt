@@ -1,9 +1,15 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTextBox
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,6 +20,67 @@ import java.nio.file.Path
 
 class NativeHeaderParagraphFrameTest {
     @TempDir lateinit var temporary: Path
+
+    @Test
+    fun `inline header groups preserve child coordinates and reserve their scaled advance`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = support.bytes(fixture)
+        for (height in listOf(762_000, 889_000)) {
+            val edited = group(source, height)
+            val document = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(edited)
+            val header = requireNotNull(document.flow?.header)
+            val frame = header.blocks.filterIsInstance<PdfTextBox>().single()
+            val host = header.blocks.filterIsInstance<PdfParagraph>().single()
+            val rule = host.lines.single()
+            assertEquals(2f, frame.left - document.page.margins.left, .001f)
+            assertEquals(80f, frame.width, .001f)
+            assertEquals(32f * height / 762_000f, frame.height, .001f)
+            assertEquals(120f, rule.toX - rule.fromX, .001f)
+            assertEquals(height / 12700f, rule.fromY - frame.top, .001f)
+            assertEquals(PdfColor(246, 130, 32), rule.stroke.color)
+            assertEquals(height / 12700f + .9f, requireNotNull(host.format.exactLineHeight), .001f)
+            assertTrue(host.spaceAfter >= 6f)
+            Loader.loadPDF(support.generate(edited, "standard")).use { pdf ->
+                assertTrue(PDFTextStripper().getText(pdf).contains("GROUP TITLE"))
+                val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                val pixel = java.awt.Color(image.getRGB((2 * (rule.fromX + 30)).toInt(), (2 * rule.fromY).toInt()))
+                assertTrue(pixel.red > 200 && pixel.green in 90..175 && pixel.blue < 80)
+            }
+        }
+    }
+
+    @Test
+    fun `an active group transform outside the qualified geometry is rejected`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = group(support.bytes(fixture), 762_000)
+        val rotated = rewrite(source) { it.replace("<a:xfrm>", """<a:xfrm rot="600000">""") }
+        assertThrows(GenerationException::class.java) { support.generate(rotated, "standard") }
+    }
+
+    private fun group(source: ByteArray, height: Int): ByteArray = rewrite(source) {
+        """
+        <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+               xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+               xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+               xmlns:wsp="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+               xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+          <w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wp:inline>
+           <wp:extent cx="1524000" cy="$height"/><wp:effectExtent l="0" t="0" r="0" b="11430"/>
+           <wp:docPr id="1" name="Group"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
+           <wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="$height"/>
+           <a:chOff x="0" y="0"/><a:chExt cx="1524000" cy="762000"/></a:xfrm></wpg:grpSpPr>
+           <wsp:wsp><wsp:cNvSpPr txBox="1"/><wsp:spPr><a:xfrm><a:off x="25400" y="0"/><a:ext cx="1016000" cy="406400"/></a:xfrm>
+           <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></wsp:spPr>
+           <wsp:txbx><w:txbxContent><w:p><w:r><w:t>GROUP TITLE</w:t></w:r></w:p></w:txbxContent></wsp:txbx>
+           <wsp:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/></wsp:wsp>
+           <wsp:wsp><wsp:spPr><a:xfrm><a:off x="0" y="762000"/><a:ext cx="1524000" cy="0"/></a:xfrm>
+           <a:prstGeom prst="line"/><a:ln w="19050"><a:solidFill><a:srgbClr val="F68220"/></a:solidFill></a:ln></wsp:spPr></wsp:wsp>
+           </wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback/>
+          </mc:AlternateContent></w:r></w:p>
+        </w:hdr>
+        """.trimIndent()
+    }
 
     @Test
     fun `the first header frame uses the header origin before paragraph spacing`() {

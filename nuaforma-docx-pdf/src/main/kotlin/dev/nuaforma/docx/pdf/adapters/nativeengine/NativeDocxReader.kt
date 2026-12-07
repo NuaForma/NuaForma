@@ -4639,6 +4639,51 @@ internal class NativeDocxReader(
             return leadingMarginFrames.map { (frame, _) -> frame } + omitHiddenEmptyMarks(ordinary, hiddenMarks)
         }
 
+        fun inlineHeaderGroup(root: XmlElement, ownRelations: Map<String, String>, offset: Float): List<PdfBlock>? {
+            if (root.name != QName(word, "hdr")) return null
+            val host = root.elements().singleOrNull()?.takeIf { it.name == QName(word, "p") } ?: return null
+            val run = host.elements().filterNot { it.name == QName(word, "pPr") }.singleOrNull()?.takeIf {
+                it.name == QName(word, "r")
+            } ?: return null
+            val group = run.elements().filterNot { it.name == QName(word, "rPr") }.singleOrNull()
+                ?.takeIf(WordHeaderDrawingGroup::matches) ?: return null
+            source.current = run
+            check(run.one("rPr")?.elements()?.all { it.name.namespaceURI == word && it.name.localPart in setOf("noProof", "lang") } != false,
+                "Unsupported inline header group run properties")
+            val anchor = XmlElement(host.name, host.attributes, host.namespaces).also {
+                it.children.addAll(host.children.filterNot { child -> child === run })
+            }
+            val paragraph = readParagraph(anchor, ownRelations, fields = true, allowPageBreak = false)
+            source.current = host
+            check(paragraph.format.alignment == PdfAlignment.LEFT && paragraph.format.textDirection == null &&
+                unprintedBand(listOf(paragraph)) && paragraph.endDestinations.isEmpty() && !paragraph.format.pageBreakBefore &&
+                paragraph.pageOffset == null &&
+                paragraph.format.exactLineHeight == null && paragraph.minimumLineHeight == null,
+                "An inline header group requires an ordinary empty left-aligned host paragraph")
+            val drawing = WordHeaderDrawingGroup.read(group, themeColors, theme) { node, message -> source.current = node; reject(message) }
+            val left = page.margins.left + paragraph.format.leftIndent + paragraph.format.firstLineIndent
+            val top = offset + paragraph.spaceBefore
+            val advance = drawing.height + drawing.effect.bottom
+            // Word leaves six points after the occupied inline header before applying the body margin.
+            val clearance = paragraph.spaceAfter + 6f
+            source.current = group
+            check(left >= 0f && left + drawing.width + drawing.effect.right <= page.width + .001f &&
+                top >= 0f && top + advance + clearance < page.height - page.margins.bottom && advance >= 1f,
+                "Inline header group exceeds its physical page bounds")
+            val frame = drawing.frame?.let {
+                val paragraphs = it.content.elements().map { child -> readParagraph(child, ownRelations, fields = true, allowPageBreak = false) }
+                PdfTextBox(left + it.left, top + it.top, it.width, it.height, paragraphs, PdfBoxAnchor.PAGE,
+                    padding = it.padding, fill = it.fill).withVisibleTextOverflow(it.visibleTextOverflow)
+            }
+            val rules = listOfNotNull(drawing.rule?.let {
+                PdfLineDrawing(left + it.left, top + it.top, left + it.right, top + it.top,
+                    it.stroke, pageX = true, pageY = true, behindText = false)
+            })
+            val format = paragraph.format.copy(leftIndent = 0f, rightIndent = 0f, firstLineIndent = 0f, tabs = null,
+                exactLineHeight = advance, automaticLineSpacing = null)
+            return listOfNotNull(frame, paragraph.copy(spaceAfter = clearance, format = format, lines = rules))
+        }
+
         fun band(name: String, reference: XmlElement?): PdfPageBand? {
             if (reference == null) return null
             check(reference.attributes.keys.all { it.namespaceURI == word && it.localPart == "type" || it.namespaceURI == rel && it.localPart == "id" }, "Unsupported page-band reference attribute")
@@ -4652,11 +4697,12 @@ internal class NativeDocxReader(
             children(bandRoot, setOf("p", "tbl"))
             val relationshipsPart = "word/_rels/$target.rels"
             val ownRelations = if (relationshipsPart in parts) readRelations(part(relationshipsPart)) else emptyMap()
+            val offset = twips(margins.value(name))
             val legacyFooter = if (name == "footer") footerPageNumberFrames(bandRoot, ownRelations, page) else null
-            val blocks = legacyFooter?.let { listOf(it) } ?: readBlocks(bandRoot, ownRelations, true)
+            val blocks = legacyFooter?.let { listOf(it) } ?: inlineHeaderGroup(bandRoot, ownRelations, offset)
+                ?: readBlocks(bandRoot, ownRelations, true)
             source.current = margins
             activePart = provenance[margins] ?: "word/document.xml"
-            val offset = twips(margins.value(name))
             val extent = (if (name == "header") page.margins.top else page.margins.bottom) - offset
             if (extent <= 0 && unprintedBand(blocks)) return null
             val blankFooter = (blocks.singleOrNull() as? PdfParagraph)?.takeIf {

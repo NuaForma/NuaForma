@@ -246,6 +246,8 @@ A foreground frame measured from the physical page can use solid strokes or the 
 
 A qualified page-relative text box can align to the left, center or right and to the top, center or bottom of the physical page. A fixed unrotated DrawingML text box can omit its horizontal text direction, zero text rotation, or top alignment. Alignment uses the finished frame size. A stroke on an expressly aligned page edge follows the physical page crop.
 
+An inline DrawingML group in an otherwise empty header paragraph can combine a rectangular text box and a solid horizontal rule. Group scaling applies to the child coordinates. The inline height and its bottom clearance contribute to the header's occupied space.
+
 Saved chapter settings on `pgNumType` preserve decimal numbering when the requested level has no possible heading in the source. A possible heading at that level or numbering style links still require chapter-prefix support and produce a diagnostic.
 
 An unbound inline combo box in the main story prints its saved text and run styles, including a displayed placeholder. The list entries and last selection remain authoring metadata. Controls with data bindings or nontext runs remain outside this profile.
