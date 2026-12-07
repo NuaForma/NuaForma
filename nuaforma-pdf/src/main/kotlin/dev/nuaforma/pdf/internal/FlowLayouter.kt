@@ -25,6 +25,7 @@ internal object FlowLayouter {
         var after = 0f
         var explicitlyStartedPage: Int? = null
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val paragraphFrameExclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val paragraphCache = mutableMapOf<Int, MeasuredParagraph>()
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
@@ -165,8 +166,11 @@ internal object FlowLayouter {
                     checkFloatingTableOverlap(placed.top, maxOf(fitted?.box?.height ?: block.height, placed.contentHeight))
                     pages.last() += placed
                     if (block.wrap == PdfBoxWrap.TOP_BOTTOM) {
-                        exclusions.getOrPut(pages.lastIndex) { mutableListOf() } +=
-                            (placed.top - block.wrapPadding.top) to (placed.top + placed.box.height + block.wrapPadding.bottom)
+                        val interval = (placed.top - block.wrapPadding.top) to
+                            (placed.top + placed.box.height + block.wrapPadding.bottom)
+                        exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += interval
+                        if (block.anchor == PdfBoxAnchor.PARAGRAPH)
+                            paragraphFrameExclusions.getOrPut(pages.lastIndex) { mutableListOf() } += interval
                     }
                 }
                 is PdfParagraph -> {
@@ -372,15 +376,19 @@ internal object FlowLayouter {
                 is PdfTable -> {
                     if (floating[pages.lastIndex].orEmpty().any { top < it.bottom }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables beside floating images are not qualified")
                     val wrapping = wrappingTables[pages.lastIndex].orEmpty()
-                    if (exclusions[pages.lastIndex].orEmpty().any { it !in wrapping && top < it.second - .001f })
+                    val frameExclusions = exclusions[pages.lastIndex].orEmpty().filter { it !in wrapping && top < it.second - .001f }
+                    if (frameExclusions.isNotEmpty() && (block.anchoredTopOffset != null ||
+                            !paragraphFrameExclusions[pages.lastIndex].orEmpty().containsAll(frameExclusions)))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "A table next to an active wrapped frame is not qualified")
                     val measured = TableLayouter.measure(block, measurer, width, bodyPage = page)
                     TableLayouter.checkWidth(measured.table, width, page.margins.left, page.width - page.margins.left)
                     if (block.anchoredTopOffset == null) {
-                        for ((start, end) in wrapping.sortedBy { it.first }) {
+                        for ((start, end) in (wrapping + frameExclusions).sortedBy { it.first }) {
                             if (top >= end - .001f || top + measured.height <= start + .001f) continue
-                            if (measured.heights.size > 1 && top + measured.heights.first() + measured.closing <= start + .001f)
-                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables split around an anchored table are not qualified")
+                            if (measured.heights.size > 1 && top + measured.heights.first() + measured.closing <= start + .001f) {
+                                val objectType = if ((start to end) in frameExclusions) "a wrapped frame" else "an anchored table"
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables split around $objectType are not qualified")
+                            }
                             top = end
                             after = 0f
                         }

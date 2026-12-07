@@ -64,6 +64,28 @@ class PdfTextBoxAutoFitTest {
     }
 
     @Test
+    fun `ordinary tables occupy available space above or below a paragraph anchored frame`() {
+        val noMargins = PdfMargins(0f, 0f, 0f, 0f)
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(paragraph("CELL")))))
+        val table = PdfTable(listOf(260f), listOf(row), cellMargins = noMargins, border = null)
+        fun frame(offset: Float) = PdfTextBox(20f, offset, 260f, 20f, listOf(paragraph("FRAME")),
+            PdfBoxAnchor.PARAGRAPH, padding = noMargins, wrap = PdfBoxWrap.TOP_BOTTOM)
+            .withWrapPadding(PdfMargins(0f, 0f, 5f, 0f))
+        fun baseline(vararg contents: PdfBlock): Float {
+            val document = PdfDocument(page, contents.toList(), PdfFlow())
+            return DocumentLayouter.plain(document, measurer, PdfRenderControl()).pages.single().elements
+                .filterIsInstance<PositionedText>().single { it.text == "CELL" }.baseline
+        }
+
+        val normal = baseline(table)
+        assertEquals(normal, baseline(frame(30f), table), .001f)
+        assertEquals(30f, baseline(frame(5f), table) - normal, .001f)
+        val twoRows = PdfTable(listOf(260f), List(2) { row }, cellMargins = noMargins, border = null)
+        val split = assertThrows(PdfRenderException::class.java) { baseline(frame(25f), twoRows) }
+        assertEquals("Tables split around a wrapped frame are not qualified", split.message)
+    }
+
+    @Test
     fun `unwrapped fitting resolves the longest text line and rejects a frame wider than its physical page`() {
         for (width in listOf(15f, 100f)) {
             val placed = BoxLayouter.layout(frame(30f, width).withAutoFit(PdfTextBoxAutoFit.WIDTH_AND_HEIGHT), page, 0f, measurer)

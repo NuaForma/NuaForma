@@ -178,7 +178,7 @@ class PdfParagraphPaginationTest {
         assertTrue(listOf("Heading", "Merged", "FIRST", "SECOND", "THIRD").all { it in moved[1] })
     }
 
-    @Test fun `keep lines reserves all lines in the only visible merged final cell`() {
+    @Test fun `keep lines reserves a merged final cell with or without a visible neighbor`() {
         val style = PdfTextStyle("regular", 10f)
         val content = (1..5).flatMap { i -> listOf(PdfTextRun("CELL_$i", style), PdfLineBreak(style)) }.dropLast(1)
         fun table(keep: Boolean, fullWidth: Boolean, neighborText: String = "Side") = PdfTable(
@@ -197,14 +197,18 @@ class PdfParagraphPaginationTest {
         val split = pages(fillers(3) + table(keep = false, fullWidth = true))
         assertEquals(2, split.size)
         assertTrue("CELL_1" in split[0] && "CELL_5" in split[1])
-        for (source in listOf(table(keep = true, fullWidth = true), table(keep = true, fullWidth = false, neighborText = " "))) {
+        val keptTables = listOf(table(keep = true, fullWidth = true),
+            table(keep = true, fullWidth = false, neighborText = " "), table(keep = true, fullWidth = false))
+        for ((index, source) in keptTables.withIndex()) {
             val kept = pages(fillers(3) + source)
             assertEquals(2, kept.size)
             assertFalse("CELL_" in kept[0])
             assertTrue((1..5).all { "CELL_$it" in kept[1] })
+            if (index == keptTables.lastIndex) {
+                assertFalse("Side" in kept[0])
+                assertTrue("Side" in kept[1])
+            }
         }
-        val partialSpan = assertThrows(PdfRenderException::class.java) { pages(listOf(table(keep = true, fullWidth = false))) }
-        assertEquals("Paragraph pagination rules inside table cells are not qualified", partialSpan.message)
     }
 
     @Test fun `a fixed one-row nested table is kept whole only while it fits in place`() {
