@@ -542,6 +542,9 @@ internal class NativeDocxReader(
             settings.one("defaultTabStop")?.let { node -> attributes(node, setOf("val")); twips(node.value("val")) }
         } ?: 36f
         check(defaultTabInterval in 1f..14_400f, "Invalid default tab interval")
+        val tableFormulas by lazy {
+            WordTableFormulas(body, decimalSeparator, context, { source.current = it }, ::reject)
+        }
         val stylesRoot = if (minimalPackage) null else part("word/styles.xml")
         stylesRoot?.let {
             check(it.name.namespaceURI == word && it.name.localPart == "styles", "Unsupported styles root")
@@ -988,11 +991,18 @@ internal class NativeDocxReader(
                         val resultFace = if (target == null) face.copy(bold = true) else face
                         return textRuns(PdfTextRun(number, textStyle(resultFace), navigation), resultFace)
                     }
-                    val staticValue = if (instruction.kind == "STYLEREF") {
-                        check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),
-                            "Style references require a page band")
-                        staticStyleReference(requireNotNull(instruction.argument), run)
-                    } else staticFields.resolve(instruction)
+                    val staticValue = when (instruction.kind) {
+                        "STYLEREF" -> {
+                            check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),
+                                "Style references require a page band")
+                            staticStyleReference(requireNotNull(instruction.argument), run)
+                        }
+                        "TABLE_FORMULA" -> {
+                            check(bodyCell && !fields && currentNoteKind == null, "Table formulas require an ordinary body table")
+                            tableFormulas.render(run)
+                        }
+                        else -> staticFields.resolve(instruction)
+                    }
                     if (staticValue == "") return emptyList()
                     val style = textStyle(face)
                     staticValue?.let { value ->

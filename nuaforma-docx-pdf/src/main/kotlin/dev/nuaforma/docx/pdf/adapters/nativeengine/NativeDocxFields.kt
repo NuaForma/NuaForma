@@ -22,6 +22,7 @@ internal object NativeDocxFields {
 
     fun instruction(text: String, fail: (String) -> Nothing): Instruction {
         if (text.length !in 1..2_048 || text.any { it.isISOControl() && !it.isWhitespace() }) fail("Invalid field instruction")
+        if (WordTableFormulas.isFormula(text)) return Instruction("TABLE_FORMULA")
         val tokens = mutableListOf<String>()
         val quotations = mutableListOf<Boolean>()
         var index = 0

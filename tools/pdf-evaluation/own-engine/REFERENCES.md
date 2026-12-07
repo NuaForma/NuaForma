@@ -30,3 +30,12 @@ Heading levels, contents/entry roles, caption labels and known figure/table asso
 The engine-only golden suite adds one two-page contents/reference fixture, visually reviewed using PDFBox and independent Poppler. All twenty existing pages, their inventory rows and font/logo inputs are byte-identical. The new tests retain actual-PDF text, links, target pages and embedded-font assertions, and registered-provider tests validate all four current PDF profiles independently (sixteen PDFs / forty-eight pages, including twelve archival files).
 
 Playground and REST use the existing provider without new controls or contract changes; no transport, publication, release, site or deployment change is needed. Field grammar follows Microsoft's primary documentation for [SEQ](https://support.microsoft.com/en-us/word/field-codes-seq-sequence-field), [REF](https://support.microsoft.com/en-us/word/field-codes-ref-field), [PAGEREF](https://support.microsoft.com/en-us/word/field-codes-pageref-field) and [TOC](https://support.microsoft.com/en-us/word/field-codes-toc-table-of-contents-field), within the explicitly qualified subset above.
+
+Native table fields recalculate `SUM` and `PRODUCT` over the nearest
+consecutive numeric cells to the left or above, and can add two explicit cell
+references within the same rectangular body table. Values come from the bound
+cells. A field's saved result supplies formatting only. An explicit decimal
+or currency picture uses the DOCX decimal separator. Word controls cover
+leading nonnumeric cells, interruptions in a run of numbers, empty inputs and
+chained calculations. The PDF/A-3b field tests also check circular references
+and preserve field diagnostics at the original Word marker.
