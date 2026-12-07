@@ -235,6 +235,9 @@ Selected 0.5.0-alpha.4 [font family identity qualification](../docs/font-family-
 
 Unrotated DrawingML text boxes can use Word shape autofit. Wrapped text adjusts the height while retaining the specified width. Unwrapped text adjusts both dimensions. The final shape and contents must fit on the physical page.
 
+A square-wrapped frame at either text margin can use height-only autofit. A saved margin-relative height percentage in this case leaves the measured text height in control.
+
+
 A narrow profile admits direction properties on ordinary nonprinting header tabs and paragraph marks when the ordinary and complex-script faces and sizes match. The check runs after template evaluation. Visible text still follows the native script and direction checks.
 
 Ordinary modern Word body and table-cell paragraphs use the visible runs to measure automatic or minimum line spacing. Empty paragraphs and soft line breaks retain their paragraph-mark metrics.

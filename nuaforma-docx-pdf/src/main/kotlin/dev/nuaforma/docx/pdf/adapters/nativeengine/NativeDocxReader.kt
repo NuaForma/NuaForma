@@ -3812,7 +3812,11 @@ internal class NativeDocxReader(
             }
             val relativeSideWidth = firstSquareFrame && relativeSizes.singleOrNull()?.let { it.horizontal && it.reference == "margin" } == true &&
                 autoFit == null && rotation == 0f && one(anchor, wp, "positionH").attribute("", "relativeFrom") == "margin"
-            if (relativeSizes.isNotEmpty() && !relativeSideWidth) {
+            // Height-only autofit measures the printed text independently of the saved relative height.
+            val savedAutofitHeight = square != null && bodyOwner != null && autoFit == PdfTextBoxAutoFit.HEIGHT && rotation == 0f &&
+                relativeSizes.singleOrNull()?.let { !it.horizontal && it.reference == "margin" } == true &&
+                one(anchor, wp, "positionV").attribute("", "relativeFrom") == "paragraph"
+            if (relativeSizes.isNotEmpty() && !relativeSideWidth && !savedAutofitHeight) {
                 source.current = anchor
                 val positionH = one(anchor, wp, "positionH")
                 val positionV = one(anchor, wp, "positionV")
@@ -3825,7 +3829,7 @@ internal class NativeDocxReader(
             val storedWidth = numeric(extent.attribute("", "cx")) / 12700
             val storedHeight = numeric(extent.attribute("", "cy")) / 12700
             val width = relativeSizes.singleOrNull { it.horizontal }?.limit(page)?.toFloat() ?: storedWidth
-            val height = relativeSizes.singleOrNull { !it.horizontal }?.limit(page)?.toFloat() ?: storedHeight
+            val height = relativeSizes.singleOrNull { !it.horizontal && !savedAutofitHeight }?.limit(page)?.toFloat() ?: storedHeight
 
             if (marginFrame) {
                 val positionH = one(anchor, wp, "positionH")
@@ -3933,7 +3937,7 @@ internal class NativeDocxReader(
             }
             val owner = bodyOwner?.takeIf { (reference == "paragraph" || fixedPageSideWrap) && !fields &&
                 (wrapped == null || sideWrap) && rotation == 0f &&
-                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && (relativeSizes.isEmpty() || relativeSideWidth) }
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || wrapped != null || owner != null ||
                     firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
@@ -3970,9 +3974,9 @@ internal class NativeDocxReader(
                 val forwardOwnerWrap = bodySpaceBefore == 0f || bodyOwner != null && top >= padding.top
                 val fullWidth = square != null && isolatedBodyFrame && forwardOwnerWrap && wrapLeft <= page.margins.left + .01f &&
                     wrapRight >= page.width - page.margins.right - .01f
-                val fitsHeight = autoFit == null || rightWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
+                val fitsHeight = autoFit == null || sideWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
                 check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) &&
-                    (relativeSizes.isEmpty() || relativeSideWidth) &&
+                    (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) &&
                     pageAlignment == null && exterior.top == 0f &&
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideWrap),
                     if (square != null) "Square-wrapped text frames must reach a text-area margin"

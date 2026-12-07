@@ -324,6 +324,15 @@ class NativeTextFramePlacementTest {
         assertEquals(50f, left.left, .001f)
         assertEquals(PdfBoxWrap.BOTH, left.wrap)
         assertNotNull(left.anchorParagraphId)
+        val savedHeight = """<wp14:sizeRelV xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin"><wp14:pctHeight>20000</wp14:pctHeight></wp14:sizeRelV>"""
+        for ((anchor, x) in listOf(automatic to 390f, automatic.replace("4953000", "635000") to 50f)) {
+            val original = read(payloadFor(anchor))
+            val restored = read(payloadFor(anchor.replace("</wp:anchor>", "$savedHeight</wp:anchor>")))
+            assertEquals(PdfTextBoxAutoFit.HEIGHT, restored.autoFit)
+            assertEquals(original.height, restored.height, .001f)
+            assertEquals(x, restored.left, .001f)
+            assertEquals(original.wrapPadding, restored.wrapPadding)
+        }
         val tightNearRight = read(payloadFor(cutout.replace("<wp:posOffset>4953000</wp:posOffset>", "<wp:posOffset>4445000</wp:posOffset>")))
         assertEquals(350f, tightNearRight.left, .001f)
         assertEquals(PdfBoxWrap.BOTH, tightNearRight.wrap)
