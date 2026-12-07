@@ -331,16 +331,25 @@ internal object PageLayouter {
                                 } ?: PdfTextRun(fragment.text, requireNotNull(fragment.style))
                             }
                             val tabbedPicture = lineRuns.filterIsInstance<PdfImageRun>().singleOrNull()?.takeIf {
-                                line.size > 1 && line.all { fragment ->
+                                line.any { it.tab != null } && line.all { fragment ->
                                     val tab = fragment.tab
                                     fragment.image != null || tab != null && fragment.navigation == null && !fragment.decoration &&
-                                        !tab.style.underline && !tab.style.strikethrough && tab.style.background == null
+                                        !tab.style.underline && !tab.style.strikethrough && tab.style.background == null ||
+                                        tab == null && fragment.text.isNotEmpty() && fragment.text.all { it == ' ' } &&
+                                        fragment.navigation == null && !fragment.decoration && fragment.style?.let { style ->
+                                            !style.underline && !style.strikethrough && style.background == null &&
+                                                style.runBorder == null && style.baselineShift == 0f
+                                        } == true
                                 }
                             }
                             val metricRuns = if (tabbedPicture == null) lineRuns else listOf(tabbedPicture)
                             val lineParagraph = block.copy(runs = metricRuns, listLabel = block.listLabel.takeIf { firstLine })
+                            val measuredLine = if (lineRuns.singleOrNull() is PdfHorizontalRuleRun && block.minimumLineStyle == null) {
+                                // An object by itself uses the bottom of the paragraph mark's line box.
+                                lineParagraph.withMinimumLineStyle(block.paragraphMarkStyle ?: block.runs.filterIsInstance<PdfTextRun>().firstOrNull()?.style)
+                            } else lineParagraph
                             val tabFont = if (tabbedPicture == null) null else line.firstNotNullOf { it.tab?.style }
-                            naturalLineBox(lineParagraph, measurer, allowMixed = true, tabbedPictureFont = tabFont)
+                            naturalLineBox(measuredLine, measurer, allowMixed = true, tabbedPictureFont = tabFont)
                         } else null
                         val lineStart = elements.size
                         val metricLine = if (automatic != null) line.filter { it.image != null || it.vector != null ||
@@ -366,7 +375,9 @@ internal object PageLayouter {
                             block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                         if (!deferInkBounds && baseline - ascent < page.margins.top - 0.01f) overflow("Line ascent exceeds space above baseline", ascent, baseline - page.margins.top)
                         if (!deferInkBounds && baseline + descent > bottom + 0.01f) overflow("Line descent exceeds space below baseline", descent, bottom - baseline)
-                        val remaining = availableWidth() - lineWidth
+                        val remaining = (availableWidth() - lineWidth).let { remaining ->
+                            if (line.singleOrNull()?.vector is PdfHorizontalRuleRun) maxOf(0f, remaining) else remaining
+                        }
                         val prefix = markerText.orEmpty().length + if (markerText.isNullOrEmpty() || label.suffix == PdfListSuffix.NOTHING) 0 else 1
                         if (firstLine && label != null && !markerText.isNullOrEmpty() && !deferredListLabel) {
                             val markerX = page.margins.left + area().left + markerLeft
@@ -414,7 +425,9 @@ internal object PageLayouter {
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {
                             if (fragment.lineBreak != null) continue
                             val extra = stretch[fragmentIndex] * extraPerSpace
-                            if (fragment.vector != null) elements += PositionedVector(fragment.vector, x, baseline - fragment.vector.advanceHeight)
+                            val vector = fragment.vector
+                            if (vector is PdfHorizontalRuleRun) elements += PositionedStroke(x, baseline, x + vector.width, baseline, vector.stroke)
+                            else if (vector != null) elements += PositionedVector(vector, x, baseline - vector.advanceHeight)
                             else if (fragment.image != null) elements += PositionedImage(fragment.image,
                                 x + (fragment.imagePadding?.left ?: 0f), baseline - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),
                                 requiresPhysicalBounds = deferInkBounds || fragment.imagePadding?.let { it != PdfMargins(0f, 0f, 0f, 0f) } == true || fragment.imageClipToLine,
@@ -793,6 +806,10 @@ internal object PageLayouter {
                             block.runs.singleOrNull() is PdfImageRun && block.endDestinations.isEmpty() &&
                             label == null && lineArea == null && format.alignment == PdfAlignment.LEFT &&
                             format.rightIndent == 0f && line.isEmpty() && spaces.isEmpty()
+                        val leadingRule = word.singleOrNull()?.vector as? PdfHorizontalRuleRun
+                        val ruleWithinPage = leadingRule != null && firstLine && line.isEmpty() && spaces.isEmpty() &&
+                            label == null && lineArea == null && rightMarginAllowance > 0f &&
+                            wordWidth <= width + rightMarginAllowance - lineLeft() + .001f
                         if (oversizedWord && bodyPicture) {
                             val pageWidth = width + rightMarginAllowance - lineLeft()
                             if (wordWidth > pageWidth + .001f)
@@ -820,7 +837,7 @@ internal object PageLayouter {
                             }
                             continue
                         }
-                        if (!bodyPicture) {
+                        if (!bodyPicture && !ruleWithinPage) {
                             if (!movesToNextLine && exceedsRoom)
                                 overflow(if (inlineImage == null) "Word and leading spaces exceed line width" else "Inline image exceeds line width",
                                     spaceWidth + wordWidth, availableWidth())

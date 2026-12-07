@@ -149,29 +149,7 @@ internal object WordHeaderDrawingGroup {
                         valid(it, it.attributes.isEmpty() && it.children.isEmpty(), "Unsupported grouped header line metadata")
                     }
                     shape.child(wsp, "style")?.let { style ->
-                        outline(style, a, setOf("lnRef", "fillRef", "effectRef", "fontRef"))
-                        valid(style, style.attributes.isEmpty() && style.elements().all { ref ->
-                            val expected = when (ref.name.localPart) {
-                                "lnRef" -> "1"; "fontRef" -> "minor"; else -> "0"
-                            }
-                            ref.attributes == mapOf(QName("idx") to expected) && ref.elements().singleOrNull()?.let { color ->
-                                color.name == QName(a, "schemeClr") && color.attributes == mapOf(QName("val") to
-                                    if (ref.name.localPart == "fontRef") "tx1" else "accent1") && color.children.isEmpty()
-                            } == true
-                        }, "Unsupported grouped header line style reference")
-                        if (style.child(a, "lnRef") != null) {
-                            val themeLine = themeDefinition?.child(a, "themeElements")?.child(a, "fmtScheme")
-                                ?.child(a, "lnStyleLst")?.elements()?.firstOrNull()
-                            valid(style, themeLine?.name == QName(a, "ln") &&
-                                themeLine.attribute("", "cap") in setOf(null, "flat") &&
-                                themeLine.attribute("", "cmpd") in setOf(null, "sng") &&
-                                themeLine.attribute("", "algn") in setOf(null, "ctr") &&
-                                themeLine.elements().all {
-                                    it.name == QName(a, "solidFill") ||
-                                        it.name == QName(a, "prstDash") && it.attributes == mapOf(QName("val") to "solid") &&
-                                        it.elements().isEmpty()
-                                }, "Unsupported inherited grouped header line stroke")
-                        }
+                        requireNeutralWordLineStyle(style, themeDefinition, reject)
                     }
                     val line = child(properties, a, "ln")
                     valid(line, line.attributes.keys == setOf(QName("w")) && line.elements().singleOrNull()?.name == QName(a, "solidFill"),

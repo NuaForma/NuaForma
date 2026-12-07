@@ -8,6 +8,14 @@ sealed interface PdfInlineVector : PdfInline {
     val advanceHeight: Float
 }
 
+/** An opaque horizontal stroke on the text baseline, measured in points. */
+data class PdfHorizontalRuleRun(val width: Float, val stroke: PdfLineStroke) : PdfInlineVector {
+    init { require(width.isFinite() && width in .1f..1000f) { "Invalid inline rule width" } }
+
+    override val advanceWidth: Float get() = width
+    override val advanceHeight: Float get() = 0f
+}
+
 /** Atomic inline opaque vector. Size is in points; the bottom edge sits on the text baseline. */
 data class PdfVectorRun(
     val vector: PdfVector,
@@ -56,6 +64,7 @@ data class PdfCellRectangle(
 internal fun PdfInlineVector.controlPoints(): Int = when (this) {
     is PdfVectorRun -> vector.paths.sumOf { it.points.size }
     is PdfRectangleRun -> 4
+    is PdfHorizontalRuleRun -> 2
 }
 
 /** Bounded opaque polylines with round caps/joins; independent of template and provider contracts. */

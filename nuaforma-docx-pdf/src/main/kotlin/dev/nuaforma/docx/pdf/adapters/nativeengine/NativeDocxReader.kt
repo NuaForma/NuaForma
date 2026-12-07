@@ -1259,6 +1259,14 @@ internal class NativeDocxReader(
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
                             "Navigation or text decorations on inline vectors are not qualified")
                         vectorReader.read(item)
+                    } else if (fields && !tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
+                        WordInlineHorizontalRule.matches(item)) {
+                        check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
+                            "Navigation or text decorations on inline rules are not qualified")
+                        WordInlineHorizontalRule.read(item, theme, themeColors) { origin, message ->
+                            source.current = origin
+                            throw source.failure(message, provenance[origin] ?: activePart)
+                        }
                     } else if (lineReader.isLine(item)) {
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on drawn lines is not qualified")
                         check(lineDrawings.size < 32, "Paragraph line budget exceeded")
@@ -1415,7 +1423,27 @@ internal class NativeDocxReader(
                         markStyle != null && markStyle.baselineShift == 0f && it.style.fontId == markStyle.fontId &&
                         it.style.additionalLineLeading == markStyle.additionalLineLeading
                 }
+            val afterLeadingSpace = if (fields && !tableCell && printedRuns.lastOrNull() is PdfImageRun) printedRuns.dropWhile { inline ->
+                inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
+                    !inline.style.underline && !inline.style.strikethrough && inline.style.background == null &&
+                    inline.style.runBorder == null && inline.style.baselineShift == 0f
+            } else emptyList()
+            val pageBandTabbedPicture = fields && !tableCell && geometry.alignment == PdfAlignment.LEFT &&
+                geometry.direction == null && geometry.line == null && geometry.minimum == null &&
+                geometry.automatic?.multiple in setOf(1f, 1.15f, 1.5f) && geometry.left == 0f && geometry.right == 0f && geometry.first == 0f &&
+                lineDrawings.isEmpty() && contents == null && listEntry == null && afterLeadingSpace.size in 2..9 &&
+                afterLeadingSpace.last() is PdfImageRun && afterLeadingSpace.dropLast(1).all {
+                    it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null &&
+                        it.style.runBorder == null && it.style.baselineShift == 0f
+                } && geometry.tabStops.all { it.alignment != PdfTabAlignment.DECIMAL && it.leader == PdfTabLeader.NONE }
             val content = if (twoFooterPictures) printedRuns.take(2) else printedRuns
+            check(!fields || content.none { it is PdfHorizontalRuleRun } ||
+                content.size == 2 && content.first() is PdfHorizontalRuleRun && content.last() is PdfPageNumber &&
+                geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT) && geometry.direction == null &&
+                geometry.line == null && geometry.minimum == null && geometry.automatic?.multiple in setOf(1f, 1.15f, 1.5f) &&
+                geometry.left == 0f && geometry.right == 0f && geometry.first == 0f &&
+                geometry.borders == null && geometry.background == null && lineDrawings.isEmpty() && listEntry == null && contents == null,
+                "An inline footer rule requires a plain paragraph with a page number")
             // A trailing unpainted space has no horizontal advance here, but its font can set a taller line.
             val pictureLineStyle = if (twoFooterPictures) listOfNotNull(markStyle, (printedRuns.getOrNull(2) as? PdfTextRun)?.style)
                 .maxByOrNull { it.size } ?: textStyle(base) else null
@@ -1439,7 +1467,7 @@ internal class NativeDocxReader(
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
                 }
             check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak ||
-                ordinaryInlinePictureWithText || fitsTabbedPicture || twoFooterPictures,
+                ordinaryInlinePictureWithText || fitsTabbedPicture || twoFooterPictures || pageBandTabbedPicture,
                 "Mixed image/text paragraphs are outside the proof profile")
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||

@@ -416,7 +416,7 @@ Plain trailing default tabs keep their advances on a single right-aligned text l
 A plain-text control in a header or footer text frame can retain its saved formatting when the stored text exactly matches the package's built-in document title. A stale title or an unverifiable source produces a diagnostic at the binding.
 Qualified one-row header and footer tables retain their top rule and empty spacer cells. A bare note label in a page band is rendered as a literal one, as Word displays it.
 
-A standalone inline picture in a header or footer paragraph can retain one terminal soft line break, including in supported page-band table cells. Adjacent text still requires a separate paragraph.
+A standalone inline picture in a header or footer paragraph can retain one terminal soft line break, including in supported page-band table cells. A page-band paragraph can use ordinary tabs to position its only inline picture. An inline horizontal footer line can share a plain paragraph with a page number. It moves to the preceding line when their combined width exceeds the line width.
 
 Legacy footer PAGE frames can preserve a center- or right-aligned number, or both, on the line anchored by a following empty paragraph. Their tab positions use the page margins, independent of the empty paragraph’s right indentation.
 

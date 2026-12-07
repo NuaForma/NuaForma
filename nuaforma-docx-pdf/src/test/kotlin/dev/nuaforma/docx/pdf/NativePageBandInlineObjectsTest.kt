@@ -1,0 +1,123 @@
+package dev.nuaforma.docx.pdf
+
+import dev.nuaforma.contracts.GenerationException
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.awt.Color
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.nio.file.Path
+import javax.imageio.ImageIO
+
+class NativePageBandInlineObjectsTest {
+    @TempDir lateinit var temporary: Path
+
+    @Test
+    fun `a footer rule shares the page number baseline or moves one line above it`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
+        fun observe(width: Int): Pair<NativeWordFeatureSupport.Position, Pair<Int, Int>?> {
+            val footer = """<w:p><w:pPr><w:jc w:val="right"/></w:pPr>${if (width > 0) rule(width) else ""}$field</w:p>"""
+            val rendered = try { support.generate(source(footer = footer), "standard") }
+            catch (error: GenerationException) { throw AssertionError("Footer rule $width: ${error.diagnostics}", error) }
+            Loader.loadPDF(rendered).use { pdf ->
+                val marker = support.positions(pdf, Regex("1")).getValue("1")
+                if (width == 0) return marker to null
+                val raster = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                return marker to findInk(raster) { it.red > 200 && it.green in 95..170 && it.blue < 60 }
+            }
+        }
+        val (baseline, _) = observe(0)
+        val (besideMarker, shortRule) = observe(160)
+        val (beneathRule, longRule) = observe(485)
+        assertEquals(baseline, besideMarker)
+        assertEquals(baseline, beneathRule)
+        assertEquals(baseline.y, requireNotNull(shortRule).second / 2f, 1f)
+        assertEquals(72f, requireNotNull(longRule).first / 2f, .5f)
+        assertTrue(longRule.second / 2f in baseline.y - 15f..baseline.y - 8f)
+        val rotated = rule(160).replace("<a:xfrm>", """<a:xfrm rot="60000">""")
+        assertThrows(GenerationException::class.java) { support.generate(source(footer = "<w:p>$rotated$field</w:p>"), "standard") }
+    }
+
+    @Test
+    fun `an inline header logo follows its saved right tab`() {
+        val support = NativeWordFeatureSupport(temporary)
+        fun observe(stop: Int): Pair<Int, Int> {
+            val header = """<w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="3500"/><w:tab w:val="right" w:pos="$stop"/></w:tabs></w:pPr>
+                <w:r><w:t xml:space="preserve"> </w:t></w:r><w:r><w:tab/></w:r><w:r><w:tab/></w:r>$picture</w:p>"""
+            Loader.loadPDF(support.generate(source(header = header), "standard")).use { pdf ->
+                return findInk(PDFRenderer(pdf).renderImageWithDPI(0, 144f)) { it.blue > 200 && it.red < 30 }
+            }
+        }
+        val first = observe(8800)
+        val second = observe(8400)
+        assertEquals(72f + 440f - 96f, first.first / 2f, .5f)
+        assertEquals(20f, (first.first - second.first) / 2f, .5f)
+        assertEquals(18f, first.second / 2f, .5f)
+        assertEquals(first.second, second.second)
+    }
+
+    private fun findInk(image: BufferedImage, matches: (Color) -> Boolean): Pair<Int, Int> {
+        for (y in 0 until image.height) for (x in 0 until image.width) {
+            if (matches(Color(image.getRGB(x, y)))) return x to y
+        }
+        error("Expected coloured page-band object")
+    }
+
+    private fun rule(width: Int): String {
+        val extent = "cx=\"${width * 12700}\" cy=\"0\""
+        return """<w:r><w:drawing><wp:inline><wp:extent $extent/><wp:docPr id="2" name="Rule"/>
+            <a:graphic><a:graphicData uri="$wps"><wps:wsp><wps:cNvCnPr/><wps:spPr>
+            <a:xfrm><a:off x="0" y="0"/><a:ext $extent/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>
+            <a:ln w="19050"><a:solidFill><a:srgbClr val="F68220"/></a:solidFill></a:ln>
+            </wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"""
+    }
+
+    private fun source(header: String? = null, footer: String? = null): ByteArray {
+        val parts = PdfFixture.parts()
+        val overrides = mutableListOf<String>()
+        val links = mutableListOf<String>()
+        val refs = mutableListOf<String>()
+        for ((band, local, content) in listOf(Triple("header", "hdr", header), Triple("footer", "ftr", footer))) {
+            if (content == null) continue
+            val name = "${band}1.xml"
+            overrides += """<Override PartName="/word/$name" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.$band+xml"/>"""
+            links += """<Relationship Id="$band" Type="$rel/$band" Target="$name"/>"""
+            refs += """<w:${band}Reference w:type="default" r:id="$band"/>"""
+            parts["word/$name"] = """<w:$local $namespaces>$content</w:$local>""".toByteArray()
+        }
+        if (header != null) {
+            val image = BufferedImage(16, 8, BufferedImage.TYPE_INT_RGB)
+            for (x in 0 until image.width) for (y in 0 until image.height) image.setRGB(x, y, Color.BLUE.rgb)
+            parts["word/media/logo.png"] = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+            parts["word/_rels/header1.xml.rels"] = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="logo" Type="$rel/image" Target="media/logo.png"/></Relationships>""".toByteArray()
+            overrides += """<Default Extension="png" ContentType="image/png"/>"""
+        }
+        fun rewrite(name: String, edit: (String) -> String) { parts[name] = edit(parts.getValue(name).decodeToString()).toByteArray() }
+        rewrite("[Content_Types].xml") { it.replace("</Types>", overrides.joinToString("") + "</Types>") }
+        rewrite("word/_rels/document.xml.rels") { it.replace("</Relationships>", links.joinToString("") + "</Relationships>") }
+        rewrite("word/styles.xml") { it.replace("DejaVu Sans", "Liberation Sans") }
+        rewrite("word/document.xml") { it.replace("<w:document ", "<w:document xmlns:r=\"$rel\" ")
+            .replace("<w:sectPr>", "<w:sectPr>${refs.joinToString("")}")
+            .replace("<w:pgMar ", "<w:pgMar w:header=\"360\" w:footer=\"360\" ")
+            .replace("Hello {name}", "Body text") }
+        return PdfFixture.zip(parts)
+    }
+
+    private companion object {
+        const val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+        val namespaces = """xmlns:w="${PdfFixture.W}" xmlns:r="$rel" xmlns:wps="$wps" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""" + '"'
+        val picture = """<w:r><w:drawing><wp:inline><wp:extent cx="1219200" cy="609600"/><wp:docPr id="1" name="Logo"/>
+          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>
+          <pic:nvPicPr><pic:cNvPr id="1" name="Logo"/><pic:cNvPicPr/></pic:nvPicPr>
+          <pic:blipFill><a:blip r:embed="logo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+          <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1219200" cy="609600"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"""
+    }
+}
