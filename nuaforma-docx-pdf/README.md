@@ -288,7 +288,7 @@ A qualified Word page reference within its own internal hyperlink resolves to th
 
 Fixed flat body tables with one solid color can use different qualified direct cell-border widths.
 
-A background header picture can retain a closed tight wrapping contour that sits wholly above the body. Other kinds of shaped wrapping require separate qualification.
+A background header picture can retain a closed tight wrapping contour that sits wholly above the body. In a single otherwise empty header paragraph, one or two such pictures can use negative paragraph-relative vertical offsets, measured from the start of the header. An unlinked picture wholly beyond the right edge of the page is omitted. Other kinds of shaped wrapping require separate qualification.
 An otherwise empty header can retain one foreground picture with top-and-bottom wrapping. Its lower edge, vertical clearance and the anchor paragraph's line height determine the starting position of the body text.
 
 Qualified fixed table cells can suppress the end mark while retaining visible text and ordinary tab layout.

@@ -72,6 +72,41 @@ class WordFloatingBandsTest {
         return NativeDocxPdfProvider(NativePdfConfiguration(fonts, validator))
     }
 
+    @Test
+    fun `a blank header preserves its visible tight picture and clips a fully off-page copy`() {
+        val entries = parts(resource("/word-compatibility/a4/source.docx"))
+        val part = "word/header1.xml"
+        val original = entries.getValue(part).decodeToString()
+        val inline = requireNotNull(Regex("<wp:inline[^>]*>.*?</wp:inline>", RegexOption.DOT_MATCHES_ALL).find(original)).value
+        val root = original.substringBefore("<w:p")
+        val bodyPart = "word/document.xml"
+        entries[bodyPart] = entries.getValue(bodyPart).decodeToString()
+            .replace("""w:header="0"""", """w:header="600"""").toByteArray()
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="21600" y="0"/><wp:lineTo x="21600" y="21600"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        fun run(x: Int, y: Int, id: Int): String {
+            val drawing = anchor(inline.replace("""cy="635000"""", """cy="381000""""), x, y, id)
+                .replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"column\"")
+                .replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+                .replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+                .replace("<wp:wrapNone/>", contour)
+            return "<w:r><w:drawing>$drawing</w:drawing></w:r>"
+        }
+        fun read(visibleY: Int): PdfDocument {
+            entries[part] = ("$root<w:p>" + run(320, visibleY, 1001) + run(700, -8, 1004) + "</w:p></w:hdr>").toByteArray()
+            return NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+        }
+        val document = read(-9)
+        val header = requireNotNull(document.flow?.header)
+        val picture = header.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(document.page.margins.left + 320f, picture.left, .001f)
+        assertEquals(header.offset - 9f, picture.top, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+        assertEquals(PdfImageWrap.NONE, picture.wrap)
+        assertThrows(NativeDocxReadException::class.java) { read(49) }
+    }
+
     private fun standardPdf(bytes: ByteArray, provider: NativeDocxPdfProvider): ByteArray {
         val output = ByteArrayOutputStream()
         provider.generate(GenerationRequest(bytes.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX),

@@ -1793,7 +1793,8 @@ internal class NativeDocxReader(
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
             footer: Boolean = false, trailingPicturePair: Boolean = false,
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
-            isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false): PdfAnchoredImage {
+            isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
+            headerPictureOrigin: Float? = null): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -1910,11 +1911,17 @@ internal class NativeDocxReader(
             }
 
             val savedLeft = offset("positionH", true).first
-            val vertical = offset("positionV", false)
+            val savedVertical = offset("positionV", false)
             val wraps = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart.startsWith("wrap") }
             check(wraps.size == 1, "Unsupported image wrapping geometry")
             val wrap = wraps.single()
             source.current = wrap
+            val tightHeaderPicture = headerPictureOrigin != null && pageBand && !cellRelative && renderedSize == null &&
+                sourceOrder.layer == PdfDrawingLayer.BACKGROUND && wrap.name == QName(wp, "wrapTight") &&
+                one("positionH").attribute("", "relativeFrom") == "column" &&
+                listOf("positionH", "positionV").all { one(it).elements().single().name == QName(wp, "posOffset") }
+            val vertical = if (tightHeaderPicture && savedVertical.second == PdfBoxAnchor.PARAGRAPH)
+                (savedVertical.first + requireNotNull(headerPictureOrigin)) to PdfBoxAnchor.PAGE else savedVertical
             val topBottomHeader = isolatedHeaderPicture && wrap.name.localPart == "wrapTopAndBottom" &&
                 renderedSize == null && vertical.second == PdfBoxAnchor.PARAGRAPH && sourceOrder.layer == PdfDrawingLayer.FOREGROUND
             val tightContour = wrap.name.localPart == "wrapTight"
@@ -1941,7 +1948,7 @@ internal class NativeDocxReader(
                     bodyContour -> PdfImageWrap.BOTH
                     unprintedTailContour -> PdfImageWrap.NONE
                     else -> {
-                        check(isolatedHeaderPicture && vertical.second == PdfBoxAnchor.PAGE &&
+                        check((isolatedHeaderPicture || tightHeaderPicture) && vertical.second == PdfBoxAnchor.PAGE &&
                             sourceOrder.layer == PdfDrawingLayer.BACKGROUND,
                             "Tight image wrapping requires an isolated header picture or a qualified unprinted body tail")
                         val edge = WordImageWrapContour.bottom(wrap) { origin, message -> source.current = origin; reject(message) }
@@ -1949,6 +1956,8 @@ internal class NativeDocxReader(
                         val distance = number(anchor.attribute("", "distB") ?: "0") / 12700
                         check(vertical.first + height * edge + distance <= page.margins.top + .001f,
                             "Tight header image contour extends below the body margin")
+                        if (tightHeaderPicture) check(vertical.first >= 0f && vertical.first + height <= page.margins.top + .001f,
+                            "A tight picture in an empty header must remain above the body margin")
                         PdfImageWrap.NONE
                     }
                 }
@@ -2094,7 +2103,8 @@ internal class NativeDocxReader(
             }
             val fitsWidth = horizontal >= 0f && horizontal + converted.width <= page.width + .001f
             val fitsHeight = !pageFixed || vertical.first >= 0f && vertical.first + converted.height <= page.height + .001f
-            val bounds = if (fitsWidth && fitsHeight) {
+            val hiddenHeaderPicture = tightHeaderPicture && link == null && horizontal >= page.width && fitsHeight
+            val bounds = if (fitsWidth && fitsHeight || hiddenHeaderPicture) {
                 Triple(converted, horizontal, vertical.first)
             } else {
                 source.current = anchor
@@ -4982,7 +4992,7 @@ internal class NativeDocxReader(
                 .withBackgroundPath(group.path).withDrawingOrder(group.order).withVisibleTextOverflow(true)
         }
 
-        fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
+        fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean, headerOffset: Float? = null): List<PdfBlock> {
             fun unprintedTail(block: PdfBlock, syntheticMark: Boolean = false): Boolean = block is PdfParagraph && block.background == null &&
                 block.endDestinations.isEmpty() && block.borders == null && block.lines.isEmpty() &&
                 block.anchoredImages.isEmpty() && block.contents == null && block.listLabel == null &&
@@ -5206,12 +5216,19 @@ internal class NativeDocxReader(
                                         next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") })
                             }
                         val borders = paragraph.borders.takeUnless { isolatedCoverFrame && it == PdfParagraphBorders() }
-                        val anchoredImages = images.map {
+                        val localHeaderOrigin = headerOffset?.takeIf {
+                            firstHeaderParagraph && root.elements().size == 1 && images.size in 1..2 &&
+                                boxes.isEmpty() && marks.isEmpty() &&
+                                unprintedBand(listOf(paragraph)) && paragraph.spaceBefore == 0f &&
+                                images.all { image -> anchorWithWrap(image, "wrapTight") != null }
+                        }
+                        val anchoredImages = images.mapNotNull {
                             val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame) && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && (borders == null || borders == PdfParagraphBorders())
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
-                                isolatedFooterPicture = isolatedFooterPicture, firstMarginPicture = firstMarginPicture &&
+                                isolatedFooterPicture = isolatedFooterPicture, headerPictureOrigin = localHeaderOrigin,
+                                firstMarginPicture = firstMarginPicture &&
                                     (boxes.isEmpty() || boxes.size <= 3 && placedBoxes.all { frame ->
                                         frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||
                                             frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND)
@@ -5220,6 +5237,7 @@ internal class NativeDocxReader(
                                     frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
                                 } == true && paragraph.endDestinations.isEmpty() &&
                                     (paragraph.spaceBefore == 0f || paragraph.spaceBefore <= 24f && block.one("pPr")?.one("spacing") == null))
+                                .takeUnless { image -> localHeaderOrigin != null && image.left >= page.width && image.link == null }
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it
@@ -5326,7 +5344,7 @@ internal class NativeDocxReader(
             val offset = twips(margins.value(name))
             val legacyFooter = if (name == "footer") footerPageNumberFrames(bandRoot, ownRelations, page) else null
             val blocks = legacyFooter?.let { listOf(it) } ?: inlineHeaderGroup(bandRoot, ownRelations, offset)
-                ?: readBlocks(bandRoot, ownRelations, true)
+                ?: readBlocks(bandRoot, ownRelations, true, headerOffset = offset.takeIf { name == "header" })
             source.current = margins
             activePart = provenance[margins] ?: "word/document.xml"
             val extent = (if (name == "header") page.margins.top else page.margins.bottom) - offset
