@@ -604,3 +604,5 @@ Automatic table widths can measure a consecutive group of default tabs before or
 A paragraph can preserve its tab stops alongside a floating image when its lines keep the full text width. A tab-only anchor retains the same line advance as an ordinary tab-only paragraph.
 
 In ordinary left-aligned cells with modern Word compatibility settings, fitting leading spaces keep their horizontal advance. An unadorned leading run that occupies one full line advances to the next line before displaying text.
+
+A final single-column continuous section can keep ordinary paragraphs on the same physical page as the preceding section. The following text uses its own narrower margins, and the page retains the preceding section's header and footer. This qualification covers documents that fit on one page with matching paper, top margins and line grids.

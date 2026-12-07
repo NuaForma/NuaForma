@@ -402,6 +402,7 @@ internal class NativeDocxReader(
         check(pending.isNotEmpty(), "Empty final sections are outside this profile")
         ranges += finalSection to pending.toList()
         check(ranges.size <= 32, "Section budget exceeded")
+        val continuousTail = ranges.size == 2 && finalSection.one("type")?.value("val") == "continuous"
 
         val chapterStyles by lazy {
             WordChapterPageMetadata.possibleLevels(parsed.values, context)
@@ -418,8 +419,10 @@ internal class NativeDocxReader(
             }
             section.one("type")?.let { type ->
                 attributes(type, setOf("val")); children(type, emptySet())
-                val initialContinuous = section === ranges.first().first && type.value("val") == "continuous"
-                check(type.value("val") == "nextPage" || initialContinuous, "Only next-page transitions or an initial continuous section are qualified")
+                val supportedContinuous = type.value("val") == "continuous" &&
+                    (section === ranges.first().first || continuousTail && section === finalSection)
+                check(type.value("val") == "nextPage" || supportedContinuous,
+                    "Only next-page transitions and qualified continuous sections are supported")
             }
             val size = section.one("pgSz") ?: reject("Missing page size")
             attributes(size, setOf("w", "h", "orient", "code"))
@@ -4767,13 +4770,19 @@ internal class NativeDocxReader(
             return listOfNotNull(frame, paragraph.copy(spaceAfter = clearance, format = format, lines = rules))
         }
 
-        fun band(name: String, reference: XmlElement?): PdfPageBand? {
-            if (reference == null) return null
+        fun pageBandTarget(name: String, reference: XmlElement): String {
             check(reference.attributes.keys.all { it.namespaceURI == word && it.localPart == "type" || it.namespaceURI == rel && it.localPart == "id" }, "Unsupported page-band reference attribute")
             children(reference, emptySet())
             check(reference.value("type") in setOf("default", "first", "even"), "Unsupported page-band type")
             val target = relations[reference.attribute(rel, "id")] ?: reject("Missing page-band relationship")
             check(target.matches(Regex("${name}[1-9][0-9]?\\.xml")), "Wrong page-band relationship")
+            check("word/$target" in parts, "Missing page-band part")
+            return target
+        }
+
+        fun band(name: String, reference: XmlElement?): PdfPageBand? {
+            if (reference == null) return null
+            val target = pageBandTarget(name, reference)
             val bandRoot = part("word/$target")
             registerNeighbors(bandRoot)
             check(bandRoot.name.namespaceURI == word && bandRoot.name.localPart == if (name == "header") "hdr" else "ftr", "Invalid page band")
@@ -4804,7 +4813,7 @@ internal class NativeDocxReader(
 
         val headerReferences = mutableMapOf<String, XmlElement>()
         val footerReferences = mutableMapOf<String, XmlElement>()
-        val sequences = ranges.mapIndexed { index, (section, content) ->
+        val parsedSequences = ranges.mapIndexed { index, (section, content) ->
             sequenceIndex = index
             // Word uses the saved section restart for numbering existing calls. A document-level
             // eachSect preference alone leaves an existing section's sequence continuous.
@@ -4812,13 +4821,21 @@ internal class NativeDocxReader(
             if (footnoteRestart == "eachSect") sourceNotes.restartFootnoteNumbering()
             val geometry = readGeometry(section); page = geometry.first; margins = geometry.second
             sectionGrid = section.one("docGrid")
+            if (continuousTail && index == 1) {
+                for (reference in section.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
+                    source.current = reference
+                    pageBandTarget(reference.name.localPart.removeSuffix("Reference"), reference)
+                }
+                val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
+                return@mapIndexed PdfPageSequence(page, readBlocks(range, relations, false), PdfFlow())
+            }
             for ((name, references) in listOf("header" to headerReferences, "footer" to footerReferences)) {
                 for (reference in section.elements().filter { it.name.localPart == name + "Reference" }) {
                     references[reference.value("type")!!] = reference
                 }
             }
             val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-            val hasEmptySectionMarkAfterTable = index < ranges.lastIndex && content.last() in sectionEnds &&
+            val hasEmptySectionMarkAfterTable = !continuousTail && index < ranges.lastIndex && content.last() in sectionEnds &&
                 headerReferences.isEmpty() && footerReferences.isEmpty() &&
                 section.one("pgNumType") == null && content.getOrNull(content.lastIndex - 1)?.name?.localPart == "tbl" &&
                 content.last().elements().singleOrNull()?.name?.localPart == "pPr"
@@ -4841,6 +4858,44 @@ internal class NativeDocxReader(
             PdfPageSequence(page, blocks, flow, numbering.copy(alignParity = evenAndOddHeaders && numbering.start != null))
                 .withPageFrame(frame).withExactBottomLeadingSuppression(formatting.suppressBottomSpacing)
         }
+        val sequences = if (continuousTail) {
+            source.current = finalSection
+            activePart = "word/document.xml"
+            val (first, tail) = parsedSequences
+            val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "headerReference", "footerReference")
+            val firstGrid = ranges.first().first.one("docGrid")
+            val lastGrid = finalSection.one("docGrid")
+            val left = tail.page.margins.left - first.page.margins.left
+            val right = tail.page.margins.right - first.page.margins.right
+            check(finalSection.elements().all { it.name.localPart in allowed } &&
+                first.page.width == tail.page.width && first.page.height == tail.page.height &&
+                first.page.margins.top == tail.page.margins.top && tail.page.margins.bottom >= first.page.margins.bottom &&
+                firstGrid?.attributes == lastGrid?.attributes && left >= 0f && right >= 0f,
+                "A terminal continuous section requires matching paper, top margin and line grid with a contained text area")
+            val following = tail.blocks.map { block ->
+                val paragraph = block as? PdfParagraph ?: reject("A terminal continuous section supports ordinary paragraphs only")
+                val ordinary = paragraph.runs.all { it is PdfTextRun || it is PdfLineBreak }
+                val clearTabs = !ordinary && paragraph.format.tabs?.stops.orEmpty().all { it.leader == PdfTabLeader.NONE } &&
+                    paragraph.runs.all { run ->
+                        val style = when (run) {
+                            is PdfTab -> run.style.takeIf { run.navigation == null }
+                            is PdfTextRun -> run.style.takeIf { run.text.isBlank() && run.navigation == null }
+                            else -> null
+                        }
+                        style != null && !style.underline && !style.strikethrough && style.background == null && style.runBorder == null
+                    }
+                check((ordinary || clearTabs) &&
+                    !paragraph.format.pageBreakBefore &&
+                    paragraph.listLabel == null && paragraph.contents == null && paragraph.pageOffset == null &&
+                    paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.borders == null,
+                    "A terminal continuous section supports ordinary paragraphs only")
+                paragraph.copy(format = paragraph.format.copy(leftIndent = paragraph.format.leftIndent + left,
+                    rightIndent = paragraph.format.rightIndent + right))
+            }
+            // Until the continuation crosses a page boundary, Word keeps the preceding section's page bands.
+            listOf(PdfPageSequence(first.page, first.blocks + following, first.flow, first.numbering)
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading))
+        } else parsedSequences
         val notes = sourceNotes.readDefinitions { node, kind ->
             val name = NativeDocxNotes.kindName(kind) + "s.xml"
             activePart = "word/$name"
@@ -4850,6 +4905,11 @@ internal class NativeDocxReader(
             currentNoteKind = kind
             try { node.elements().map { readParagraph(it, ownRelations) } }
             finally { currentNoteKind = null }
+        }
+        if (continuousTail && notes.isNotEmpty()) {
+            source.current = finalSection
+            activePart = "word/document.xml"
+            reject("Notes in a terminal continuous section document are not qualified")
         }
         formatting.suppressTopSpacing?.let { option ->
             fun hasConstrainedLineHeight(block: PdfBlock): Boolean {
@@ -4979,7 +5039,12 @@ internal class NativeDocxReader(
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
             }
         }
-        return PdfDocument(printableSequences, if (sequences.size == 1) sequences.single().flow?.maxPages ?: 1 else 32, targets, notes)
+        val pageBudget = when {
+            continuousTail -> 1
+            sequences.size == 1 -> sequences.single().flow?.maxPages ?: 1
+            else -> 32
+        }
+        return PdfDocument(printableSequences, pageBudget, targets, notes)
     }
 
     private data class HebrewFace(val family: String? = null, val size: Float? = null,
