@@ -58,6 +58,25 @@ class WordCheckboxDisplayTest {
     }
 
     @Test
+    fun `checkbox insertion bold metadata preserves the independent saved visible face`() {
+        val inline = checkbox().replace("<w:sdtPr>", """<w:sdtPr><w:rPr><w:b/><w:bCs w:val="0"/></w:rPr>""")
+        val cell = checkboxCell().replace("<w:bCs/>", """<w:b w:val="on"/><w:bCs/>""")
+        for (sample in listOf(inline, cell)) {
+            val printed = sample.replace("<w:color", """<w:b w:val="0"/><w:color""")
+            val context = GenerationContext()
+            val input = ConversionXml(context).read(printed.toByteArray())
+            assertTrue(WordInlineContentControls.normalizeSource(input, context))
+            val saved = input.descendants().single { it.name.localPart == "b" }
+            assertEquals("0", saved.attribute(word, "val"))
+            assertFalse(input.descendants().any { it.name.localPart == "bCs" || it.name.localPart == "sdt" })
+
+            val invalid = printed.replaceFirst(Regex("""<w:b(?: w:val="on")?/>"""), """<w:b w:val="invalid"/>""")
+            val malformed = ConversionXml(context).read(invalid.toByteArray())
+            assertFalse(WordInlineContentControls.normalizeSource(malformed, context))
+        }
+    }
+
+    @Test
     fun `conflicting or complex saved checkbox cells remain available for precise rejection`() {
         val source = checkboxCell()
         val invalidSources = listOf(source.replace("\u2610", "\u2612"),

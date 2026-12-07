@@ -68,3 +68,9 @@ Java/Kotlin facade use, capabilities and real HTTP generation use the same
 implementation. The Playground needs no dedicated renderer: its existing content
 catalog reads the new definition. Full-build/transport qualification is completed
 before delivery; no release or website publication is part of this source task.
+
+Saved Word checkbox controls in text and table cells can carry bold
+insertion properties. The PDF uses the separately stored glyph formatting
+and state, including its effective font. This covers checked and unchecked
+glyphs without changing their printed appearance when the insertion metadata
+varies.
