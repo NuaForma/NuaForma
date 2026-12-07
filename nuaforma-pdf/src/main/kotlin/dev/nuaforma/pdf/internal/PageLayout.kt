@@ -436,23 +436,18 @@ internal object PageLayouter {
                     }
 
                     fun ordinaryWebAddress(word: List<Fragment>): Boolean = lineArea == null && label == null &&
-                        format.textDirection == null && block.runs.none { it is PdfTab } && word.all {
-                            it.style != null && !it.style.fontFeatures.active && it.style.characterSpacing == 0f &&
-                                it.navigation?.destinations?.isNotEmpty() != true
-                        }
+                        format.textDirection == null && block.runs.none { it is PdfTab } && webAddressFragments(word)
 
                     fun placeWebAddress(word: List<Fragment>, wordWidth: Float, spaceWidth: Float): Boolean {
                         if (lineWidth + spaceWidth + wordWidth <= availableWidth() + .001f || !ordinaryWebAddress(word)) return false
                         val runs = word.map { it.text to requireNotNull(it.style) }
                         val breaks = WebAddressBreaks.of(runs, measurer) ?: return false
-                        val link = word.first().navigation?.link as? PdfLink.External
-                        val displaysTarget = link != null && word.all { it.navigation?.link == link } &&
-                            runs.joinToString("") { it.first } == link.uri
+                        val canSplitCharacters = breaks.plainWww || displaysWebLink(word)
                         var gap = spaceWidth
                         while (breaks.hasMore) {
                             val available = availableWidth() - lineWidth - gap
                             val preferred = breaks.take(available)
-                            val slices = if (preferred.isEmpty() && line.isEmpty() && (displaysTarget || breaks.plainWww))
+                            val slices = if (preferred.isEmpty() && line.isEmpty() && canSplitCharacters)
                                 breaks.takeCharacters(available) else preferred
                             if (slices.isEmpty()) {
                                 if (line.isEmpty())
@@ -820,7 +815,8 @@ internal object PageLayouter {
 
     internal data class IntrinsicWidths(val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
 
-    internal fun intrinsicWidths(paragraph: PdfParagraph, measurer: TextMeasurer, breakDottedFillers: Boolean = false): IntrinsicWidths {
+    internal fun intrinsicWidths(paragraph: PdfParagraph, measurer: TextMeasurer, breakDottedFillers: Boolean = false,
+                                 breakWebAddresses: Boolean = false): IntrinsicWidths {
         if (paragraph.anchoredImages.isNotEmpty())
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with tabs or floating images are not qualified")
         val tabIndex = paragraph.runs.indexOfFirst { it is PdfTab }
@@ -839,6 +835,8 @@ internal object PageLayouter {
                     widestDottedFiller = maxOf(widestDottedFiller, full)
                     LongWordBreaks(group.map { it.text to requireNotNull(it.style) }, measurer, filler).maximumUnbreakableWidth
                 }
+                breakWebAddresses && tabIndex < 0 && paragraph.listLabel == null && paragraph.format.textDirection == null &&
+                    !paragraph.breakLongWords -> minOf(full, minimumWebAddressWidth(group, measurer) ?: full)
                 else -> full
             }
         } ?: 0f
@@ -846,6 +844,24 @@ internal object PageLayouter {
         val label = paragraph.listLabel?.let { measureListMarker(it.value.text, it.style, measurer).width } ?: 0f
         return IntrinsicWidths(maxOf(0f, minimum + indent + label), maxOf(0f, maximumLineWidth(groups) + indent + label),
             if (widestDottedFiller == 0f) 0f else widestDottedFiller + indent + label)
+    }
+
+    private fun webAddressFragments(word: List<Fragment>): Boolean = word.all {
+        it.style != null && !it.style.fontFeatures.active && it.style.characterSpacing == 0f &&
+            it.navigation?.destinations?.isNotEmpty() != true
+    }
+
+    private fun displaysWebLink(word: List<Fragment>): Boolean {
+        val link = word.first().navigation?.link as? PdfLink.External ?: return false
+        return word.all { it.navigation?.link == link } && word.joinToString("") { it.text } == link.uri
+    }
+
+    private fun minimumWebAddressWidth(word: List<Fragment>, measurer: TextMeasurer): Float? {
+        if (!webAddressFragments(word)) return null
+        val runs = word.map { it.text to requireNotNull(it.style) }
+        val address = WebAddressBreaks.of(runs, measurer) ?: return null
+        return if (address.plainWww || displaysWebLink(word)) LongWordBreaks(runs, measurer).maximumUnbreakableWidth
+            else address.widestSegment()
     }
 
     private fun measureListMarker(text: String, style: PdfTextStyle, measurer: TextMeasurer): TextMetrics {

@@ -58,3 +58,11 @@ The measured column starts differ from Word by less than 0.07 points. Existing
 vertical spacing differences in the fixed controls also appear in the matching
 automatic controls. An oversized word makes Word redistribute the columns and
 reaches the width diagnostic in the native renderer.
+
+In those borderless grids, width measurement uses the same web-address break
+rules as cell rendering. A plain URL can wrap at the supported separators.
+A hyperlink whose visible text matches its target also supports the existing
+character fallback. The PDF preserves the address and its link on each line.
+Word may place more characters on a line, so wrapping can differ while the
+saved column starts agree. Long ordinary words and unsupported addresses still
+receive the existing width diagnostic when their content exceeds the grid.

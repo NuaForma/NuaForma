@@ -2,6 +2,7 @@ package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.DocumentLayouter
 import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TableLayouter
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.*
@@ -109,6 +110,34 @@ class PdfWebAddressWrappingTest {
         assertEquals(PdfFailureCode.CONTENT_OVERFLOW, addressError.code)
         val minimumWidth = (bad.lastIndexOf('-') + 1) * 6f
         assertTrue(addressError.message.orEmpty().endsWith("required=$minimumWidth pt; available=144.0 pt"), addressError.message)
+    }
+
+    @Test
+    fun `a saved borderless grid uses the same address breaks as its cells`() {
+        fun measure(address: String, navigation: PdfTextNavigation? = null): List<PositionedText> {
+            fun cell(run: PdfTextRun, width: Float, span: Int = 1) = PdfTableCell(
+                listOf(PdfParagraph(listOf(run), format = PdfParagraphFormat(exactLineHeight = 20f))),
+                columnSpan = span, preferredWidth = PdfPreferredWidth.points(width))
+            val label = cell(PdfTextRun("Label", regular), 48f)
+            val full = PdfTableRow(listOf(label, cell(PdfTextRun("Full", regular), 179f, span = 2)))
+            val short = PdfTableRow(listOf(label, cell(PdfTextRun(address, linkStyle, navigation), 174f))).withOmittedColumns(0, 1)
+            val table = PdfTable(listOf(48f, 174f, 5f), listOf(full, short), cellMargins = PdfMargins(0f, 3f, 0f, 3f),
+                border = null, widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+            val measured = TableLayouter.measure(table, measurer, 230f)
+            assertEquals(table.columnWidths, measured.table.columnWidths)
+            return measured.rowCells(1).last().pieces.flatMap { it.elements }.filterIsInstance<PositionedText>()
+        }
+        val ordinary = firstPart + "numbered-entry"
+        assertEquals(ordinary, measure(ordinary).joinToString("") { it.text })
+        val displayed = firstPart + "012345678901234567890123456789012345-end"
+        val link = PdfTextNavigation(PdfLink.External(displayed), logicalId = "displayed")
+        val fragments = measure(displayed, link)
+        assertEquals(displayed, fragments.joinToString("") { it.text })
+        assertEquals(3, fragments.size)
+        assertTrue(fragments.all { it.navigation == link })
+        val unrelated = PdfTextNavigation(PdfLink.External(ordinary))
+        val failure = assertThrows(PdfRenderException::class.java) { measure(displayed, unrelated) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
     }
 
     private fun layout(width: Float, runs: List<PdfTextRun>): List<PositionedText> {

@@ -80,7 +80,7 @@ internal object AutoTableWidths {
         if (requested == null && !hasOmittedSlot && !hasShorterLastSpan || requested != null && kotlin.math.abs(requested - width) > .01f)
             unsupported("Mixed borders on merged automatic cells require compatible saved widths")
         val adjustments = mutableMapOf<Pair<Int, Int>, Float>()
-        for (constraint in constraints(table, measurer, 0)) {
+        for (constraint in constraints(table, measurer, 0, breakWebAddresses = hasOmittedSlot && table.border == null)) {
             val cell = constraint.placement
             val saved = table.columnWidths.subList(cell.column, cell.column + cell.cell.columnSpan).sum()
             val preferred = cell.cell.preferredWidth?.points
@@ -119,7 +119,7 @@ internal object AutoTableWidths {
         it.points ?: reference * requireNotNull(it.percent) / 100f
     }
 
-    private fun constraints(table: PdfTable, measurer: TextMeasurer, depth: Int): List<Constraint> {
+    private fun constraints(table: PdfTable, measurer: TextMeasurer, depth: Int, breakWebAddresses: Boolean = false): List<Constraint> {
         if (depth > 1) unsupported("Only one nested table level is supported")
         return table.placements().map { placement ->
             PageLayouter.checkCancellation()
@@ -133,7 +133,7 @@ internal object AutoTableWidths {
             for (block in placement.cell.printableBlocks) {
                 val widths = when (block) {
                     is PdfParagraph -> {
-                        val result = PageLayouter.intrinsicWidths(block, measurer, reflowFillers)
+                        val result = PageLayouter.intrinsicWidths(block, measurer, reflowFillers, breakWebAddresses)
                         if (result.widestDottedFiller > 0f) widestDottedFiller = maxOf(widestDottedFiller, result.widestDottedFiller + padding)
                         result.minimum to result.maximum
                     }
