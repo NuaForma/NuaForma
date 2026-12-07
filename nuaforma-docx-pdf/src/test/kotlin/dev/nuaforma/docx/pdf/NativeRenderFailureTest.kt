@@ -76,6 +76,21 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `list glyph detail is limited to a private use code point in development`() {
+        val message = "The supplied font cannot encode list marker U+F0FF"
+        fun detail(code: PdfFailureCode, reason: String, mode: LoggingMode) =
+            NativePdfFailureDiagnostics.diagnostic(PdfRenderException(code, reason), mode).sourceContext?.explanation
+        assertEquals("MISSING_GLYPH: $message", detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.DEVELOPMENT))
+        assertNull(detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.PRODUCTION))
+        assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available",
+            detail(PdfFailureCode.INVALID_RESOURCE, message, LoggingMode.DEVELOPMENT))
+        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+            detail(PdfFailureCode.MISSING_GLYPH, "$message private text", LoggingMode.DEVELOPMENT))
+        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+            detail(PdfFailureCode.MISSING_GLYPH, message.replace("F0FF", "0041"), LoggingMode.DEVELOPMENT))
+    }
+
+    @Test
     fun `contents tab Roman and floating image layout reasons reach the development diagnostic`() {
         val reasons = listOf(
             PdfFailureCode.UNSUPPORTED_TEXT to "Contents entries require visible body paragraphs",

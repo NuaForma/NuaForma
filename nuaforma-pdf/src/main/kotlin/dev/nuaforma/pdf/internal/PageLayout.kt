@@ -120,7 +120,7 @@ internal object PageLayouter {
                     val markerText = label?.let { if (rtlList) rtlMarkerText(it) else it.value.text }
                     val marker = markerText?.let {
                         requireSupportedText(it, bidi = rtlList)
-                        measurer.measure(it, requireNotNull(label).style)
+                        measureListMarker(it, requireNotNull(label).style, measurer)
                     }
                     val markerAnchor = if (rtlList) width - format.rightIndent - format.firstLineIndent else format.leftIndent + format.firstLineIndent
                     val anchorFactor = when {
@@ -840,9 +840,20 @@ internal object PageLayouter {
             }
         } ?: 0f
         val indent = paragraph.format.leftIndent + paragraph.format.rightIndent + maxOf(0f, paragraph.format.firstLineIndent)
-        val label = paragraph.listLabel?.let { measurer.measure(it.value.text, it.style).width } ?: 0f
+        val label = paragraph.listLabel?.let { measureListMarker(it.value.text, it.style, measurer).width } ?: 0f
         return IntrinsicWidths(maxOf(0f, minimum + indent + label), maxOf(0f, maximumLineWidth(groups) + indent + label),
             if (widestDottedFiller == 0f) 0f else widestDottedFiller + indent + label)
+    }
+
+    private fun measureListMarker(text: String, style: PdfTextStyle, measurer: TextMeasurer): TextMetrics {
+        try {
+            return measurer.measure(text, style)
+        } catch (error: PdfRenderException) {
+            val point = text.singleOrNull()?.code
+            if (error.code != PdfFailureCode.MISSING_GLYPH || point == null || point !in 0xE000..0xF8FF) throw error
+            val hex = point.toString(16).uppercase(java.util.Locale.ROOT)
+            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode list marker U+$hex")
+        }
     }
 
     private fun discretionaryMinimumWidth(word: List<Fragment>, measurer: TextMeasurer): Float {

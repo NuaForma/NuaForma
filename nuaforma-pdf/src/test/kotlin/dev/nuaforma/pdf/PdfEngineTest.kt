@@ -75,6 +75,16 @@ class PdfEngineTest {
         assertCode(PdfFailureCode.FONT_UNAVAILABLE) { PdfEngine().render(document("test"), listOf(PdfFont("other", FoundationLetter.fonts()[0].bytes()))) }
     }
 
+    @Test fun `an unencodable private list marker identifies only its Unicode code point`() {
+        val style = PdfTextStyle("regular", 11f)
+        val label = PdfListLabel(PdfListValue("example", 0, null, "\uF0FF"), style)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Visible list item", style))).copy(listLabel = label)
+        val document = PdfDocument(PdfPage(300f, 200f, PdfMargins(20f, 20f, 20f, 20f)), listOf(paragraph))
+        val error = assertThrows(PdfRenderException::class.java) { PdfEngine().render(document, FoundationLetter.fonts()) }
+        assertEquals(PdfFailureCode.MISSING_GLYPH, error.code)
+        assertEquals("The supplied font cannot encode list marker U+F0FF", error.message)
+    }
+
     @Test fun `embedding restrictions malformed resources and pixel budgets fail explicitly`() {
         val original = FoundationLetter.fonts()[0].bytes()
         val buffer = ByteBuffer.wrap(original).order(ByteOrder.BIG_ENDIAN)

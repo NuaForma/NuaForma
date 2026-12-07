@@ -194,7 +194,7 @@ class WordInactiveRunPropertiesTest {
         """.trimIndent().toByteArray())
         fun remaining(input: XmlElement) = input.descendants().single { it.name.localPart == "rPr" }.elements().map { it.name.localPart }
 
-        val input = numbering(glow + reflection + type + exposed)
+        val input = numbering(glow + reflection + material + type + exposed)
         assertTrue(WordInactiveRunProperties.normalizeSource(input, ::reject))
         assertTrue(remaining(input).isEmpty())
 
@@ -203,6 +203,12 @@ class WordInactiveRunPropertiesTest {
             material.replace("extrusionH=\"0\"", "extrusionH=\"100\"") + type + exposed)
         assertTrue(WordInactiveRunProperties.normalizeSource(active, ::reject))
         assertEquals(listOf("glow", "reflection", "scene3d", "props3d"), remaining(active))
+        val visibleScene = numbering(scene + material)
+        assertFalse(WordInactiveRunProperties.normalizeSource(visibleScene, ::reject))
+        assertEquals(listOf("scene3d", "props3d"), remaining(visibleScene))
+        val outlineWithoutScene = numbering(material.replace("contourW=\"0\"", "contourW=\"25400\""))
+        assertFalse(WordInactiveRunProperties.normalizeSource(outlineWithoutScene, ::reject))
+        assertEquals(listOf("props3d"), remaining(outlineWithoutScene))
         assertThrows(NativeDocxReadException::class.java) {
             WordInactiveRunProperties.normalizeSource(numbering(glow + glow), ::reject)
         }

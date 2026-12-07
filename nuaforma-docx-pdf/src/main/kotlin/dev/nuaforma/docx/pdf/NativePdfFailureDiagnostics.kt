@@ -18,10 +18,17 @@ internal object NativePdfFailureDiagnostics {
         val diagnostic = Diagnostic(code, RejectionReason.NATIVE_PDF_RENDER_REJECTED)
         if (mode != LoggingMode.DEVELOPMENT) return diagnostic
         val message = error.message.orEmpty()
-        val explanation = if (message.length <= 192 && (message in explanations || error.code == PdfFailureCode.CONTENT_OVERFLOW && measuredOverflow.matches(message))) message
+        val knownDetail = message.length <= 192 && when (error.code) {
+            PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
+            PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message)
+            else -> false
+        }
+        val explanation = if (message.length <= 192 && (message in explanations || knownDetail)) message
             else "No recognized renderer explanation is available"
         return diagnostic.withSourceContext(DocumentSourceContext("${error.code}: $explanation", null, null, ""))
     }
+
+    private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
 
     // Only owned reasons plus numeric measurements cross the diagnostic boundary; no arbitrary text.
     private val overflowReasons = setOf(
