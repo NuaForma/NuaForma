@@ -206,7 +206,8 @@ internal class NativeDocxReader(
             .flatMap { it.elements() }.filter { it.name.namespaceURI == word && it.name.localPart == "compatSetting" &&
                 it.value("name") == "compatibilityMode" && it.value("uri") == "http://schemas.microsoft.com/office/word" }
         if (compatibilityModes.size > 1) throw NativeDocxReadException("Ambiguous document compatibility mode", "word/settings.xml")
-        val modernTableAlignment = compatibilityModes.singleOrNull()?.value("val") == "15"
+        val wordCompatibilityMode = compatibilityModes.singleOrNull()?.value("val")
+        val modernTableAlignment = wordCompatibilityMode == "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
         val hasHebrew = complexText && parsed.values.any { part ->
             part.descendants().any { node ->
@@ -1436,10 +1437,28 @@ internal class NativeDocxReader(
                     .withDecimalPolicy(PdfDecimalTabPolicy.FIRST_NUMBER, if (decimalSeparator == ",") "." else ",")
                 else -> null
             }
-            return PdfParagraph(content, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
+            val terminalPageBreak = content.lastOrNull() as? PdfPageBreak
+            val splitTerminalMark = formatting.splitPageBreakAndParagraphMark && wordCompatibilityMode != "15" &&
+                terminalPageBreak != null
+            val outputRuns = if (splitTerminalMark) {
+                source.current = requireNotNull(firstPageBreak)
+                val pageBreak = requireNotNull(terminalPageBreak)
+                check(topLevelBody && currentNoteKind == null && !fields && !bodyCell && contents == null &&
+                    listEntry == null && geometry.direction == null && !keepLines && !keepWithNext &&
+                    geometry.background == null && geometry.borders == null && lineDrawings.isEmpty() &&
+                    pageBreak.destinations.isEmpty(), "A page break with a following paragraph mark requires ordinary body text")
+                content.dropLast(1) + pageBreak.withFollowingParagraphMark(textStyle(markFace ?: base))
+            } else content
+            // In legacy Word modes a split mark inherits the default single-and-a-bit spacing
+            // when the document, styles and paragraph do not specify a line measurement.
+            val automaticLineSpacing = if (splitTerminalMark && geometry.automatic != null &&
+                paragraphChain.none { it.one("spacing")?.value("line") != null }) {
+                PdfAutomaticLineSpacing(278f / 240f)
+            } else geometry.automatic
+            return PdfParagraph(outputRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
-                tabs, geometry.automatic, geometry.direction), label,
+                tabs, automaticLineSpacing, geometry.direction), label,
                 semantics = PdfBlockSemantics(logicalId, when {
                     contents != null -> PdfSemanticRole.CONTENTS
                     geometry.outline != null -> PdfSemanticRole.HEADING
@@ -1450,7 +1469,7 @@ internal class NativeDocxReader(
                 .withPageOffset(pageOffset)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
-                .withMinimumLineStyle(if (content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
+                .withMinimumLineStyle(if (splitTerminalMark || content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)

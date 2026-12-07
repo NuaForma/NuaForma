@@ -11,7 +11,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
-        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false)
+        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
+        val splitPageBreakAndParagraphMark: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -237,6 +238,14 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             "autofitToFirstFixedWidthCell" -> !containsWordNode { node ->
                 node.name.localPart == "tbl" && !hasFixedTableLayout(node) && canAutoFitUnspecifiedCells(node)
             }
+            "displayHangulFixedWidth" -> !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "sym" -> true
+                    "t", "instrText" -> node.children.filterIsInstance<XmlText>().any { containsHangul(it.text) }
+                    "fldSimple" -> node.attribute(word, "instr")?.let(::containsHangul) == true
+                    else -> false
+                }
+            }
             "allowHyphenationAtTrackBottom" -> !automaticHyphenation && !containsWordNode { node ->
                 node.name.localPart in setOf("softHyphen", "sym", "fldSimple", "instrText") ||
                     node.name.localPart == "t" && containsText(node) { it == '-' || it == '\u00AD' || it == '\u2010' }
@@ -430,6 +439,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private fun wordChild(parent: XmlElement, local: String): XmlElement? =
         parent.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == local }
 
+    private fun containsHangul(text: String): Boolean =
+        text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HANGUL }
+
     private fun canUseWord97Wrapping(node: XmlElement): Boolean {
         val name = node.name.localPart
         if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
@@ -466,6 +478,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var justifySoftLineBreaks = true
         var ignoreNumberingIndentTab = false
         var preserveSameStyleSpacingInTables = false
+        var splitPageBreakAndParagraphMark = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -473,7 +486,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
-                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable")) {
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable",
+                    "splitPgBreakAndParaMark")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
@@ -484,6 +498,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
                 if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
                 if (setting.name.localPart == "allowSpaceOfSameStyleInTable") preserveSameStyleSpacingInTables = enabled
+                if (setting.name.localPart == "splitPgBreakAndParaMark") splitPageBreakAndParagraphMark = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
             } else if (setting.name.localPart == "useNormalStyleForList") {
@@ -493,7 +508,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
                     "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
-                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell")) {
+                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -525,7 +540,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
             lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
-            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables)
+            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables,
+            splitPageBreakAndParagraphMark = splitPageBreakAndParagraphMark)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

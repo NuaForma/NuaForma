@@ -457,4 +457,18 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `fixed Hangul widths require absence of Korean text and symbol substitutions`() {
+        val flag = "displayHangulFixedWidth"
+        val ordinary = "<w:p><w:r><w:t>Latin text</w:t></w:r></w:p>"
+        assertTrue(normalize("<w:compat><w:$flag/></w:compat>", ordinary).elements().single().elements().isEmpty())
+        val influenced = listOf("<w:t>한글</w:t>", "<w:instrText> han 한 </w:instrText>",
+            """<w:fldSimple w:instr="FIELD 가"/>""", "<w:sym/>")
+        for (content in influenced) {
+            assertThrows(NativeDocxReadException::class.java) {
+                normalize("<w:compat><w:$flag/></w:compat>", content)
+            }
+        }
+    }
+
 }

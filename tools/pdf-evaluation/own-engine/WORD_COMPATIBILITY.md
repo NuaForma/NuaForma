@@ -108,3 +108,21 @@ preferred width. Nested tables are checked independently.
 Toggling both settings preserved all pixels in the 30-page Word control.
 A synthetic AutoFit table with explicit cell widths also preserves all
 pixels between native PDF/A-3b outputs.
+
+
+## Terminal page breaks and legacy paragraph marks
+
+In the qualified legacy Word modes, an enabled split setting preserves an
+empty line for the paragraph mark after a terminal page break. Its
+formatting determines how far the following paragraph moves. Breaks with
+text after them within the same paragraph retain their existing layout.
+Word compatibility mode 15 ignores this switch in the comparison.
+[Word's paragraph-mark setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.splitpagebreakandparagraphmark?view=openxml-3.0.1)
+
+For a 16-point mark, the two legacy Word controls moved the following line
+by 21.38 pt and the native PDF/A-3b by 21.31 pt. Word and native positions
+with the split enabled differ by at most 0.10 pt. The break with continuing
+text was pixel-identical before and after toggling the setting within each
+renderer. The separate Hangul width option is accepted for documents
+without Hangul text, Hangul field instructions or symbol substitutions.
+[Word's fixed Hangul width option](https://learn.microsoft.com/en-us/dotnet/api/microsoft.office.interop.word.wdcompatibility?view=word-pia)

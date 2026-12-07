@@ -691,6 +691,9 @@ internal object PageLayouter {
                         val mark = block.paragraphMarkStyle ?: requireNotNull(last.style)
                         line += last.copy(style = mark, lineBreak = PdfLineBreak(mark))
                     }
+                    (block.runs.lastOrNull() as? PdfPageBreak)?.followingParagraphMark?.let { mark ->
+                        line += Fragment("", mark, TextMetrics(0f, 0f, 0f), lineBreak = PdfLineBreak(mark))
+                    }
                     if (line.isEmpty() && spaces.isNotEmpty()) {
                         if (block.underlineTrailingSpaces == null) {
                             if (spaces.sumOf { it.metrics.width.toDouble() } > availableWidth())
