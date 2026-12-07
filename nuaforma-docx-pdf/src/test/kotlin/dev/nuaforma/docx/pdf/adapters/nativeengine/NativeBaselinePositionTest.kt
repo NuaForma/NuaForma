@@ -28,10 +28,29 @@ class NativeBaselinePositionTest {
     }
 
     @Test
-    fun `active baseline positioning with unsupported run content or superscript is rejected`() {
+    fun `subscripts scale and lower text while a direct baseline resets the inherited setting`() {
+        val paragraph = read(
+            """<w:r><w:t>Subscript</w:t></w:r>
+                <w:r><w:rPr><w:vertAlign w:val="baseline"/></w:rPr><w:t>Baseline</w:t></w:r>
+                <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>Superscript</w:t></w:r>""",
+            defaultScript = "subscript",
+        )
+        val (subscript, baseline, superscript) = paragraph.runs.filterIsInstance<PdfTextRun>().map { it.style }
+        assertEquals(7f, subscript.size)
+        assertEquals(-.825f, subscript.baselineShift, .001f)
+        assertEquals(11f, baseline.size)
+        assertEquals(0f, baseline.baselineShift)
+        assertEquals(subscript.size, superscript.size)
+        assertEquals(4f, superscript.baselineShift)
+    }
+
+    @Test
+    fun `active baseline positioning with unsupported run content or script scaling is rejected`() {
         val superscript = """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>Raised</w:t></w:r>"""
+        val subscript = superscript.replace("superscript", "subscript")
         val tab = "<w:r><w:tab/></w:r>"
         assertThrows(NativeDocxReadException::class.java) { read(superscript, defaultPosition = 6) }
+        assertThrows(NativeDocxReadException::class.java) { read(subscript, defaultPosition = 6) }
         assertThrows(NativeDocxReadException::class.java) { read(tab, defaultPosition = 6) }
     }
 
@@ -44,12 +63,16 @@ class NativeBaselinePositionTest {
         assertEquals(1, paragraph.runs.filterIsInstance<PdfPageBreak>().size)
     }
 
-    private fun read(runs: String, defaultPosition: Int = 0, paragraphProperties: String = ""): PdfParagraph {
+    private fun read(runs: String, defaultPosition: Int = 0, paragraphProperties: String = "", defaultScript: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         if (defaultPosition != 0) {
             parts[styles] = parts.getValue(styles).decodeToString()
                 .replaceFirst("</w:rPr>", """<w:position w:val="$defaultPosition"/></w:rPr>""").toByteArray()
+        }
+        if (defaultScript != null) {
+            parts[styles] = parts.getValue(styles).decodeToString()
+                .replaceFirst("</w:rPr>", """<w:vertAlign w:val="$defaultScript"/></w:rPr>""").toByteArray()
         }
         val document = "word/document.xml"
         val source = parts.getValue(document).decodeToString()

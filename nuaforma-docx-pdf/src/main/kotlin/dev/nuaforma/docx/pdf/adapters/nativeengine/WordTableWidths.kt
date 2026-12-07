@@ -229,6 +229,33 @@ internal object WordTableWidths {
         return omitted
     }
 
+    fun matchesBorderedInteriorOmission(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 3 || widths.size < 2) return false
+        var omitted = false
+        var hasCellBorders = false
+        for ((index, row) in rows.withIndex()) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridBefore") != null || properties?.child("wBefore") != null || row.child("tblPrEx") != null)
+                return false
+            val count = properties?.child("gridAfter")
+            val width = properties?.child("wAfter")
+            val trailing = if (count == null && width == null) 0 else {
+                if (omitted || index == 0 || index == rows.lastIndex || count?.attribute(word, "val") != "1" ||
+                    width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.last()) return false
+                omitted = true
+                1
+            }
+            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false)) return false
+            hasCellBorders = hasCellBorders || row.elements().any { cell ->
+                cell.child("tcPr")?.child("tcBorders")?.elements()?.any { edge ->
+                    edge.attribute(word, "val") == "single"
+                } == true
+            }
+        }
+        return omitted && hasCellBorders
+    }
+
     fun matchesLegacyBorderlessOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
         if (widths.size != 3 || widths.last() !in .05f..6f) return false
         var fullRows = 0

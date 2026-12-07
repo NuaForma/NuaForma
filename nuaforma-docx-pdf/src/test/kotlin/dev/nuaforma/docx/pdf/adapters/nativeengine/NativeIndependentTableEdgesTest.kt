@@ -230,6 +230,40 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `bordered automatic table retains an interior row with no trailing cell`() {
+        val edge = simpleBorder("right")
+        fun cell(width: Int, border: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$border</w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val left = cell(1700)
+        val middle = cell(1800, "<w:tcBorders>$edge</w:tcBorders>")
+        val full = "<w:tr>$left$middle${cell(2400)}</w:tr>"
+        val partial = """<w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="2400" w:type="dxa"/>
+            </w:trPr>$left$middle</w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="5900" w:type="dxa"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>
+            <w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>
+            <w:gridCol w:w="1700"/><w:gridCol w:w="1800"/><w:gridCol w:w="2400"/></w:tblGrid>
+            $full$partial$full</w:tbl>"""
+        val table = readTable(source, mode = 15)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(listOf(85f, 90f, 120f), table.columnWidths)
+        assertEquals(listOf(3, 2, 3), table.rows.map { it.cells.size })
+        assertEquals(listOf(0, 1, 0), table.rows.map { it.omittedTrailingColumns })
+        assertEquals(.5f, table.rows[1].cells[1].borders?.right?.border?.width)
+        for (invalid in listOf(
+            source.replace("$full$partial$full", "$full$partial$partial$full"),
+            source.replace("$full$partial$full", "$partial$full$full"),
+            source.replace("""w:wAfter w:w="2400"""", """w:wAfter w:w="2399""""),
+            source.replace("""w:tcW w:w="1800"""", """w:tcW w:w="1799""""),
+            source.replace("""w:tblW w:w="5900"""", """w:tblW w:w="5899""""),
+        )) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
+        }
+    }
+
+    @Test
     fun `centered automatic grids retain a full heading and preserve independently painted cell rules`() {
         val inset = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
         val outline = listOf("top", "left", "bottom", "right", "insideV").joinToString("", transform = ::simpleBorder)

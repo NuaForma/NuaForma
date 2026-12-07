@@ -883,7 +883,7 @@ internal class NativeDocxReader(
                         run.elements().forEach { children(it, setOf("rPr", "t", "sym")) }
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on legacy checkboxes is outside this profile")
                         val face = faceFor(form.properties)
-                        check(!face.underline && !face.strikethrough && !face.superscript && face.rtl != true,
+                        check(!face.underline && !face.strikethrough && face.script == null && face.rtl != true,
                             "Decorated or forced complex-script checkbox fields are outside this profile")
                         return listOf(NativeWordCheckbox.read(form, face.size ?: reject("Missing checkbox font size"), face.bold, face.color, { source.current = it }, ::reject))
                     }
@@ -1194,14 +1194,14 @@ internal class NativeDocxReader(
                         check(face.highlight == null && face.shading == null, "Run backgrounds on drawing objects are not qualified")
                         if (WordInlineRectangle.matches(item)) {
                             check(!fields && currentNoteKind == null && geometry.direction == null && link == null &&
-                                pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
+                                pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
                                 "Inline rectangles require ordinary left-to-right text without navigation or text decorations")
                             WordInlineRectangle.read(item, theme, themeColors) { origin, message ->
                                 source.current = origin
                                 throw source.failure(message, provenance[origin] ?: activePart)
                             }
                         } else if (vectorReader.isVector(item)) {
-                        check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && !face.superscript,
+                        check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
                             "Navigation or text decorations on inline vectors are not qualified")
                         vectorReader.read(item)
                     } else if (lineReader.isLine(item)) {
@@ -1950,7 +1950,8 @@ internal class NativeDocxReader(
             val savedOmissionGrid = layout != "fixed" && depth == 0 && !fields && position == null && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
-                (regions.supportsOmittedColumns(0, 1) && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, savedWidths) ||
+                (regions.supportsOmittedColumns(0, 1) && (WordTableWidths.matchesSavedTrailingOmissions(rowNodes, savedWidths) ||
+                    headerCount == 0 && !regions.active && WordTableWidths.matchesBorderedInteriorOmission(rowNodes, savedWidths)) ||
                     headerCount == 0 && regions.supportsOmittedColumns(1, 0) &&
                         WordTableWidths.matchesSavedLeadingOmission(rowNodes, savedWidths))
             val doubleTableBorder = properties.one("tblBorders")?.takeIf { borders ->
@@ -4318,8 +4319,11 @@ internal class NativeDocxReader(
     private data class HebrewFace(val family: String? = null, val size: Float? = null,
                                   val bold: Boolean = false, val italic: Boolean = false)
 
+    private enum class ScriptAlignment { SUPERSCRIPT, SUBSCRIPT }
+
     private data class Face(val family: String? = null, val size: Float? = null, val bold: Boolean = false,
-        val italic: Boolean = false, val color: PdfColor = PdfColor(0, 0, 0), val languageTag: String? = null, val rtl: Boolean? = null, val underline: Boolean = false, val superscript: Boolean = false, val strikethrough: Boolean = false,
+        val italic: Boolean = false, val color: PdfColor = PdfColor(0, 0, 0), val languageTag: String? = null, val rtl: Boolean? = null,
+        val underline: Boolean = false, val script: ScriptAlignment? = null, val strikethrough: Boolean = false,
         val kerningThreshold: Float = 0f, val standardLigatures: Boolean = false, val openType: Boolean = false, val highAnsiFamily: String? = null, val characterSpacing: Float = 0f,
         val highlight: PdfColor? = null, val shading: PdfColor? = null, val automaticColor: Boolean = true,
         val paragraphBackground: PdfColor? = null, val horizontalScale: Float = 1f, val capitals: Boolean = false, val smallCaps: Boolean = false,
@@ -4398,8 +4402,16 @@ internal class NativeDocxReader(
     private fun textStyle(face: Face): PdfTextStyle {
         val nominal = face.size ?: reject("Missing font size")
         val family = face.family ?: reject("Text requires a font family from its run, style or document defaults")
-        check(!face.superscript || face.verticalPosition == 0f, "Cannot combine Word baseline positioning with superscript")
-        val size = if (face.superscript) kotlin.math.round(nominal * 1.3f) / 2 else nominal
+        val script = face.script
+        if (script != null) check(face.verticalPosition == 0f,
+            "Cannot combine Word baseline positioning with ${script.name.lowercase(java.util.Locale.ROOT)}")
+        val size = if (script != null) kotlin.math.round(nominal * 1.3f) / 2 else nominal
+        val baseline = when (script) {
+            ScriptAlignment.SUPERSCRIPT -> nominal - size
+            // Word scales both forms alike and lowers subscripts by a smaller, font-dependent amount.
+            ScriptAlignment.SUBSCRIPT -> -nominal * .075f
+            null -> face.verticalPosition
+        }
         check(!face.thickUnderline || size in 8f..20f, "Thick underlines require text from 8 to 20 points")
         val kern = if (face.kerningThreshold > 0 && size >= face.kerningThreshold)
             if (face.openType) PdfKerning.OPENTYPE else PdfKerning.PAIRS else PdfKerning.NONE
@@ -4407,9 +4419,9 @@ internal class NativeDocxReader(
         // Word's automatic ink follows shading, even when a highlight visually overrides that shading.
         val color = if (face.automaticColor) WordRunBackground.automaticForeground(face.shading ?: face.paragraphBackground) else face.color
         // Word adds balanced line leading to MS Gothic even for text in the Latin font slot.
-        val extraLeading = if (family.equals("MS Gothic", ignoreCase = true) && !face.superscript && size in 8f..20f)
+        val extraLeading = if (family.equals("MS Gothic", ignoreCase = true) && script == null && size in 8f..20f)
             size * .296f else 0f
-        return PdfTextStyle(fontId(family, face.bold, face.italic), size, color, face.languageTag, face.underline, if (face.superscript) nominal - size else face.verticalPosition, face.strikethrough)
+        return PdfTextStyle(fontId(family, face.bold, face.italic), size, color, face.languageTag, face.underline, baseline, face.strikethrough)
             .withFontFeatures(PdfFontFeatures(kern, face.standardLigatures && face.openType))
             .withSyntheticBold(syntheticBold(family, face.bold, face.italic))
             .withCharacterSpacing(face.characterSpacing)
@@ -4476,8 +4488,13 @@ internal class NativeDocxReader(
         }
         property.one("vertAlign")?.let {
             attributes(it, setOf("val")); children(it, emptySet())
-            check(it.value("val") in setOf("baseline", "superscript"), "Only baseline and superscript alignment are qualified")
-            result = result.copy(superscript = it.value("val") == "superscript")
+            val alignment = when (it.value("val")) {
+                "baseline" -> null
+                "superscript" -> ScriptAlignment.SUPERSCRIPT
+                "subscript" -> ScriptAlignment.SUBSCRIPT
+                else -> reject("Unsupported Word run vertical alignment")
+            }
+            result = result.copy(script = alignment)
         }
         property.one("numPr")?.let { node ->
             attributes(node, emptySet()); children(node, setOf("numId", "ilvl")); check(node.elements().isNotEmpty(), "Empty numbering reference")
