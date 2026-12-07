@@ -49,3 +49,11 @@ All three side-by-side views (containing both unscaled page renders), overlays a
 ## Project checks
 
 The full `build verifyEmbeddedConsumers verifyLibraryPublication` plus all existing and new render aggregates succeeded in 19 minutes 35 seconds. All 695 JVM tests passed without failures, errors or skips; all five independent Java/Kotlin consumers passed. This covers the Java 17 library boundary and the Java 25 server. Final source/content/font/geometry/barcode/border audits passed across 36 documents and 155 page pairs. All 775 deliberately reviewed comparison PNGs remain byte-for-byte unchanged, including the fifteen new views. No content mask or alignment exception was added for the new border profiles.
+
+In a centered automatic table whose cells all draw the same complete outline,
+those cell edges cover the matching inherited outer and horizontal rules.
+An absent inherited vertical rule is equivalent to an explicit suppressed one.
+This remains true when the cell width preferences differ from the saved grid.
+Automatic width measurement still uses the cell preferences and current text.
+Word and native A/B exports are identical within each renderer for the isolated
+proof, including the variant with an explicit suppressed vertical rule.

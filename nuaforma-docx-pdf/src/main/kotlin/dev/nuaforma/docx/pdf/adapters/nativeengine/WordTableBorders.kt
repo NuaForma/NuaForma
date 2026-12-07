@@ -106,6 +106,7 @@ internal object WordTableBorders {
         rows: List<XmlElement>,
         grid: List<XmlElement>,
         context: GenerationContext,
+        requireSavedCellWidths: Boolean = true,
         matchesStroke: (XmlElement) -> Boolean = { it.attribute(word, "val") in solid },
     ): Boolean {
         val sides = setOf("top", "right", "bottom", "left")
@@ -119,7 +120,10 @@ internal object WordTableBorders {
                 val declarations = properties?.elements().orEmpty().filter { it.name.namespaceURI == word }
                 val width = declarations.singleOrNull { it.name.localPart == "tcW" }
                 val borders = declarations.singleOrNull { it.name.localPart == "tcBorders" }?.elements().orEmpty()
-                width?.attribute(word, "type") == "dxa" && width.attribute(word, "w") == column.attribute(word, "w") &&
+                val preferred = width?.attribute(word, "w")
+                val matchesWidth = if (requireSavedCellWidths) preferred == column.attribute(word, "w")
+                    else preferred?.toIntOrNull() in 1..288_000
+                width?.attribute(word, "type") == "dxa" && matchesWidth &&
                     declarations.none { it.name.localPart in setOf("gridSpan", "vMerge") } &&
                     cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
                     borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&

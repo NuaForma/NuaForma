@@ -2076,9 +2076,11 @@ internal class NativeDocxReader(
                 alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
                 borderLayers.size == 1 && properties.one("tblBorders") == null &&
-                declarations.keys == marginSides + "insideH" && inheritedTop?.value("val") == "single" &&
-                declarations.values.all { it.attributes == inheritedTop.attributes } &&
-                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
+                declarations.keys - "insideV" == marginSides + "insideH" && tableBorders["insideV"] == null &&
+                inheritedTop?.value("val") == "single" && declarations.all { (side, edge) ->
+                    side == "insideV" || edge.attributes == inheritedTop.attributes
+                } &&
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context, requireSavedCellWidths = false) {
                     it.attributes == inheritedTop.attributes
                 }
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline

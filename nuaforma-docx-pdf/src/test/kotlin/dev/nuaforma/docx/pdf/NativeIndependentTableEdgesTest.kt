@@ -46,16 +46,16 @@ class NativeIndependentTableEdgesTest {
         fun rule(name: String) = "<w:$name $stroke/>"
         val outline = listOf("top", "left", "bottom", "right")
         val cellBorders = outline.joinToString("", transform = ::rule)
-        val tableRules = "<w:tblBorders>" + cellBorders + rule("insideH") + "</w:tblBorders>"
 
         for (paper in listOf("a4", "letter")) {
             val original = PdfFixture.unzip(support.bytes("/theme-colors/$paper/source.docx"))
             val settings = "word/settings.xml"
             val base = original.getValue(part).decodeToString()
-            fun render(inherited: Boolean, left: String = cellBorders) = support.generate(PdfFixture.zip(
+            fun render(inherited: Boolean, left: String = cellBorders, widthOffset: Int = 0, insideVertical: String = "") = support.generate(PdfFixture.zip(
                 original.mapValues { (name, bytes) ->
                     when (name) {
                         "word/styles.xml", "word/stylesWithEffects.xml" -> {
+                            val tableRules = "<w:tblBorders>$cellBorders${rule("insideH")}$insideVertical</w:tblBorders>"
                             val style = """<w:style w:type="table" w:styleId="CellOutline"><w:name w:val="Cell Outline"/>""" +
                                 "<w:tblPr>" + (if (inherited) tableRules else "") + "</w:tblPr>" +
                                 """<w:tblStylePr w:type="firstCol"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>"""
@@ -70,8 +70,8 @@ class NativeIndependentTableEdgesTest {
                                 """<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>""" +
                                 """<w:tblLook w:val="0680"/></w:tblPr>""" +
                                 """<w:tblGrid><w:gridCol w:w="3400"/><w:gridCol w:w="5200"/></w:tblGrid>""" +
-                                "<w:tr>" + bordered("TOP_LEFT", 3400, left) + bordered("TOP_RIGHT", 5200, cellBorders) +
-                                "</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400, cellBorders) +
+                                "<w:tr>" + bordered("TOP_LEFT", 3400 + widthOffset, left) + bordered("TOP_RIGHT", 5200, cellBorders) +
+                                "</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset, cellBorders) +
                                 bordered("LOWER_RIGHT", 5200, cellBorders) + "</w:tr></w:tbl>"
                             (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" +
                                 base.substringAfter("<w:sectPr>")).toByteArray()
@@ -82,6 +82,12 @@ class NativeIndependentTableEdgesTest {
             ), "standard")
             fun image(data: ByteArray) = Loader.loadPDF(data).use { PDFRenderer(it).renderImageWithDPI(0, 96f) }
             assertImagesMatch(image(render(false)), image(render(true))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+            assertImagesMatch(image(render(false, widthOffset = 120)),
+                image(render(true, widthOffset = 120, insideVertical = """<w:insideV w:val="nil"/>"""))) {
                 pixelTolerance = 0.0
                 allowedDifferentPixelsPercent = 0.0
                 threshold = 1
