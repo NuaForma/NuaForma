@@ -277,11 +277,12 @@ internal class NativeDocxReader(
         val discardedSetBookmarks = mutableSetOf<String>()
         val fieldCodeStyles = java.util.IdentityHashMap<XmlElement, XmlElement?>()
         val formFields = java.util.IdentityHashMap<XmlElement, NativeDocxFields.Form>()
+        val conditionalPages = java.util.IdentityHashMap<XmlElement, WordConditionalPageNumbers.Condition>()
         parsed.forEach { (name, root) ->
             activePart = name; source.current = root
             NativeDocxFields.normalize(root, ::reject, formFields, { field, original ->
                 provenance[field] = name; source.alias(field, original)
-            }, formatting = { field, properties -> fieldCodeStyles[field] = properties },
+            }, formatting = { field, properties -> fieldCodeStyles[field] = properties }, conditionalPages = conditionalPages,
                 omitSetResultBookmark = { discardedSetBookmarks += it.lowercase(java.util.Locale.ROOT) }) { source.current = it }
         }
         if (discardedSetBookmarks.isNotEmpty() || unlinkedCheckboxes.isNotEmpty()) for ((name, root) in parsed) {
@@ -1016,6 +1017,10 @@ internal class NativeDocxReader(
                         check(complexCount || face.copy(languageTag = base.languageTag, rtl = base.rtl, hebrewFace = base.hebrewFace) == base,
                             "Page-field cache formatting must match its paragraph style")
                         check(pendingDestinations.isEmpty(), "Navigation on repeated page fields is not qualified")
+                        conditionalPages[run]?.let { condition ->
+                            return listOf(PdfConditionalPageNumber(style, condition.page, condition.match, condition.before,
+                                condition.after, condition.other))
+                        }
                         return listOf(when (instruction.kind) { "PAGE" -> PdfPageNumber(style); "NUMPAGES" -> PdfPageCount(style); else -> PdfSequencePageCount(style) })
                     }
                     val navigation = if (link != null || pendingDestinations.isNotEmpty())

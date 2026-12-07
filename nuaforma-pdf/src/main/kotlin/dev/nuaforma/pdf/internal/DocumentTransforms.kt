@@ -34,7 +34,7 @@ internal object DocumentTransforms {
                         anchor.copy(image = image(anchor.image, semanticChildId(key, "anchor$anchorIndex"))) }, semantics = own) else block
                     if (input.contents != null && scope != Scope.BODY) unsupported("Contents require a body block")
                     paragraph(input, key, scope).also { output ->
-                        textSize += output.sumOf { p -> p.runs.sumOf { when (it) { is PdfTextRun -> it.text.length.toLong(); is PdfPageField -> 4L; else -> 0L } } + (p.listLabel?.value?.text?.length ?: 0) }
+                        textSize += output.sumOf { p -> p.runs.sumOf { when (it) { is PdfTextRun -> it.text.length.toLong(); is PdfConditionalPageNumber -> it.maximumTextLength.toLong(); is PdfPageField -> 4L; else -> 0L } } + (p.listLabel?.value?.text?.length ?: 0) }
                         if (textSize > 100_000) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Expanded document text budget exceeded")
                     }
                 }

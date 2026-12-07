@@ -16,6 +16,41 @@ class NativePageNumberGalleryTest {
     @TempDir lateinit var temporary: Path
 
     @Test
+    fun `conditional page fields use the displayed page number and ignore stale results`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(template(support, wrapped = false))
+        val footer = "word/footer1.xml"
+        val main = "word/document.xml"
+        val footerXml = parts.getValue(footer).decodeToString()
+        val document = parts.getValue(main).decodeToString()
+        val originalRuns = footerXml.substringAfter("</w:pPr>").substringBefore("</w:p>")
+        fun marker(type: String) = """<w:r><w:fldChar w:fldCharType="$type"/></w:r>"""
+        fun code(text: String) = """<w:r><w:instrText xml:space="preserve">$text</w:instrText></w:r>"""
+        val page = marker("begin") + code(" PAGE ") + marker("separate") + code("999") + marker("end")
+        for ((quoteStart, quoteEnd) in listOf("&quot;" to "&quot;", "„" to "“")) {
+            for ((numberOnMatch, start) in listOf(false to 1, true to 5)) {
+                val numbered = code("$quoteStart- ") + page + code(" -$quoteEnd ")
+                val literal = code("$quoteStart$quoteEnd ")
+                val (first, second) = if (numberOnMatch) numbered to literal else literal to numbered
+                val conditional = marker("begin") + code(" IF") + page + code(" = $start ") + first + second +
+                    marker("separate") + "<w:r><w:t>STALE_FIELD</w:t></w:r>" + marker("end")
+                val band = footerXml.replace(originalRuns, "<w:r><w:t>COND</w:t></w:r>$conditional")
+                val body = document.replace("</w:sectPr>", """<w:pgNumType w:start="$start"/></w:sectPr>""")
+                val source = PdfFixture.zip(parts + (footer to band.toByteArray()) + (main to body.toByteArray()))
+                Loader.loadPDF(support.generate(source, "pdfa-3b")).use { pdf ->
+                    assertEquals(2, pdf.numberOfPages)
+                    for (offset in 0..1) {
+                        val printed = PDFTextStripper().apply { startPage = offset + 1; endPage = offset + 1 }.getText(pdf)
+                        val expected = if ((offset == 0) == numberOnMatch) "COND- ${start + offset} -" else "COND"
+                        assertEquals(expected, printed.lineSequence().single { it.startsWith("COND") }.trim())
+                        assertFalse(printed.contains("STALE_FIELD") || printed.contains("999"))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `saved chapter preferences without a heading preserve printed page numbering`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

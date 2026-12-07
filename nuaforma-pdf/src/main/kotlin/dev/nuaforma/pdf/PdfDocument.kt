@@ -23,7 +23,7 @@ class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>
     init {
         require(maxPages in 1..32 && this.pageSequences.size <= maxPages) { "Invalid document page budget" }
         require(this.pageSequences.sumOf { it.blocks.size } <= 1_000) { "Document block budget exceeded" }
-        require(allParagraphs().sumOf { it.runs.sumOf { run -> when (run) { is PdfTextRun -> run.text.length.toLong(); is PdfLineBreak, is PdfPageBreak -> 1L; is PdfPageNumber -> 4L; is PdfPageField -> 2L; else -> 0L } } + (it.listLabel?.value?.text?.length ?: 0) } <= 100_000) {
+        require(allParagraphs().sumOf { it.runs.sumOf { run -> when (run) { is PdfTextRun -> run.text.length.toLong(); is PdfLineBreak, is PdfPageBreak -> 1L; is PdfConditionalPageNumber -> run.maximumTextLength.toLong(); is PdfPageNumber -> 4L; is PdfPageField -> 2L; else -> 0L } } + (it.listLabel?.value?.text?.length ?: 0) } <= 100_000) {
             "Document text exceeds the foundation limit"
         }
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfTab } } <= 2_000) { "Tab control budget exceeded" }
@@ -680,6 +680,23 @@ sealed interface PdfPageField : PdfInline { val style: PdfTextStyle }
 data class PdfPageNumber(override val style: PdfTextStyle) : PdfPageField
 data class PdfPageCount(override val style: PdfTextStyle) : PdfPageField
 data class PdfSequencePageCount(override val style: PdfTextStyle) : PdfPageField
+
+/** In a page band, choose between a decorated decimal page number and literal text. */
+data class PdfConditionalPageNumber(
+    override val style: PdfTextStyle,
+    val page: Int,
+    val showNumberOnMatch: Boolean,
+    val prefix: String,
+    val suffix: String,
+    val otherText: String,
+) : PdfPageField {
+    init {
+        require(page in 0..9_999 && prefix.length + suffix.length <= 80 && otherText.length <= 80 &&
+            listOf(prefix, suffix, otherText).none { it.any(Char::isISOControl) }) { "Invalid conditional page field" }
+    }
+
+    internal val maximumTextLength: Int get() = maxOf(prefix.length + 5 + suffix.length, otherText.length)
+}
 
 class PdfParagraph private constructor(
     runs: List<PdfInline>,

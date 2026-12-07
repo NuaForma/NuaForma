@@ -607,8 +607,15 @@ internal object FlowLayouter {
         var top = 0f
         var after = 0f
 
-        fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.map { when (it) {
+        fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.mapNotNull { when (it) {
             is PdfPageNumber -> PdfTextRun(numbering.label(number), it.style)
+            is PdfConditionalPageNumber -> {
+                if (numbering.format != PdfNumberFormat.DECIMAL)
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Conditional page fields require decimal page numbering")
+                val value = if ((number == it.page) == it.showNumberOnMatch)
+                    it.prefix + numbering.label(number) + it.suffix else it.otherText
+                value.takeIf(String::isNotEmpty)?.let { text -> PdfTextRun(text, it.style) }
+            }
             is PdfPageCount -> PdfTextRun(totalPages.toString(), it.style)
             is PdfSequencePageCount -> PdfTextRun(sequencePages.toString(), it.style)
             else -> it

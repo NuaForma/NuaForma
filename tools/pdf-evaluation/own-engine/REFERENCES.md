@@ -39,3 +39,11 @@ or currency picture uses the DOCX decimal separator. Word controls cover
 leading nonnumeric cells, interruptions in a run of numbers, empty inputs and
 chained calculations. The PDF/A-3b field tests also check circular references
 and preserve field diagnostics at the original Word marker.
+
+A repeating header or footer can use a nested `IF` field to compare the
+current decimal page number with a literal number. One branch contains a
+nested `PAGE` field with optional surrounding text, and the other contains
+literal text or is empty. The comparison follows the displayed page number,
+including a section's explicit start. Word's straight and typographic double
+quotes yield the same result. Four three-page Word and PDF/A-3b controls
+match their printed labels, within 0.17 pt of the Word glyph origins.
