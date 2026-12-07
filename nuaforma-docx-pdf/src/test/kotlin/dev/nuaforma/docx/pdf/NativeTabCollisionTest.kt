@@ -97,12 +97,17 @@ class NativeTabCollisionTest {
         Loader.loadPDF(support.generate(source(""), "standard")).use { expected ->
             for (size in listOf(16, 36)) {
                 val control = """<w:r><w:rPr><w:b/><w:sz w:val="$size"/><w:szCs w:val="$size"/></w:rPr><w:tab/></w:r>"""
-                Loader.loadPDF(support.generate(source(control.repeat(2)), "standard")).use { actual ->
-                    assertEquals(1, actual.numberOfPages)
-                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
-                        pixelTolerance = 0.0
-                        allowedDifferentPixelsPercent = 0.0
-                        threshold = 1
+                for (width in listOf(null, 5760, 14000)) {
+                    val configuration = width?.let {
+                        properties.replace("<w:spacing", """<w:tabs><w:tab w:val="left" w:pos="$it"/></w:tabs><w:spacing""")
+                    } ?: properties
+                    Loader.loadPDF(support.generate(source(control.repeat(2), configuration), "standard")).use { actual ->
+                        assertEquals(1, actual.numberOfPages)
+                        assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                            pixelTolerance = 0.0
+                            allowedDifferentPixelsPercent = 0.0
+                            threshold = 1
+                        }
                     }
                 }
             }

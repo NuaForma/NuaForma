@@ -1301,7 +1301,7 @@ internal class NativeDocxReader(
             }
             // A plain tab-only spacer contributes the paragraph mark's height without advancing a visible line.
             val alignedTabSpacer = !fields && geometry.alignment in setOf(PdfAlignment.RIGHT, PdfAlignment.CENTER) &&
-                geometry.direction == null && geometry.tabStops.isEmpty() && contents == null && listEntry == null &&
+                geometry.direction == null && geometry.tabStops.none { it.leader != PdfTabLeader.NONE } && contents == null && listEntry == null &&
                 lineDrawings.isEmpty() && runs.isNotEmpty() && runs.all { inline ->
                     inline is PdfTab && inline.navigation == null &&
                         !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
