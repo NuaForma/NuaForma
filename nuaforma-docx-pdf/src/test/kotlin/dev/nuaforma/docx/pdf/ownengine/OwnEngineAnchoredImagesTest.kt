@@ -120,12 +120,39 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(zero.image.height, saved.image.height)
         assertEquals(zero.image.crop, saved.image.crop)
         assertArrayEquals(zero.image.bytes(), saved.image.bytes())
-        for ((side, amount) in listOf("b" to 636, "l" to 635, "t" to 635, "r" to 635)) {
+        val savedRight = anchor(sourceWithPadding("both-sides", "r", 7620))
+        assertEquals(zero.distances.right + .6f, savedRight.distances.right, .0001f)
+        assertEquals(zero.distances.bottom, savedRight.distances.bottom)
+        assertArrayEquals(zero.image.bytes(), savedRight.image.bytes())
+        for ((side, amount) in listOf("b" to 636, "l" to 635, "t" to 635, "r" to 12701)) {
             val failure = assertThrows(IllegalArgumentException::class.java) { anchor(sourceWithPadding("both-sides", side, amount)) }
             assertTrue(failure.message.orEmpty().contains("effectExtent/@$side"), failure.message)
         }
         val failure = assertThrows(IllegalArgumentException::class.java) { anchor(sourceWithPadding("left", "b", 635)) }
         assertTrue(failure.message.orEmpty().contains("effectExtent/@b"), failure.message)
+    }
+
+    @Test
+    fun `redundant square-wrap distances must match the picture anchor`() {
+        fun withRepeatedDistances(conflict: Boolean) = rewrite("both-sides") { xml ->
+            val anchor = requireNotNull(Regex("<wp:anchor\\b[^>]*>").find(xml)).value
+            val attributes = Regex("""dist[TRBL]="[0-9]+"""").findAll(anchor).map { it.value }.toList()
+            assertEquals(4, attributes.size)
+            val distances = attributes.joinToString(" ") { attribute ->
+                if (conflict && attribute.startsWith("distR=")) """distR="123"""" else attribute
+            }
+            xml.replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:wrapSquare wrapText="bothSides" $distances/>""")
+        }
+        fun picture(bytes: ByteArray) = OwnEngineDocxReader().read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.anchoredImages }.single()
+
+        val original = picture(source("both-sides"))
+        val repeated = picture(withRepeatedDistances(conflict = false))
+        assertEquals(original.distances, repeated.distances)
+        assertEquals(original.wrap, repeated.wrap)
+        assertArrayEquals(original.image.bytes(), repeated.image.bytes())
+        val exception = assertThrows(IllegalArgumentException::class.java) { picture(withRepeatedDistances(conflict = true)) }
+        assertTrue(exception.message.orEmpty().contains("Unsupported square wrapping effect"), exception.message)
     }
 
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {

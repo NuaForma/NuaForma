@@ -1867,7 +1867,7 @@ internal class NativeDocxReader(
                 "wrapNone" -> { check(wrap.attributes.isEmpty(), "Invalid image wrapping"); PdfImageWrap.NONE }
                 "wrapTopAndBottom" -> { check(wrap.attributes.isEmpty(), "Invalid image wrapping"); PdfImageWrap.TOP_BOTTOM }
                 "wrapSquare" -> {
-                    check(wrap.attributes.size == 1, "Unsupported square wrapping effect")
+                    check(hasMatchingSquareWrapDistances(wrap, anchor), "Unsupported square wrapping effect")
                     when (wrap.attribute("", "wrapText")) {
                         "left" -> PdfImageWrap.LEFT; "right" -> PdfImageWrap.RIGHT; "largest" -> PdfImageWrap.LARGEST
                         "bothSides" -> PdfImageWrap.BOTH
@@ -1888,7 +1888,7 @@ internal class NativeDocxReader(
                 source.current = duplicate
                 reject("Duplicate anchored image effect extent")
             }
-            val savedBottom = effects.singleOrNull()?.let { effect ->
+            val (savedRight, savedBottom) = effects.singleOrNull()?.let { effect ->
                 val padding = WordInlineImagePadding.read(effect) { origin, message -> source.current = origin; reject(message) }
                 source.current = effect
                 val tinyBottom = policy == PdfImageWrap.BOTH && !pageBand &&
@@ -1903,16 +1903,19 @@ internal class NativeDocxReader(
                     kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
                 val passiveHeaderRight = topBottomHeader && padding.left == 0f && padding.top == 0f &&
                     padding.bottom == 0f && padding.right in 0f..0.5f
+                val squarePictureRight = singleBodyPicture && !cellRelative && wrap.name.localPart == "wrapSquare" &&
+                    policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
+                    padding.bottom == 0f && padding.right in 0f..1f
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
                 if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
-                    !passiveHeaderRight && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                    !passiveHeaderRight && !squarePictureRight && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
-                if (tinyBottom || footerBottom) padding.bottom else 0f
-            } ?: 0f
+                (if (squarePictureRight) padding.right else 0f) to (if (tinyBottom || footerBottom) padding.bottom else 0f)
+            } ?: (0f to 0f)
             check(!pageBand || policy == PdfImageWrap.NONE || topBottomHeader || footerSquare && vertical.second == PdfBoxAnchor.PAGE,
                 "Page-band floating image wrapping is outside the qualified profile")
             // Square wrapping is drawn in front of the text layer even if Word saved a behind-text editing flag.
@@ -1985,7 +1988,8 @@ internal class NativeDocxReader(
                 Triple(visible.image, visible.left, visible.top)
             }
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
-                PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700, number(anchor.attribute("", "distR") ?: "0") / 12700,
+                PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
+                    number(anchor.attribute("", "distR") ?: "0") / 12700 + savedRight,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
                     number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
                 .withWrapInsets(wrapInsets.takeUnless { unprintedTailContour })
@@ -3926,8 +3930,7 @@ internal class NativeDocxReader(
             val coverSquare = foregroundCover && wrapPolicy?.name?.localPart == "wrapSquare" &&
                 wrapPolicy.attribute("", "wrapText") == "bothSides" && wrapPolicy.elements().isEmpty() &&
                 wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
-                wrapPolicy.attributes.all { (key, value) -> key.namespaceURI.isEmpty() && (key.localPart == "wrapText" ||
-                    key.localPart in setOf("distT", "distB", "distL", "distR") && value == anchor.attribute("", key.localPart)) }
+                hasMatchingSquareWrapDistances(wrapPolicy, anchor)
             val coverOverlay = coverSquare || foregroundCover && wrapPolicy?.name?.localPart == "wrapNone"
             // On a dedicated picture cover, the empty paragraph has no text to wrap around the overlaid frame.
             val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare }
@@ -4728,8 +4731,8 @@ internal class NativeDocxReader(
                                         next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") })
                             }
                         val anchoredImages = images.map {
-                            val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
-                                paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
+                            val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame) && images.size == 1 &&
+                                paragraph.background == null && paragraph.lines.isEmpty() && (paragraph.borders == null || isolatedCoverFrame)
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair)
                         }
@@ -5696,6 +5699,10 @@ internal class NativeDocxReader(
                     !inline.style.underline && !inline.style.strikethrough
             }
     }
+
+    private fun hasMatchingSquareWrapDistances(wrap: XmlElement, anchor: XmlElement): Boolean =
+        wrap.attributes.all { (key, value) -> key.namespaceURI.isEmpty() && (key.localPart == "wrapText" ||
+            key.localPart in setOf("distT", "distB", "distL", "distR") && value == anchor.attribute("", key.localPart)) }
 
     private fun isUnpaintedSectionTerminator(paragraph: PdfParagraph): Boolean =
         paragraph.format.exactLineHeight != null && !paragraph.format.pageBreakBefore && !paragraph.format.keepWithNext &&
