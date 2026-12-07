@@ -718,13 +718,26 @@ internal object FlowLayouter {
         val floatingImages = mutableListOf<Pair<PdfAnchoredImage, Float>>()
         val cellPictures = mutableListOf<PageBandObjects.CellPicture>()
         val floatingBoxes = mutableListOf<Pair<PdfTextBox, Float>>()
+        val wrappedFooterPicture = if (footer && band.reserveContentSpace && band.blocks.size == 2) {
+            val owner = band.blocks.first() as? PdfParagraph
+            val following = band.blocks.last() as? PdfParagraph
+            owner?.anchoredImages?.singleOrNull()?.takeIf { image ->
+                image.anchor == PdfBoxAnchor.PARAGRAPH && image.wrap == PdfImageWrap.BOTH && image.top >= 0f &&
+                    image.wrapInsets == null && image.distances.top == 0f && image.link == null &&
+                    image.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND &&
+                    image.left - image.distances.left <= page.margins.left + .001f &&
+                    image.left + image.image.width + image.distances.right >= page.width - page.margins.right - .001f &&
+                    unprintedBandAnchor(owner, allowNilBorders = true) &&
+                    following?.let { unprintedBandAnchor(it, allowNilBorders = true) && it.anchoredImages.isEmpty() } == true
+            }
+        } else null
         val wrappedHeaderFrame = (band.blocks.firstOrNull() as? PdfTextBox)?.takeIf { box ->
             !footer && band.reserveContentSpace && band.blocks.size == 2 &&
                 box.anchor == PdfBoxAnchor.PAGE && box.wrap == PdfBoxWrap.BOTH &&
                 box.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
                 box.autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && box.pageAlignment == null &&
                 box.left <= page.margins.left + .001f && box.left + box.width >= page.width - page.margins.right - .001f &&
-                (band.blocks.last() as? PdfParagraph)?.let(::unprintedHeaderAnchor) == true
+                (band.blocks.last() as? PdfParagraph)?.let { unprintedBandAnchor(it) } == true
         }
         var headerFrameReservation = 0f
         val startsWithBackdrop = !footer && band.blocks.takeWhile { it is PdfTextBox }.filterIsInstance<PdfTextBox>()
@@ -764,6 +777,11 @@ internal object FlowLayouter {
                         rightMarginAllowance = marginAllowance)
                     val beforeSpacing = top
                     top += ParagraphSpacing.before(block, after, blockIndex == 0)
+                    if (blockIndex == 1 && wrappedFooterPicture != null) {
+                        val imageBottom = floatingImages.single().second + wrappedFooterPicture.top +
+                            wrappedFooterPicture.image.height + wrappedFooterPicture.distances.bottom
+                        top = maxOf(top, imageBottom)
+                    }
                     val anchorTop = if (startsWithBackdrop && !measuredHeaderText) beforeSpacing else top
                     floatingImages += block.anchoredImages.map { it to anchorTop }
                     measuredHeaderText = true
@@ -805,7 +823,7 @@ internal object FlowLayouter {
             !footer && band.reserveContentSpace && image.wrap == PdfImageWrap.TOP_BOTTOM &&
                 image.anchor == PdfBoxAnchor.PARAGRAPH && image.link == null &&
                 image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND &&
-                headerOwner?.let(::unprintedHeaderAnchor) == true
+                headerOwner?.let { unprintedBandAnchor(it) } == true
         }
         wrappedHeader?.first?.let { image ->
             // The empty anchor paragraph occupies its usual line below a top-and-bottom picture.
@@ -819,8 +837,9 @@ internal object FlowLayouter {
         val pictures = if (wrappedHeader != null) {
             listOf(wrappedHeader.first.copy(wrap = PdfImageWrap.NONE) to wrappedHeader.second)
         } else if (footer) floatingImages.map { (image, ownerTop) ->
-            if (image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.BOTH && image.wrapInsets == null &&
-                image.top - image.distances.top >= footerTextEnd) image.copy(wrap = PdfImageWrap.NONE) to ownerTop
+            if (image === wrappedFooterPicture || image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.BOTH &&
+                image.wrapInsets == null && image.top - image.distances.top >= footerTextEnd)
+                image.copy(wrap = PdfImageWrap.NONE) to ownerTop
             else image to ownerTop
         } else floatingImages
         elements += PageBandObjects.place(pictures, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
@@ -828,8 +847,9 @@ internal object FlowLayouter {
         return elements to top
     }
 
-    private fun unprintedHeaderAnchor(paragraph: PdfParagraph): Boolean =
-        paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty() &&
+    private fun unprintedBandAnchor(paragraph: PdfParagraph, allowNilBorders: Boolean = false): Boolean =
+        paragraph.background == null && (paragraph.borders == null || allowNilBorders && paragraph.borders == PdfParagraphBorders()) &&
+            paragraph.lines.isEmpty() &&
             paragraph.listLabel == null && paragraph.contents == null && paragraph.endDestinations.isEmpty() &&
             paragraph.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
                 run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }

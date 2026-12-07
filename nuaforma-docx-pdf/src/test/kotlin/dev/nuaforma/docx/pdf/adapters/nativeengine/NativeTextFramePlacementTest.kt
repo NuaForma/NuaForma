@@ -136,6 +136,44 @@ class NativeTextFramePlacementTest {
             "Unsupported nonvisual frame properties")
     }
 
+    @Test
+    fun `only an empty transparent square wrapped header marker stays outside the print model`() {
+        val number = RegexOption.DOT_MATCHES_ALL
+        val shape = floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", number),
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", number),
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+            .replace(Regex("<wp:extent[^>]*>"), """<wp:extent cx="304800" cy="393700"/>""")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides" distT="0"/>""")
+            .replace(Regex("<wps:spPr>.*?</wps:spPr>", number), """<wps:spPr>
+                <a:xfrm><a:off x="5197093" y="3581880"/><a:ext cx="297815" cy="396240"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>""")
+            .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", number),
+                """<w:txbxContent><w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr></w:p></w:txbxContent>""")
+        fun readHeader(drawing: String): PdfPageBand? {
+            val preamble = document.substringBefore("<w:body>").replace("<w:document", "<w:hdr").replace("</w:document>", "</w:hdr>")
+            val header = "$preamble<w:p><w:r><w:drawing>$drawing</w:drawing></w:r></w:p></w:hdr>"
+            val body = document.replaceFirst("<w:sectPr>",
+                """<w:sectPr><w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="emptyMarkerHeader"/>""")
+                .replace("<w:pgMar ", "<w:pgMar w:header=\"0\" ")
+            val types = source.getValue("[Content_Types].xml").decodeToString().replace("</Types>",
+                """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>""")
+            val rels = "word/_rels/document.xml.rels"
+            val links = source.getValue(rels).decodeToString().replace("</Relationships>",
+                """<Relationship Id="emptyMarkerHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>""")
+            val parts = source + mapOf(part to body.toByteArray(), "[Content_Types].xml" to types.toByteArray(),
+                rels to links.toByteArray(), "word/header1.xml" to header.toByteArray())
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(parts)).pageSequences.single().flow?.header
+        }
+
+        assertTrue(requireNotNull(readHeader(shape)).blocks.none { it is PdfTextBox })
+        assertThrows(NativeDocxReadException::class.java) {
+            readHeader(shape.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
+        }
+    }
+
     private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {
         val attributes = document.substringAfter("<w:document").substringBefore(">")
         val parts = source.toMutableMap()

@@ -1,6 +1,8 @@
 package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.BoxLayouter
+import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
@@ -149,6 +151,27 @@ class PdfFloatingBandsTest {
         }
         assertEquals(2, baselines.size)
         assertEquals(baselines[0], baselines[1], .001f)
+    }
+
+    @Test
+    fun `an isolated square wrapped footer picture reserves the trailing blank paragraph below the image`() {
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val anchor = PdfAnchoredImage(PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 200f, 12f),
+            20f, 20f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.BOTH).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+        fun footer(picture: PdfAnchoredImage, tail: PdfParagraph = p(" ").copy(spaceAfter = 3f)): PdfPageBand =
+            PdfPageBand(8f, 100f, listOf(p(" ").copy(anchoredImages = listOf(picture)), tail)).withContentReservation()
+
+        for (offset in listOf(20f, 42f)) {
+            val (elements, height) = FlowLayouter.bandContent(footer(anchor.copy(top = offset)), page, 1, 1, 1, measurer, footer = true)
+            assertEquals(offset + 29f, height, .001f)
+            assertEquals(183f, elements.filterIsInstance<PositionedImage>().single().top, .001f)
+        }
+        assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.bandContent(footer(anchor, p("Printed footer")), page, 1, 1, 1, measurer, footer = true)
+        }
+        assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.bandContent(footer(anchor.copy(left = 21f)), page, 1, 1, 1, measurer, footer = true)
+        }
     }
 
 }
