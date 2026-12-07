@@ -207,7 +207,8 @@ internal object WordTableWidths {
         }
     }
 
-    fun matchesSavedTrailingOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+    fun matchesSavedTrailingOmissions(rows: List<XmlElement>, widths: List<Float>, allowCellBorders: Boolean = false,
+                                      allowVerticalContinuations: Boolean = false): Boolean {
         if (rows.size < 2 || widths.size < 2 || widths.last() !in .05f..6f) return false
         var omitted = false
         for ((index, row) in rows.withIndex()) {
@@ -224,7 +225,8 @@ internal object WordTableWidths {
                 omitted = true
                 1
             }
-            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = false)) return false
+            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = allowCellBorders,
+                    allowVerticalContinuations = allowVerticalContinuations)) return false
         }
         return omitted
     }

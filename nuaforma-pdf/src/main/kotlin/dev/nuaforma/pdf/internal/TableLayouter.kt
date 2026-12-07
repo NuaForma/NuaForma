@@ -105,8 +105,22 @@ internal object TableLayouter {
                         } == true
                 }
             }
+        val fixedMixedSpanningEdges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.alignment == PdfTableAlignment.LEFT &&
+            source.textRelativeTopOffset == null && source.repeatedHeaderRows == 0 &&
+            table.rows.any { it.omittedTrailingColumns == 1 } && table.rows.any { it.cells.any { cell -> cell.rowSpan > 1 } } &&
+            styles.all { it.width in .5f..1f } && styles.map { it.color }.distinct().size <= 2 &&
+            table.rows.all { row ->
+                row.exactHeight == null && row.omittedLeadingColumns == 0 && row.omittedTrailingColumns <= 1 &&
+                    row.continuationParagraph == null && row.cells.all { cell ->
+                        cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } &&
+                            (listOfNotNull(cell.borders) + cell.continuationSideBorders).all { edges ->
+                                listOfNotNull(edges.top, edges.right, edges.bottom, edges.left).all { it.lineStyle == PdfLineStyle.SOLID }
+                            }
+                    }
+            }
         if (customBorders && complex && !consistentBorders && !horizontalBorders &&
-            !mergedMonoEdges && !separatedHorizontalRows && !equalWidthHorizontalMerges) {
+            !mergedMonoEdges && !separatedHorizontalRows && !equalWidthHorizontalMerges && !fixedMixedSpanningEdges) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom borders with merged or nested cells are not qualified")
         }
         val topInsets = if (separatedHorizontalRows) resolvedHorizontalInsets(table) else table.rows.map { row ->

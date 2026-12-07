@@ -3,17 +3,25 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfEngine
+import dev.nuaforma.pdf.PdfFont
 import dev.nuaforma.pdf.PdfLineStyle
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableAlignment
 import dev.nuaforma.pdf.PdfTableWidthPolicy
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NativeIndependentTableEdgesTest {
-    private fun readTable(table: String, mode: Int, tableStyle: String = ""): PdfTable {
+    private fun readTable(table: String, mode: Int, tableStyle: String = ""): PdfTable =
+        readDocument(table, mode, tableStyle).blocks.single() as PdfTable
+
+    private fun readDocument(table: String, mode: Int, tableStyle: String = "") = run {
         val parts = PdfFixture.parts()
         if (tableStyle.isNotEmpty()) {
             val styles = "word/styles.xml"
@@ -33,7 +41,7 @@ class NativeIndependentTableEdgesTest {
         val path = "word/document.xml"
         val paragraph = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r></w:p>"
         parts[path] = parts.getValue(path).decodeToString().replace(paragraph, table).toByteArray()
-        return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks.single() as PdfTable
+        NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
     }
 
     private fun read(width: Int? = null, mode: Int = 15, horizontalRules: Boolean = false): PdfTable {
@@ -70,6 +78,48 @@ class NativeIndependentTableEdgesTest {
             assertEquals(edges.bottom, next.borders?.top)
             assertEquals(1f, first.margins?.left)
             assertEquals(.5f, first.margins?.right)
+        }
+    }
+
+    @Test
+    fun `fixed mixed edges keep their colors across spans and a saved trailing omission`() {
+        val grid = """<w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="1200"/><w:gridCol w:w="25"/></w:tblGrid>"""
+        val inherited = listOf("top", "left", "bottom", "right", "insideH", "insideV")
+            .joinToString("") { name -> """<w:$name w:val="single" w:sz="4" w:color="8DB3E1"/>""" }
+        val margins = listOf("top", "left", "bottom", "right").joinToString("") { name ->
+            """<w:$name w:type="dxa" w:w="0"/>"""
+        }
+        fun cell(width: Int, extra: String = "", text: String = "Cell"): String {
+            val content = if (text.isEmpty()) "<w:p/>" else "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"
+            return """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$extra</w:tcPr>$content</w:tc>"""
+        }
+        val span = cell(2000, """<w:gridSpan w:val="2"/>""")
+        val firstTail = cell(25, """<w:vMerge w:val="restart"/>""", text = "")
+        val secondTail = cell(25, "<w:vMerge/>", text = "")
+        val mixed = """<w:tcBorders><w:top w:val="single" w:sz="8" w:color="ACB8C9"/></w:tcBorders>"""
+        val trailing = """<w:trPr><w:gridAfter w:val="1"/><w:wAfter w:type="dxa" w:w="25"/></w:trPr>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="2025" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblBorders>$inherited</w:tblBorders><w:tblCellMar>$margins</w:tblCellMar></w:tblPr>$grid
+            <w:tr>$span$firstTail</w:tr><w:tr>$span$secondTail</w:tr>
+            <w:tr>$trailing${cell(800, mixed)}${cell(1200)}</w:tr></w:tbl>"""
+        val source = readDocument(table, 15)
+        val decoded = source.blocks.single() as PdfTable
+        assertEquals(listOf(40f, 60f, 1.25f), decoded.columnWidths)
+        assertEquals(2, decoded.rows.first().cells.last().rowSpan)
+        assertEquals(1, decoded.rows.last().omittedTrailingColumns)
+        assertEquals(PdfColor(141, 179, 225), decoded.rows.first().cells.first().borders?.top?.border?.color)
+        val direct = requireNotNull(decoded.rows.last().cells.first().borders?.top?.border)
+        assertEquals(1f, direct.width)
+        assertEquals(PdfColor(172, 184, 201), direct.color)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf"))
+            .use { PdfFont("regular", it.readBytes()) }
+        Loader.loadPDF(PdfEngine().render(source, listOf(font))).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val page = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            val pixels = page.getRGB(142, 142, 210, 115, null, 0, 210)
+            for (color in listOf(0x8db3e1, 0xacb8c9)) {
+                assertTrue(pixels.count { it and 0xffffff == color } > 15, "Missing table rule color $color")
+            }
         }
     }
 

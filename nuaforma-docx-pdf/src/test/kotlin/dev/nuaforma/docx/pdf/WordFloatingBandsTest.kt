@@ -595,6 +595,32 @@ class WordFloatingBandsTest {
     }
 
     @Test
+    fun `an unwrapped footer picture can use the body margin as its vertical origin`() {
+        val entries = parts(source("a4"))
+        val part = "word/footer1.xml"
+        val footer = entries.getValue(part).decodeToString()
+        val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>(-?\d+)</wp:posOffset></wp:positionV>""")
+        val original = requireNotNull(position.find(footer))
+        fun read() = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)).pageSequences.first()
+        fun picture(sequence: PdfPageSequence) = requireNotNull(sequence.flow?.footer).blocks
+            .filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+
+        val page = read()
+        val reference = picture(page)
+        val absoluteSource = zip(entries)
+        val relative = original.groupValues[1].toLong() - kotlin.math.round(page.page.margins.top * 12700f).toLong()
+        entries[part] = footer.replace(position,
+            """<wp:positionV relativeFrom="margin"><wp:posOffset>$relative</wp:posOffset></wp:positionV>""").toByteArray()
+        val actual = picture(read())
+        assertEquals(reference.anchor, actual.anchor)
+        assertEquals(reference.left, actual.left, .001f)
+        assertEquals(reference.top, actual.top, .001f)
+        assertEquals(reference.image.height, actual.image.height, .001f)
+        val provider = provider()
+        sameRenderedPages(standardPdf(absoluteSource, provider), standardPdf(zip(entries), provider))
+    }
+
+    @Test
     fun `page band clips a partly visible picture but rejects off-page body art and invisible band art`() {
         val entries = parts(source("a4"))
         val footer = entries.getValue("word/footer1.xml").decodeToString()

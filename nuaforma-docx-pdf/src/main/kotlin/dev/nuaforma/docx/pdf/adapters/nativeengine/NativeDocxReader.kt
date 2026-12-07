@@ -1643,14 +1643,20 @@ internal class NativeDocxReader(
                 val unwrapped = anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" }
                 val bandTopMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
                     relative == "topMargin" && value.name.localPart == "posOffset"
-                check(bandTopMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
+                val bandPrintMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
+                    relative == "margin" && value.name.localPart == "posOffset"
+                check(bandTopMargin || bandPrintMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
                     "Unsupported image reference area")
                 val text = value.children.filterIsInstance<XmlText>().joinToString("") { it.text }
                 if (cellRelative) {
                     check(relative == (if (horizontal) "column" else "page") && value.name.localPart == "posOffset",
                         "Cell-relative pictures require column and page offsets")
                 }
-                val base = if (!cellRelative && horizontal && relative != "page") page.margins.left else 0f
+                val base = when {
+                    bandPrintMargin -> page.margins.top
+                    !cellRelative && horizontal && relative != "page" -> page.margins.left
+                    else -> 0f
+                }
                 val available = if (relative == "page") page.width else page.width - page.margins.left - page.margins.right
                 val amount = when (value.name.localPart) {
                     "posOffset" -> (text.toLongOrNull()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }
@@ -3128,6 +3134,15 @@ internal class NativeDocxReader(
                 val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
                 val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
                     cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
+                val fixedMixedSpanningEdges = bodyCellEdgeGrid && !automaticLayout && !naturalWidths && !hasRaisedCellBorders &&
+                    hasVerticalMerges && headerFlags.none { it } && continuations.isEmpty() && rowNodes.none { it.one("tblPrEx") != null } &&
+                    kotlin.math.abs(dimension(tableWidth) - widths.sum()) <= .01f &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1f } &&
+                    styles.map { it.color }.distinct().size <= 2 &&
+                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                        cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph }
+                    } } && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, widths,
+                        allowCellBorders = true, allowVerticalContinuations = true)
                 // Equal-width single rules use the same color precedence on each overlapping grid segment.
                 val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
                     !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
@@ -3181,7 +3196,7 @@ internal class NativeDocxReader(
                     modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor || floatingColorEdges ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
-                    legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || directCellEdgeGrid || dashedTable ||
+                    legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                     if (uniformEdgeWidth) "Independent cell-border colors require a qualified table grid"

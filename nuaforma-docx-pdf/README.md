@@ -309,7 +309,7 @@ Qualified horizontal borders of equal width can retain regional colors across ce
 
 A bounded final EMF object deletion can immediately precede a valid end record when only that deletion falls outside the recorded count. Near the right edge of a sufficiently wide unscaled RGB source-copy bitmap, up to two uncovered columns can be clipped without changing the source scale or bitmap limits.
 
-Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop. Bounded signed crop values can expose part of the original image rectangle without changing its layout size.
+Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop. A fixed unwrapped picture with a signed vertical offset from the body margin uses the top body margin as its origin. Bounded signed crop values can expose part of the original image rectangle without changing its layout size.
 
 An empty DrawingML picture stretch uses the full destination rectangle, like an explicit empty `fillRect`. Missing or repeated stretch elements and inset fill rectangles remain outside the qualified picture profile.
 
@@ -532,5 +532,7 @@ The same centered table profile supports single-column vertical merges alongside
 A plain empty paragraph immediately after the final table can stay on that page when it fits inside the original bottom margin and exceeds the footer reservation by at most a quarter point. Visible final content and space reserved for footnotes keep their normal placement rules.
 
 A qualified full-width percentage table can preserve its saved physical grid and explicit cell borders when those borders take precedence over a redundant single or outset table outline. An empty continuation of a vertical merge uses the alignment of the cell that owns its content.
+
+A fixed body table with matching saved widths and a saved trailing omitted column can keep bounded mixed solid borders across horizontal and vertical spans. Both the inherited outline and direct cell strokes remain available to the shared border resolver.
 
 Automatic table widths can measure a consecutive group of default tabs before or between ordinary text fields in a left-aligned or justified paragraph. Background shading retains the same spacing and follows the resolved tab advances. In a tab-only cell, plain tabs add no intrinsic width, and shaded tabs contribute width through the last shaded advance. Explicit stops, links, underlining and strikethrough remain outside this automatic-width qualification. When the first default tab on an ordinary text line points past the right edge, its field can continue at a default stop on the following line. The tab background moves with the field. A shaded tab at the paragraph end can occupy a continuation line on its own. If an overflowing tab precedes a manual line break, the break still starts the following line.
