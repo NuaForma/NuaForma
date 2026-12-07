@@ -14,7 +14,7 @@ internal object WordClosedFillPath {
     private val connectionGuide = Regex("connsite[XY][0-9]{1,2}")
 
     fun read(geometry: XmlElement, width: Float, height: Float, halfTurn: Boolean,
-        reject: (XmlElement, String) -> Nothing): PdfFillPath {
+        reject: (XmlElement, String) -> Nothing, allowRoundedExtent: Boolean = false): PdfFillPath {
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Unsupported custom filled shape geometry: ${node.name.localPart}")
@@ -59,10 +59,13 @@ internal object WordClosedFillPath {
             ?: reject(path, "Invalid custom shape path height")
         fun readPoint(node: XmlElement): PdfPathPoint {
             valid(node, named(node, "pt") && node.attributes.keys == setOf(QName("x"), QName("y")) && node.elements().isEmpty())
-            val x = node.attribute("", "x")?.toLongOrNull()?.takeIf { it in 0..viewWidth }
-                ?: reject(node, "Custom shape X coordinate leaves its view box")
-            val y = node.attribute("", "y")?.toLongOrNull()?.takeIf { it in 0..viewHeight }
-                ?: reject(node, "Custom shape Y coordinate leaves its view box")
+            fun coordinate(axis: String, extent: Long, scaled: Float): Long {
+                val rounding = if (allowRoundedExtent && scaled / extent <= .001f) 1L else 0L
+                return node.attribute("", axis)?.toLongOrNull()?.takeIf { it in 0..(extent + rounding) }
+                    ?.coerceAtMost(extent) ?: reject(node, "Custom shape ${axis.uppercase()} coordinate leaves its view box")
+            }
+            val x = coordinate("x", viewWidth, width)
+            val y = coordinate("y", viewHeight, height)
             val px = if (halfTurn) viewWidth - x else x
             val py = if (halfTurn) viewHeight - y else y
             return PdfPathPoint((px.toDouble() / viewWidth * width).toFloat(), (py.toDouble() / viewHeight * height).toFloat())

@@ -4203,6 +4203,29 @@ internal class NativeDocxReader(
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
             val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)
+            if (firstBodyParagraph && !fields && wrapPolicy?.name == QName(wp, "wrapNone") &&
+                order?.layer == PdfDrawingLayer.BACKGROUND && WordUnlabelledShape.isUnlabelledShape(shape, requireStyle = false)) {
+                val vertical = one(anchor, wp, "positionV")
+                val height = numeric(extent.attribute("", "cy")) / 12_700f
+                val top = vertical.elements().singleOrNull()
+                val savedSizes = anchor.elements().filter { it.name.namespaceURI == wp14 }
+                if (height >= page.height && vertical.attributes == mapOf(QName("relativeFrom") to "page") &&
+                    top?.name == QName(wp, "align") && top.attributes.isEmpty() && top.elements().isEmpty() &&
+                    top.children.filterIsInstance<XmlText>().joinToString("") { it.text } == "top" &&
+                    savedSizes.map { it.name }.toSet().size == savedSizes.size && savedSizes.all { size ->
+                        source.current = size
+                        WordAnchorMetadata.read(size, ::reject) == null
+                    }) {
+                    val width = numeric(extent.attribute("", "cx")) / 12_700f
+                    val (left, alignment) = horizontal(width)
+                    check(alignment == null || alignment == PdfAlignment.LEFT, "A page backdrop requires a left offset")
+                    val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, allowPageBreak = false)
+                    val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
+                    return WordPageBackdrop.read(shape, extent, left, width, height, page, order, style, theme, themeColors) {
+                            origin, message -> source.current = origin; reject(message)
+                    }
+                }
+            }
             val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND && unlabelled
             val outlinedRectangle = square != null && bodyOwner != null && unlabelled
             val shapeChildren = if (plainBackdrop || outlinedRectangle) setOf("cNvSpPr", "spPr", "style", "bodyPr")
