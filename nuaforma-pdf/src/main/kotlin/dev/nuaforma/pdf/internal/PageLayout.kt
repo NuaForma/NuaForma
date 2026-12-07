@@ -97,6 +97,8 @@ internal object PageLayouter {
                     val format = block.format
                     val label = block.listLabel
                     val rtlList = label != null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
+                    val rtlBodyIndent = label == null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT &&
+                        permitMarginOverflow && lineArea == null
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
                     if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null)
@@ -108,7 +110,7 @@ internal object PageLayouter {
                     if (automaticSpacing && format.textDirection != null) automaticBox(block, measurer, allowMixed = false)
                     if (format.textDirection != null && block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi tabs and inline images are not qualified")
-                    if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !rtlList && format.firstLineIndent != 0f)
+                    if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !rtlList && !rtlBodyIndent && format.firstLineIndent != 0f)
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL first-line indentation is not qualified")
                     if (format.textDirection != null) {
                         val points = block.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.codePoints().toArray()
@@ -141,7 +143,7 @@ internal object PageLayouter {
                         val indent = stop?.takeIf { it > markerDistance + .001f }
                             ?: ((kotlin.math.floor(markerDistance / number.defaultTabInterval) + 1) * number.defaultTabInterval)
                         width - indent
-                    } else null
+                    } else if (rtlBodyIndent) width - format.rightIndent - format.firstLineIndent else null
                     // Word can place a left-aligned marker in the margin even in a justified item.
                     // The item starts at its indent when the marker fits before it.
                     val marginMarker = permitMarginOverflow && lineArea == null && format.textDirection == null &&
@@ -159,7 +161,7 @@ internal object PageLayouter {
                     if (label != null && markerLeft < -.001f && !marginMarker && !paddedMarker)
                         overflow("List marker exceeds left boundary", -markerLeft, leftMarkerAllowance)
                     if (label != null && !rtlList && markerEnd > width - format.rightIndent + .001f) overflow("List marker exceeds right boundary", markerEnd, width - format.rightIndent)
-                    val firstTextLeft = if (rtlList) format.leftIndent else if (label == null) {
+                    val firstTextLeft = if (rtlList || rtlBodyIndent) format.leftIndent else if (label == null) {
                         format.leftIndent + format.firstLineIndent
                     } else when (label.suffix) {
                         PdfListSuffix.NOTHING -> markerEnd

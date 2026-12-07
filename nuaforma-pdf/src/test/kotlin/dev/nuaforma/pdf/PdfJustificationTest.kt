@@ -36,4 +36,23 @@ class PdfJustificationTest {
         assertThrows(PdfRenderException::class.java) { PageLayouter.layout(PdfDocument(page, listOf(bidi)), measurer) }
     }
 
+    @Test
+    fun `a Hebrew hanging indent widens the first line at the right side only`() {
+        val plain = style.copy(underline = false)
+        val page = PdfPage(140f, 120f, PdfMargins(20f, 20f, 20f, 20f))
+        val format = PdfParagraphFormat(PdfAlignment.RIGHT, rightIndent = 20f, firstLineIndent = -12f,
+            exactLineHeight = 14f, textDirection = PdfTextDirection.RIGHT_TO_LEFT)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("אבג דהו זחט יכל מנס עפצ קרש תאב", plain)), format = format)
+        val result = FlowLayouter.layout(PdfDocument(page, listOf(paragraph), PdfFlow()), measurer).single()
+        val widths = result.elements.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() }
+            .groupBy { it.baseline }.values.map { line -> line.maxOf { it.x + it.text.length * 5f } }
+        assertTrue(widths.size > 1)
+        assertEquals(112f, widths.first(), .001f)
+        assertTrue(widths.drop(1).all { it == 100f })
+        val outside = paragraph.copy(format = format.copy(firstLineIndent = -60f))
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.layout(PdfDocument(page, listOf(outside), PdfFlow()), measurer)
+        }.code)
+    }
+
 }

@@ -746,11 +746,27 @@ internal object FlowLayouter {
                 }
             }
         }
+        val headerOwner = band.blocks.singleOrNull() as? PdfParagraph
+        val wrappedHeader = floatingImages.singleOrNull()?.takeIf { (image, _) ->
+            !footer && band.reserveContentSpace && image.wrap == PdfImageWrap.TOP_BOTTOM &&
+                image.anchor == PdfBoxAnchor.PARAGRAPH && image.link == null &&
+                image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND && headerOwner != null &&
+                headerOwner.background == null && headerOwner.borders == null && headerOwner.lines.isEmpty() &&
+                headerOwner.listLabel == null && headerOwner.contents == null && headerOwner.endDestinations.isEmpty() &&
+                headerOwner.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
+                    run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }
+        }
+        wrappedHeader?.first?.let { image ->
+            // The empty anchor paragraph occupies its usual line below a top-and-bottom picture.
+            top += maxOf(0f, image.top + image.image.height + image.distances.bottom)
+        }
         if (top > band.maxHeight + 0.001f) overflow()
         val origin = if (footer) page.height - band.offset - top else band.offset
         // A fixed picture's exclusion below both the text area and footer cannot change either flow.
         val footerTextEnd = maxOf(origin + top, page.height - page.margins.bottom)
-        val pictures = if (footer) floatingImages.map { (image, ownerTop) ->
+        val pictures = if (wrappedHeader != null) {
+            listOf(wrappedHeader.first.copy(wrap = PdfImageWrap.NONE) to wrappedHeader.second)
+        } else if (footer) floatingImages.map { (image, ownerTop) ->
             if (image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.BOTH && image.wrapInsets == null &&
                 image.top - image.distances.top >= footerTextEnd) image.copy(wrap = PdfImageWrap.NONE) to ownerTop
             else image to ownerTop

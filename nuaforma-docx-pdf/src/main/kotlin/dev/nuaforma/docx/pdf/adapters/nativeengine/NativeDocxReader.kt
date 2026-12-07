@@ -1518,7 +1518,7 @@ internal class NativeDocxReader(
             val rtlList = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null &&
                 !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
             val rtlBodyIndent = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && topLevelBody && currentNoteKind == null &&
-                label == null && !geometry.mirror && geometry.first == 0f && contents == null && geometry.background == null &&
+                label == null && !geometry.mirror && contents == null && geometry.background == null &&
                 geometry.borders == null && lineDrawings.isEmpty() && content.all { it is PdfTextRun && it.navigation == null }
             check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || rtlBodyIndent ||
                 geometry.left == 0f && geometry.right == 0f,
@@ -1753,6 +1753,8 @@ internal class NativeDocxReader(
             check(wraps.size == 1, "Unsupported image wrapping geometry")
             val wrap = wraps.single()
             source.current = wrap
+            val topBottomHeader = isolatedHeaderPicture && wrap.name.localPart == "wrapTopAndBottom" &&
+                renderedSize == null && vertical.second == PdfBoxAnchor.PARAGRAPH && sourceOrder.layer == PdfDrawingLayer.FOREGROUND
             val tightContour = wrap.name.localPart == "wrapTight"
             val throughContour = wrap.name.localPart == "wrapThrough"
             val bodyContour = (tightContour || throughContour) && !pageBand && singleBodyPicture &&
@@ -1814,14 +1816,17 @@ internal class NativeDocxReader(
                 val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
                     wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
                     kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
-                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                val passiveHeaderRight = topBottomHeader && padding.left == 0f && padding.top == 0f &&
+                    padding.bottom == 0f && padding.right in 0f..0.5f
+                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
+                    !passiveHeaderRight && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
                 if (tinyBottom || footerBottom) padding.bottom else 0f
             } ?: 0f
-            check(!pageBand || policy == PdfImageWrap.NONE || footerSquare && vertical.second == PdfBoxAnchor.PAGE,
-                "Only unwrapped floating images are qualified in page bands")
+            check(!pageBand || policy == PdfImageWrap.NONE || topBottomHeader || footerSquare && vertical.second == PdfBoxAnchor.PAGE,
+                "Page-band floating image wrapping is outside the qualified profile")
             // Square wrapping is drawn in front of the text layer even if Word saved a behind-text editing flag.
             val order = if (wrap.name.localPart == "wrapSquare" || bodyContour) sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
             check(order.layer != PdfDrawingLayer.BACKGROUND || policy == PdfImageWrap.NONE, "Wrapped background pictures are not qualified")

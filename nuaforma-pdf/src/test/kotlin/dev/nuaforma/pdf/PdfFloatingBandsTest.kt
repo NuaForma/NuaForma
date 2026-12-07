@@ -86,6 +86,28 @@ class PdfFloatingBandsTest {
     }
 
     @Test
+    fun `a top and bottom header picture reserves its trailing clearance and the empty anchor line`() {
+        val anchor = image(42f).copy(anchor = PdfBoxAnchor.PARAGRAPH,
+            distances = PdfMargins(0f, 0f, 3f, 0f))
+        val baselines = listOf(PdfImageWrap.NONE, PdfImageWrap.TOP_BOTTOM).map { wrap ->
+            val header = PdfPageBand(8f, 100f, listOf(p(" ").copy(anchoredImages = listOf(anchor.copy(wrap = wrap)))))
+                .withContentReservation()
+            val document = PdfDocument(page, listOf(p("Body")), PdfFlow(header))
+            var baseline = 0f
+            Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun writeString(text: String, positions: List<org.apache.pdfbox.text.TextPosition>) {
+                        if (text == "Body") baseline = positions.first().yDirAdj
+                    }
+                }.getText(pdf)
+            }
+            assertTrue(baseline > 0f)
+            baseline
+        }
+        assertEquals(39f, baselines[1] - baselines[0], .001f)
+    }
+
+    @Test
     fun `signed paragraph relative footer offsets preserve the ordinary text baseline`() {
         val anchored = image().copy(top = -12f, anchor = PdfBoxAnchor.PARAGRAPH)
         val plain = PdfPageBand(8f, 80f, listOf(p("Footer"))).withContentReservation()
