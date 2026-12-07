@@ -3373,6 +3373,13 @@ internal class NativeDocxReader(
                     }
                 }
             val spareWidth = contentWidth - savedWidth
+            val wideCenteredAnchor = centeredFloating && spareWidth > 24f && spareWidth <= 72f
+            val centeredBeforeBreak = wideCenteredAnchor && blankFlowToPageBreak(table)
+            val centeredBesideBlankFlow = wideCenteredAnchor && !centeredBeforeBreak && !automaticLayout &&
+                position.value("vertAnchor") == "text" && body.elements().dropWhile { it !== table }.drop(1).firstOrNull()?.let { next ->
+                    next.name == javax.xml.namespace.QName(word, "p") &&
+                        next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
+                } == true
             val centeredHalfOverhang = -spareWidth / 2f
             val centeredOverhang = if (centeredFloating && centeredHalfOverhang > 0f && floatingOffset != null &&
                 centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
@@ -3406,8 +3413,7 @@ internal class NativeDocxReader(
                 val widthFits = when {
                     edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
                     edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
-                    centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || spareWidth in 24f..72f &&
-                        blankFlowToPageBreak(table)
+                    centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || centeredBeforeBreak || centeredBesideBlankFlow
                     floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
                     floatingOffset == null -> spareWidth in 0f..0.25f
                     else -> spareWidth >= 0f
@@ -3522,7 +3528,8 @@ internal class NativeDocxReader(
                     // Until the anchor starts, Word can retain body content above the wide centered table.
                     .let { result ->
                         if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
-                        else result.withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
+                        else result.withTextRelativeTopOffset(floatingOffset,
+                            centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
                             .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
                             .withSideAnchorClearance(sideClearance)
                     }

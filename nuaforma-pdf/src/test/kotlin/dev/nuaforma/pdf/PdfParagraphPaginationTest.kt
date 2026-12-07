@@ -69,6 +69,21 @@ class PdfParagraphPaginationTest {
         assertTrue(result[1].contains("Break wins"))
     }
 
+    @Test fun `a leading hard break does not lay out an empty line on a nearly full page`() {
+        val style = PdfTextStyle("regular", 10f)
+        val next = PdfParagraph(listOf(PdfPageBreak(style), PdfTextRun("After break", style)), 0f, 0f,
+            PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1f)))
+        val preceding = p("Before break").copy(format = PdfParagraphFormat(exactLineHeight = 79f))
+        val result = pages(listOf(preceding, next))
+        assertEquals(2, result.size)
+        assertTrue(result[0].contains("Before break"))
+        assertTrue(result[1].contains("After break"))
+        val visible = next.copy(runs = listOf(PdfTextRun("Visible", style)) + next.runs)
+        val split = pages(listOf(preceding, visible))
+        assertEquals(3, split.size)
+        assertTrue(split[1].contains("Visible"))
+    }
+
     @Test fun `heading stays with the first atomic table row and with an image`() {
         val table = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Table row")))))))
         val result = pages(fillers(5) + p("Heading", next = true) + table)

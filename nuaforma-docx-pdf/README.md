@@ -366,6 +366,10 @@ Fixed side frames owned by the first body paragraph can measure their width as a
 
 A fixed text-relative table at the right margin can share vertical space with these frames when their painted bounds are disjoint. The table's saved side clearance and the frame boundaries both constrain the available line width.
 
+A fixed centered table can preserve its position beside unprinted body paragraphs. Visible text that would intersect the table still requires a supported wrapping layout.
+
+An ordinary paragraph with automatic line spacing that starts with a hard page break begins its text on the next page, even when the previous page has insufficient room for an additional empty line.
+
 The saved `spcFirstLastPara` switch is accepted in qualified fixed unrotated Word text boxes. Word's inline and anchored textbox exports preserve the same paragraph spacing for both switch values.
 
 Lists in qualified body DrawingML textboxes share a sequence in source order, independent of list counters in the main story.

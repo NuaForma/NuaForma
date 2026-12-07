@@ -60,7 +60,7 @@ internal object FlowLayouter {
             val block = document.blocks[index] as PdfParagraph
             ParagraphBounds.check(block, page, allowFlowRightOverhang = true)
             val content = when {
-                block.hasHandledLeadingPageBreak() -> block.copy(runs = block.runs.drop(1))
+                block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
                 else -> block
             }
@@ -95,7 +95,7 @@ internal object FlowLayouter {
         fun keepBefore(index: Int, before: Float): Float {
             if (index < protectedThrough) return before
             val group = ParagraphKeeps.measure(document.blocks, index, ::measuredAt, measurer, width,
-                allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page) ?: return before
+                allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page, ordinaryBody = true) ?: return before
             if (group.minimum > freshHeight(group.minimum) + .001f) overflow()
             protectedThrough = group.lastIndex
             if (fits(before + group.minimum)) return before
@@ -166,7 +166,7 @@ internal object FlowLayouter {
                 is PdfParagraph -> {
                     if (block.runs.any { it is PdfPageField }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields are supported only in page bands")
                     val format = block.format
-                    val leadingPageBreak = block.hasHandledLeadingPageBreak()
+                    val leadingPageBreak = block.hasHandledLeadingPageBreak(ordinaryBody = true)
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
                     val pictureOwner = ImageFlow.singlePictureOwner(block)

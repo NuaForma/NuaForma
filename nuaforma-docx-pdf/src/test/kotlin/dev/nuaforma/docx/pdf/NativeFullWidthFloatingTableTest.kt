@@ -11,6 +11,7 @@ import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -321,6 +322,29 @@ class NativeFullWidthFloatingTableTest {
             assertEquals(part, problem.part)
             assertEquals("Text-relative tables require a fixed left-aligned table inside ordinary body flow", problem.message)
         }
+    }
+
+    @Test
+    fun `an unprinted paragraph can flow beside a fixed centered table`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 1248))
+        val document = parts.getValue(part).decodeToString()
+            .replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="124"""")
+        val emptyLine = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr></w:p>"""
+        fun input(lines: Int) = PdfFixture.zip(parts + (part to document.replace("</w:tbl>", "</w:tbl>" + emptyLine.repeat(lines)).toByteArray()))
+        val buffered = input(5)
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(buffered)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(31.2f, table.leftIndent, .01f)
+        assertEquals(6.15f, table.textRelativeTopOffset)
+        assertFalse(table.reserveAnchoredTableSpace)
+        Loader.loadPDF(support.generate(buffered, "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertTrue(markers.getValue("AFTER_TABLE").y > markers.getValue("FIRST_CELL").y)
+        }
+        assertThrows(GenerationException::class.java) { support.generate(input(1), "standard") }
     }
 
     @Test

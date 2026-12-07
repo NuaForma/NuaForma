@@ -8,7 +8,7 @@ internal object ParagraphKeeps {
 
     fun measure(blocks: List<PdfBlock>, start: Int, paragraph: (Int) -> FlowLayouter.MeasuredParagraph,
                 measurer: TextMeasurer, width: Float, allowSplitTableStart: Boolean = false,
-                availableOnCurrentPage: Float? = null, bodyPage: PdfPage? = null): Group? {
+                availableOnCurrentPage: Float? = null, bodyPage: PdfPage? = null, ordinaryBody: Boolean = false): Group? {
         var full = 0f
         var minimum = 0f
         var previousAfter = 0f
@@ -17,7 +17,7 @@ internal object ParagraphKeeps {
             PageLayouter.checkCancellation()
             when (val block = blocks[index]) {
                 is PdfParagraph -> {
-                    if (index > start && (block.format.pageBreakBefore || block.hasHandledLeadingPageBreak() ||
+                    if (index > start && (block.format.pageBreakBefore || block.hasHandledLeadingPageBreak(ordinaryBody) ||
                             block.runs.singleOrNull() is PdfPageBreak))
                         return if (index > start + 1) Group(minimum, index - 1) else null
                     val measured = paragraph(index)
@@ -110,11 +110,15 @@ internal object ParagraphKeeps {
 }
 
 
-/** A hard break at the very start puts the whole kept paragraph on the next page. */
-internal fun PdfParagraph.hasHandledLeadingPageBreak(): Boolean =
+/** A hard break at the very start can put the whole paragraph on the next page. */
+internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = false): Boolean =
     (runs.firstOrNull() as? PdfPageBreak)?.let { first ->
-        (first.destinations.isNotEmpty() || (format.keepWithNext || format.keepLines) && runs.size > 1) &&
+        val following = runs.drop(1)
+        val ordinaryText = ordinaryBody && listLabel == null && first.followingParagraphMark == null &&
+            format.automaticLineSpacing != null && background == null && borders == null &&
+            following.all { it is PdfTextRun } && following.any { it is PdfTextRun && it.text.isNotBlank() }
+        (first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
             format.textDirection == null && pageOffset == null && anchoredImages.isEmpty() && lines.isEmpty() &&
             (listLabel == null || first.destinations.isEmpty()) && contents == null &&
-            runs.drop(1).all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
+            following.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
     } == true
