@@ -633,7 +633,7 @@ class PdfTextBox private constructor(
         }
         anchorParagraphId?.let {
             requireSemanticId(it)
-            require(anchor == PdfBoxAnchor.PARAGRAPH && rotation == 0f &&
+            require((anchor == PdfBoxAnchor.PARAGRAPH || wrap == PdfBoxWrap.BOTH && autoFit == null) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && inlineParagraph == null) {
                 "A body paragraph anchor requires an unrotated text frame with a fixed width"
             }

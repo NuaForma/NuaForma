@@ -145,6 +145,32 @@ class PdfAnchoredImageTest {
         assertEquals("A side-wrapped frame overlaps a floating table", overlap.message)
     }
 
+    @Test fun `paired side frames retain page and paragraph coordinates independently`() {
+        val fixed = PdfTextBox(20f, 50f, 50f, 38f, listOf(paragraph("Fixed")), anchor = PdfBoxAnchor.PAGE,
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val relative = PdfTextBox(130f, 14f, 50f, 38f, listOf(paragraph("Right")),
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        for (prefix in listOf(emptyList(), listOf(paragraph("Earlier")))) {
+            val boxes = layout(prefix + listOf(fixed, relative, owner)).single().elements.filterIsInstance<PositionedBox>()
+            assertEquals(50f, boxes.single { it.box.anchor == PdfBoxAnchor.PAGE }.top, .001f)
+            assertEquals(34f + 14f * prefix.size, boxes.single { it.box.anchor == PdfBoxAnchor.PARAGRAPH }.top, .001f)
+        }
+    }
+
+    @Test fun `a single inline picture retains its full line above a side frame`() {
+        val owner = PdfParagraph(listOf(PdfImageRun(image())), 0f, 0f,
+            PdfParagraphFormat(PdfAlignment.CENTER, exactLineHeight = 52f), semantics = PdfBlockSemantics("owner"))
+        fun frame(left: Float, top: Float) = PdfTextBox(left, top, 50f, 38f, listOf(paragraph("Frame")),
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val standard = layout(listOf(owner)).single().elements.filterIsInstance<PositionedImage>().single()
+        val wrapped = layout(listOf(frame(20f, 15f), frame(90f, 49f), owner)).single().elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(standard, wrapped)
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(90f, 15f), owner)) }
+        assertEquals("An inline picture must clear its owning paragraph's side frames", overlap.message)
+    }
+
     @Test fun `tight side flow uses a continuation region only for words that fit`() {
         fun positioned(text: String, rightClearance: Float): List<PositionedText> {
             val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),

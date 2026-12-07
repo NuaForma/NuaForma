@@ -347,6 +347,8 @@ Dedicated fixed horizontal inline text frames can retain their visible rectangle
 
 Fixed square-wrapped body frames can reach the left or right text margin. Two such frames anchored to the same ordinary paragraph can share the page when their painted bounds are disjoint, with text flowing through the remaining column space.
 
+The first body paragraph can own both page-positioned and paragraph-positioned side frames. An inline picture can keep its own full line when its painted bounds clear the side-frame exclusions.
+
 A fixed text-relative table at the right margin can share vertical space with these frames when their painted bounds are disjoint. The table's saved side clearance and the frame boundaries both constrain the available line width.
 
 The saved `spcFirstLastPara` switch is accepted in qualified fixed unrotated Word text boxes. Word's inline and anchored textbox exports preserve the same paragraph spacing for both switch values.

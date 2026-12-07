@@ -104,6 +104,8 @@ internal object NativePdfFailureDiagnostics {
 
     // Add only fixed application-owned explanations. Unknown/new reasons retain their code, never raw text.
     private val explanations = setOf(
+        "An inline picture must clear its owning paragraph's side frames",
+        "A side-wrapped frame overlaps a floating table",
         "A text frame owner requires body flow",
         "A text frame owner requires paginated body flow",
         "A text frame requires one owning body paragraph",

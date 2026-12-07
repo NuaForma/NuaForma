@@ -169,8 +169,9 @@ internal object FlowLayouter {
                     val leadingPageBreak = block.hasHandledLeadingPageBreak()
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
+                    val pictureOwner = ImageFlow.singlePictureOwner(block)
                     if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size || sideFrames.size > 2 || format.keepWithNext || format.keepLines ||
-                            format.textDirection != null || block.runs.any { it !is PdfTextRun }))
+                            format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||

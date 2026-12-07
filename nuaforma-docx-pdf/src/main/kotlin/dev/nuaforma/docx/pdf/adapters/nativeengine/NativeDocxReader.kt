@@ -3898,6 +3898,7 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
+            val fixedPageSideWrap = firstBodyParagraph && sideWrap && square != null && reference == "page" && autoFit == null
             if (marginAligned) {
                 val earlier = requireNotNull(leadingMarginFrames)
                 val padding = wrapPadding ?: reject("Margin-aligned frame requires square wrapping")
@@ -3914,7 +3915,8 @@ internal class NativeDocxReader(
                 earlier += placed to leavesOtherObjects
                 return null
             }
-            val owner = bodyOwner?.takeIf { reference == "paragraph" && !fields && (wrapped == null || sideWrap) && rotation == 0f &&
+            val owner = bodyOwner?.takeIf { (reference == "paragraph" || fixedPageSideWrap) && !fields &&
+                (wrapped == null || sideWrap) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || wrapped != null || owner != null ||
@@ -3953,8 +3955,8 @@ internal class NativeDocxReader(
                 val fullWidth = square != null && isolatedBodyFrame && forwardOwnerWrap && wrapLeft <= page.margins.left + .01f &&
                     wrapRight >= page.width - page.margins.right - .01f
                 val fitsHeight = autoFit == null || rightWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
-                check(rotation == 0f && fitsHeight && reference == "paragraph" && relativeSizes.isEmpty() &&
-                    horizontalPageAlignment == null && exterior.top == 0f &&
+                check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) && relativeSizes.isEmpty() &&
+                    pageAlignment == null && exterior.top == 0f &&
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideWrap),
                     if (square != null) "Square-wrapped text frames must reach a text-area margin"
                         else "Wrapped text frame contour must reach the right margin")
@@ -4248,13 +4250,13 @@ internal class NativeDocxReader(
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
                             lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(), topLevelBody = !fields)
                         val firstBodyParagraph = index == 0 && !fields && images.isEmpty() && paragraph.runs.none { it is PdfPageBreak }
-                        val pairedSquareFrames = boxes.size == 2 && boxes.all { box ->
+                        val squareBodyFrames = boxes.size in 1..2 && boxes.all { box ->
                             box.name.localPart == "drawing" && box.elements().singleOrNull()?.elements()?.any {
                                 it.name == javax.xml.namespace.QName(wp, "wrapSquare")
                             } == true
                         }
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
-                            index > 0 && !fields && (frames.size == 1 || pairedSquareFrames) && images.isEmpty() && paragraph.contents == null &&
+                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames) && images.isEmpty() && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val firstHeaderParagraph = fields && root.name.localPart == "hdr" && index == 0 &&

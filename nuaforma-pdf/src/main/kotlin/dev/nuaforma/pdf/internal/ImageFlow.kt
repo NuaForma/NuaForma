@@ -11,10 +11,13 @@ internal object ImageFlow {
     }
     private data class Slot(val page: Int, val top: Float, val area: ParagraphLineArea)
 
+    fun singlePictureOwner(paragraph: PdfParagraph) = paragraph.runs.singleOrNull() is PdfImageRun && paragraph.listLabel == null
+
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
                   sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,
                   sideTables: Map<Int, List<SideTable>> = emptyMap()): Float {
+        val pictureOwner = sideFrames.isNotEmpty() && singlePictureOwner(p)
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
@@ -22,7 +25,8 @@ internal object ImageFlow {
             else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
                 is PdfTab -> "Tabs beside a floating image are not qualified"
                 is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
-                is PdfImageRun, is PdfInlineVector -> "Inline drawings beside a floating image are not qualified"
+                is PdfImageRun -> if (pictureOwner) null else "Inline drawings beside a floating image are not qualified"
+                is PdfInlineVector -> "Inline drawings beside a floating image are not qualified"
                 is PdfNoteCall, is PdfNoteLabel -> "Note calls or labels beside a floating image are not qualified"
                 is PdfPageField, is PdfReferenceField, is PdfSequenceField -> "Field results beside a floating image are not qualified"
                 is PdfTextRun, null -> null
@@ -48,7 +52,7 @@ internal object ImageFlow {
         val fittedFrames = sideFrames.map { frame ->
             frame.takeIf { it.autoFit == PdfTextBoxAutoFit.HEIGHT }?.let { BoxLayouter.layout(it, page, page.margins.top, measurer) }
         }
-        val frameExtent = sideFrames.withIndex().maxOfOrNull { (index, frame) ->
+        val frameExtent = sideFrames.withIndex().filter { it.value.anchor == PdfBoxAnchor.PARAGRAPH }.maxOfOrNull { (index, frame) ->
             frame.top + (fittedFrames[index]?.box?.height ?: frame.height) + frame.wrapPadding.bottom
         } ?: 0f
         fun checkPage(index: Int) { if (index >= budget) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded") }
@@ -135,6 +139,21 @@ internal object ImageFlow {
         val newExclusions = placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE } + frameExclusions
         val local = exclusions.mapValues { it.value.toMutableList() }.toMutableMap()
         local.getOrPut(anchorPage) { mutableListOf() }.addAll(tables.map(SideTable::exclusion) + newExclusions)
+        fun placeAnchors(finalPage: Int) {
+            while (pages.lastIndex < finalPage) pages += mutableListOf<PositionedElement>()
+            pages[anchorPage].addAll(placements.map { it.first })
+            pages[anchorPage].addAll(frames)
+            exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
+        }
+        if (pictureOwner) {
+            val picture = FlowLayouter.translate(base.lines.single().single(), page.margins.left, start) as PositionedImage
+            val bounds = picture.clip?.let(picture.paintBounds()::intersect) ?: picture.paintBounds()
+            if (local.getValue(anchorPage).any { bounds.overlaps(RectangleClip(it.left, it.top, it.right, it.bottom)) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "An inline picture must clear its owning paragraph's side frames")
+            placeAnchors(anchorPage)
+            pages[anchorPage] += picture
+            return start + height + p.spaceAfter
+        }
         val forced = mutableSetOf<Int>()
         var slots = mutableListOf<Slot>()
 
@@ -201,10 +220,7 @@ internal object ImageFlow {
         val result = measured ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped paragraph layout did not converge")
         val used = requireNotNull(result.regionIndices).map(::slot)
         val finalPage = maxOf(anchorPage, used.lastOrNull()?.page ?: anchorPage)
-        while (pages.lastIndex < finalPage) pages += mutableListOf<PositionedElement>()
-        pages[anchorPage].addAll(placements.map { it.first })
-        pages[anchorPage].addAll(frames)
-        exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
+        placeAnchors(finalPage)
         result.lines.forEachIndexed { index, line ->
             val target = used[index]
             pages[target.page].addAll(line.map { element ->
