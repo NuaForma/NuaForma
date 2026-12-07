@@ -2141,9 +2141,20 @@ internal class NativeDocxReader(
                 inheritedTop?.value("val") == "single" && declarations.all { (side, edge) ->
                     side == "insideV" || edge.attributes == inheritedTop.attributes
                 } &&
-                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context, requireSavedCellWidths = false) {
-                    it.attributes == inheritedTop.attributes
-                }
+                grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context,
+                    requireSavedCellWidths = false, allowFullHeading = widths.size == 2 && regions.supportsHorizontalSpans()) { edge ->
+                        edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
+                            source.current = origin
+                            reject(message)
+                        } == tableBorders["top"]
+                    }
+            val centeredCompleteHeading = widths.size == 2 && modernTableAlignment && depth == 0 && !fields &&
+                position == null && alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths &&
+                headerCount == 0 && regions.supportsHorizontalSpans() &&
+                (centeredOverriddenOutline || borderLayers.isEmpty() && grid != null &&
+                    WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context,
+                        requireSavedCellWidths = false, allowFullHeading = true) { it.value("val") == "single" }) &&
+                WordTableWidths.centeredHeadingPhysicalWidths(rowNodes) != null
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
             val directEdges = rowNodes.flatMap { row ->
                 row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
@@ -2561,7 +2572,8 @@ internal class NativeDocxReader(
                                 regions.layers(rowIndex, slot) == cellStyles
                             }
                         check(!regions.active || cp.one("vMerge") == null &&
-                            (span == 1 || centeredMergedEdges || bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
+                            (span == 1 || centeredMergedEdges || centeredCompleteHeading && rowIndex == 0 && span == widths.size ||
+                                bottomOnly && regions.supportsHorizontalSpans() || uniformHorizontalRegion),
                             "Merged conditional table regions are not qualified")
                         val cellProperties = cellStyles.mapNotNull { it.one("tcPr") } + cp
                         val marginDeclarations = cellProperties.mapNotNull { it.one("tcMar") }
@@ -4852,7 +4864,8 @@ internal class NativeDocxReader(
             source.current = node
             reject("Inline text frames require a dedicated body paragraph")
         }
-        imageAttributes(inline) { name, value -> name.namespaceURI.isEmpty() && name.localPart in setOf("distT", "distB", "distL", "distR") && value == "0" }
+        // Saved text-wrap distances are inactive for an inline picture. Effect extents still reserve space.
+        imageAttributes(inline, WordInlineImagePadding::validInlineWrapDistance)
         val preferredSvg = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "blip" }?.let { element ->
             val reference = WordPictureMetadata.svgReference(element) { invalid, message -> source.current = invalid; reject(message) }
                 ?: return@let null

@@ -4,15 +4,27 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfMargins
+import javax.xml.namespace.QName
 
 /** Drawing extents reserve space around inline pixels; they do not resize or synthesize an effect. */
 internal object WordInlineImagePadding {
     private const val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private val sides = setOf("l", "t", "r", "b")
+    private val wrapDistances = setOf("distT", "distB", "distL", "distR")
+
+    fun validInlineWrapDistance(name: QName, value: String): Boolean =
+        name.namespaceURI.isEmpty() && name.localPart in wrapDistances &&
+            value.length in 1..10 && value.all { it in '0'..'9' } && value.toUIntOrNull() != null
 
     fun validateSource(root: XmlElement, context: GenerationContext, reject: (XmlElement, String) -> Nothing) {
         for (node in root.descendants()) {
             context.checkActive()
+            if (node.name == QName(wp, "inline")) {
+                for ((name, value) in node.attributes) {
+                    if (name.localPart in wrapDistances && !validInlineWrapDistance(name, value))
+                        reject(node, "Invalid original inline wrap distance @${name.localPart}")
+                }
+            }
             if (node.name.namespaceURI == wp && node.name.localPart in setOf("inline", "anchor")) {
                 val extents = node.elements().filter { it.name.localPart == "effectExtent" }
                 if (extents.size > 1) reject(extents[1], "Duplicate original image extents")

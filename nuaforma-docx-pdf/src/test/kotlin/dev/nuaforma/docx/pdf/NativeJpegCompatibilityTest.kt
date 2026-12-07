@@ -76,6 +76,33 @@ class NativeJpegCompatibilityTest {
     }.toByteArray()
 
     @Test
+    fun `inline pictures keep placement with saved wrap distances in body header and footer`() {
+        val base = source(label = false)
+        val parts = PdfFixture.unzip(base)
+        val drawingParts = setOf("word/document.xml", "word/header1.xml", "word/footer1.xml")
+        fun variant(attributes: String) = PdfFixture.zip(parts.mapValues { (name, data) ->
+            if (name in drawingParts) data.decodeToString().replace("<wp:inline>", "<wp:inline $attributes>").toByteArray() else data
+        })
+        val input = variant("""distL="114300" distR="228600" distT="38100" distB="4294967295"""")
+        Loader.loadPDF(generate(base, "pdfa-3b")).use { reference ->
+            Loader.loadPDF(generate(input, "pdfa-3b")).use { actual ->
+                assertEquals(reference.numberOfPages, actual.numberOfPages)
+                for (page in 0 until actual.numberOfPages) {
+                    assertImagesMatch(PDFRenderer(reference).renderImageWithDPI(page, 96f),
+                        PDFRenderer(actual).renderImageWithDPI(page, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+        for (invalid in listOf("""distL="-1"""", """distR="4294967296"""", """distB="1.5"""", """wp:distT="0"""")) {
+            assertThrows(GenerationException::class.java, { generate(variant(invalid), "standard") }, invalid)
+        }
+    }
+
+    @Test
     fun `JPEG body crop header footer and label metadata retain PNG placement in all four validated profiles`() {
         val directory = Files.createDirectories(Path.of("build/226-jpeg"))
         for (letter in listOf(false, true)) {

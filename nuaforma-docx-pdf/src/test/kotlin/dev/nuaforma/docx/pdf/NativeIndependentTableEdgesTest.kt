@@ -51,7 +51,8 @@ class NativeIndependentTableEdgesTest {
             val original = PdfFixture.unzip(support.bytes("/theme-colors/$paper/source.docx"))
             val settings = "word/settings.xml"
             val base = original.getValue(part).decodeToString()
-            fun render(inherited: Boolean, left: String = cellBorders, widthOffset: Int = 0, insideVertical: String = "") = support.generate(PdfFixture.zip(
+            fun render(inherited: Boolean, left: String = cellBorders, widthOffset: Int = 0, insideVertical: String = "",
+                heading: Boolean = false) = support.generate(PdfFixture.zip(
                 original.mapValues { (name, bytes) ->
                     when (name) {
                         "word/styles.xml", "word/stylesWithEffects.xml" -> {
@@ -65,13 +66,15 @@ class NativeIndependentTableEdgesTest {
                         part -> {
                             fun bordered(marker: String, width: Int, edges: String) = cell(marker).replace("2500", "$width")
                                 .replace("</w:tcPr>", "<w:tcBorders>$edges</w:tcBorders></w:tcPr>")
+                            val first = if (heading) bordered("FULL_HEADING", 8600, left)
+                                .replace("</w:tcPr>", """<w:gridSpan w:val="2"/></w:tcPr>""")
+                            else bordered("TOP_LEFT", 3400 + widthOffset, left) + bordered("TOP_RIGHT", 5200, cellBorders)
                             val table = """<w:tbl><w:tblPr><w:tblStyle w:val="CellOutline"/><w:tblW w:type="auto" w:w="0"/>""" +
                                 """<w:jc w:val="center"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>""" +
                                 """<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>""" +
                                 """<w:tblLook w:val="0680"/></w:tblPr>""" +
                                 """<w:tblGrid><w:gridCol w:w="3400"/><w:gridCol w:w="5200"/></w:tblGrid>""" +
-                                "<w:tr>" + bordered("TOP_LEFT", 3400 + widthOffset, left) + bordered("TOP_RIGHT", 5200, cellBorders) +
-                                "</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset, cellBorders) +
+                                "<w:tr>$first</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset, cellBorders) +
                                 bordered("LOWER_RIGHT", 5200, cellBorders) + "</w:tr></w:tbl>"
                             (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" +
                                 base.substringAfter("<w:sectPr>")).toByteArray()
@@ -88,6 +91,13 @@ class NativeIndependentTableEdgesTest {
             }
             assertImagesMatch(image(render(false, widthOffset = 120)),
                 image(render(true, widthOffset = 120, insideVertical = """<w:insideV w:val="nil"/>"""))) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+            val explicitlyBlack = cellBorders.replace("""w:color="auto"""", """w:color="000000"""")
+            assertImagesMatch(image(render(false, heading = true)),
+                image(render(true, left = explicitlyBlack, heading = true))) {
                 pixelTolerance = 0.0
                 allowedDifferentPixelsPercent = 0.0
                 threshold = 1

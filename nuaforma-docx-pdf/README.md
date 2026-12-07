@@ -520,3 +520,7 @@ Qualified unwrapped paragraph-relative pictures in headers and footers may exten
 An explicit Word symbol run can preserve a qualified private-use glyph from the supplied symbol font and the run’s existing styling. Missing fonts or glyphs remain explicit conversion errors.
 
 For ordinary regular text, a supplied Cambria Math face can provide the rounded-square glyph U+25A2 when the requested face lacks it. The surrounding text keeps its original face and the symbol remains searchable text in the PDF.
+
+Inline pictures in body text, headers and footers preserve their position when Word stores valid text-wrap distances. Inline effect extents still contribute to layout.
+
+Qualified modern centered two-column tables can keep a full-width merged heading and complete matching cell outlines, including when those outlines repeat a table-style border.
