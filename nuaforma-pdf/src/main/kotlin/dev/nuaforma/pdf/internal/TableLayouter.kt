@@ -29,7 +29,7 @@ internal object TableLayouter {
         require(depth <= 1) { "Only one nested table level is supported" }
         if ((band || depth > 0) && source.requiresWholeNestedRow())
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Splittable rows with nested tables require ordinary body flow")
-        if (source.textRelativeTopOffset != null && (depth > 0 || band))
+        if (source.anchoredTopOffset != null && (depth > 0 || band))
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Floating tables require the main body flow")
         if (depth > 0 && source.widthPolicy == PdfTableWidthPolicy.FIT_CONTENTS) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Natural widths in nested tables are not qualified")
         val customBorders = source.rows.any { row -> row.cells.any { it.borders != null } }
@@ -107,7 +107,7 @@ internal object TableLayouter {
             }
         val fixedMixedSpanningEdges = customBorders && complex && !consistentBorders && depth == 0 && !band &&
             source.widthPolicy == PdfTableWidthPolicy.FIXED && source.alignment == PdfTableAlignment.LEFT &&
-            source.textRelativeTopOffset == null && source.repeatedHeaderRows == 0 &&
+            source.anchoredTopOffset == null && source.repeatedHeaderRows == 0 &&
             table.rows.any { it.omittedTrailingColumns == 1 } && table.rows.any { it.cells.any { cell -> cell.rowSpan > 1 } } &&
             styles.all { it.width in .5f..1f } && styles.map { it.color }.distinct().size <= 2 &&
             table.rows.all { row ->
@@ -157,7 +157,7 @@ internal object TableLayouter {
                 margins.left - margins.right + adjustment
             if (!width.isFinite() || width <= 0f) overflow("Cell margins leave no content width")
             if (placement.cell.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP) {
-                if (band || depth != 0 || source.widthPolicy != PdfTableWidthPolicy.FIXED || source.textRelativeTopOffset != null)
+                if (band || depth != 0 || source.widthPolicy != PdfTableWidthPolicy.FIXED || source.anchoredTopOffset != null)
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated table cells require a fixed ordinary body table")
                 val rotated = BottomToTopCellText.measure(placement.cell, width, measurer)
                 val length = rotated?.length ?: 0f

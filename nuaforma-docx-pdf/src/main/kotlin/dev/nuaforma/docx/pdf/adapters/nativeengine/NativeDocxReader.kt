@@ -367,6 +367,19 @@ internal class NativeDocxReader(
         val minimalPackage = parts.keys == setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml")
         children(document, setOf("body"))
         val body = document.one("body") ?: reject("Missing document body")
+        val bodyTableAnchors by lazy {
+            body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
+        }
+        fun marginTableAnchor(anchor: XmlElement): Boolean = anchor.value("horzAnchor") == "margin" &&
+            anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
+            anchor.value("vertAnchor") in setOf("text", "page") && anchor.value("leftFromText") == "180" &&
+            anchor.value("rightFromText") == "180"
+        val sequentialMarginTables by lazy {
+            bodyTableAnchors.size in 2..16 && bodyTableAnchors.all(::marginTableAnchor) && body.descendants().none {
+                it.name.namespaceURI == wp && it.name.localPart == "anchor" ||
+                    it.name.namespaceURI == word && it.name.localPart in setOf("pict", "footnoteReference", "endnoteReference")
+            }
+        }
         children(body, setOf("p", "tbl", "sectPr"))
         val finalSection = body.one("sectPr") ?: reject("Explicit section geometry is required")
         check(body.elements().last() === finalSection, "Final section properties must end the body")
@@ -1899,13 +1912,18 @@ internal class NativeDocxReader(
             }
             val centeredFloating = position?.value("tblpXSpec") == "center"
             val horizontalAnchor = position?.value("horzAnchor") ?: "text".takeIf { position?.value("tblpX") != null }
+            val pageAnchored = position?.let { anchor ->
+                anchor.value("vertAnchor") == "page" && marginTableAnchor(anchor) &&
+                    anchor.value("tblpY")?.toIntOrNull()?.let { it / 20f >= page.margins.top } == true
+            } == true
             val edgeAlignment = position?.takeIf { horizontalAnchor in setOf(null, "margin") && it.value("tblpX") == null }
                 ?.let { anchor ->
                     when (anchor.value("tblpXSpec")) {
                         "left" -> PdfTableAlignment.LEFT
                         "right" -> PdfTableAlignment.RIGHT
                         null -> PdfTableAlignment.LEFT.takeIf {
-                            horizontalAnchor == null && (anchor.value("tblpY")?.toIntOrNull() ?: 0) > 1
+                            pageAnchored || sequentialMarginTables ||
+                                horizontalAnchor == null && (anchor.value("tblpY")?.toIntOrNull() ?: 0) > 1
                         }
                         else -> null
                     }
@@ -1936,7 +1954,7 @@ internal class NativeDocxReader(
                 val leftClearance = anchor.value("leftFromText")?.toIntOrNull()
                 val rightClearance = anchor.value("rightFromText")?.toIntOrNull()
                 val symmetric = leftClearance == rightClearance && leftClearance in 0..1440
-                check(symmetric && anchor.value("vertAnchor") == "text",
+                check(symmetric && (anchor.value("vertAnchor") == "text" || pageAnchored),
                     "Only a qualified text-relative table position is supported")
                 when (if (edgeAlignment != null) "margin" else horizontalAnchor) {
                     "margin", "text" -> {
@@ -1946,7 +1964,7 @@ internal class NativeDocxReader(
                         val saved = anchor.value("tblpY")?.toIntOrNull()?.takeIf { it in 0..32767 }
                             ?: reject("Invalid text-relative table top offset")
                         // Word stores the compatibility distance one twentieth of a point above the displayed offset.
-                        (saved - 1).coerceAtLeast(0) / 20f
+                        if (pageAnchored) saved / 20f else (saved - 1).coerceAtLeast(0) / 20f
                     }
                     null -> {
                         val rule = overlap ?: reject("A full-width text-relative table needs a nonoverlap rule")
@@ -3330,7 +3348,7 @@ internal class NativeDocxReader(
             }
             if (position != null) {
                 source.current = position
-                val floating = body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
+                val floating = bodyTableAnchors
                 val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
                     ranges.any { (_, blocks) -> table in blocks }
                 val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
@@ -3375,7 +3393,7 @@ internal class NativeDocxReader(
                 val separateOffsets = floating.size > 1 && body.descendants().none {
                     it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
                 } && floating.all { anchor -> anchor.value("tblpX") != null || anchor.value("tblpXSpec") == "center" }
-                check((floating.size == 1 || separateOffsets) && !otherObjects,
+                check((floating.size == 1 || separateOffsets || sequentialMarginTables) && !otherObjects,
                     "Overlapping body objects with text-relative tables are not qualified")
             }
             val fixedOffset = when (alignment) {
@@ -3461,8 +3479,11 @@ internal class NativeDocxReader(
                     .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow))
                     .withAlignment(alignment)
                     // Until the anchor starts, Word can retain body content above the wide centered table.
-                    .withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
-                    .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
+                    .let { result ->
+                        if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
+                        else result.withTextRelativeTopOffset(floatingOffset, centeredFloating && centeredOverhang == 0f)
+                            .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
+                    }
         }
 
         fun readBox(pict: XmlElement, partRelations: Map<String, String>, fields: Boolean = false): PdfTextBox {

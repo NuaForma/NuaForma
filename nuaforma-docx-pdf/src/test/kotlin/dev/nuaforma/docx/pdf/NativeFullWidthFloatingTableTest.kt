@@ -167,6 +167,55 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `page-relative table stays at its physical position while body text flows above it`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val body = entries.getValue(part).decodeToString()
+        fun input(y: Int, prefix: String = ""): ByteArray {
+            val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                .replace("<w:body>", "<w:body>$prefix")
+            return PdfFixture.zip(entries + (part to modified.toByteArray()))
+        }
+
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(3000))
+        assertEquals(150f, model.blocks.filterIsInstance<PdfTable>().single().pageRelativeTopOffset)
+        val positions = listOf(input(3000), input(3000, paragraph("ADDED")), input(3400)).map { source ->
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
+                val table = markers.getValue("FIRST_CELL").y
+                assertTrue(markers.getValue("AFTER_TABLE").y < table)
+                table
+            }
+        }
+        assertEquals(positions[0], positions[1], .001f)
+        assertEquals(20f, positions[2] - positions[0], .001f)
+    }
+
+    @Test
+    fun `multiple full-width text anchors keep following paragraphs clear of both tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val doc = entries.getValue(part).decodeToString().replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+            """w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="81"""")
+        val first = "<w:tbl>" + doc.substringAfter("<w:tbl>").substringBefore("</w:tbl>") + "</w:tbl>"
+        val second = first.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "LAST_CELL")
+        for (middle in listOf("", paragraph("BETWEEN"))) {
+            val body = doc.replace(first, first + middle + second)
+            val input = PdfFixture.zip(entries + (part to body.toByteArray()))
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val anchors = support.positions(pdf, Regex("FIRST_CELL|BETWEEN|NEXT_CELL|AFTER_TABLE"))
+                val y = listOfNotNull(anchors.getValue("FIRST_CELL"), anchors["BETWEEN"],
+                    anchors.getValue("NEXT_CELL"), anchors.getValue("AFTER_TABLE")).map { it.y }
+                assertTrue(y.zipWithNext().all { (above, below) -> below > above })
+            }
+        }
+    }
+
+    @Test
     fun `a near full margin centered table reserves its height in body flow`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

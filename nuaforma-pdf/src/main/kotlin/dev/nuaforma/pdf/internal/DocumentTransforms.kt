@@ -50,7 +50,7 @@ internal object DocumentTransforms {
                     .withCornerRadius(block.cornerRadius))
                 }
                 is PdfTable -> {
-                    if (block.textRelativeTopOffset != null && (scope != Scope.BODY || document.flow == null))
+                    if (block.anchoredTopOffset != null && (scope != Scope.BODY || document.flow == null))
                         unsupported("Floating tables require the main body flow")
                     listOf(PdfTable(block.columnWidths, block.rows.mapIndexed { rowIndex, row ->
                     PdfTableRow(row.cells.mapIndexed { cellIndex, cell ->
@@ -60,7 +60,8 @@ internal object DocumentTransforms {
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
                         .withExactHeight(row.exactHeight)
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace)
+                    .let { table -> block.pageRelativeTopOffset?.let(table::withPageRelativeTopOffset)
+                        ?: table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace) }
                     .withFullWidthAnchorWrap(block.fullWidthAnchorWrap))
                 }
             }

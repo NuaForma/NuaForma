@@ -496,6 +496,8 @@ An isolated fixed body table anchored vertically to text can keep an explicit ho
 
 A fixed margin-offset table can retain direct thin horizontal rules and explicitly suppressed edges across horizontal spans when its saved grid and cell widths agree. The normal floating-table clearance checks apply to its surrounding body content.
 
+A fixed table that covers the body column can use an explicit top offset from the physical page. A bounded sequence of full-width left-margin anchors can share a page, with body text flowing in the remaining space and consecutive tables keeping their vertical positions clear of each other.
+
 An ordinary modern automatic body table can protect a merged cell’s physical preference when the column minimums fit the preferred table width. Unresolved competing widths produce a measured layout rejection. A paragraph set to stay with the next block can stay with the first printable fragment of a single-cell body row.
 
 Explicit script theme roles in regular and high-ANSI run slots can select a script face according to the saved `themeFontLang` setting. This covers qualified Arabic, Hebrew and East Asian theme choices for otherwise ordinary text. Complex shaping and font permissions retain their existing rules.

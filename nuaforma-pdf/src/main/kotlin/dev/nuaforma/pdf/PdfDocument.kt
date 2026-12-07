@@ -352,11 +352,11 @@ class PdfTable private constructor(
     val cellMargins: PdfMargins, val border: PdfBorder?,
     val repeatedHeaderRows: Int, val leftIndent: Float,
     val widthPolicy: PdfTableWidthPolicy, override val semantics: PdfBlockSemantics?,
-    val preferredWidth: PdfPreferredWidth?, overflow: TableOptions,
+    val preferredWidth: PdfPreferredWidth?, private val overflow: TableOptions,
 ) : PdfBlock {
-    private class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
+    private data class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
         val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
-        val fullWidthAnchorWrap: Boolean = false)
+        val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null)
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -374,6 +374,11 @@ class PdfTable private constructor(
     /** Physical top offset in points for a fixed table positioned independently of ordinary body flow. */
     val textRelativeTopOffset: Float? = overflow.textRelativeTopOffset
 
+    /** Top of a full-width floating table, measured from the physical page edge in points. */
+    val pageRelativeTopOffset: Float? = overflow.pageRelativeTopOffset
+
+    internal val anchoredTopOffset: Float? = pageRelativeTopOffset ?: textRelativeTopOffset
+
     /** Keep following body content below the anchored table rather than flowing independently of its height. */
     val reserveAnchoredTableSpace: Boolean = overflow.reserveAnchoredTableSpace
 
@@ -382,25 +387,33 @@ class PdfTable private constructor(
 
     /** Alignment is resolved after width negotiation; leftIndent remains an offset from that origin. */
     fun withAlignment(value: PdfTableAlignment): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(rightOverflow, value, textRelativeTopOffset, reserveAnchoredTableSpace, fullWidthAnchorWrap))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow.copy(alignment = value))
 
     fun withRightOverflow(points: Float): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(points, alignment, textRelativeTopOffset, reserveAnchoredTableSpace, fullWidthAnchorWrap))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow.copy(right = points))
 
     fun withTextRelativeTopOffset(points: Float?): PdfTable =
         withTextRelativeTopOffset(points, reserveAnchoredTableSpace && points != null)
 
     fun withTextRelativeTopOffset(points: Float?, reserveFlowSpace: Boolean): PdfTable {
         require(points != null || !reserveFlowSpace) { "Flow space requires a positioned table" }
-        if (points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
+        if (pageRelativeTopOffset == null && points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
-            semantics, preferredWidth, TableOptions(rightOverflow, alignment, points, reserveFlowSpace, fullWidthAnchorWrap && points != null && !reserveFlowSpace))
+            semantics, preferredWidth, overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = reserveFlowSpace,
+                fullWidthAnchorWrap = fullWidthAnchorWrap && points != null && !reserveFlowSpace, pageRelativeTopOffset = null))
+    }
+
+    fun withPageRelativeTopOffset(points: Float?): PdfTable {
+        if (points == pageRelativeTopOffset && textRelativeTopOffset == null) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(textRelativeTopOffset = null, reserveAnchoredTableSpace = false,
+                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points))
     }
 
     fun withFullWidthAnchorWrap(enabled: Boolean): PdfTable {
         if (enabled == fullWidthAnchorWrap) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
-            semantics, preferredWidth, TableOptions(rightOverflow, alignment, textRelativeTopOffset, reserveAnchoredTableSpace, enabled))
+            semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled))
     }
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
@@ -418,9 +431,12 @@ class PdfTable private constructor(
         require(repeatedHeaderRows in 0..minOf(4, this.rows.size - 1)) { "Invalid repeated table headers" }
         require(leftIndent.isFinite() && leftIndent in -14_400f..14_400f) { "Invalid table indentation" }
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }
-        require(textRelativeTopOffset == null || textRelativeTopOffset.isFinite() && textRelativeTopOffset in 0f..14_400f &&
-            widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) { "Invalid text-relative table position" }
-        require(!fullWidthAnchorWrap || textRelativeTopOffset != null && !reserveAnchoredTableSpace) {
+        require(anchoredTopOffset == null || anchoredTopOffset.isFinite() && anchoredTopOffset in 0f..14_400f &&
+            widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) {
+            if (pageRelativeTopOffset != null) "Invalid page-relative table position" else "Invalid text-relative table position"
+        }
+        require(pageRelativeTopOffset == null || fullWidthAnchorWrap) { "A page-relative table requires full-width wrapping" }
+        require(!fullWidthAnchorWrap || anchoredTopOffset != null && !reserveAnchoredTableSpace) {
             "Full-width anchor wrap requires positioned flow without reserved height"
         }
         if (this.rows.any { it.continuationParagraph != null }) {

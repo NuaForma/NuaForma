@@ -287,6 +287,7 @@ internal object NativePdfFailureDiagnostics {
         "Owning note calls inside floating tables are not qualified",
         "Images beside floating tables are not qualified",
         "Overlapping floating body objects are not qualified",
+        "Page-relative tables require a position at or below preceding body flow",
         "Rotated frames beside floating tables are not qualified",
         "Overlapping floating image layers are not qualified",
         "Overlapping floating page-band objects are not qualified",

@@ -40,7 +40,7 @@ internal fun PdfTable.placements(): List<TablePlacement> {
 
 internal fun PdfTable.requiresWholeNestedRow(): Boolean {
     if (rows.singleOrNull()?.allowSplit != true || widthPolicy != PdfTableWidthPolicy.FIXED ||
-        repeatedHeaderRows != 0 || textRelativeTopOffset != null) return false
+        repeatedHeaderRows != 0 || anchoredTopOffset != null) return false
     val child = rows.single().cells.flatMap { it.blocks.filterIsInstance<PdfTable>() }.singleOrNull()
     return child?.widthPolicy == PdfTableWidthPolicy.FIXED
 }

@@ -26,8 +26,8 @@ internal object FlowLayouter {
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val paragraphCache = mutableMapOf<Int, MeasuredParagraph>()
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
-        val floatingTables = mutableMapOf<Int, ClosedFloatingPointRange<Float>>()
-        val wrappingTables = mutableMapOf<Int, Pair<Float, Float>>()
+        val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
             .filter { it.anchorParagraphId != null && it.wrap != PdfBoxWrap.TOP_BOTTOM }
             .groupBy { requireNotNull(it.anchorParagraphId) }
@@ -39,8 +39,7 @@ internal object FlowLayouter {
         }
 
         fun checkFloatingTableOverlap(y: Float, height: Float) {
-            val active = floatingTables[pages.lastIndex] ?: return
-            if (y < active.endInclusive - .001f && y + height > active.start + .001f)
+            if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Body content beside a floating table requires text wrapping")
         }
 
@@ -352,44 +351,55 @@ internal object FlowLayouter {
                 }
                 is PdfTable -> {
                     if (floating[pages.lastIndex].orEmpty().any { top < it.bottom }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables beside floating images are not qualified")
-                    val wrappingTable = wrappingTables[pages.lastIndex]
-                    if (exclusions[pages.lastIndex].orEmpty().any { it != wrappingTable && top < it.second - .001f })
+                    val wrapping = wrappingTables[pages.lastIndex].orEmpty()
+                    if (exclusions[pages.lastIndex].orEmpty().any { it !in wrapping && top < it.second - .001f })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "A table next to an active wrapped frame is not qualified")
                     val measured = TableLayouter.measure(block, measurer, width)
                     TableLayouter.checkWidth(measured.table, width, page.margins.left, page.width - page.margins.left)
-                    if (wrappingTable != null && block.textRelativeTopOffset == null && top < wrappingTable.second - .001f &&
-                        top + measured.height > wrappingTable.first + .001f) {
-                        if (measured.heights.size > 1 && top + measured.heights.first() + measured.closing <= wrappingTable.first + .001f)
-                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables split around an anchored table are not qualified")
-                        top = wrappingTable.second
-                        after = 0f
+                    if (block.anchoredTopOffset == null) {
+                        for ((start, end) in wrapping.sortedBy { it.first }) {
+                            if (top >= end - .001f || top + measured.height <= start + .001f) continue
+                            if (measured.heights.size > 1 && top + measured.heights.first() + measured.closing <= start + .001f)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables split around an anchored table are not qualified")
+                            top = end
+                            after = 0f
+                        }
                     }
                     val wholeNestedRow = block.requiresWholeNestedRow()
                     if (wholeNestedRow && !fits(measured.height))
                         fail(PdfFailureCode.CONTENT_OVERFLOW,
                             "Nested table row needs whole placement; required=${measured.height} pt; available=${bottom - top} pt")
-                    val offset = block.textRelativeTopOffset
+                    val offset = block.anchoredTopOffset
                     var initialAnchorOffset = 0f
                     if (offset != null) {
-                        val start = top + offset
                         val height = measured.contentEnd + measured.closing
+                        val existing = floatingTables[pages.lastIndex].orEmpty()
+                        val start = if (block.pageRelativeTopOffset != null) {
+                            if (offset < top - .001f)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
+                            offset
+                        } else if (block.fullWidthAnchorWrap && existing.size == wrapping.size) {
+                            WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
+                        } else top + offset
                         val available = bottom - start
                         if (height > available + .001f && !block.reserveAnchoredTableSpace) {
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Floating table exceeds its anchor page; required=$height pt; available=$available pt")
                         }
-                        if (pages.lastIndex in floatingTables || pages.last().filterIsInstance<PositionedBox>().any {
+                        if (existing.isNotEmpty() && (!block.fullWidthAnchorWrap || existing.size != wrapping.size ||
+                                existing.any { (left, right) -> start < right - .001f && start + height > left + .001f }) ||
+                            pages.last().filterIsInstance<PositionedBox>().any {
                                 it.top < start + height && it.top + maxOf(it.box.height, it.contentHeight) > start
                             }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
                         if (height <= available + .001f) {
                             TableLayouter.slice(measured, 0f, measured.contentEnd, page.margins.left + measured.table.leftIndent, start, pages.last())
-                            floatingTables[pages.lastIndex] = start..start + height
+                            val exclusion = start to start + height
+                            floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                             if (block.fullWidthAnchorWrap) {
                                 val right = measured.table.leftIndent + measured.table.columnWidths.sum()
                                 // The qualified Word anchors reserve at least one point of side clearance.
                                 if (measured.table.leftIndent > .001f || right < width - 1.001f)
                                     fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width wrapping table must cover the text column")
-                                val exclusion = start to start + height
-                                wrappingTables[pages.lastIndex] = exclusion
+                                wrappingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                                 exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                             }
                             if (block.reserveAnchoredTableSpace) {
