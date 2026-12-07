@@ -4511,6 +4511,37 @@ internal class NativeDocxReader(
             }
         }
 
+        fun readFooterShapeGroup(drawing: XmlElement, partRelations: Map<String, String>): PdfTextBox {
+            val group = WordFooterShapeGroup.read(drawing, themeColors) { origin, message ->
+                source.current = origin
+                throw source.failure(message, provenance[origin] ?: activePart)
+            }
+            val frame = group.text
+            val left = page.margins.left + group.left
+            val width = minOf(group.width, page.width - left)
+            val leftPadding = frame.left + frame.padding.left
+            val topPadding = frame.top + frame.padding.top
+            val rightPadding = maxOf(0f, width - (frame.left + frame.width - frame.padding.right))
+            val bottomPadding = maxOf(0f, group.height - (frame.top + frame.height - frame.padding.bottom))
+            check(left >= 0f && group.top >= 0f && width >= 1f && group.width - width <= 24f &&
+                leftPadding + rightPadding < width && topPadding + bottomPadding < group.height,
+                "Grouped footer artwork exceeds the qualified page and text frame bounds")
+            val paragraphs = frame.content.elements().dropLastWhile { it.elements().isEmpty() }
+            check(paragraphs.isNotEmpty(), "Grouped footer artwork requires printed text")
+            val text = paragraphs.map { textParagraph ->
+                val line = readParagraph(textParagraph, partRelations, fields = true, allowPageBreak = false)
+                check(line.format.alignment == PdfAlignment.LEFT && line.format.textDirection == null &&
+                    line.runs.all { run -> run is PdfTextRun && run.navigation == null } &&
+                    line.background == null && line.borders == null && line.lines.isEmpty() &&
+                    line.listLabel == null && line.endDestinations.isEmpty(),
+                    "Grouped footer artwork requires ordinary left-aligned text")
+                line.withExplicitLineBreaksOnly(width < group.width)
+            }
+            return PdfTextBox(left, group.top, width, group.height, text, PdfBoxAnchor.PARAGRAPH,
+                padding = PdfMargins(topPadding, rightPadding, bottomPadding, leftPadding), fill = group.fill)
+                .withBackgroundPath(group.path).withDrawingOrder(group.order).withVisibleTextOverflow(true)
+        }
+
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
             fun unprintedTail(block: PdfBlock, syntheticMark: Boolean = false): Boolean = block is PdfParagraph && block.background == null &&
                 block.endDestinations.isEmpty() && block.borders == null && block.lines.isEmpty() &&
@@ -4612,14 +4643,26 @@ internal class NativeDocxReader(
                         val eligibleMarginGroup = leadingMarginFrames.takeIf { marginGroupOpen && frames.size == 1 &&
                             images.isEmpty() && paragraph.runs.all { run -> run is PdfTextRun } && paragraph.contents == null &&
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
-                        val placedBoxes = boxes.mapNotNull { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
-                            else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
+                        val placedBoxes = boxes.mapNotNull { drawing ->
+                            if (fields && root.name.localPart == "ftr" && WordFooterShapeGroup.matches(drawing)) {
+                                source.current = drawing
+                                check(index == 0 && frames.size == 1 && images.isEmpty() && paragraph.format.textDirection == null &&
+                                    paragraph.format.leftIndent == 0f && paragraph.format.firstLineIndent == 0f &&
+                                    paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty() &&
+                                    (unprintedBand(listOf(paragraph)) || paragraph.runs.singleOrNull() is PdfPageNumber) &&
+                                    root.elements().drop(1).all { remaining -> remaining.name == QName(word, "p") &&
+                                        remaining.elements().all { it.name == QName(word, "pPr") } },
+                                    "Grouped footer artwork requires an isolated anchor paragraph")
+                                readFooterShapeGroup(drawing, partRelations)
+                            } else if (drawing.name.localPart == "pict") readBox(drawing, partRelations, fields)
+                            else readDrawingBox(drawing, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
                                 bodySpaceBefore = paragraph.spaceBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop,
                                 laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame, bodyOwner = bodyOwner,
-                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup) }
+                                maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup)
+                        }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&

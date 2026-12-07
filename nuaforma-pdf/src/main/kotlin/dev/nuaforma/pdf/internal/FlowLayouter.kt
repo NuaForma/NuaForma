@@ -715,6 +715,7 @@ internal object FlowLayouter {
                         .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
                         .withVisibleTextOverflow(block.visibleTextOverflow)
                         .withCornerRadius(block.cornerRadius)
+                        .withBackgroundPath(block.backgroundPath)
                     if (block === wrappedHeaderFrame) {
                         val fitted = if (resolved.autoFit == null) resolved else
                             BoxLayouter.layout(resolved, page, band.offset, measurer).box

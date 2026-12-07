@@ -62,6 +62,44 @@ class NativePageBandInlineObjectsTest {
         assertEquals(first.second, second.second)
     }
 
+    @Test
+    fun `grouped footer artwork keeps its curved fill, painted text and physical right clip`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val group = """<w:r><w:drawing xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
+            <wp:anchor simplePos="0" relativeHeight="100" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+            <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>4318000</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>25400</wp:posOffset></wp:positionV>
+            <wp:extent cx="2667000" cy="381000"/><wp:wrapNone/><wp:docPr id="3" name="Footer artwork"/>
+            <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp>
+            <wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2667000" cy="381000"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="2667000" cy="381000"/></a:xfrm></wpg:grpSpPr>
+            <wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm rot="10800000"><a:off x="0" y="0"/><a:ext cx="2667000" cy="381000"/></a:xfrm>
+            <a:custGeom><a:pathLst><a:path w="210" h="30"><a:moveTo><a:pt x="0" y="0"/></a:moveTo>
+            <a:lnTo><a:pt x="195" y="0"/></a:lnTo>
+            <a:cubicBezTo><a:pt x="210" y="0"/><a:pt x="210" y="30"/><a:pt x="195" y="30"/></a:cubicBezTo>
+            <a:lnTo><a:pt x="0" y="30"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+            <a:solidFill><a:srgbClr val="3F2A56"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr>
+            <wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef></wps:style>
+            <wps:bodyPr/></wps:wsp>
+            <wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="254000" y="0"/><a:ext cx="2286000" cy="381000"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:noFill/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r>
+            <w:rPr><w:color w:val="FFFFFF"/></w:rPr><w:t>FOOTER ART</w:t></w:r></w:p><w:p/>
+            </w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"""
+        val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
+        val footer = """<w:p>$group$field</w:p><w:p/>"""
+        for (profile in listOf("standard", "pdfa-1b", "pdfa-3b")) {
+            Loader.loadPDF(support.generate(source(footer = footer), profile)).use { pdf ->
+                val labels = support.positions(pdf, Regex("FOOTER|ART|1"))
+                assertTrue(labels.keys.containsAll(listOf("FOOTER", "ART", "1")))
+                val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                val painted = Color(image.getRGB(image.width - 3, (labels.getValue("FOOTER").y * 2f - 18f).toInt()))
+                assertTrue(painted.red in 55..75 && painted.green in 35..50 && painted.blue in 78..95)
+            }
+        }
+        val invalid = footer.replace("rot=\"10800000\"", "rot=\"5400000\"")
+        assertThrows(GenerationException::class.java) { support.generate(source(footer = invalid), "standard") }
+    }
+
     private fun findInk(image: BufferedImage, matches: (Color) -> Boolean): Pair<Int, Int> {
         for (y in 0 until image.height) for (x in 0 until image.width) {
             if (matches(Color(image.getRGB(x, y)))) return x to y

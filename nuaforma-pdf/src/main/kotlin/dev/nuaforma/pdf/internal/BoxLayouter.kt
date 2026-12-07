@@ -92,7 +92,7 @@ internal object BoxLayouter {
         if (checkFinalInk && (FlowLayouter.textInkBottom(local.elements, measurer) ?: Float.POSITIVE_INFINITY) > padding.top + available + .001f)
             overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
-            cornerRadius = resolved.cornerRadius)
+            cornerRadius = resolved.cornerRadius, fillPath = resolved.backgroundPath)
         val elements = listOf(outline) + local.elements
         return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight)
     }

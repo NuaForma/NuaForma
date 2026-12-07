@@ -420,6 +420,8 @@ Qualified one-row header and footer tables retain their top rule and empty space
 
 A standalone inline picture in a header or footer paragraph can retain one terminal soft line break, including in supported page-band table cells. A page-band paragraph can use ordinary tabs to position its only inline picture. An inline horizontal footer line can share a plain paragraph with a page number. It moves to the preceding line when their combined width exceeds the line width.
 
+A fixed footer group can combine one opaque closed DrawingML path with one ordinary text frame. Straight and cubic segments keep their geometry, and artwork beyond the right edge is clipped by the physical page.
+
 Legacy footer PAGE frames can preserve a center- or right-aligned number, or both, on the line anchored by a following empty paragraph. Their tab positions use the page margins, independent of the empty paragraph’s right indentation.
 
 An ordinary paragraph may use Word’s saved list tab as a left tab without displaying a number.

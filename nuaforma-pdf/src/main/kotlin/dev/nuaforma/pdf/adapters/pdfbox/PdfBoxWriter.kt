@@ -128,6 +128,9 @@ internal object PdfBoxWriter {
             fun lineSize(elements: List<PositionedElement>): Int = elements.sumOf { when (it) {
                 is PositionedStroke -> 1
                 is PositionedVector -> it.run.controlPoints()
+                is PositionedRectangle -> it.fillPath?.let { path -> 1 + path.segments.sumOf { segment ->
+                    when (segment) { is PdfFillPathSegment.LineTo -> 1; is PdfFillPathSegment.CubicTo -> 3 }
+                } } ?: 0
                 is PositionedBox -> lineSize(it.elements)
                 else -> 0
             } }
@@ -318,6 +321,23 @@ internal object PdfBoxWriter {
                                     val x = element.x
                                     val y = canvasHeight - element.top - element.height
                                     fun outline() {
+                                        val path = element.fillPath
+                                        if (path != null) {
+                                            val top = canvasHeight - element.top
+                                            fun px(point: PdfPathPoint) = number(x + point.x)
+                                            fun py(point: PdfPathPoint) = number(top - point.y)
+                                            command("re", number(x), number(y), number(element.width), number(element.height))
+                                            command("W")
+                                            command("n")
+                                            command("m", px(path.start), py(path.start))
+                                            for (segment in path.segments) when (segment) {
+                                                is PdfFillPathSegment.LineTo -> command("l", px(segment.end), py(segment.end))
+                                                is PdfFillPathSegment.CubicTo -> command("c", px(segment.firstControl), py(segment.firstControl),
+                                                    px(segment.secondControl), py(segment.secondControl), px(segment.end), py(segment.end))
+                                            }
+                                            command("h")
+                                            return
+                                        }
                                         val radius = element.cornerRadius
                                         if (radius == 0f) {
                                             command("re", number(x), number(y), number(element.width), number(element.height))
@@ -341,6 +361,7 @@ internal object PdfBoxWriter {
                                         arc(x, y + radius - joining, x + radius - joining, y, x + radius, y)
                                         command("h")
                                     }
+                                    if (element.fillPath != null) command("BMC", COSName.ARTIFACT)
                                     command("q")
                                     element.fill?.let { color ->
                                         command("rg", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
@@ -354,6 +375,7 @@ internal object PdfBoxWriter {
                                         command("S")
                                     }
                                     command("Q")
+                                    if (element.fillPath != null) command("EMC")
                                 }
                                 is PositionedTableBorder -> Unit
                                 is PositionedDestination -> element.targets.forEach { target ->
