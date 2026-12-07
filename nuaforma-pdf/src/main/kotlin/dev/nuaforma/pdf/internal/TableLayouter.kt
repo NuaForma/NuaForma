@@ -52,9 +52,24 @@ internal object TableLayouter {
         }.toSet()
         val consistentBorders = styles.size <= 1
         val complex = depth > 0 || source.rows.any { row -> row.cells.any { cell -> cell.columnSpan != 1 || cell.rowSpan != 1 || cell.blocks.any { it is PdfTable } } }
+        val narrowTrailingSlot = source.widthPolicy == PdfTableWidthPolicy.FIXED &&
+            source.alignment == PdfTableAlignment.LEFT && source.anchoredTopOffset == null && source.repeatedHeaderRows <= 1 &&
+            source.columnWidths.last() <= 2f &&
+            source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
+            source.rows.first().omittedTrailingColumns == 0 && source.rows.any { it.omittedTrailingColumns == 1 } &&
+            styles.all { it.width in 1f..3f } && source.rows.all { row ->
+                row.cells.all { cell ->
+                    cell.rowSpan == 1 && cell.borders?.let { edges ->
+                        edges.left == edges.right && listOf(edges.left, edges.right, edges.top, edges.bottom).all {
+                            it?.lineStyle == PdfLineStyle.SOLID
+                        }
+                    } == true
+                }
+            }
         val mergedMonoEdges = customBorders && complex && !consistentBorders && depth == 0 && !band && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS &&
             source.border == null && source.alignment != PdfTableAlignment.RIGHT && styles.map { it.color }.distinct().size == 1 &&
-            source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+            source.rows.all { row -> row.omittedLeadingColumns == 0 &&
+                (row.omittedTrailingColumns == 0 || narrowTrailingSlot && row.omittedTrailingColumns == 1) &&
                 row.continuationParagraph == null && row.cells.all { cell ->
                     cell.rowSpan <= 4 && (cell.rowSpan == 1 || source.repeatedHeaderRows == 0) && cell.blocks.all { it is PdfParagraph }
                 } }

@@ -95,10 +95,23 @@ class NativeFixedPercentTableTest {
         }
     }
 
+    @Test
+    fun `fixed percentage rows can omit one corroborated trailing spacer`() {
+        val table = read("5000", compatibility = "14", narrowPage = true,
+            percentCells = true, mixedBorders = true, trailingPercentage = 37)
+        assertEquals(listOf(120f, 112.25f, 1.75f), table.columnWidths)
+        assertEquals(1, table.rows.last().omittedTrailingColumns)
+        assertEquals(2, table.rows.last().cells.size)
+
+        assertThrows(NativeDocxReadException::class.java) {
+            read("5000", compatibility = "14", narrowPage = true, percentCells = true, trailingPercentage = 38)
+        }
+    }
+
     private fun read(width: String, kind: String = "pct", cellWidth: Int = 2280, compatibility: String = "15",
         indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false,
         percentCells: Boolean = false, mixedBorders: Boolean = false, cellEdgePadding: Int? = null,
-        wideGrid: Boolean = false): PdfTable {
+        wideGrid: Boolean = false, trailingPercentage: Int? = null): PdfTable {
         val parts = PdfFixture.parts()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -129,12 +142,23 @@ class NativeFixedPercentTableTest {
         }
         val indentation = indent?.let { """<w:tblInd w:w="$it" w:type="dxa"/>""" }.orEmpty()
         val layout = if (automatic) "" else """<w:tblLayout w:type="fixed"/>"""
-        val columns = if (wideGrid) List(18) { 260 } else listOf(2400, 2280)
+        val columns = when {
+            wideGrid -> List(18) { 260 }
+            trailingPercentage != null -> listOf(2400, 2245, 35)
+            else -> listOf(2400, 2280)
+        }
         val grid = columns.joinToString("") { """<w:gridCol w:w="$it"/>""" }
         val spanning = if (mixedBorders)
             "<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(4680, columns.size)}</w:tr>" else ""
-        val firstRow = columns.joinToString("") { cell(it) }
-        val secondRow = if (wideGrid) firstRow else cell(2400) + cell(cellWidth)
+        val firstRow = if (trailingPercentage == null) columns.joinToString("") { cell(it) }
+            else cell(columns.first()) + cell(columns.drop(1).sum(), span = 2)
+        val secondRow = when {
+            wideGrid -> firstRow
+            trailingPercentage != null -> """<w:trPr><w:gridAfter w:val="1"/>
+                <w:wAfter w:w="$trailingPercentage" w:type="pct"/></w:trPr>""" +
+                columns.dropLast(1).joinToString("") { cell(it) }
+            else -> cell(2400) + cell(cellWidth)
+        }
         val body = """<w:tbl><w:tblPr><w:tblW w:w="$width" w:type="$kind"/>$indentation$layout
             <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>
             <w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>

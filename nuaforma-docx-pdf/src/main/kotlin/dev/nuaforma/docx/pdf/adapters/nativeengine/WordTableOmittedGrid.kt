@@ -28,7 +28,7 @@ internal object WordTableOmittedGrid {
         after?.let { width ->
             val trailingWidth = widths.takeLast(trailing).sum()
             if (width.percentage) {
-                if (!allowTrailingPercentage || abs(width.amount - 5_000.0 * trailingWidth / widths.sum()) > .501)
+                if (!allowTrailingPercentage || !matchesPercentage(width.amount, trailingWidth, widths))
                     reject(width.source, "Trailing omission percentage differs from the qualified fixed table grid")
             } else if (abs(width.amount / 20f - trailingWidth) > .001f) {
                 reject(width.source, "Trailing omission width differs from the declared table grid")
@@ -36,6 +36,23 @@ internal object WordTableOmittedGrid {
         }
         return leading to trailing
     }
+
+    /** Verify the small trailing slot of a fixed saved percentage grid without rescaling its other cells. */
+    fun savedPercentageTail(properties: XmlElement?, widths: List<Float>, allowTail: Boolean): Int? {
+        val omissions = properties?.elements()?.filter {
+            it.name.localPart in setOf("gridAfter", "gridBefore", "wAfter", "wBefore")
+        }.orEmpty()
+        if (omissions.isEmpty()) return 0
+        if (!allowTail || widths.size < 2 || widths.last() > 2f || omissions.size != 2) return null
+        val count = omissions.singleOrNull { it.isLeaf("gridAfter", "val") } ?: return null
+        val width = omissions.singleOrNull { it.isLeaf("wAfter", "type", "w") } ?: return null
+        if (count.attribute(word, "val") != "1" || width.attribute(word, "type") != "pct") return null
+        val amount = width.attribute(word, "w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        return 1.takeIf { matchesPercentage(amount, widths.last(), widths) }
+    }
+
+    private fun matchesPercentage(amount: Int, edgeWidth: Float, widths: List<Float>): Boolean =
+        abs(amount - 5_000.0 * edgeWidth / widths.sum()) <= .501
 
     /** Word leaves unused trailing grid slots outside the text column in some saved automatic tables. */
     fun trimUnpaintedOverwideTail(table: XmlElement, pageWidth: Float, textWidth: Float) {

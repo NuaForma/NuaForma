@@ -93,12 +93,12 @@ internal object WordTableWidths {
             ?.let { measurement(it, reject) }?.takeIf { it > 5_000 }?.div(50f)
 
     /** Each saved cell or span must also agree with its percentage of the stored grid. */
-    fun matchesSavedPercentageGrid(rows: List<XmlElement>, widths: List<Float>): Boolean {
+    fun matchesSavedPercentageGrid(rows: List<XmlElement>, widths: List<Float>, allowTrailingGap: Boolean = false): Boolean {
         val tableWidth = widths.sum()
         return rows.isNotEmpty() && rows.all { row ->
-            if (row.child("tblPrEx") != null || row.child("trPr")?.elements()?.any {
-                    it.name.localPart in setOf("gridAfter", "gridBefore", "wAfter", "wBefore")
-                } == true) return@all false
+            if (row.child("tblPrEx") != null) return@all false
+            val trailing = WordTableOmittedGrid.savedPercentageTail(row.child("trPr"), widths, allowTrailingGap)
+                ?: return@all false
             var column = 0
             for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
                 val properties = cell.child("tcPr") ?: return@all false
@@ -113,7 +113,7 @@ internal object WordTableWidths {
                     return@all false
                 column += span
             }
-            column == widths.size
+            column == widths.size - trailing
         }
     }
 

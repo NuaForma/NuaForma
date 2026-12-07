@@ -102,6 +102,29 @@ class PdfMergedHorizontalBorderTest {
     }
 
     @Test
+    fun `a narrow unused slot in a fixed grid leaves the preceding cell outline visible`() {
+        val content = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val light = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val heavy = PdfEdgeStroke(PdfBorder(3f, blue.border.color), 2L)
+        val full = PdfTableRow(listOf(PdfTableCell(listOf(content), columnSpan = 2,
+            borders = PdfCellBorders(heavy, light, light, light))))
+        val shorter = PdfTableRow(listOf(PdfTableCell(listOf(content),
+            borders = PdfCellBorders(light, light, light, light)))).withOmittedColumns(0, 1)
+        fun source(slot: Float) = PdfTable(listOf(80f, slot), listOf(full, shorter), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(80f + slot))
+
+        val layout = TableLayouter.measure(source(1.75f), measure, 200f)
+        val elements = mutableListOf<dev.nuaforma.pdf.internal.PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 0f, 0f, elements)
+        val vertical = elements.filterIsInstance<PositionedTableBorder>().filterNot { it.horizontal }
+        assertTrue(vertical.any { it.x == 81.75f && it.top == 0f })
+        assertTrue(vertical.any { it.x == 80f && it.top == layout.offsets[1] })
+        assertFalse(vertical.any { it.x == 81.75f && it.top >= layout.offsets[1] })
+        assertThrows(PdfRenderException::class.java) { TableLayouter.measure(source(3f), measure, 200f) }
+    }
+
+    @Test
     fun `whole rows with fitted horizontal rules can close with their own colors`() {
         val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
         val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f, finalBottom = black),

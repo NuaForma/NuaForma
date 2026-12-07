@@ -2371,7 +2371,7 @@ internal class NativeDocxReader(
                 legacyFixedPercentage != null &&
                 regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } != false &&
                 savedGridWidth - sectionWidth in -.051f..(page.margins.right - 1.5f) &&
-                WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
+                WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths, allowTrailingGap = true)
             val legacyFixedEdgePadding = if (legacyFixedPercentageGrid && regions.indentation() != null) {
                 val firstRowCells = rowNodes.first().elements().filter { it.name == javax.xml.namespace.QName(word, "tc") }
                 fun inset(cell: XmlElement, side: String): Float? {
