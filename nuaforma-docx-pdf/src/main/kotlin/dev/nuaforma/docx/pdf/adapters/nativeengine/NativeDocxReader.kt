@@ -245,7 +245,9 @@ internal class NativeDocxReader(
                     usesEastAsianPunctuation(node.attribute(word, "eastAsia"))
             }
         }
-        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText) { node ->
+        val proofingOverrides = if (modernTableAlignment && formatting.automaticHyphenation)
+            java.util.IdentityHashMap<XmlElement, Boolean>() else null
+        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText, proofingOverrides) { node ->
             source.current = node
             source.failure("Unsupported Word authoring or compatibility settings", name)
         } }
@@ -502,8 +504,11 @@ internal class NativeDocxReader(
         }
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
-            basicLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false) =
-            runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew, allowVisibleBorder)
+            basicLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
+            val face = runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew, allowVisibleBorder)
+            val noProof = proofingOverrides?.get(property) ?: return face
+            return face.copy(noProof = noProof)
+        }
 
         val neighbors = java.util.IdentityHashMap<XmlElement, Pair<XmlElement?, XmlElement?>>()
 
@@ -1168,7 +1173,12 @@ internal class NativeDocxReader(
                         } else face
                         val destinations = if (text.isNotBlank()) pendingDestinations.toList().also { pendingDestinations.clear() } else emptyList()
                         val navigation = if (link != null || destinations.isNotEmpty()) PdfTextNavigation(link, destinations, logicalLink) else null
-                        PdfTextRun(text, textStyle(printableFace), navigation)
+                        val style = textStyle(printableFace)
+                        val hyphenation = if (proofingOverrides != null && !geometry.suppressAutoHyphens &&
+                            !printableFace.noProof && style.languageTag.isModernGerman() && navigation == null)
+                            PdfAutomaticHyphenation(PdfHyphenationLanguage.GERMAN_1996, !formatting.doNotHyphenateCapitals)
+                        else null
+                        PdfTextRun(text, style.withAutomaticHyphenation(hyphenation), navigation)
                     }
                     "tab" -> {
                         attributes(item, emptySet())
@@ -1400,7 +1410,14 @@ internal class NativeDocxReader(
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)
-            val useExplicitLineBreaksOnly = activeHyphenation && geometry.direction == null && label == null &&
+            val qualifiesGermanHyphenation = activeHyphenation && proofingOverrides != null && !fields &&
+                currentNoteKind == null && (topLevelBody || bodyCell) && geometry.direction == null && label == null &&
+                contents == null && lineDrawings.isEmpty() && content.all {
+                    it is PdfLineBreak || it is PdfTextRun && it.navigation == null &&
+                        it.style.fontFeatures == PdfFontFeatures() &&
+                        (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
+                }
+            val useExplicitLineBreaksOnly = activeHyphenation && !qualifiesGermanHyphenation && geometry.direction == null && label == null &&
                 contents == null && lineDrawings.isEmpty() && when {
                     currentNoteKind != null -> content.all {
                         it is PdfTextRun || it is PdfNoteLabel || it is PdfTab || it is PdfLineBreak
@@ -1411,7 +1428,7 @@ internal class NativeDocxReader(
                         content.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                     else -> false
                 }
-            if (activeHyphenation && !useExplicitLineBreaksOnly) {
+            if (activeHyphenation && !useExplicitLineBreaksOnly && !qualifiesGermanHyphenation) {
                 source.current = requireNotNull(automaticHyphenationSource)
                 activePart = "word/settings.xml"
                 reject("Active automatic hyphenation is not yet qualified")
@@ -1541,7 +1558,10 @@ internal class NativeDocxReader(
                 paragraphChain.none { it.one("spacing")?.value("line") != null }) {
                 PdfAutomaticLineSpacing(278f / 240f)
             } else geometry.automatic
-            return PdfParagraph(outputRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
+            val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
+                if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
+            }
+            return PdfParagraph(printableRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
                 tabs, automaticLineSpacing, geometry.direction), label,
@@ -4340,7 +4360,7 @@ internal class NativeDocxReader(
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
         val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace(),
-        val runBorder: PdfRunBorder? = null)
+        val runBorder: PdfRunBorder? = null, val noProof: Boolean = false)
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -4376,6 +4396,8 @@ internal class NativeDocxReader(
                 }
             }
     }
+
+    private fun String?.isModernGerman(): Boolean = equals("de-DE", ignoreCase = true) || equals("de", ignoreCase = true)
 
     private fun couldRequireAutomaticHyphenation(content: List<PdfInline>, label: PdfListLabel?, contents: PdfContents?): Boolean {
         fun hasLetters(text: String) = text.codePoints().anyMatch(Character::isLetter)

@@ -13,7 +13,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
         val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
         val splitPageBreakAndParagraphMark: Boolean = false, val ignoreTextBoxVerticalAlignment: Boolean = false,
-        val ansiKerningPairs: Boolean = false)
+        val ansiKerningPairs: Boolean = false, val doNotHyphenateCapitals: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -338,7 +338,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
                 "doNotHyphenateCaps" -> {
                     valid(editorNames.add(child.name.localPart))
-                    toggle(child, word) { throw failure(part, child) }
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    formatting = formatting.copy(doNotHyphenateCapitals = enabled)
                     settings.children.remove(child)
                 }
                 "embedTrueTypeFonts", "saveSubsetFonts" -> {
@@ -383,7 +384,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
                 "compat" -> {
                     val resolved = compatibility(child, complexText, ::inactiveLegacyProperty) { failure(part, it) }
-                    formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation)
+                    formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation,
+                        doNotHyphenateCapitals = formatting.doNotHyphenateCapitals)
                 }
             }
         }

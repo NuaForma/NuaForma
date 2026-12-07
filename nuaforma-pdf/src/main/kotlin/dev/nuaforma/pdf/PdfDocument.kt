@@ -858,6 +858,11 @@ data class PdfRunBorder(val stroke: PdfBorder, val gap: Float = 0f) {
     init { require(gap.isFinite() && gap in 0f..31f) { "Invalid run border spacing" } }
 }
 
+enum class PdfHyphenationLanguage { GERMAN_1996 }
+
+/** Optional word-break dictionary and uppercase policy for ordinary text. */
+data class PdfAutomaticHyphenation(val language: PdfHyphenationLanguage, val allowCapitals: Boolean = true)
+
 class PdfTextStyle private constructor(
     val fontId: String,
     val size: Float,
@@ -881,6 +886,7 @@ class PdfTextStyle private constructor(
         val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID,
         val runBorder: PdfRunBorder? = null,
+        val automaticHyphenation: PdfAutomaticHyphenation? = null,
     )
     val strikethrough: Boolean get() = decoration.strike
     val fontFeatures: PdfFontFeatures get() = decoration.features
@@ -918,6 +924,12 @@ class PdfTextStyle private constructor(
     fun withUnderlinePattern(pattern: PdfUnderlinePattern): PdfTextStyle =
         if (pattern == underlinePattern) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
             decoration.copy(underlinePattern = pattern))
+
+    val automaticHyphenation: PdfAutomaticHyphenation? get() = decoration.automaticHyphenation
+
+    fun withAutomaticHyphenation(policy: PdfAutomaticHyphenation?): PdfTextStyle =
+        if (policy == automaticHyphenation) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(automaticHyphenation = policy))
 
     val runBorder: PdfRunBorder? get() = decoration.runBorder
 
@@ -987,7 +999,8 @@ class PdfTextStyle private constructor(
         java.lang.Float.compare(size, other.size) == 0 && color == other.color && languageTag == other.languageTag &&
         underline == other.underline && java.lang.Float.compare(baselineShift, other.baselineShift) == 0 && strikethrough == other.strikethrough && fontFeatures == other.fontFeatures && syntheticBold == other.syntheticBold && java.lang.Float.compare(characterSpacing, other.characterSpacing) == 0 && background == other.background && horizontalScale == other.horizontalScale && lineMetricSize == other.lineMetricSize &&
         additionalLineLeading == other.additionalLineLeading && underlineColor == other.underlineColor &&
-        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern && runBorder == other.runBorder
+        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern && runBorder == other.runBorder &&
+        automaticHyphenation == other.automaticHyphenation
 
     override fun hashCode(): Int {
         var result = fontId.hashCode()
@@ -1005,13 +1018,14 @@ class PdfTextStyle private constructor(
         if (thickUnderline) result = 31 * result + true.hashCode()
         if (underlinePattern != PdfUnderlinePattern.SOLID) result = 31 * result + underlinePattern.hashCode()
         if (runBorder != null) result = 31 * result + runBorder.hashCode()
+        if (automaticHyphenation != null) result = 31 * result + automaticHyphenation.hashCode()
         return if (syntheticBold) 31 * result + true.hashCode() else result
     }
 
     override fun toString(): String = "PdfTextStyle(fontId=$fontId, size=$size, color=$color, languageTag=$languageTag, underline=$underline, baselineShift=$baselineShift" +
         (if (strikethrough) ", strikethrough=true" else "") + (if (fontFeatures.active) ", fontFeatures=$fontFeatures" else "") + (if (syntheticBold) ", syntheticBold=true" else "") + (if (characterSpacing != 0f) ", characterSpacing=$characterSpacing" else "") + (background?.let { ", background=$it" } ?: "") + (if (horizontalScale != 1f) ", horizontalScale=$horizontalScale" else "") + (lineMetricSize?.let { ", lineMetricSize=$it" } ?: "") +
         (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") +
-        (runBorder?.let { ", runBorder=$it" } ?: "") + ")"
+        (runBorder?.let { ", runBorder=$it" } ?: "") + (automaticHyphenation?.let { ", automaticHyphenation=$it" } ?: "") + ")"
 
     init {
         require(languageTag == null || languageTag.length <= 64 && languageTag.matches(Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*"))) { "Invalid text language tag" }

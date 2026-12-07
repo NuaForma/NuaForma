@@ -259,7 +259,8 @@ internal object PageLayouter {
                         java.text.Bidi(text, if (direction == PdfTextDirection.RIGHT_TO_LEFT) java.text.Bidi.DIRECTION_RIGHT_TO_LEFT else java.text.Bidi.DIRECTION_LEFT_TO_RIGHT)
                     }
 
-                    fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false) {
+                    fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false,
+                        compressSpaces: Boolean = false) {
                         if (line.isEmpty()) return
                         if (block.explicitLineBreaksOnly && !terminal && !explicitBreak) {
                             val message = if (block.runs.any { it is PdfLineBreak }) "Text requires wrapping between its explicit line breaks"
@@ -330,7 +331,7 @@ internal object PageLayouter {
                             index > lastTab && line[index].lineBreak == null && line[index].text.any { it != ' ' }
                         } ?: line.size
                         val lastContent = line.indexOfLast { it.lineBreak == null && it.text.any { char -> char != ' ' } }
-                        val stretch = if (justify && format.alignment == PdfAlignment.JUSTIFY && remaining > 0f)
+                        val stretch = if (justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
                             line.mapIndexed { index, fragment -> if (index > firstContent && index < lastContent &&
                                 fragment.text.all { it == ' ' }) fragment.text.length else 0 } else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
@@ -417,6 +418,14 @@ internal object PageLayouter {
                             val spacesWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             val room = availableWidth() - lineWidth - spacesWidth
                             if (remaining <= room + .001f) break
+                            val compression = if (format.alignment == PdfAlignment.JUSTIFY &&
+                                fragments.any { it.automaticBreak } && lineArea == null && line.any { it.text.isNotBlank() }) {
+                                // Word can fit a later dictionary break by reducing plain interword spaces.
+                                val gaps = (line.dropWhile { it.text.all { c -> c == ' ' } } + spaces)
+                                    .filter { it.text.isNotEmpty() && it.text.all { c -> c == ' ' } }
+                                if (gaps.any { it.style?.let { style -> style.underline || style.strikethrough || style.background != null } == true }) 0f
+                                else (gaps.minOfOrNull { it.metrics.width / it.text.length } ?: 0f) * gaps.sumOf { it.text.length } * .15f
+                            } else 0f
                             var width = 0f
                             var prefixWidth = 0f
                             var selected = -1
@@ -425,10 +434,11 @@ internal object PageLayouter {
                                 checkCancellation()
                                 val fragment = fragments[index]
                                 width += fragment.metrics.width
-                                if (width > room + .001f) break
+                                if (width > room + compression + .001f) break
                                 if (!fragment.discretionaryHyphen || width <= 0f) continue
                                 val paint = measurer.measure("-", requireNotNull(fragment.style))
-                                if (width + paint.width <= room + .001f) {
+                                val candidateRoom = room + if (fragment.automaticBreak) compression else 0f
+                                if (width + paint.width <= candidateRoom + .001f) {
                                     selected = index
                                     prefixWidth = width
                                     hyphen = fragment.copy(text = "-", metrics = paint)
@@ -445,7 +455,7 @@ internal object PageLayouter {
                             line += fragments.subList(start, selected).filterNot { it.discretionaryHyphen }
                             line += hyphen
                             lineWidth += spacesWidth + prefixWidth + hyphen.metrics.width
-                            flush(justify = true)
+                            flush(justify = true, compressSpaces = hyphen.automaticBreak && prefixWidth + hyphen.metrics.width > room)
                             remaining -= prefixWidth
                             start = selected + 1
                         }
@@ -1028,7 +1038,7 @@ internal object PageLayouter {
         return maxOf(widest, line)
     }
 
-    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val pageBreak: Boolean = false, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false) {
+    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val pageBreak: Boolean = false, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false) {
         val discretionaryHyphen: Boolean get() = text.length == 1 && text[0] == softHyphen
 
         fun withSlice(slice: TextRunSlice) = copy(
@@ -1130,6 +1140,13 @@ internal object PageLayouter {
                 groups[index][0] = gap.copy(metrics = measurer.gap(previous.text, gap.text, next.text, style))
             }
         }
+        if (!bidi && !horizontalEastAsian && shaped.none { it is PdfTab }) {
+            for ((index, group) in groups.withIndex()) {
+                val automatic = automaticBreaks(group, measurer) ?: continue
+                groups[index] = automatic
+                sawSoftHyphen = true
+            }
+        }
         if (!sawSoftHyphen) return groups
         val printable = groups.filterNot { group -> group.all { it.discretionaryHyphen } }
         if (printable.isNotEmpty()) return printable
@@ -1138,6 +1155,48 @@ internal object PageLayouter {
         val first = groups.first().first()
         val style = requireNotNull(first.style).copy(underline = false).withStrikethrough(false).withBackground(null)
         return listOf(listOf(Fragment(" ", style, measurer.measure("", style))))
+    }
+
+    private fun automaticBreaks(group: List<Fragment>, measurer: TextMeasurer): MutableList<Fragment>? {
+        val policy = group.firstOrNull()?.style?.automaticHyphenation ?: return null
+        if (group.any { fragment ->
+            val style = fragment.style ?: return@any true
+            style.automaticHyphenation != policy || style.fontFeatures.active ||
+                style.runBorder != null || style.baselineShift != 0f || fragment.navigation != null ||
+                fragment.semantics != null || fragment.discretionaryHyphen || fragment.lineBreak != null
+        }) return null
+        val text = group.joinToString("") { it.text }
+        val first = text.indexOfFirst(Char::isLetter)
+        val last = text.indexOfLast(Char::isLetter)
+        if (first < 0 || text.take(first).any { it !in "([{„“’" } ||
+            text.drop(last + 1).any { it !in ".,:;!?)]}“”’" }) return null
+        val points = when (policy.language) {
+            PdfHyphenationLanguage.GERMAN_1996 -> GermanHyphenation.breaks(text.substring(first, last + 1), policy.allowCapitals)
+        }
+        if (points.isEmpty()) return null
+        val result = mutableListOf<Fragment>()
+        var point = 0
+        var position = 0
+        for (fragment in group) {
+            val style = requireNotNull(fragment.style)
+            val end = position + fragment.text.length
+            var start = 0
+            fun append(until: Int) {
+                val value = fragment.text.substring(start, until)
+                result += fragment.copy(text = value, metrics = measurer.measure(value, style),
+                    sourceStart = fragment.sourceStart + start)
+            }
+            while (point < points.size && first + points[point] <= end) {
+                val limit = first + points[point++] - position
+                if (start < limit) append(limit)
+                result += Fragment(softHyphen.toString(), style, TextMetrics(0f, 0f, 0f),
+                    sourceStart = fragment.sourceStart + limit, automaticBreak = true)
+                start = limit
+            }
+            if (start < fragment.text.length) append(fragment.text.length)
+            position = end
+        }
+        return result
     }
 
     private fun shapingRuns(runs: List<PdfInline>): List<PdfInline> {

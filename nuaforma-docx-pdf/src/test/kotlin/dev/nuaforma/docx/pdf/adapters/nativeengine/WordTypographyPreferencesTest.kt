@@ -95,6 +95,32 @@ class WordTypographyPreferencesTest {
     }
 
     @Test
+    fun `modern German hyphenation preserves caps and run proofing preferences`() {
+        val mode = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        fun paragraph(settings: String, runProperties: String = ""): PdfParagraph {
+            val parts = PdfFixture.unzip(source(settings, text = "Mitarbeitervertretung")).toMutableMap()
+            val document = "word/document.xml"
+            parts[document] = parts.getValue(document).decodeToString()
+                .replace("<w:b/>", """<w:lang w:val="de-DE"/>$runProperties""").toByteArray()
+            return read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+        }
+        val enabled = "<w:autoHyphenation/>"
+        val plain = paragraph(mode + enabled)
+        assertFalse(plain.explicitLineBreaksOnly)
+        assertTrue((plain.runs.single() as PdfTextRun).style.automaticHyphenation!!.allowCapitals)
+        val capped = paragraph("<w:doNotHyphenateCaps/>" + enabled + mode)
+        assertFalse((capped.runs.single() as PdfTextRun).style.automaticHyphenation!!.allowCapitals)
+        assertEquals(capped.runs, paragraph(mode + enabled + "<w:doNotHyphenateCaps/>").runs)
+        val proofingOff = paragraph(mode + enabled, "<w:noProof/>")
+        assertFalse(proofingOff.explicitLineBreaksOnly)
+        assertNull((proofingOff.runs.single() as PdfTextRun).style.automaticHyphenation)
+        assertThrows(NativeDocxReadException::class.java) { paragraph(mode + enabled, "<w:noProof/><w:noProof/>") }
+        val legacy = paragraph(enabled)
+        assertTrue(legacy.explicitLineBreaksOnly)
+        assertNull((legacy.runs.single() as PdfTextRun).style.automaticHyphenation)
+    }
+
+    @Test
     fun `body and table lines with automatic hyphenation must fit after binding`() {
         val support = NativeWordFeatureSupport(temporary)
         val document = "word/document.xml"
