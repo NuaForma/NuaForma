@@ -110,7 +110,9 @@ The [profile evaluation workflow](../tools/pdf-evaluation/own-engine/README.md#a
 
 `PdfParagraph.anchoredImages` snapshots up to eight `PdfAnchoredImage` resources. Physical x coordinates are page-relative; y coordinates are relative to either the containing paragraph or its page. Paragraph-bound images move with a new-page anchor paragraph. Foreground placement, explicit distances, top/bottom and left/right/largest/both-sided rectangular exclusions retain text flow across paragraphs and pages. `PdfImageCrop` removes fractions from the source edges and clips the stretched result to the image's declared width/height. Source parsing remains in `nuaforma-docx-pdf`; the model contains no DOCX-specific types.
 
-Wrapped keep groups, lists/tabs/inline objects, RTL image wrapping, overlapping floating image layers, tables intersecting active exclusions, wrapped page-band anchors and cell anchors, tight/through wrapping, behind-text placement, arbitrary image rotation/flips and alternate fill rectangles are not qualified and reject. An unbreakable word wider than its available region also rejects. Source and physical-page budgets still apply. See the [Word trials and regression coverage](../tools/pdf-evaluation/own-engine/ANCHORED_IMAGES.md).
+An isolated body-table picture can use the first paragraph of a leading cell as its anchor. An unwrapped picture keeps its stored position and is cropped at the physical page edge. A square-wrapped picture respects the left print margin and requires clear space in the cell on its first row fragment.
+
+Wrapped keep groups, lists/tabs/inline objects, RTL image wrapping, overlapping floating image layers, tables intersecting active exclusions, active square wrapping inside cells, wrapped page-band anchors, tight/through wrapping, behind-text placement, arbitrary image rotation/flips and alternate fill rectangles are not qualified and reject. An unbreakable word wider than its available region also rejects. Source and physical-page budgets still apply. See the [Word trials and regression coverage](../tools/pdf-evaluation/own-engine/ANCHORED_IMAGES.md).
 
 ## Physical page sequences
 

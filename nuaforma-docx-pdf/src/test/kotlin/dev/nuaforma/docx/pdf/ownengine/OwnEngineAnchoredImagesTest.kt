@@ -47,6 +47,38 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `body table pictures preserve their signed offsets and Word square wrapping flag`() {
+        fun source(wrap: String) = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val anchored = drawing.value.replace("""relativeFrom="margin"""", """relativeFrom="column"""")
+                .replace(">1524000<", ">-1016000<")
+                .replace(Regex("<wp:wrapSquare[^>]*/>"), wrap)
+            val table = """
+                <w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+                <w:tr><w:trPr><w:trHeight w:val="2600" w:hRule="atLeast"/></w:trPr>
+                <w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p>$anchored</w:p></w:tc></w:tr></w:tbl>
+            """.trimIndent()
+            xml.removeRange(drawing.range).replace("<w:body>", "<w:body>$table")
+        }
+        val cases = listOf("""<wp:wrapSquare wrapText="bothSides"/>""" to PdfImageWrap.BOTH, "<wp:wrapNone/>" to PdfImageWrap.NONE)
+        for ((wrap, policy) in cases) {
+            val model = OwnEngineDocxReader().read(source(wrap))
+            val host = (model.blocks.first() as PdfTable).rows.single().cells.single().paragraphs.single()
+            val picture = host.anchoredImages.single()
+            assertTrue(picture.cellRelative)
+            assertEquals(-80f, picture.left, .001f)
+            assertEquals(policy, picture.wrap)
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+                assertEquals(1, pdf.getPage(0).resources.xObjectNames.count())
+                assertTrue(PDFTextStripper().getText(pdf).contains("A001"))
+            }
+        }
+    }
+
+    @Test
     fun `only tiny saved bottom padding can extend both-sides square image wrapping`() {
         fun sourceWithPadding(kind: String, side: String, amount: Int): ByteArray = rewrite(kind) { xml ->
             val effect = Regex("<[A-Za-z][\\w]*:effectExtent\\b[^>]*/>")

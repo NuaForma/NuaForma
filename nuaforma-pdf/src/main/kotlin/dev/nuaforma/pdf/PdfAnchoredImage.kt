@@ -72,7 +72,9 @@ class PdfAnchoredImage private constructor(
     init {
         require(wrapInsets == null || wrap != PdfImageWrap.NONE && wrapInsets.left + wrapInsets.right < image.width &&
             wrapInsets.top + wrapInsets.bottom < image.height) { "Image wrapping insets leave no exclusion area" }
-        require(!cellRelative || anchor == PdfBoxAnchor.PARAGRAPH && wrap == PdfImageWrap.NONE) { "Invalid cell-relative picture" }
+        require(!cellRelative || anchor == PdfBoxAnchor.PARAGRAPH && wrap in setOf(PdfImageWrap.NONE, PdfImageWrap.BOTH)) {
+            "Invalid cell-relative picture"
+        }
         require(link == null || anchor == PdfBoxAnchor.PAGE && wrap == PdfImageWrap.NONE) { "Picture links require fixed unwrapped placement" }
         require(left.isFinite() && top.isFinite() && left in (if (cellRelative) -14_400f else 0f)..14_400f && top in -14_400f..14_400f) { "Invalid anchored image position" }
         require(listOf(distances.top, distances.right, distances.bottom, distances.left).all { it <= 14_400f }) { "Invalid image wrapping distance" }

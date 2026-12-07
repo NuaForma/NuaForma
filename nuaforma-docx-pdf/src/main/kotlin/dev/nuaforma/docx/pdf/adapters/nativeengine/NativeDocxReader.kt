@@ -1683,10 +1683,14 @@ internal class NativeDocxReader(
             paragraphRelativeBandCell: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
+            val bodyCell = cellRelative && !pageBand
 
             fun one(name: String) = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == name } ?: reject("Missing or duplicate image anchor property")
 
-            val sourceOrder = WordDrawingOrder.read(anchor) { origin, message -> source.current = origin; reject(message) }
+            val sourceOrder = WordDrawingOrder.read(anchor, allowRelocation = bodyCell) { origin, message ->
+                source.current = origin
+                reject(message)
+            }
             val extent = one("extent")
             val declaredWidth = number(extent.attribute("", "cx")) / 12700
             val declaredHeight = number(extent.attribute("", "cy")) / 12700
@@ -1737,11 +1741,11 @@ internal class NativeDocxReader(
                 if (cellRelative) {
                     val expected = when {
                         horizontal -> "column"
-                        paragraphRelativeBandCell -> "paragraph"
+                        paragraphRelativeBandCell || bodyCell -> "paragraph"
                         else -> "page"
                     }
                     check(relative == expected && value.name.localPart == "posOffset",
-                        "Unsupported positioning for a cell-relative picture in a page band")
+                        "Unsupported positioning for a cell-relative picture")
                 }
                 val base = when {
                     bandPrintMargin -> page.margins.top
@@ -1846,8 +1850,8 @@ internal class NativeDocxReader(
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.05f
                 val footerBottom = footerSquare &&
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.5f
-                val contourRounding = bodyContour && padding.left == 0f && padding.top == 0f &&
-                    padding.right in 0f..0.25f && padding.bottom == 0f
+                val contourRounding = (bodyContour || bodyCell) && padding.left == 0f && padding.top == 0f &&
+                    padding.right in 0f..0.25f && padding.bottom in 0f..(if (bodyCell) 0.05f else 0f)
                 // A plain picture can save its right/bottom contour inset a second time as an effect extent.
                 val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
                     wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
@@ -1897,6 +1901,17 @@ internal class NativeDocxReader(
                 renderedSize = renderedSize, containTransform = fitStoredPicture).image
             if (cellRelative) {
                 source.current = anchor
+                if (bodyCell) {
+                    check(policy in setOf(PdfImageWrap.NONE, PdfImageWrap.BOTH) && link == null &&
+                        relativeSizes.isEmpty() && sourceOrder.layer == PdfDrawingLayer.FOREGROUND &&
+                        anchor.attribute("", "layoutInCell") in setOf("1", "true") && vertical.first >= 0f,
+                        "Body cell pictures require fixed foreground offsets and rectangular or no wrapping")
+                    val distance = PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
+                        number(anchor.attribute("", "distR") ?: "0") / 12700,
+                        number(anchor.attribute("", "distB") ?: "0") / 12700,
+                        number(anchor.attribute("", "distL") ?: "0") / 12700)
+                    return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order).copy(wrap = policy, distances = distance)
+                }
                 check(pageBand && policy == PdfImageWrap.NONE && link == null && !tightContour,
                     "Only unwrapped inert cell-relative pictures are qualified in page bands")
                 if (paragraphRelativeBandCell) check(horizontal == 0f && vertical.first >= 0f &&
@@ -1966,7 +1981,34 @@ internal class NativeDocxReader(
         }
 
         fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
-                                  allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?): PdfParagraph {
+                                  allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
+                                  allowPicture: Boolean): PdfParagraph {
+            if (allowPicture) {
+                val pictureRun = paragraph.elements().singleOrNull { candidate ->
+                    candidate.name.namespaceURI == word && candidate.name.localPart == "r" &&
+                        candidate.one("rPr")?.elements()?.all {
+                            it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs")
+                        } != false &&
+                        candidate.elements().filterNot { it.name.namespaceURI == word && it.name.localPart == "rPr" }
+                            .singleOrNull()?.let { drawing ->
+                                drawing.name.namespaceURI == word && drawing.name.localPart == "drawing" &&
+                                    drawing.elements().singleOrNull()?.let { it.name.namespaceURI == wp && it.name.localPart == "anchor" } == true &&
+                                    drawing.descendants().any { it.name.namespaceURI == picture && it.name.localPart == "pic" }
+                            } == true
+                }
+                if (pictureRun != null) {
+                    val picture = pictureRun.elements().single { it.name.localPart == "drawing" }
+                    val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
+                        it.children.addAll(paragraph.children.filterNot { child -> child === pictureRun })
+                    }
+                    numbering.alias(paragraph, plain)
+                    neighbors[plain] = neighbors[paragraph] ?: (null to null)
+                    val text = readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false,
+                        tableCell = true, lineGrid = lineGrid)
+                    val anchor = readAnchoredImage(picture, partRelations, cellRelative = true)
+                    return text.copy(anchoredImages = listOf(anchor))
+                }
+            }
             val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }
             val drawing = run?.let(WordCellRectangle::drawingFrom)
             if (drawing == null) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
@@ -3043,7 +3085,9 @@ internal class NativeDocxReader(
                                         allowRectangle = allowCellRectangle,
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
-                                        } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables })).let { paragraph ->
+                                        } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
+                                        allowPicture = depth == 0 && position == null && column == 0 && blockIndex == 0 &&
+                                            cp.one("vMerge") == null && hideMark == null && cp.one("textDirection") == null)).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {

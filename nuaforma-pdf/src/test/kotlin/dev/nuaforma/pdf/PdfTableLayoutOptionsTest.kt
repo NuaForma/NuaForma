@@ -1,8 +1,13 @@
 package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.PositionedRectangle
+import dev.nuaforma.pdf.internal.PositionedElement
+import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.PositionedTableBorder
 import dev.nuaforma.pdf.internal.TableBorderLayouter
+import dev.nuaforma.pdf.internal.TableLayouter
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -16,6 +21,42 @@ class PdfTableLayoutOptionsTest {
 
     private fun rejected(message: String, operation: () -> Unit) {
         assertEquals(message, assertThrows(IllegalArgumentException::class.java) { operation() }.message)
+    }
+
+    @Test
+    fun `a square cell picture snaps to the print margin while an unwrapped picture crops at the page edge`() {
+        val wrapped = placeCellPicture(-26f, PdfImageWrap.BOTH)
+        assertEquals(20f, wrapped.x, .001f)
+        assertEquals(20f, wrapped.image.width, .001f)
+        val unwrapped = placeCellPicture(-26f, PdfImageWrap.NONE)
+        assertEquals(0f, unwrapped.x, .001f)
+        assertEquals(14f, unwrapped.image.width, .001f)
+        assertEquals(wrapped.top, unwrapped.top, .001f)
+    }
+
+    @Test
+    fun `a cell picture retains its in-cell offset and rejects active square wrapping`() {
+        assertEquals(60f, placeCellPicture(40f, PdfImageWrap.BOTH).x, .001f)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            placeCellPicture(40f, PdfImageWrap.BOTH, text)
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertEquals("A square-wrapped cell picture intersects printable cell lines", failure.message)
+    }
+
+    private fun placeCellPicture(offset: Float, wrap: PdfImageWrap, host: PdfParagraph = blank): PositionedImage {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)
+        val anchor = PdfAnchoredImage.inTableCell(image, offset, 2f).copy(wrap = wrap)
+        val pictured = host.copy(format = host.format.copy(exactLineHeight = 14f), anchoredImages = listOf(anchor))
+        val cell = PdfTableCell(listOf(pictured))
+        val row = PdfTableRow(listOf(cell), minimumHeight = 40f)
+        val table = PdfTable(listOf(100f), listOf(row), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+        return output.filterIsInstance<PositionedImage>().single()
     }
 
     @Test

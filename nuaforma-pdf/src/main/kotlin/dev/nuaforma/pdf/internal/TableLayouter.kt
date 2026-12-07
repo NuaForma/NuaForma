@@ -4,11 +4,12 @@ import dev.nuaforma.pdf.*
 
 internal object TableLayouter {
     data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>)
+    data class CellPicture(val anchor: PdfAnchoredImage, val paragraphTop: Float)
     private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
         val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null,
-        val rectangle: PositionedRectangle? = null)
-    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val borderGroup: Any = Any()) {
+        val rectangle: PositionedRectangle? = null, val picture: CellPicture? = null)
+    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
         val frame: Float get() = table.rows.indices.maxOf(::frameAt)
@@ -25,7 +26,8 @@ internal object TableLayouter {
 
     }
 
-    fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false): Measured {
+    fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false,
+                bodyPage: PdfPage? = null): Measured {
         require(depth <= 1) { "Only one nested table level is supported" }
         if ((band || depth > 0) && source.requiresWholeNestedRow())
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Splittable rows with nested tables require ordinary body flow")
@@ -184,6 +186,7 @@ internal object TableLayouter {
             var after = 0f
             var keepStart: Float? = null
             var rectangle: PositionedRectangle? = null
+            var picture: CellPicture? = null
             val blocks = placement.cell.printableBlocks
             for ((blockIndex, block) in blocks.withIndex()) {
                 when (block) {
@@ -193,9 +196,14 @@ internal object TableLayouter {
                         if (block.format.keepWithNext && !canKeepParagraphs || block.format.pageBreakBefore)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         val shapeFree = if (block.anchoredImages.isEmpty()) block.withCellRectangle(null) else {
-                            if (!band || depth != 0 || block.anchoredImages.any { !it.cellRelative }) {
-                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell-relative pictures require a top-level page-band table")
-                            }
+                            val bandPictures = band && depth == 0 && block.anchoredImages.all { it.cellRelative && it.wrap == PdfImageWrap.NONE }
+                            val bodyPicture = bodyPage != null && depth == 0 && blockIndex == 0 && placement.column == 0 &&
+                                placement.cell.rowSpan == 1 && source.repeatedHeaderRows == 0 && source.anchoredTopOffset == null &&
+                                block.anchoredImages.singleOrNull()?.let { it.cellRelative && it.link == null && it.wrapInsets == null &&
+                                    it.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND && it.top >= 0f } == true &&
+                                block.cellRectangle == null && block.listLabel == null && block.contents == null && block.lines.isEmpty()
+                            if (!bandPictures && !bodyPicture)
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell pictures require a qualified page-band or body cell")
                             block.copy(anchoredImages = emptyList())
                         }
                         val blankBandCell = depth == 0 && band && isPlainEmptyParagraph(block)
@@ -226,6 +234,7 @@ internal object TableLayouter {
                         }
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
                         val paragraphTop = top
+                        if (!band) block.anchoredImages.singleOrNull()?.let { picture = CellPicture(it, paragraphTop) }
                         block.cellRectangle?.let { shape ->
                             val row = table.rows[placement.row]
                             val ordinaryRuns = shapeFree.runs.all {
@@ -288,8 +297,10 @@ internal object TableLayouter {
             }
             val cellFrame = margins.top + margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f)
             if (placement.cell.rowSpan == 1) grow(placement.row, top + cellFrame)
-            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle)
+            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle, picture = picture)
         }
+        if (cells.count { it.picture != null } > 1)
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Only one floating picture is qualified per body table")
         for (row in heights.indices) if (heights[row] == 0f) {
             grow(row, if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[row] else frame)
         }
@@ -317,7 +328,7 @@ internal object TableLayouter {
         val closing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
-        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds, hasMergedRowGroups)
+        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds, hasMergedRowGroups, bodyPage)
     }
 
     private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&
@@ -416,6 +427,13 @@ internal object TableLayouter {
                     clipParagraph(translate(element, left + cell.margins.left, top + y - from),
                         RectangleClip(left, top + a - from, left + width, top + b - from))
                 }
+            }
+            if (cell.picture != null) {
+                if (start < a - .001f)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A floating cell picture requires the first row fragment")
+                val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
+                val origin = top + start - from + inset + cell.margins.top + shift
+                target += placePicture(cell, requireNotNull(layout.bodyPage), left, width, origin, top + b - from)
             }
             cell.rectangle?.let { rectangle ->
                 val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
@@ -573,8 +591,36 @@ internal object TableLayouter {
                         RectangleClip(left, top, left + width, top + height))
                 }
             }
+            if (cell.picture != null && from <= .001f) {
+                val inset = if (layout.customBorders) layout.topInsets[row] else layout.closing
+                val origin = top + inset + cell.margins.top + shift
+                target += placePicture(cell, requireNotNull(layout.bodyPage), left, width, origin, top + height)
+            }
         }
         return height
+    }
+
+    private fun placePicture(cell: Cell, page: PdfPage, left: Float, width: Float, origin: Float,
+                             fragmentBottom: Float): PositionedImage {
+        val picture = requireNotNull(cell.picture)
+        val anchor = picture.anchor
+        val x = left + cell.margins.left + anchor.left
+        val y = picture.paragraphTop + anchor.top
+        val bottom = y + anchor.image.height
+        val square = anchor.wrap == PdfImageWrap.BOTH
+        // A left-overhanging square wrap snaps to Word's print margin. An unwrapped picture keeps its stored offset.
+        val imageLeft = if (square) maxOf(x, page.margins.left) else x
+        val right = imageLeft + anchor.image.width + if (square) anchor.distances.right else 0f
+        val lowerEdge = bottom + if (square) anchor.distances.bottom else 0f
+        if (right > left + width + .001f || origin + lowerEdge > fragmentBottom + .001f)
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Floating cell picture crosses a cell or row-fragment boundary")
+        val wrapTop = y - anchor.distances.top
+        if (square && cell.pieces.any { piece ->
+                piece.top < lowerEdge - .001f && piece.top + piece.height > wrapTop + .001f &&
+                    piece.elements.any { it !is PositionedText || it.text.isNotBlank() || it.decoration }
+            }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A square-wrapped cell picture intersects printable cell lines")
+        return clipAnchoredPicture(anchor, imageLeft, origin + y, page, foreground = true, pageY = false)
+            ?: throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Floating cell picture has no area on the physical page")
     }
 
     private fun verticalShift(alignment: PdfVerticalAlignment, spare: Float): Float = when (alignment) {

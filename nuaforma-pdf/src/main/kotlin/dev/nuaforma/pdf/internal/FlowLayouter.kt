@@ -368,7 +368,7 @@ internal object FlowLayouter {
                     val wrapping = wrappingTables[pages.lastIndex].orEmpty()
                     if (exclusions[pages.lastIndex].orEmpty().any { it !in wrapping && top < it.second - .001f })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "A table next to an active wrapped frame is not qualified")
-                    val measured = TableLayouter.measure(block, measurer, width)
+                    val measured = TableLayouter.measure(block, measurer, width, bodyPage = page)
                     TableLayouter.checkWidth(measured.table, width, page.margins.left, page.width - page.margins.left)
                     if (block.anchoredTopOffset == null) {
                         for ((start, end) in wrapping.sortedBy { it.first }) {
