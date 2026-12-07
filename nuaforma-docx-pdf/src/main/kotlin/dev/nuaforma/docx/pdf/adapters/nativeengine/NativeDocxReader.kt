@@ -2609,7 +2609,18 @@ internal class NativeDocxReader(
 
             fun edge(name: String): Float = dimension(regions.margin(name) ?: reject("Missing cell margin"))
             val borderNames = listOf("top", "left", "bottom", "right", "insideH", "insideV")
-            val borderLayers = regions.borderLayers()
+            val savedBorderLayers = regions.borderLayers()
+            val outer = savedBorderLayers.singleOrNull()?.takeIf { it === properties.one("tblBorders") }
+            val coveredOutset = outer != null && modernTableAlignment && depth == 0 && !fields && !regions.active &&
+                position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
+                kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) < .01f && cellMargins != null && grid != null &&
+                rowNodes.none { it.one("tblPrEx") != null } && outer.elements().map { it.name.localPart }.toSet() == marginSides &&
+                outer.elements().all { it.value("val") == "outset" && it.value("color") == "auto" &&
+                    it.value("sz") == "6" && it.value("space") in setOf(null, "0") } &&
+                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context) {
+                    it.value("val") == "single" && it.value("sz") == "6" && it.value("space") in setOf(null, "0")
+                }
+            val borderLayers = if (coveredOutset) emptyList() else savedBorderLayers
             val declarations = linkedMapOf<String, XmlElement>()
             for (layer in borderLayers) {
                 children(layer, borderNames.toSet())
@@ -3685,6 +3696,7 @@ internal class NativeDocxReader(
             var mergedMonoEdges = false
             var savedFullWidthBorderGrid = false
             var legacySavedMergedBorderGrid = false
+            var floatingCompleteColorGrid = false
             if (customBorders) {
                 val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                     val edges = cell.borders!!
@@ -3703,6 +3715,14 @@ internal class NativeDocxReader(
                 val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
                 val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
                     cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
+                floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
+                    floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
+                    !regions.active && headerCount == 0 && exactPhysicalGrid && cellMargins != null &&
+                    tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
+                    position.value("tblpX") == null && edgeAlignment == null &&
+                    regions.indentation()?.value("w") in setOf(null, "0") &&
+                    rowNodes.none { it.one("tblPrEx") != null } && cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
+                    rows.all { it.exactHeight == null }
                 val fixedMixedSpanningEdges = bodyCellEdgeGrid && !automaticLayout && !naturalWidths && !hasRaisedCellBorders &&
                     hasVerticalMerges && headerFlags.none { it } && continuations.isEmpty() && rowNodes.none { it.one("tblPrEx") != null } &&
                     kotlin.math.abs(dimension(tableWidth) - widths.sum()) <= .01f &&
@@ -3784,7 +3804,8 @@ internal class NativeDocxReader(
                     rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
                         cell.rowSpan == 1 && cell.columnSpan == 1 && cell.blocks.all { it is PdfParagraph }
                     } }
-                check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor || floatingColorEdges ||
+                check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
+                    floatingColorEdges || floatingCompleteColorGrid ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                     legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
                     fixedPercentageCellRules || legacyFineCellGrid ||
@@ -3875,7 +3896,8 @@ internal class NativeDocxReader(
                 alignment == PdfTableAlignment.LEFT && contentWidth - savedWidth in 0f..1f &&
                 preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .01f } == true &&
                 WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
-            val savedAnchoredWidth = savedHeadingAnchor || (centeredFloating || edgeAlignment != null || fixedBlankMarginTable) && automaticLayout && !naturalWidths &&
+            val savedAnchoredWidth = savedHeadingAnchor || floatingCompleteColorGrid ||
+                (centeredFloating || edgeAlignment != null || fixedBlankMarginTable) && automaticLayout && !naturalWidths &&
                 (preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true ||
                     (edgeAlignment == PdfTableAlignment.LEFT || fixedBlankMarginTable) && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") &&
                 rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
@@ -3925,6 +3947,7 @@ internal class NativeDocxReader(
                 }
                 val widthFits = when {
                     fixedBlankMarginTable -> spareWidth >= 24f
+                    floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
                     edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
                     edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
                     centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || centeredBeforeBreak || centeredBesideBlankFlow
@@ -3963,7 +3986,7 @@ internal class NativeDocxReader(
             val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
             // A fixed page-band table may enter the right margin. Physical page bounds still apply.
             val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid || centeredMergedEdges ||
-                savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null
+                savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null || floatingCompleteColorGrid
             if (overwidePercent != null) {
                 source.current = tableWidth
                 check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,

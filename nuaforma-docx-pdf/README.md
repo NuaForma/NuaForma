@@ -660,6 +660,8 @@ A full-width tight-wrapped picture can align to the physical right and bottom ed
 
 An eligible baseline color JPEG can stay compressed in the PDF when its normalized PNG exceeds the image byte budget. The embedded stream omits EXIF, Photoshop metadata and comments. The original source, decoded image and output limits apply.
 
+Complete direct single-stroke cell borders can cover a uniform outset table outline. A qualified text-relative table with a complete saved grid retains its independent border colors, minimum row heights and physical width into the right margin.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

@@ -96,6 +96,43 @@ class NativeFixedPercentTableTest {
     }
 
     @Test
+    fun `complete direct cell borders take precedence over a table outset outline`() {
+        val sides = listOf("top", "left", "bottom", "right")
+        val outer = sides.joinToString("", "<w:tblBorders>", "</w:tblBorders>") {
+            """<w:$it w:val="outset" w:sz="6" w:color="auto" w:space="0"/>"""
+        }
+        val direct = sides.joinToString("", "<w:tcBorders>", "</w:tcBorders>") {
+            """<w:$it w:val="single" w:sz="6" w:color="2C2C2C" w:space="0"/>"""
+        }
+        val table = read("4680", "dxa", automatic = true) {
+            it.replace("<w:tblPr>", "<w:tblPr>$outer").replace("</w:tcPr>", "$direct</w:tcPr>")
+        }
+        val control = read("4680", "dxa", automatic = true) { it.replace("</w:tcPr>", "$direct</w:tcPr>") }
+        assertEquals(control.columnWidths, table.columnWidths)
+        assertEquals(control.border, table.border)
+        assertEquals(control.rows.first().cells.first().borders, table.rows.first().cells.first().borders)
+        assertEquals(PdfColor(44, 44, 44), table.rows.first().cells.first().borders?.left?.border?.color)
+    }
+
+    @Test
+    fun `a floating exact grid can keep colored borders and minimum heights in the right margin`() {
+        val anchor = """<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text"
+            w:horzAnchor="margin" w:tblpY="82"/>"""
+        val direct = """<w:tcBorders><w:top w:val="single" w:sz="4" w:color="1D4F2B"/>
+            <w:left w:val="single" w:sz="4" w:color="A6A6A5"/>
+            <w:bottom w:val="nil"/><w:right w:val="single" w:sz="4" w:color="FFFFFF"/></w:tcBorders>"""
+        val minimum = """<w:trPr><w:trHeight w:val="504" w:hRule="atLeast"/></w:trPr>"""
+        val table = read("4680", "dxa", automatic = true, narrowPage = true) {
+            it.replace("<w:tblPr>", "<w:tblPr>$anchor").replace("</w:tcPr>", "$direct</w:tcPr>")
+                .replace("<w:tr>", "<w:tr>$minimum")
+        }
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(14f, table.rightOverflow, .01f)
+        assertEquals(25.7f, requireNotNull(table.rows.first().minimumHeight), .01f)
+        assertEquals(PdfColor(29, 79, 43), table.rows.first().cells.first().borders?.top?.border?.color)
+    }
+
+    @Test
     fun `fixed percentage rows can omit one corroborated trailing spacer`() {
         val table = read("5000", compatibility = "14", narrowPage = true,
             percentCells = true, mixedBorders = true, trailingPercentage = 37)
@@ -111,7 +148,7 @@ class NativeFixedPercentTableTest {
     private fun read(width: String, kind: String = "pct", cellWidth: Int = 2280, compatibility: String = "15",
         indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false,
         percentCells: Boolean = false, mixedBorders: Boolean = false, cellEdgePadding: Int? = null,
-        wideGrid: Boolean = false, trailingPercentage: Int? = null): PdfTable {
+        wideGrid: Boolean = false, trailingPercentage: Int? = null, editTable: (String) -> String = { it }): PdfTable {
         val parts = PdfFixture.parts()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -167,7 +204,7 @@ class NativeFixedPercentTableTest {
         var section = "<w:sectPr" + original.substringAfter("<w:sectPr")
         if (narrowPage) section = section.replace("w:left=\"1440\"", "w:left=\"3920\"")
             .replace("w:right=\"1440\"", "w:right=\"3920\"")
-        parts[part] = (original.substringBefore("<w:body>") + "<w:body>$body" + section).toByteArray()
+        parts[part] = (original.substringBefore("<w:body>") + "<w:body>" + editTable(body) + section).toByteArray()
         return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks.single() as PdfTable
     }
 }
