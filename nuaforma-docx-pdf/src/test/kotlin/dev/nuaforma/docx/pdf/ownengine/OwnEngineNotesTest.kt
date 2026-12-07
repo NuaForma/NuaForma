@@ -71,11 +71,24 @@ class OwnEngineNotesTest {
             Triple("word/footnotes.xml", "<w:footnoteRef/>", "<w:endnoteRef/>"),
             Triple("word/footnotes.xml", "<w:footnoteRef/>", "<w:footnoteReference w:id=\"1\"/>"),
             Triple("word/footnotes.xml", "<w:separator/>", "<w:t>Custom separator</w:t>"),
-            Triple("word/styles.xml", "w:val=\"superscript\"", "w:val=\"subscript\""),
+            Triple("word/styles.xml", "w:val=\"superscript\"", "w:val=\"sideways\""),
         )
         for ((part, old, replacement) in cases) assertThrows(RuntimeException::class.java, {
             PdfEngine().render(OwnEngineDocxReader().read(rewrite(part, old, replacement)), fonts())
         }, "$part: $replacement")
+    }
+
+    @Test fun `a subscript note style retains its lowered markers and valid notes`() {
+        val source = rewrite("word/styles.xml", "w:val=\"superscript\"", "w:val=\"subscript\"")
+        val document = OwnEngineDocxReader().read(source)
+        val calls = document.blocks.filterIsInstance<PdfParagraph>().flatMap { it.runs }.filterIsInstance<PdfNoteCall>()
+        assertTrue(calls.first().style.baselineShift < 0f)
+        assertEquals(document.notes.map { it.id }.toSet(), calls.map { it.noteId }.toSet())
+        val label = document.notes.first().paragraphs.first().runs.first() as PdfNoteLabel
+        assertTrue(label.style.baselineShift < 0f)
+        Loader.loadPDF(PdfEngine().render(document, fonts())).use { pdf ->
+            assertTrue(PDFTextStripper().getText(pdf).contains("Een korte toelichting"))
+        }
     }
 
     @Test fun `registered conversion embeds note fonts and independently validates every archival profile`() {
