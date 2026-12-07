@@ -620,10 +620,24 @@ internal class NativeDocxReader(
 
         check(defaultParagraph?.one("numPr") == null, "Numbering in document defaults is outside the proof")
         check(("word/numbering.xml" in parts) == relations.values.contains("numbering.xml"), "Numbering relationship/part mismatch")
+        val hasNumberedReference = body.descendants().any { node ->
+            context.checkActive()
+            if (node.name.namespaceURI != word || node.name.localPart != "fldSimple") return@any false
+            val instruction = node.value("instr") ?: return@any false
+            instruction.trimStart().takeWhile { !it.isWhitespace() }.equals("REF", ignoreCase = true) &&
+                NativeDocxFields.instruction(instruction) { message -> source.current = node; reject(message) }.referenceNumber != null
+        }
+        val numberedReferenceOwners = if (hasNumberedReference) {
+            body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "p" }.flatMap { paragraph ->
+                context.checkActive()
+                paragraph.elements().asSequence().filter { it.name.namespaceURI == word && it.name.localPart == "bookmarkStart" }
+                    .mapNotNull { it.value("name")?.let { name -> name to paragraph } }
+            }.toMap()
+        } else emptyMap()
         val numbering = try {
             NativeDocxNumbering(parts["word/numbering.xml"]?.let { parse(it, "word/numbering.xml") }, body, focus = { node ->
                 context.checkActive(); source.current = node; activePart = provenance[node] ?: activePart
-            }, isNumberingStyle = { id -> styles[id]?.value("type") == "numbering" }) { paragraph ->
+            }, isNumberingStyle = { id -> styles[id]?.value("type") == "numbering" }, capturePositions = hasNumberedReference) { paragraph ->
                 chain(paragraph.one("pPr")?.one("pStyle")?.value("val") ?: normal, "paragraph")
             }
         } catch (error: NativeDocxReadException) {
@@ -940,6 +954,24 @@ internal class NativeDocxReader(
                         pendingDestinations.clear()
                         val errorFace = face.copy(bold = true)
                         return textRuns(PdfTextRun("Error! Bookmark not defined.", textStyle(errorFace), navigation), errorFace)
+                    }
+                    instruction.referenceNumber?.let { policy ->
+                        check(!fields && currentNoteKind == null && (topLevelBody || bodyCell),
+                            "Paragraph-number references require body text or a body table cell")
+                        val name = bookmarkTarget(requireNotNull(instruction.argument))
+                        val target = name?.let {
+                            numberedReferenceOwners[it] ?: reject("Paragraph-number reference target must start inside a body paragraph")
+                        }
+                        val number = target?.let { owner ->
+                            try { numbering.referenceNumber(paragraph, owner, policy) }
+                            catch (error: IllegalArgumentException) { reject(error.message ?: "Unsupported paragraph number") }
+                        } ?: "Error! Bookmark not defined."
+                        val targetLink = name?.takeIf { instruction.linked }?.let { PdfLink.Internal(it) }
+                        val navigation = if (targetLink != null || pendingDestinations.isNotEmpty())
+                            PdfTextNavigation(targetLink, pendingDestinations.toList()) else null
+                        pendingDestinations.clear()
+                        val resultFace = if (target == null) face.copy(bold = true) else face
+                        return textRuns(PdfTextRun(number, textStyle(resultFace), navigation), resultFace)
                     }
                     val staticValue = if (instruction.kind == "STYLEREF") {
                         check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),

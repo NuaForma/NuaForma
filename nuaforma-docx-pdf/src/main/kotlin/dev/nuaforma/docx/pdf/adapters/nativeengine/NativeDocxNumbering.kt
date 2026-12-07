@@ -12,6 +12,7 @@ internal class NativeDocxNumbering(
     body: XmlElement,
     private val focus: (XmlElement) -> Unit = {},
     private val isNumberingStyle: (String) -> Boolean = { false },
+    capturePositions: Boolean = false,
     styles: (XmlElement) -> List<XmlElement>,
 ) {
     data class Entry(val level: XmlElement, val value: PdfListValue, val alignment: PdfAlignment, val suffix: PdfListSuffix)
@@ -21,8 +22,11 @@ internal class NativeDocxNumbering(
         val restartAfterSection: Boolean, val styleLink: XmlElement?,
     )
     private data class Story(val frame: Boolean, val section: Int? = null)
+    private data class NumberPosition(val story: Story, val list: PdfListPosition)
     private val entries = IdentityHashMap<XmlElement, Entry>()
+    private val positions = IdentityHashMap<XmlElement, NumberPosition>()
     private val inheritedLevelHints = Collections.newSetFromMap(IdentityHashMap<XmlElement, Boolean>())
+    private val placeholders = Regex("%([1-9])")
 
     fun entry(p: XmlElement) = entries[p]
 
@@ -30,7 +34,32 @@ internal class NativeDocxNumbering(
 
     fun alias(source: XmlElement, copy: XmlElement) {
         entries[source]?.let { entries[copy] = it }
+        positions[source]?.let { positions[copy] = it }
         if (source in inheritedLevelHints) inheritedLevelHints += copy
+    }
+
+    fun referenceNumber(source: XmlElement, target: XmlElement, policy: NativeDocxFields.ReferenceNumber): String {
+        val targetPosition = positions[target] ?: return "0"
+        val list = targetPosition.list
+        if (list.value.ordinal == null) return "0"
+        val current = positions[source]
+        val sameList = current != null && current.story == targetPosition.story && current.list.value.instanceId == list.value.instanceId
+        val relativeStart = if (policy == NativeDocxFields.ReferenceNumber.RELATIVE && sameList) {
+            requireNotNull(current).list.ordinals.zip(list.ordinals.dropLast(1)).takeWhile { (a, b) -> a == b }.size
+        } else 0
+        val fragments = mutableListOf<String>()
+        var level = list.value.level
+        while (level >= relativeStart) {
+            val rule = list.definition.levels[level]
+            val first = placeholders.findAll(rule.pattern).minOfOrNull { it.groupValues[1].toInt() - 1 }
+                ?: throw IllegalArgumentException("Paragraph-number references require numeric list placeholders")
+            require(first in 0..level) { "Invalid paragraph-number reference level" }
+            fragments += list.labelAt(level).let { if (level == list.value.level) it.trimEnd('.') else it }
+            level = first - 1
+        }
+        return fragments.asReversed().joinToString("").also {
+            require(it.length in 1..256) { "Paragraph-number reference label exceeds bounds" }
+        }
     }
 
     init {
@@ -79,12 +108,12 @@ internal class NativeDocxNumbering(
             selected.getOrPut(storyKey) { mutableListOf() } += p to PdfListStep(id, level, restart)
         }
         // Drawing text boxes retain an independent numbering story. Only marked lists get a new counter per section.
-        for (story in selected.values) {
+        for ((key, story) in selected) {
             val definitions = story.map { it.second.instanceId }.distinct().map { id ->
                 val instance = instances.getValue(id)
                 PdfListDefinition(id, instance.levels.mapIndexed { index, level -> rule(level, instance.starts[index]) }, "sequence_${instance.abstractId}")
             }
-            val values = resolve(definitions, story, root ?: body)
+            val values = resolve(definitions, story, root ?: body, key.takeIf { capturePositions })
             story.zip(values).forEach { (pair, value) ->
                 val level = instances.getValue(pair.second.instanceId).levels[pair.second.level]
                 focus(level)
@@ -114,9 +143,15 @@ internal class NativeDocxNumbering(
         }
     }
 
-    private fun resolve(definitions: List<PdfListDefinition>, selected: List<Pair<XmlElement, PdfListStep>>, root: XmlElement): List<PdfListValue> {
+    private fun resolve(definitions: List<PdfListDefinition>, selected: List<Pair<XmlElement, PdfListStep>>, root: XmlElement,
+        story: Story?): List<PdfListValue> {
         val steps = selected.map { it.second }
-        try { return PdfNumbering.resolve(definitions, steps) }
+        try {
+            if (story == null) return PdfNumbering.resolve(definitions, steps)
+            val resolved = PdfNumbering.resolvePositions(definitions, steps)
+            for ((index, position) in resolved.withIndex()) positions[selected[index].first] = NumberPosition(story, position)
+            return resolved.map { it.value }
+        }
         catch (error: IllegalArgumentException) {
             focus(root)
             PdfNumbering.resolve(definitions, emptyList())

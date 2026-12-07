@@ -55,3 +55,21 @@ Qualified source SHA-256: `b4dab45e5191cb2f6e76b1235c17d058cc1a62894338a94e7dc41
 All 13 side-by-side page pairs were visually reviewed at original resolution, followed by contact sheets covering all 65 Word/engine/overlay/difference/side-by-side PNGs. No clipped glyph, lost row, page-band overlap or unintended blank page was observed. Complete normalized text, physical line wrapping and page assignment match Word. Reviewed hashes are retained for the final regression check.
 
 Final delivery verification passed the full repository build, library publication checks and five independent Java/Kotlin consumers: 659 JVM tests, zero failures/errors/skips. All final source/content/font/geometry/barcode audits passed across 26 documents / 110 page pairs / 550 unchanged reviewed PNGs, including the prior Hebrew and page-master profiles.
+
+## Paragraph-number bookmarks
+
+The DOCX reader resolves the Word REF switches `\r` and `\w` from the
+live numbering counters. It uses the referenced level's actual label
+pattern and adds ancestor labels when the pattern leaves them out. The
+relative switch omits shared ancestors that the included patterns do not
+repeat. The full switch includes the entire number. Word preserves
+intermediate punctuation and drops the final periods. Valid linked fields
+retain their bookmark destinations.
+[Microsoft's REF field semantics](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7088a8ce-e784-49d4-94b8-cba6ef8fce78)
+
+Eight Word and native PDF/A-3b controls agree on the reference values for
+local, compound, mixed-punctuation and prefix-free labels, including
+forward references to a descendant. The matched unnumbered paragraph
+produces zero. A missing target produces the engine's English error
+message with no link. The cached values in the source fixtures were
+deliberately stale.

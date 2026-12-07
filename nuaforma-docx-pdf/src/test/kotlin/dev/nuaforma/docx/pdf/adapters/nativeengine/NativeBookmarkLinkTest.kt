@@ -80,4 +80,56 @@ class NativeBookmarkLinkTest {
         assertEquals("ActualTarget", reference.target)
         assertEquals(PdfLink.Internal("ActualTarget"), reference.navigation?.link)
     }
+
+    @Test
+    fun relativeAndFullParagraphReferencesUseResolvedNumberingRatherThanFieldCaches() {
+        fun fields(target: String) = listOf("r", "w").joinToString("") { policy ->
+            """<w:fldSimple w:instr="REF $target \$policy \h"><w:r><w:t>999</w:t></w:r></w:fldSimple>"""
+        }
+
+        fun paragraph(text: String, level: Int? = null, name: String? = null, id: Int = 1): String {
+            val counters = level?.let { """<w:pPr><w:numPr><w:ilvl w:val="$it"/><w:numId w:val="1"/></w:numPr></w:pPr>""" }.orEmpty()
+            val content = if (name == null) text else """<w:bookmarkStart w:id="$id" w:name="$name"/>$text<w:bookmarkEnd w:id="$id"/>"""
+            return "<w:p>$counters$content</w:p>"
+        }
+
+        val source = paragraph("<w:r><w:t>Top</w:t></w:r>", 0) +
+            paragraph("<w:r><w:t>Child</w:t></w:r>", 1) +
+            paragraph("<w:r><w:t>Target</w:t></w:r>", 2, "Numbered") +
+            paragraph(fields("Numbered"), 2) + paragraph(fields("Numbered"), 1) +
+            paragraph(fields("Numbered")) +
+            paragraph("<w:r><w:t>Unnumbered</w:t></w:r>", name = "Plain", id = 2) +
+            paragraph(fields("Plain")) + paragraph(fields("Missing"))
+        for ((patterns, expected) in listOf(
+            listOf("%1.", "%2.", "%3.") to listOf("1", "1.1"),
+            listOf("%1.", "%1.%2.", "%1.%2.%3.") to listOf("1.1.1", "1.1.1"),
+        )) {
+            val parts = PdfFixture.parts()
+            val levels = patterns.mapIndexed { level, pattern ->
+                """<w:lvl w:ilvl="$level"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="$pattern"/></w:lvl>"""
+            }.joinToString("")
+            parts["word/numbering.xml"] = """<w:numbering xmlns:w="${PdfFixture.W}">
+                <w:abstractNum w:abstractNumId="0">$levels</w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>""".toByteArray()
+            parts["word/document.xml"] = parts.getValue("word/document.xml").decodeToString()
+                .replace(Regex("<w:p>.*?</w:p>")) { source }.toByteArray()
+            parts["word/_rels/document.xml.rels"] = parts.getValue("word/_rels/document.xml.rels").decodeToString()
+                .replace("</Relationships>", """<Relationship Id="numbering" Target="numbering.xml"
+                    Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"/></Relationships>""").toByteArray()
+            parts["[Content_Types].xml"] = parts.getValue("[Content_Types].xml").decodeToString()
+                .replace("</Types>", """<Override PartName="/word/numbering.xml"
+                    ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>""").toByteArray()
+            val paragraphs = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+                .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfParagraph>()
+            fun runs(index: Int) = paragraphs[index].runs.filterIsInstance<PdfTextRun>()
+            for ((index, relative) in expected.withIndex()) {
+                assertEquals(listOf(relative, "1.1.1"), runs(3 + index).map { it.text })
+                assertEquals(listOf("Numbered", "Numbered"), runs(3 + index).map { (it.navigation?.link as? PdfLink.Internal)?.destination })
+            }
+            assertEquals(listOf("1.1.1", "1.1.1"), runs(5).map { it.text })
+            assertEquals(listOf("0", "0"), runs(7).map { it.text })
+            assertEquals(listOf("Error! Bookmark not defined.", "Error! Bookmark not defined."), runs(8).map { it.text })
+            assertEquals(listOf(null, null), runs(8).map { it.navigation?.link })
+        }
+    }
 }

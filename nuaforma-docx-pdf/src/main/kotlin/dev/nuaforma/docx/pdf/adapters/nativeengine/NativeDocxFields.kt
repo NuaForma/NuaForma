@@ -9,11 +9,14 @@ import javax.xml.namespace.QName
 /** Parse a closed, inert field grammar. Cached results are formatting samples, never field values. */
 internal object NativeDocxFields {
     private const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    enum class ReferenceNumber { RELATIVE, FULL }
+
     data class Instruction(val kind: String, val argument: String? = null, val linked: Boolean = false,
         val restart: Int? = null, val repeat: Boolean = false, val headingReset: Int? = null,
         val firstLevel: Int = 0, val lastLevel: Int = 2, val directOutlineLevels: Boolean = false,
         val literal: String? = null, val mergeFormat: Boolean = false, val charFormat: Boolean = false,
-        val contentsStyles: Map<String, Int> = emptyMap(), val contentsOutline: Boolean = false)
+        val contentsStyles: Map<String, Int> = emptyMap(), val contentsOutline: Boolean = false,
+        val referenceNumber: ReferenceNumber? = null)
 
     data class Form(val data: XmlElement, val properties: XmlElement?)
 
@@ -55,6 +58,7 @@ internal object NativeDocxFields {
         var linked = false; var restart: Int? = null; var repeat = false; var reset: Int? = null
         var first = 0; var last = 2
         var mergeFormat = false; var charFormat = false
+        var referenceNumber: ReferenceNumber? = null
         val seen = mutableSetOf<String>()
         var contentsStyles = emptyMap<String, Int>()
         while (cursor < tokens.size) {
@@ -78,6 +82,10 @@ internal object NativeDocxFields {
                 isPageCount(kind) && switch == "\\#" ->
                     if (next() != "0") fail("Only the ordinary decimal picture is qualified for page fields")
                 kind in setOf("REF", "PAGEREF", "TOC") && switch == "\\h" -> linked = true
+                kind == "REF" && switch in setOf("\\r", "\\w") -> {
+                    if (referenceNumber != null) fail("Conflicting paragraph-number reference switches")
+                    referenceNumber = if (switch == "\\r") ReferenceNumber.RELATIVE else ReferenceNumber.FULL
+                }
                 kind == "TOC" && switch == "\\o" -> {
                     val range = next().split('-').map { it.toIntOrNull() ?: fail("Invalid contents levels") }
                     if (range.size != 2 || range[0] !in 1..9 || range[1] !in range[0]..9) fail("Invalid contents levels")
@@ -99,7 +107,7 @@ internal object NativeDocxFields {
         if (kind == "SEQ" && (repeat && (restart != null || reset != null || "\\n" in seen) || restart != null && reset != null)) fail("Conflicting sequence switches")
         if (mergeFormat && charFormat) fail("Conflicting sequence formatting switches")
         return Instruction(kind, argument, linked, restart, repeat, reset, first, last, "\\u" in seen, literal,
-            mergeFormat, charFormat, contentsStyles, "\\o" in seen)
+            mergeFormat, charFormat, contentsStyles, "\\o" in seen, referenceNumber)
     }
 
     private fun contentsStyles(value: String, fail: (String) -> Nothing): Map<String, Int> {

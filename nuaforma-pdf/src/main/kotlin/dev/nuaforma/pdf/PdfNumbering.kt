@@ -33,6 +33,16 @@ data class PdfListValue(val instanceId: String, val level: Int, val ordinal: Int
     }
 }
 
+/** A numbering result and the counter values in scope at that source position. */
+class PdfListPosition internal constructor(val value: PdfListValue, val definition: PdfListDefinition, counters: IntArray) {
+    val ordinals: List<Int> = Collections.unmodifiableList(counters.take(value.level + 1))
+
+    fun labelAt(level: Int): String {
+        require(level in ordinals.indices) { "List label level is outside its source position" }
+        return PdfNumbering.label(definition, level, ordinals::get)
+    }
+}
+
 /**
  * Resolved label with semantic identity, separate from body text and its continuation indent.
  * A highlight can extend across the suffix up to the start of the body text.
@@ -57,7 +67,14 @@ data class PdfListLabel @JvmOverloads constructor(
 
 /** Pure, bounded batch resolution; every call owns its counters. Readers supply source order. */
 object PdfNumbering {
-    @JvmStatic fun resolve(definitions: List<PdfListDefinition>, steps: List<PdfListStep>): List<PdfListValue> {
+    @JvmStatic fun resolve(definitions: List<PdfListDefinition>, steps: List<PdfListStep>): List<PdfListValue> =
+        resolve(definitions, steps) { value, _, _ -> value }
+
+    @JvmStatic fun resolvePositions(definitions: List<PdfListDefinition>, steps: List<PdfListStep>): List<PdfListPosition> =
+        resolve(definitions, steps, ::PdfListPosition)
+
+    private fun <T> resolve(definitions: List<PdfListDefinition>, steps: List<PdfListStep>,
+        result: (PdfListValue, PdfListDefinition, IntArray) -> T): List<T> {
         require(definitions.size <= 128 && steps.size <= 2_000) { "Numbering budget exceeded" }
         val byId = definitions.associateBy { it.id }
         require(byId.size == definitions.size) { "Duplicate list instance" }
@@ -80,18 +97,28 @@ object PdfNumbering {
                 val ancestor = definition.levels[index].restartAfter ?: (index - 1)
                 if (ancestor >= step.level) state[index] = -1
             }
-            val text = if (rule.format == PdfNumberFormat.BULLET) {
-                require('%' !in rule.pattern) { "Bullet placeholders are unsupported" }; rule.pattern
-            } else Regex("%([1-9])").replace(rule.pattern) { match ->
-                val index = match.groupValues[1].toInt() - 1
-                require(index <= step.level && index in state.indices && state[index] >= 0) { "Unresolved list placeholder" }
-                format(state[index], if (rule.legal) PdfNumberFormat.DECIMAL else definition.levels[index].format)
-            }.also { require('%' !in it) { "Invalid list placeholder" } }
+            val text = label(definition, step.level, state::get)
             characters += text.length
             require(characters <= 100_000) { "List label budget exceeded" }
-            PdfListValue(step.instanceId, step.level, state[step.level].takeUnless { rule.format == PdfNumberFormat.BULLET }, text)
+            val value = PdfListValue(step.instanceId, step.level, state[step.level].takeUnless { rule.format == PdfNumberFormat.BULLET }, text)
+            result(value, definition, state)
         })
     }
+
+    internal fun label(definition: PdfListDefinition, level: Int, counter: (Int) -> Int): String {
+        val rule = definition.levels[level]
+        if (rule.format == PdfNumberFormat.BULLET) {
+            require('%' !in rule.pattern) { "Bullet placeholders are unsupported" }
+            return rule.pattern
+        }
+        return placeholders.replace(rule.pattern) { match ->
+            val index = match.groupValues[1].toInt() - 1
+            require(index <= level && counter(index) >= 0) { "Unresolved list placeholder" }
+            format(counter(index), if (rule.legal) PdfNumberFormat.DECIMAL else definition.levels[index].format)
+        }.also { require('%' !in it) { "Invalid list placeholder" } }
+    }
+
+    private val placeholders = Regex("%([1-9])")
 
     internal fun format(value: Int, format: PdfNumberFormat): String = when (format) {
         PdfNumberFormat.DECIMAL -> value.toString()
