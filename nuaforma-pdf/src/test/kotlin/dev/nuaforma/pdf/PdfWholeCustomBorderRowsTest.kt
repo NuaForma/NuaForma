@@ -74,6 +74,30 @@ class PdfWholeCustomBorderRowsTest {
     }
 
     @Test
+    fun `a fitted flat grid can split several cells beneath one repeating header`() {
+        val thick = PdfEdgeStroke(PdfBorder(3f, outline.color))
+        val light = PdfEdgeStroke(PdfBorder(1f, outline.color))
+        val heading = PdfCellBorders(light, light, thick, light)
+        val ordinary = PdfCellBorders(thick, light, thick, light)
+        fun cell(texts: List<String>, borders: PdfCellBorders = ordinary) =
+            PdfTableCell(texts.map { paragraph(it) }, borders = borders)
+        val header = PdfTableRow(listOf(cell(listOf("Name"), heading), cell(listOf("Value"), heading)))
+        val first = PdfTableRow(listOf(cell(listOf("X")), cell(listOf("Y"))))
+        val splitting = PdfTableRow(listOf(cell(listOf("L1", "L2", "L3")), cell(listOf("R1", "R2", "R3"))),
+            allowSplit = true, minimumHeight = 32f)
+        val table = PdfTable(listOf(60f, 70f), listOf(header, first, splitting), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(130f), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measured = dev.nuaforma.pdf.internal.TableLayouter.measure(table, measure, 220f)
+        val page = page.copy(height = page.margins.top + measured.offsets[2] + 39f + page.margins.bottom)
+        val pages = DocumentLayouter.plain(PdfDocument(page, listOf(table), PdfFlow()), measure, PdfRenderControl()).pages
+
+        assertEquals(listOf(listOf("Name", "Value", "X", "Y", "L1", "L2", "R1", "R2"),
+            listOf("Name", "Value", "L3", "R3")), pages.map { sheet ->
+            DocumentLayouter.texts(sheet.elements).map { it.text }.toList()
+        })
+    }
+
+    @Test
     fun `a differing continuation stroke or mixed row fragment retains the diagnostic`() {
         for (value in listOf(document(2, true), document(5, true, firstPieceFits = true, mixedFragment = true))) {
             val failure = assertThrows(PdfRenderException::class.java) {

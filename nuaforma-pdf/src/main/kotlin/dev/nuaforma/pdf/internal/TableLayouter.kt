@@ -52,7 +52,8 @@ internal object TableLayouter {
         }.toSet()
         val consistentBorders = styles.size <= 1
         val complex = depth > 0 || source.rows.any { row -> row.cells.any { cell -> cell.columnSpan != 1 || cell.rowSpan != 1 || cell.blocks.any { it is PdfTable } } }
-        val fittedFixedOutlines = source.widthPolicy == PdfTableWidthPolicy.FIXED &&
+        val fittedFixedOutlines = customBorders && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.border == null && styles.map { it.color }.distinct().size == 1 &&
             source.alignment == PdfTableAlignment.LEFT && source.anchoredTopOffset == null && source.repeatedHeaderRows <= 1 &&
             source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
             styles.all { it.width in 1f..3f } && source.rows.all { row ->
@@ -67,7 +68,9 @@ internal object TableLayouter {
         val narrowTrailingSlot = fittedFixedOutlines && source.columnWidths.last() <= 2f &&
             source.rows.first().omittedTrailingColumns == 0 && source.rows.any { it.omittedTrailingColumns == 1 }
         val completeRepeatedOutline = fittedFixedOutlines && source.repeatedHeaderRows == 1 &&
-            source.rows.all { it.omittedLeadingColumns == 0 && it.omittedTrailingColumns == 0 }
+            source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                row.continuationParagraph == null && row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } }
+            }
         val mergedMonoEdges = customBorders && complex && !consistentBorders && depth == 0 && !band && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS &&
             source.border == null && source.alignment != PdfTableAlignment.RIGHT && styles.map { it.color }.distinct().size == 1 &&
             source.rows.all { row -> row.omittedLeadingColumns == 0 &&
@@ -368,7 +371,7 @@ internal object TableLayouter {
         }
         val offsets = mutableListOf(0f)
         heights.forEach { offsets += offsets.last() + it }
-        val fittedCellOutlineFlow = mergedMonoEdges && (narrowTrailingSlot || completeRepeatedOutline)
+        val fittedCellOutlineFlow = mergedMonoEdges && narrowTrailingSlot || completeRepeatedOutline
         val terminalClosing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
@@ -584,9 +587,10 @@ internal object TableLayouter {
 
     private fun canFragmentFittedOutlineRow(layout: Measured, row: Int): Boolean {
         if (!layout.fittedCellOutlineFlow || layout.table.repeatedHeaderRows != 1) return false
-        val cell = layout.rowCells(row).singleOrNull() ?: return false
-        return cell.placement.cell.columnSpan == layout.table.columnWidths.size &&
-            cell.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP && cell.picture == null && cell.rectangle == null
+        val cells = layout.rowCells(row)
+        return cells.sumOf { it.placement.cell.columnSpan } == layout.table.columnWidths.size &&
+            cells.all { cell -> cell.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
+                cell.picture == null && cell.rectangle == null }
     }
 
     private fun supportsSingleCellBorderFlow(table: PdfTable): Boolean =
