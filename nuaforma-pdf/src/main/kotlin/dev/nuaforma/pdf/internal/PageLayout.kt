@@ -748,6 +748,15 @@ internal object PageLayouter {
                                     start = cursor
                                 }
                             }
+                            if (start > fieldEdge + .001f && explicit != null && explicit.position == settingsRightEdge &&
+                                alignment == PdfTabAlignment.LEFT && leader == PdfTabLeader.UNDERSCORE && plainTab &&
+                                format.alignment == PdfAlignment.LEFT && format.textDirection == null && format.rightIndent == 0f &&
+                                control.style.runBorder == null && lineArea == null && rightMarginAllowance > 0f &&
+                                groupIndex == groups.lastIndex && start <= fieldEdge + .125f && start <= physicalRight) {
+                                // At the rounded edge Word keeps the leader on a blank line and drops it after text.
+                                if (line.any { it.text.isNotBlank() && !it.decoration }) start = cursor
+                                else fieldEdge = start
+                            }
                             if (start > fieldEdge + .001f) overflow("Tab start exceeds line boundary", start, fieldEdge)
                             if (alignment != PdfTabAlignment.LEFT && start + payloadWidth > fieldEdge + .001f)
                                 overflow("Aligned tab content exceeds line boundary", start + payloadWidth, fieldEdge)

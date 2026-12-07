@@ -321,6 +321,42 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `a trailing underscore tab may reach a rounded stop inside the physical page`() {
+        fun layoutLeader(stop: Float, margin: Float, vararg following: PdfTextRun): PageLayout {
+            val format = PdfParagraphFormat(exactLineHeight = 14f,
+                tabs = PdfTabSettings(listOf(PdfTabStop(stop, PdfTabAlignment.LEFT, PdfTabLeader.UNDERSCORE))))
+            val block = PdfParagraph(listOf(PdfTab(style)) + following, format = format)
+            return PageLayouter.layout(PdfDocument(page, listOf(block)), measurer,
+                permitMarginOverflow = margin > 0f, rightMarginAllowance = margin)
+        }
+
+        val saved = layoutLeader(80.1f, 10f).elements.filterIsInstance<PositionedText>().single()
+        assertEquals("________", saved.text)
+        assertEquals(10.05f, saved.x, .001f)
+        assertTrue(saved.requiresPhysicalBounds)
+        failure("Tab start exceeds line boundary", 80.2f, 80f) { layoutLeader(80.2f, 10f) }
+        failure("Tab start exceeds line boundary", 80.1f, 80f) { layoutLeader(80.1f, 0f) }
+        failure("Tab start exceeds line boundary", 80.1f, 80f) {
+            layoutLeader(80.1f, 10f, PdfTextRun("X", style))
+        }
+    }
+
+    @Test
+    fun `an out of area trailing underscore leader does not print after visible text`() {
+        fun printedText(stop: Float): List<String> {
+            val settings = PdfTabSettings(listOf(PdfTabStop(stop, PdfTabAlignment.LEFT, PdfTabLeader.UNDERSCORE)))
+            val block = PdfParagraph(listOf(PdfTextRun("X", style), PdfTab(style)),
+                format = PdfParagraphFormat(exactLineHeight = 14f, tabs = settings))
+            return PageLayouter.layout(PdfDocument(page, listOf(block)), measurer,
+                permitMarginOverflow = true, rightMarginAllowance = 10f)
+                .elements.filterIsInstance<PositionedText>().map { it.text }.filter { it.isNotBlank() }
+        }
+
+        assertEquals(listOf("X"), printedText(80.1f))
+        assertEquals(listOf("X", "_______"), printedText(80f))
+    }
+
+    @Test
     fun `automatic line geometry reports finite limits and nonfinite calculations`() {
         val p = paragraph(format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
         failure("Automatic line height is below minimum", 1f, .5f) {
