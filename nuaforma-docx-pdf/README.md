@@ -510,7 +510,7 @@ A qualified full-width two-row merge preserves the blank continuation line and t
 
 Automatic and percentage cell widths preserve a qualified unbroken line when Word disables wrapping for that cell.
 An ordinary one-column automatic table can widen and wrap repeated periods and ellipses used as form fillers. Cells with protected widths or disabled wrapping keep their declared behavior.
-In a qualified flat table, keep-with-next on the first paragraph of the leading cell keeps the row with its successor. A group larger than one page starts on a fresh page and can continue across subsequent pages.
+In a qualified flat table, keep-with-next on the first paragraph of the leading cell keeps the row with its successor. A vertically merged cell keeps its leading column as it continues across rows. The cell to its right can keep its own paragraphs together without controlling the row boundary. A paragraph in a cell spanning several columns can also keep its lines together. A group larger than one page starts on a fresh page and can continue across subsequent pages.
 A heading can stay with a split first table row when its cells share a line grid. Differing grids work when the entire first row fits with the heading on the current page.
 
 A hidden, undecorated empty cell marker contributes neither its final line nor its paragraph spacing.
