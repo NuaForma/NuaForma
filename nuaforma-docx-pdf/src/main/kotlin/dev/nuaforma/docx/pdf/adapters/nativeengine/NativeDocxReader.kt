@@ -286,12 +286,19 @@ internal class NativeDocxReader(
         val fieldCodeStyles = java.util.IdentityHashMap<XmlElement, XmlElement?>()
         val formFields = java.util.IdentityHashMap<XmlElement, NativeDocxFields.Form>()
         val conditionalPages = java.util.IdentityHashMap<XmlElement, WordConditionalPageNumbers.Condition>()
+        val savedContents = WordSavedContents(context)
+        val hasVisibleOutline by lazy(LazyThreadSafetyMode.NONE) {
+            savedContents.hasVisibleOutline(requireNotNull(parsed["word/document.xml"]), parsed["word/styles.xml"])
+        }
         parsed.forEach { (name, root) ->
             activePart = name; source.current = root
             NativeDocxFields.normalize(root, ::reject, formFields, { field, original ->
                 provenance[field] = name; source.alias(field, original)
             }, formatting = { field, properties -> fieldCodeStyles[field] = properties }, conditionalPages = conditionalPages,
-                omitSetResultBookmark = { discardedSetBookmarks += it.lowercase(java.util.Locale.ROOT) }) { source.current = it }
+                omitSetResultBookmark = { discardedSetBookmarks += it.lowercase(java.util.Locale.ROOT) },
+                useStoredContents = { content ->
+                    if (name == "word/document.xml" && !hasVisibleOutline) savedContents.useEntries(content, originalBookmarks)
+                }) { source.current = it }
         }
         if (discardedSetBookmarks.isNotEmpty() || unlinkedCheckboxes.isNotEmpty()) for ((name, root) in parsed) {
             activePart = name

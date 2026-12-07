@@ -1121,10 +1121,14 @@ internal object PageLayouter {
 
     private fun fillerRange(word: List<Fragment>, direction: PdfTextDirection?, includeUnderscores: Boolean = true): IntRange? {
         if (direction != null || word.any {
-                it.style == null || it.style.fontFeatures.active || it.navigation != null || it.semantics != null ||
+                it.style == null || it.style.fontFeatures.active || it.navigation?.link != null || it.semantics != null ||
                     it.tab != null || it.lineBreak != null || it.text.isEmpty()
             }) return null
         val text = word.joinToString("") { it.text }
+        if (word.any { it.navigation != null }) {
+            // A bookmarked dot leader can wrap, but its destination belongs to the first slice only.
+            return text.indices.takeIf { text.length >= 3 && text.all { it == '.' || it == '\u2026' } }
+        }
         return (if (includeUnderscores) LongWordBreaks.underscoreFiller(text) else null)
             ?: LongWordBreaks.dottedFiller(text)
     }
@@ -1246,6 +1250,9 @@ internal object PageLayouter {
 
         fun withSlice(slice: TextRunSlice) = copy(
             text = text.substring(slice.from, slice.until), metrics = slice.metrics, sourceStart = sourceStart + slice.from,
+            navigation = if (slice.from == 0 || navigation?.destinations.isNullOrEmpty()) navigation else {
+                navigation.link?.let { PdfTextNavigation(it, logicalId = navigation.logicalId) }
+            },
         )
     }
 

@@ -317,7 +317,8 @@ internal object NativeDocxFields {
         fieldOrigin: (XmlElement, XmlElement) -> Unit = { _, _ -> },
         formatting: (XmlElement, XmlElement?) -> Unit = { _, _ -> },
         conditionalPages: MutableMap<XmlElement, WordConditionalPageNumbers.Condition> = java.util.IdentityHashMap(),
-        omitSetResultBookmark: (String) -> Unit = {}, focus: (XmlElement) -> Unit = {}) {
+        omitSetResultBookmark: (String) -> Unit = {}, useStoredContents: (XmlElement) -> Unit = {},
+        focus: (XmlElement) -> Unit = {}) {
 
         val pageBand = root.name.namespaceURI == W && root.name.localPart in setOf("hdr", "ftr")
 
@@ -373,6 +374,7 @@ internal object NativeDocxFields {
             } else if (content.elements().none { p -> p.descendants().any { local(it, "instrText") &&
                     it.children.filterIsInstance<XmlText>().joinToString("") { t -> t.text }.trimStart().startsWith("TOC", true) } })
                 fail("Contents control has no contents field")
+            if (!watermark && local(parent, "body")) useStoredContents(content)
             val at = parent.children.indexOf(node)
             parent.children.removeAt(at); parent.children.addAll(at, content.children)
         }

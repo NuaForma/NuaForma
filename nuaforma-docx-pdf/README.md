@@ -479,7 +479,7 @@ A Word Watermarks gallery wrapper can retain its ordinary saved header drawing, 
 
 Built-in page-number galleries can carry qualified language, font and color metadata on the closing editing marker. The visible page field retains the formatting of its own runs. A validated pair of hidden gallery bookmarks can be omitted when the package has no fields or internal links that could use it.
 
-A saved table of contents keeps its document styles when Word stores separate font properties for insertion and the control end mark.
+A saved table of contents keeps its document styles when Word stores separate font properties for insertion and the control end mark. When the built-in contents listing has saved entries with valid internal bookmarks and the document has no visible outline headings, the engine can keep those entry titles and styles and resolve their page references from the generated pages. Repeated dot leaders at a bookmark can wrap without moving the destination from the first line.
 
 Modern body tables with complete explicit margins in every cell retain their spacing and borders when the table does not declare default cell margins.
 

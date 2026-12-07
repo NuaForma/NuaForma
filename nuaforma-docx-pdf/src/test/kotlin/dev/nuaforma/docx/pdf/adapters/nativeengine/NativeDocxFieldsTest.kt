@@ -184,6 +184,33 @@ class NativeDocxFieldsTest {
         assertTrue(normalize(control.replace("Table of Contents", "Other gallery")).contains("sdt"))
     }
     @Test
+    fun `stored contents entries require live internal bookmarks and leave page fields active`() {
+        val start = control("begin") + instruction("""TOC \o &quot;1-3&quot; \h \z \u""") + control("separate")
+        val end = control("end")
+        val page = control("begin") + instruction("PAGEREF _Toc101 \\h") + control("separate") +
+            "<w:r><w:t>9</w:t></w:r>" + end
+        val title = "<w:p><w:r><w:t>Saved directory</w:t></w:r></w:p>"
+        val entries = """<w:p>$start<w:hyperlink w:anchor="_Toc101"><w:r><w:t>Stored entry</w:t></w:r>
+            <w:r><w:tab/></w:r>$page</w:hyperlink></w:p><w:p>$end</w:p>"""
+        val gallery = """<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/>
+            <w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>$title$entries</w:sdtContent></w:sdt>"""
+        val context = GenerationContext()
+        val xml = ConversionXml(context)
+        val saved = WordSavedContents(context)
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        fun result(names: Set<String>): String {
+            val root = xml.read("""<w:body xmlns:w="$namespace">$gallery</w:body>""".toByteArray())
+            NativeDocxFields.normalize(root, ::fail, useStoredContents = { saved.useEntries(it, names) })
+            return xml.write(root).decodeToString()
+        }
+        val preserved = result(setOf("_Toc101"))
+        assertTrue(preserved.contains("Stored entry"))
+        assertTrue(preserved.contains("PAGEREF _Toc101"))
+        assertFalse(preserved.contains("TOC \\o"))
+        assertTrue(result(emptySet()).contains("TOC \\o"))
+    }
+
+    @Test
     fun `a saved watermark keeps its original drawing nodes including an empty end marker`() {
         val paragraph = "<w:p><w:r><w:pict/></w:r></w:p>"
         val properties = """<w:sdtPr><w:id w:val="-12"/><w:docPartObj><w:docPartGallery w:val="Watermarks"/>
