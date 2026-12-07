@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.contracts.GenerationLogging
 import dev.nuaforma.contracts.LoggingMode
+import dev.nuaforma.docx.pdf.NativeWordFeatureSupport
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
@@ -11,6 +12,8 @@ import org.apache.pdfbox.pdfparser.PDFStreamParser
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 class NativeTextFramePlacementTest {
     private val part = "word/document.xml"
@@ -530,6 +533,51 @@ class NativeTextFramePlacementTest {
             """<a:spLocks noGrp="1"><a:extLst/></a:spLocks>""",
             """<a:spLocks noGrp="1"/><a:spLocks noChangeArrowheads="1"/>""",
         )) rejected(input(invalid), "Text frame required")
+    }
+
+    @Test
+    fun `a full-width anchored frame can move a spaced body paragraph and its keep group below the frame`(@TempDir temporary: Path) {
+        val support = NativeWordFeatureSupport(temporary)
+        val section = requireNotNull(Regex("""<w:sectPr\b[^>]*>.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val frame = floating.replace(Regex("""<wp:positionH\b[^>]*>.*?</wp:positionH>"""),
+            """<wp:positionH relativeFrom="column"><wp:posOffset>4445</wp:posOffset></wp:positionH>""")
+            .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>"""),
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>347345</wp:posOffset></wp:positionV>""")
+            .replace(Regex("""cx="[0-9]+" cy="[0-9]+""""), """cx="6832600" cy="508000"""")
+            .replace("distT=\"0\"", "distT=\"45720\"").replace("distB=\"0\"", "distB=\"45720\"")
+            .replace(Regex("""distL="[0-9]+""""), """distL="114300"""")
+            .replace(Regex("""distR="[0-9]+""""), """distR="114300"""")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replaceFirst("</w:rPr></w:r>", "</w:rPr><w:t>FRAME_CAPTION</w:t></w:r>")
+        fun paragraph(text: String, before: Int = 0, keep: String = "", drawing: String = "") =
+            """<w:p><w:pPr>$keep<w:spacing w:before="$before" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr>
+                <w:r><w:t>$text</w:t></w:r>$drawing</w:p>"""
+        fun payload(drawing: String, keep: String = ""): String {
+            val host = paragraph("OWNING_BODY_TEXT", 400, keep, "<w:r><w:drawing>$drawing</w:drawing></w:r>")
+            val body = paragraph("PREVIOUS_BODY_TEXT") + host + paragraph("FOLLOWUP_BODY_TEXT")
+            return document.substringBefore("<w:body>") + "<w:body>$body$section</w:body>" + document.substringAfter("</w:body>")
+        }
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        for (keep in listOf("", "<w:keepNext/>")) {
+            val xml = payload(frame, keep)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(PdfBoxWrap.TOP_BOTTOM, box.wrap)
+            assertEquals(27.35f, box.top, .01f)
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                val text = PDFTextStripper().apply { sortByPosition = true }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                assertTrue(text.indexOf("PREVIOUS_BODY_TEXT") in 0 until text.indexOf("FRAME_CAPTION"))
+                assertTrue(text.indexOf("FRAME_CAPTION") in 0 until text.indexOf("OWNING_BODY_TEXT"))
+                assertTrue(text.indexOf("OWNING_BODY_TEXT") in 0 until text.indexOf("FOLLOWUP_BODY_TEXT"))
+                val positions = support.positions(pdf, Regex("FRAME_CAPTION|OWNING_BODY_TEXT"))
+                val clearance = positions.getValue("OWNING_BODY_TEXT").y - positions.getValue("FRAME_CAPTION").y
+                assertTrue(clearance in 50f..65f, "Owner spacing must be preserved below the frame ($clearance pt)")
+            }
+        }
+        rejected(payload(frame.replace("347345", "38100")),
+            "Square-wrapped text frames must cover the entire text area or reach its right margin")
     }
 
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",

@@ -27,7 +27,8 @@ internal object FlowLayouter {
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, ClosedFloatingPointRange<Float>>()
         val wrappingTables = mutableMapOf<Int, Pair<Float, Float>>()
-        val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>().filter { it.anchorParagraphId != null }
+        val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
+            .filter { it.anchorParagraphId != null && it.wrap != PdfBoxWrap.TOP_BOTTOM }
             .groupBy { requireNotNull(it.anchorParagraphId) }
         if (attachedFrames.isNotEmpty()) {
             val anchors = document.blocks.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }
@@ -95,7 +96,11 @@ internal object FlowLayouter {
             PageLayouter.checkCancellation()
             when (block) {
                 is PdfTextBox -> {
-                    if (block.anchorParagraphId != null) continue
+                    block.anchorParagraphId?.let { owner ->
+                        if (block.wrap == PdfBoxWrap.TOP_BOTTOM && document.blocks.getOrNull(blockIndex + 1)?.semantics?.id != owner)
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width text frame must precede its owning paragraph")
+                    }
+                    if (block.anchorParagraphId != null && block.wrap != PdfBoxWrap.TOP_BOTTOM) continue
                     if (block.wrap == PdfBoxWrap.BOTH)
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require a body paragraph anchor")
                     val inline = block.inlineParagraph
@@ -185,6 +190,18 @@ internal object FlowLayouter {
                     val reserved = exclusions[pages.lastIndex].orEmpty()
                     val activeFrame = reserved.any { top < it.second - .001f }
                     val widowControl = format.widowControl && !activeFrame
+                    val precedingFrame = document.blocks.getOrNull(blockIndex - 1) as? PdfTextBox
+                    if (precedingFrame?.wrap == PdfBoxWrap.TOP_BOTTOM && precedingFrame.anchorParagraphId != null) {
+                        val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                        val firstHeight = if (format.keepLines) measured.height() else measured.heights.first()
+                        val clear = WrappedFrameParagraphs.firstClearPosition(reserved, top + spacing, firstHeight)
+                        // Word reapplies the owner's leading space when the anchor pushes its first line down.
+                        if (clear > top + spacing + .001f) {
+                            if (clear + spacing + firstHeight > bottom + .001f)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Spacing below a full-width text frame must fit on its anchor page")
+                            top = clear
+                        }
+                    }
                     if (activeFrame && (format.keepWithNext || format.keepLines || format.widowControl && measured.lines.size > 1)) {
                         val last = WrappedFrameParagraphs.lastIfFits(document.blocks, blockIndex, top, after,
                             page.margins.top, bottom, reserved, ::measuredAt)

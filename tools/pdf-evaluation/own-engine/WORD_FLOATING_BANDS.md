@@ -62,3 +62,11 @@ An initial comparison exposed a 21.3 pt body displacement from incorrectly reser
 References: [relative image width](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.office2010.word.drawing.relativewidth?view=openxml-3.0.1), [paragraph-mark properties](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.paragraphproperties.paragraphmarkrunproperties?view=openxml-3.0.1). Source semantics are qualified against the actual Word exports, not inferred from element names alone.
 
 For anchored text boxes with an implicit role, Word's arrowhead and grouping locks govern editing. An empty nonvisual shape-properties node and equivalents carrying either lock or both produced identical PDF pages in Word and in the native renderer. Other lock attributes and malformed lock elements remain outside this qualification. [DrawingML shape locks](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.shapelocks)
+
+A fixed square-wrapped frame can cover the entire text column below its
+owning paragraph's anchor. If the frame displaces the owner's first line,
+the line retains its spacing before the paragraph. The keep-with-next
+case preserves that placement when the group fits on the same page.
+Word and native PDF/A-3b controls differed by at most 0.08 pt vertically
+at the measured markers. An exclusion that would reach above the
+paragraph anchor remains outside this qualification for spaced owners.

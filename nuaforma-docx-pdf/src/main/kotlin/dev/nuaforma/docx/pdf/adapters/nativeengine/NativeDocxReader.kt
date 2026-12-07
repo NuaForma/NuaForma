@@ -3212,7 +3212,7 @@ internal class NativeDocxReader(
 
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,
             firstBodyParagraph: Boolean = false, isolatedFooterFrames: Boolean = false,
-            inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, firstHeaderFrame: Boolean = false,
+            inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, bodySpaceBefore: Float = 0f, firstHeaderFrame: Boolean = false,
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null): PdfTextBox? {
             source.current = node
@@ -3574,7 +3574,10 @@ internal class NativeDocxReader(
                 frame(left, top, placement, wrap).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
             if (wrapped != null) {
                 source.current = wrapped
-                val fullWidth = square != null && isolatedBodyFrame && wrapLeft <= page.margins.left + .01f &&
+                val padding = requireNotNull(wrapPadding)
+                // This exclusion starts after the host's anchor, before its paragraph spacing is applied.
+                val forwardOwnerWrap = bodySpaceBefore == 0f || bodyOwner != null && top >= padding.top
+                val fullWidth = square != null && isolatedBodyFrame && forwardOwnerWrap && wrapLeft <= page.margins.left + .01f &&
                     wrapRight >= page.width - page.margins.right - .01f
                 val fitsHeight = autoFit == null || rightWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
                 check(rotation == 0f && fitsHeight && reference == "paragraph" && relativeSizes.isEmpty() &&
@@ -3582,7 +3585,6 @@ internal class NativeDocxReader(
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || rightWrap),
                     if (square != null) "Square-wrapped text frames must cover the entire text area or reach its right margin"
                         else "Wrapped text frame contour must reach the right margin")
-                val padding = requireNotNull(wrapPadding)
                 if (rightWrap) {
                     val flowPadding = if (square != null && remainingRight > 0f) padding.copy(right = padding.right + remainingRight)
                         else padding
@@ -3592,6 +3594,7 @@ internal class NativeDocxReader(
                 val frame = positioned(PdfBoxWrap.TOP_BOTTOM)
                 return frame.withWrapPadding(padding.copy(left = 0f, right = 0f))
                     .withVisibleTextOverflow(frame.verticalAlignment == PdfVerticalAlignment.TOP)
+                    .withAnchorParagraph(bodyOwner.takeIf { bodySpaceBefore > 0f })
             }
             val frame = positioned()
             if (plainBackdrop) {
@@ -3800,8 +3803,9 @@ internal class NativeDocxReader(
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
                         val placedBoxes = boxes.mapNotNull { if (it.name.localPart == "pict") readBox(it, partRelations, fields)
                             else readDrawingBox(it, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
-                                isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() && paragraph.spaceBefore == 0f &&
+                                isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
+                                bodySpaceBefore = paragraph.spaceBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup) }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
