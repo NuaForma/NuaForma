@@ -74,10 +74,11 @@ class WordSavedFooterFramesTest {
                 mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:$stack">
               <v:textbox inset="0,0,0,0"><w:txbxContent><w:p><w:r><w:t>Footer</w:t></w:r></w:p></w:txbxContent></v:textbox>
               <w10:wrap type="none"/></v:shape></w:pict></w:r>"""
-        fun footer(left: String, top: String) = xml.read("""
-            <w:ftr xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
-              <w:p>${frame("350pt", "798pt", -6040)}${frame(left, top, -6016)}</w:p>
-            </w:ftr>""".trimIndent().toByteArray())
+        fun band(kind: String, frames: String) = xml.read("""
+            <w:$kind xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <w:p>$frames</w:p>
+            </w:$kind>""".trimIndent().toByteArray())
+        fun footer(left: String, top: String) = band("ftr", frame("350pt", "798pt", -6040) + frame(left, top, -6016))
 
         val source = parts()
         val normalized = WordSavedFooterFrames(context).normalize(source + (footerPath to footer("58pt", "800pt")))
@@ -89,5 +90,8 @@ class WordSavedFooterFramesTest {
 
         assertTrue(WordSavedFooterFrames(context).normalize(source + (footerPath to footer("360pt", "800pt"))).isEmpty())
         assertTrue(WordSavedFooterFrames(context).normalize(source + (footerPath to footer("58pt", "740pt"))).isEmpty())
+        val header = WordSavedFooterFrames(context).normalize(parts() + ("word/header1.xml" to band("hdr", frame("350pt", "33pt", -6112))))
+        val headerOrder = header.entries.single { it.value.layer == PdfDrawingLayer.BACKGROUND }.value
+        assertEquals(WordInlineVmlPolygons.headerOrder(-6112), headerOrder)
     }
 }

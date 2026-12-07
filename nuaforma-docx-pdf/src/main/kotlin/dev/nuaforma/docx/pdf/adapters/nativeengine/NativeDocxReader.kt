@@ -194,6 +194,11 @@ internal class NativeDocxReader(
             it.name.namespaceURI == word && it.name.localPart == "autoHyphenation"
         }
         val savedFooterFrames = WordSavedFooterFrames(context).normalize(parsed)
+        val standardVmlHeaderImages by lazy {
+            parsed.values.asSequence().onEach { context.checkActive() }.flatMap { it.descendants() }.none {
+                it.name == QName("urn:schemas-microsoft-com:vml", "shapetype") && it.attribute("", "id") == "_x0000_t75"
+            }
+        }
         val formatting = WordSettingsMetadata(context).normalize(parsed) { name, node ->
             source.current = node
             source.failure("Unsupported Word document settings", name)
@@ -4886,7 +4891,11 @@ internal class NativeDocxReader(
                             source.current = marks.last()
                             reject("A WordArt watermark requires a separate header anchor")
                         }
-                        val (images, boxes) = drawings.partition { node ->
+                        val vmlHeaderGroup = drawings.firstOrNull()?.takeIf {
+                            fields && root.name == QName(word, "hdr") && root.elements().size == 1 &&
+                                WordInlineVmlPolygons.matchesHeader(it)
+                        }
+                        val (images, boxes) = drawings.filterNot { it === vmlHeaderGroup }.partition { node ->
                             node.elements().singleOrNull()?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphic" }
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
                         }
@@ -4992,12 +5001,27 @@ internal class NativeDocxReader(
                         }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
-                        val savedFooterHost = fields && root.name.localPart == "ftr" && root.elements().size == 1 &&
-                            boxes.isNotEmpty() && boxes.size == frames.size && boxes.all {
+                        val savedBandHost = fields && root.name.localPart in setOf("ftr", "hdr") && root.elements().size == 1 &&
+                            boxes.isNotEmpty() && boxes.all {
                                 savedFooterFrames[it]?.layer == PdfDrawingLayer.BACKGROUND
-                            } && unprintedBand(listOf(paragraph)) && paragraph.background == null &&
+                            } && unprintedBand(listOf(paragraph)) && paragraph.background == null && images.isEmpty() && marks.isEmpty() &&
                             paragraph.endDestinations.isEmpty()
-                        if (savedFooterHost) return@flatMapIndexed placedBoxes
+                        if (vmlHeaderGroup != null) {
+                            source.current = vmlHeaderGroup
+                            check(standardVmlHeaderImages, "Customized VML header image shapes are not qualified")
+                            check(boxes.isEmpty() || savedBandHost, "VML header artwork requires an isolated header host")
+                            check(images.isEmpty() && marks.isEmpty() && paragraph.background == null &&
+                                paragraph.endDestinations.isEmpty() && unprintedBand(listOf(paragraph)),
+                                "VML header artwork requires an empty host paragraph")
+                            val art = inlineVmlPolygons.readHeader(vmlHeaderGroup, page, sourceInspection, { id ->
+                                partRelations[id]?.takeIf { it.startsWith("media/") && it.endsWith(".png", ignoreCase = true) }
+                                    ?.let { parts["word/$it"] }
+                            }) { node, message -> source.current = node; reject(message) }
+                            val host = PdfParagraph(paragraph.runs, format = PdfParagraphFormat(exactLineHeight = 1f),
+                                anchoredImages = art)
+                            return@flatMapIndexed placedBoxes + host
+                        }
+                        if (savedBandHost) return@flatMapIndexed placedBoxes
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
                         // The stored contours can only affect the host or later body text.

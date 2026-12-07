@@ -2,11 +2,17 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfDrawingLayer
+import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfPage
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.awt.Color
+import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
 class WordInlineVmlPolygonsTest {
@@ -50,5 +56,60 @@ class WordInlineVmlPolygonsTest {
         assertThrows(IllegalArgumentException::class.java) { picture(left = 95) }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0c15,15,20,20,100,100xe") }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0l20,30,101,100xe", inspect = true) }
+    }
+
+    @Test
+    fun `page relative header artwork preserves open filled contours and internal raster order`() {
+        val xml = """
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <v:group coordorigin="0,0" coordsize="600,70"
+                  style="position:absolute;margin-left:0pt;margin-top:0pt;width:600pt;height:70pt;
+                  mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:-10">
+                <v:rect style="position:absolute;left:0;top:0;width:600;height:70" filled="true" stroked="false" fillcolor="#ab0029">
+                  <v:fill type="solid"/>
+                </v:rect>
+                <v:shape coordorigin="0,0" coordsize="100,40" style="position:absolute;left:20;top:10;width:100;height:40"
+                    path="m0,0l100,0,100,40,0,40m30,10l30,30,70,30,70,10e" filled="true" stroked="false" fillcolor="#ffffff">
+                  <v:path arrowok="t"/><v:fill type="solid"/>
+                </v:shape>
+                <v:shape style="position:absolute;left:100;top:15;width:12;height:12" type="#_x0000_t75" stroked="false">
+                  <v:imagedata r:id="sample"/>
+                </v:shape>
+                <w10:wrap type="none"/>
+              </v:group>
+            </w:pict>
+        """.trimIndent()
+        val badge = BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).apply { setRGB(0, 0, Color.BLUE.rgb) }
+        val png = ByteArrayOutputStream().also { ImageIO.write(badge, "png", it) }.toByteArray()
+        fun render(data: ByteArray?, source: String = xml) = WordInlineVmlPolygons(context).readHeader(
+            ConversionXml(context).read(source.toByteArray()), PdfPage(600f, 840f, PdfMargins(80f, 55f, 42f, 55f)),
+            false, { id -> data.takeIf { id == "sample" } }
+        ) { _, reason -> throw IllegalArgumentException(reason) }
+
+        val (background, overlay) = render(png)
+        assertEquals(600f, background.image.width)
+        val raster = ImageIO.read(ByteArrayInputStream(background.image.bytes()))
+        assertEquals(Color.WHITE.rgb, raster.getRGB(25 * 6, 20 * 6))
+        assertEquals(Color(0xab0029).rgb, raster.getRGB(65 * 6, 25 * 6))
+        assertEquals(100f, overlay.left)
+        assertEquals(15f, overlay.top)
+        assertEquals(PdfDrawingLayer.BACKGROUND, overlay.drawingOrder?.layer)
+        assertEquals(requireNotNull(background.drawingOrder).stackingOrder + 1, overlay.drawingOrder?.stackingOrder)
+        assertThrows(IllegalArgumentException::class.java) { render(null) }
+        assertThrows(IllegalArgumentException::class.java) { render(png, xml.replace("height:70pt", "height:90pt")) }
+
+        val reader = WordInlineVmlPolygons(context)
+        val shared = ConversionXml(context).read(xml.toByteArray())
+        val page = PdfPage(600f, 840f, PdfMargins(80f, 55f, 42f, 55f))
+        fun sharedHeader(current: PdfPage) = reader.readHeader(shared, current, false, { png }) { _, reason ->
+            throw IllegalArgumentException(reason)
+        }
+        val first = sharedHeader(page)
+        assertSame(first, sharedHeader(page))
+        assertThrows(IllegalArgumentException::class.java) {
+            sharedHeader(page.copy(margins = page.margins.copy(top = 60f)))
+        }
     }
 }

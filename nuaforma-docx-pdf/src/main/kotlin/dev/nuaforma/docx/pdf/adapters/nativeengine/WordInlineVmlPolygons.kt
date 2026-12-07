@@ -5,14 +5,22 @@ import dev.nuaforma.contracts.DiagnosticCodes
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.contracts.RejectionReason
+import dev.nuaforma.docx.DocxImages
 import dev.nuaforma.docx.pdf.adapters.nativeengine.emf.EmfPng
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfImage
+import dev.nuaforma.pdf.PdfAnchoredImage
+import dev.nuaforma.pdf.PdfBoxAnchor
+import dev.nuaforma.pdf.PdfDrawingLayer
+import dev.nuaforma.pdf.PdfDrawingOrder
+import dev.nuaforma.pdf.PdfImageWrap
+import dev.nuaforma.pdf.PdfPage
 import java.awt.Color
 import java.awt.RenderingHints
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
 import javax.xml.namespace.QName
 import kotlin.math.ceil
 
@@ -21,6 +29,9 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     companion object {
         private const val vml = "urn:schemas-microsoft-com:vml"
         private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        private const val word10 = "urn:schemas-microsoft-com:office:word"
+        private const val office = "urn:schemas-microsoft-com:office:office"
+        private const val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
         fun matches(picture: XmlElement): Boolean {
             if (picture.name != QName(word, "pict")) return false
@@ -29,10 +40,20 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 group.attribute("", "style")?.contains("mso-position-horizontal-relative:char") == true &&
                 group.elements().isNotEmpty() && group.elements().all { it.name == QName(vml, "shape") && it.attribute("", "path") != null }
         }
+
+        fun matchesHeader(picture: XmlElement): Boolean =
+            picture.name == QName(word, "pict") && picture.elements().singleOrNull()?.let { group ->
+                group.name == QName(vml, "group") && group.elements().firstOrNull()?.name == QName(vml, "rect") &&
+                    group.attribute("", "style")?.contains("mso-position-vertical-relative:page") == true
+            } == true
+
+        fun headerOrder(zIndex: Int, child: Int = 0): PdfDrawingOrder =
+            PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, (zIndex + 134_217_728L) * 16 + child)
     }
 
     private data class ViewBox(val x: Int, val y: Int, val width: Int, val height: Int)
     private data class PaintedPath(val fill: Color, val path: Path2D.Double)
+    private val savedHeaders = mutableMapOf<Pair<XmlElement, Boolean>, List<PdfAnchoredImage>>()
     private var pixels = 0L
     private var bytes = 0L
 
@@ -53,8 +74,96 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 if (++pointCount > 512) reject(shape, "VML polygon point budget exceeded")
             }
         }
-        val columns = if (inspect) 1 else ceil(width * 12f).toInt()
-        val rows = if (inspect) 1 else ceil(height * 12f).toInt()
+        return rasterize(view, width, height, density = 12f, paths, inspect)
+    }
+
+    fun readHeader(picture: XmlElement, page: PdfPage, inspect: Boolean, png: (String) -> ByteArray?,
+                   reject: (XmlElement, String) -> Nothing): List<PdfAnchoredImage> {
+        val group = picture.elements().single()
+        val css = style(group, reject)
+        if (!matchesHeader(picture) || picture.attributes.isNotEmpty() || !blank(picture) ||
+            !attributes(group, "style", "coordorigin", "coordsize") || !blank(group) ||
+            css.keys != setOf("position", "margin-left", "margin-top", "width", "height", "z-index",
+                "mso-position-horizontal-relative", "mso-position-vertical-relative") || css["position"] != "absolute" ||
+            css["margin-left"] != "0pt" || css["margin-top"] != "0pt" ||
+            listOf("horizontal", "vertical").any { css["mso-position-$it-relative"] != "page" }) {
+            reject(group, "Unsupported page-relative VML header group")
+        }
+        fun size(name: String): Float =
+            css[name]?.takeIf { it.endsWith("pt") }?.dropLast(2)?.toFloatOrNull()?.takeIf { it.isFinite() && it >= 1f }
+                ?: reject(group, "Physical VML header group dimensions required")
+
+        val width = size("width")
+        val height = size("height")
+        if (width !in (page.width - .25f)..(page.width + .001f) || width > 900f || height > minOf(120f, page.margins.top))
+            reject(group, "VML header artwork must fit the top page margin")
+        val savedKey = picture to inspect
+        savedHeaders[savedKey]?.let { return it }
+        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it in -134_217_728 until 0 }
+            ?: reject(group, "Invalid background stacking order")
+        val view = viewBox(group, reject)
+        val children = group.elements()
+        val wrap = children.last()
+        if (children.size !in 3..7 || wrap.name != QName(word10, "wrap") ||
+            wrap.attributes != mapOf(QName("type") to "none") || wrap.elements().isNotEmpty() || !blank(wrap)) {
+            reject(group, "VML header group requires unwrapped artwork")
+        }
+        val background = children.first()
+        val fill = background.elements().singleOrNull()
+        if (background.name != QName(vml, "rect") ||
+            !attributes(background, "style", "filled", "fillcolor", "stroked") || !blank(background) ||
+            background.attribute("", "filled") !in setOf("true", "t") ||
+            background.attribute("", "stroked") !in setOf("false", "f") ||
+            fill?.name != QName(vml, "fill") || fill.attributes != mapOf(QName("type") to "solid") ||
+            fill.elements().isNotEmpty() || !blank(fill) ||
+            placement(background, view, reject) != ViewBox(0, 0, view.width, view.height)) {
+            reject(background, "VML header group requires a solid background rectangle")
+        }
+        val shape = children[1]
+        if (shape.name != QName(vml, "shape")) reject(shape, "VML header polygon required")
+        var pointCount = 0
+        val polygon = paintedPath(shape, view, reject, implicitClose = true) {
+            if (++pointCount > 512) reject(shape, "VML polygon point budget exceeded")
+        }
+        val canvas = Path2D.Double().apply {
+            moveTo(0.0, 0.0)
+            lineTo(view.width.toDouble(), 0.0)
+            lineTo(view.width.toDouble(), view.height.toDouble())
+            lineTo(0.0, view.height.toDouble())
+            closePath()
+        }
+        val backdrop = rasterize(view, width, height, density = 6f,
+            listOf(PaintedPath(color(background, reject), canvas), polygon), inspect)
+        val decorations = children.subList(2, children.lastIndex).mapIndexed { index, image ->
+            val data = image.elements().singleOrNull()
+            val id = data?.attribute(rel, "id")
+            val title = data?.attribute(office, "title")
+            if (image.name != QName(vml, "shape") || !attributes(image, "style", "type", "stroked") || !blank(image) ||
+                image.attribute("", "type") != "#_x0000_t75" || image.attribute("", "stroked") !in setOf("false", "f") ||
+                data?.name != QName(vml, "imagedata") || id == null || data.elements().isNotEmpty() || !blank(data) ||
+                data.attributes.keys.any { it !in setOf(QName(rel, "id"), QName(office, "title")) } ||
+                title?.let { it.length > 256 || it.any(Char::isISOControl) } == true) {
+                reject(image, "Unsupported VML header picture")
+            }
+            val source = png(id)?.takeIf(::boundedPng) ?: reject(data, "Missing or oversized internal VML header PNG")
+            val frame = placement(image, view, reject)
+            val pixels = DocxImages.normalize(source, context)
+            bytes += pixels.size
+            resource(bytes <= minOf(16_777_216L, context.limits.maxExpandedBytes))
+            PdfAnchoredImage(PdfImage(pixels, frame.width * width / view.width, frame.height * height / view.height),
+                frame.x * width / view.width, frame.y * height / view.height, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+                .withDrawingOrder(headerOrder(zIndex, index + 1))
+        }
+        val images = listOf(PdfAnchoredImage(backdrop, 0f, 0f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+            .withDrawingOrder(headerOrder(zIndex))) + decorations
+        savedHeaders[savedKey] = images
+        return images
+    }
+
+    private fun rasterize(view: ViewBox, width: Float, height: Float, density: Float,
+                          paths: List<PaintedPath>, inspect: Boolean): PdfImage {
+        val columns = if (inspect) 1 else ceil(width * density).toInt()
+        val rows = if (inspect) 1 else ceil(height * density).toInt()
         pixels += columns.toLong() * rows
         resource(pixels <= minOf(4_194_304L, context.limits.maxExpandedBytes / 4))
         val image = BufferedImage(columns, rows, BufferedImage.TYPE_INT_ARGB)
@@ -83,29 +192,28 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun paintedPath(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
+                            implicitClose: Boolean = false,
                             countPoint: () -> Unit): PaintedPath {
         context.checkActive()
-        val css = style(shape, reject)
         val props = shape.elements()
         if (!attributes(shape, "style", "coordorigin", "coordsize", "path", "filled", "fillcolor", "stroked") || !blank(shape) ||
             shape.attribute("", "filled") !in setOf("true", "t") || shape.attribute("", "stroked") !in setOf("false", "f") ||
-            css.keys != setOf("position", "left", "top", "width", "height") || css["position"] != "absolute" ||
             props.map { it.name } != listOf(QName(vml, "path"), QName(vml, "fill")) || props.any { !blank(it) || it.elements().isNotEmpty() } ||
             !attributes(props[0], "arrowok") || props[0].attribute("", "arrowok") != "t" ||
             !attributes(props[1], "type") || props[1].attribute("", "type") != "solid") {
             reject(shape, "Unsupported inline VML polygon paint or placement")
         }
-        val fill = shape.attribute("", "fillcolor")?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
-            ?: reject(shape, "Unsupported VML polygon fill color")
+        val fill = color(shape, reject)
         val view = viewBox(shape, reject)
-        val left = coordinate(css["left"], shape, reject) - group.x
-        val top = coordinate(css["top"], shape, reject) - group.y
-        val width = coordinate(css["width"], shape, reject)
-        val height = coordinate(css["height"], shape, reject)
-        if (minOf(left, top) < 0 || minOf(width, height) == 0 || left + width > group.width || top + height > group.height)
-            reject(shape, "VML polygon leaves its inline group")
-        val rawPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") && it.endsWith("xe") }
+        val (left, top, width, height) = placement(shape, group, reject)
+        val storedPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") }
             ?: reject(shape, "Invalid VML polygon path")
+        val rawPath = when {
+            storedPath.endsWith("xe") -> storedPath
+            implicitClose && storedPath.matches(Regex("[ml,0-9]+e")) ->
+                "m" + storedPath.drop(1).dropLast(1).replace("m", "xm") + "xe"
+            else -> reject(shape, "Invalid VML polygon path")
+        }
         val segments = rawPath.dropLast(2).split("xm")
         if (segments.size !in 1..8) reject(shape, "VML polygon contour budget exceeded")
         val result = Path2D.Double(Path2D.WIND_NON_ZERO)
@@ -126,7 +234,33 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             }
             result.closePath()
         }
-        return PaintedPath(Color(fill.drop(1).toInt(16)), result)
+        return PaintedPath(fill, result)
+    }
+
+    private fun placement(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing): ViewBox {
+        val css = style(shape, reject)
+        if (css.keys != setOf("position", "left", "top", "width", "height") || css["position"] != "absolute")
+            reject(shape, "Invalid VML group child placement")
+        val left = coordinate(css["left"], shape, reject) - group.x
+        val top = coordinate(css["top"], shape, reject) - group.y
+        val width = coordinate(css["width"], shape, reject)
+        val height = coordinate(css["height"], shape, reject)
+        if (minOf(left, top) < 0 || minOf(width, height) == 0 || left + width > group.width || top + height > group.height)
+            reject(shape, "VML artwork leaves its group")
+        return ViewBox(left, top, width, height)
+    }
+
+    private fun color(shape: XmlElement, reject: (XmlElement, String) -> Nothing): Color {
+        val fill = shape.attribute("", "fillcolor")?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
+            ?: reject(shape, "Unsupported VML polygon fill color")
+        return Color(fill.drop(1).toInt(16))
+    }
+
+    private fun boundedPng(bytes: ByteArray): Boolean {
+        if (bytes.size !in 24..262_144) return false
+        val header = ByteBuffer.wrap(bytes)
+        return header.long == 0x89504E470D0A1A0AuL.toLong() && header.int == 13 && header.int == 0x49484452 &&
+            header.int in 1..512 && header.int in 1..512
     }
 
     private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing): ViewBox {

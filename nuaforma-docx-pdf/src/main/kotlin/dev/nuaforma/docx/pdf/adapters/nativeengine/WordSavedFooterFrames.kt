@@ -7,7 +7,7 @@ import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfDrawingOrder
 import javax.xml.namespace.QName
 
-/** Converts Word's saved rectangular footer form to an ordinary fixed rectangle. */
+/** Converts validated Word VML page-band text frames to ordinary fixed rectangles. */
 internal class WordSavedFooterFrames(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val vml = "urn:schemas-microsoft-com:vml"
@@ -15,6 +15,7 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
     private val word10 = "urn:schemas-microsoft-com:office:word"
     private val anchorIdentity = QName("http://schemas.microsoft.com/office/word/2010/wordml", "anchorId")
     private val footerPath = Regex("word/footer[1-9][0-9]?[.]xml")
+    private val headerPath = Regex("word/header[1-9][0-9]?[.]xml")
     private val identity = Regex("[A-Za-z_][A-Za-z0-9_.-]{0,127}")
     private val styleKeys = setOf("position", "margin-left", "margin-top", "width", "height", "z-index",
         "mso-position-horizontal-relative", "mso-position-vertical-relative", "v-text-anchor")
@@ -38,8 +39,17 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
         val ordered = mutableMapOf<XmlElement, PdfDrawingOrder>()
         for ((path, footer) in parts) {
             context.checkActive()
-            if (!footerPath.matches(path) || footer.name != QName(word, "ftr")) continue
+            val isHeader = headerPath.matches(path) && footer.name == QName(word, "hdr")
+            if (!isHeader && (!footerPath.matches(path) || footer.name != QName(word, "ftr"))) continue
             val drawings = footer.descendants().filter { it.name in setOf(QName(word, "pict"), QName(word, "drawing")) }.toList()
+            if (isHeader) {
+                if (footer.elements().size != 1 || drawings.size !in 1..2) continue
+                val picture = drawings.last()
+                if (picture.name != QName(word, "pict") || drawings.dropLast(1).any { !WordInlineVmlPolygons.matchesHeader(it) }) continue
+                val frame = standardUnwrappedFrame(picture, bounds, header = true) ?: continue
+                if (standardType) install(picture, frame.rectangle, frame.order, ordered)
+                continue
+            }
             if (drawings.size !in 1..4 || drawings.any { it.name != QName(word, "pict") }) continue
             val ordinary = drawings.singleOrNull()?.let { rectangle(it, bounds) }
             if (ordinary != null) {
@@ -61,9 +71,11 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
         ordered[picture] = order
     }
 
-    private fun standardUnwrappedFrame(picture: XmlElement, bounds: List<Geometry>): SavedFrame? {
+    private fun standardUnwrappedFrame(picture: XmlElement, bounds: List<Geometry>, header: Boolean = false): SavedFrame? {
         if (picture.attributes.isNotEmpty() || !blank(picture)) return null
-        val shape = picture.elements().singleOrNull() ?: return null
+        val elements = picture.elements()
+        val shape = if (header && elements.size == 2 && validType(elements.first())) elements.last()
+            else elements.singleOrNull() ?: return null
         if (shape.name != QName(vml, "shape") || !blank(shape) || shape.attributes.keys !=
             setOf(QName("style"), QName("type"), QName("filled"), QName("stroked")) ||
             shape.attribute("", "type") != "#_x0000_t202" || shape.attribute("", "filled") !in setOf("f", "false") ||
@@ -75,11 +87,13 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
         val top = points(css["margin-top"]) ?: return null
         val width = points(css["width"])?.takeIf { it >= 1f } ?: return null
         val height = points(css["height"])?.takeIf { it >= 1f } ?: return null
-        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 } ?: return null
+        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 && (!header || it >= -134_217_728) } ?: return null
         // These transparent frames are fixed in the bottom page strip even when a section
         // explicitly reserves a smaller margin. The page-band layouter measures their extent.
-        if (bounds.any { top < it.height * .94f || top + height > it.height + .001f ||
-                left + width > it.width + .001f }) return null
+        if (bounds.any {
+                left + width > it.width + .001f ||
+                    if (header) top + height > it.height * .10f else top < it.height * .94f || top + height > it.height + .001f
+            }) return null
         if (shape.elements().size != 2) return null
         val (textbox, wrap) = shape.elements()
         if (textbox.name != QName(vml, "textbox") || !blank(textbox) ||
@@ -88,7 +102,9 @@ internal class WordSavedFooterFrames(private val context: GenerationContext) {
             !leaf(wrap, word10, "wrap", mapOf(QName("type") to "none"))) return null
 
         val normalized = rectangleShape(shape, textbox, css + ("v-text-anchor" to "top"), "0pt,0pt,0pt,0pt")
-        return SavedFrame(normalized, PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE),
+        val order = if (header) WordInlineVmlPolygons.headerOrder(zIndex)
+            else PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE)
+        return SavedFrame(normalized, order,
             left, top, left + width, top + height)
     }
 
