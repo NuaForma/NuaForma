@@ -1531,10 +1531,26 @@ internal class NativeDocxReader(
                 check(!(markerFace.capitals || markerFace.smallCaps) || entry.value.text.none(Char::isLowerCase), "Capitalized list markers are not qualified")
                 check(markerFace.highlight == null || entry.suffix != PdfListSuffix.SPACE || entry.alignment == PdfAlignment.LEFT,
                     "A highlighted space suffix with centered or right-aligned numbering is not qualified")
+                val levelIndent = entry.level.one("pPr")?.one("ind")
+                val stops = geometry.tabStops
+                val roundedIndentStops = stops.size == 2 && stops.all {
+                    it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
+                } && kotlin.math.abs(stops.first().position - geometry.left + .05f) < .001f &&
+                    kotlin.math.abs(stops.last().position - geometry.left - .05f) < .001f
+                val savedBodyBulletIndent = wordCompatibilityMode == null && topLevelBody && !bodyCell && !fields &&
+                    entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
+                    entry.level.one("numFmt")?.value("val") == "bullet" && geometry.direction == null &&
+                    geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                    geometry.left > 0f && geometry.first < 0f && geometry.listTab == null && levelIndent != null &&
+                    levelIndent.value("left")?.toIntOrNull()?.div(20f) == geometry.left &&
+                    levelIndent.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first &&
+                    (stops.isEmpty() || roundedIndentStops) && content.all { it is PdfTextRun }
                 // In compatibility mode 15 Word ignores this legacy switch. In older modes it
                 // uses the explicit numbering stop or the default grid when the switch is on.
-                val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment
-                val implicitIndentTab = entry.value.text.isEmpty() || bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
+                // The saved body bullet profile uses the indentation with no mode declaration.
+                val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment && !savedBodyBulletIndent
+                val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent ||
+                    bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
