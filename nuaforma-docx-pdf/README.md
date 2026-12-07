@@ -616,3 +616,5 @@ A narrow floating table with a fixed saved grid can use the left margin when its
 A foreground text frame on a dedicated picture cover keeps its placement and stacking order. The picture's wrap is retained. An unused hidden zero-length Word selection at the end of the frame can be omitted from the PDF layout.
 
 A square-wrapped picture can repeat the anchor's wrap distances on the wrap element when the values agree. For a qualified isolated body picture, a right effect extent up to one point extends the wrap clearance without moving or resizing the picture.
+
+A large square-wrapped picture on a dedicated first-page cover can retain its original size and be clipped at the physical paper edges. When the wrapping fills the entire body area, a following continuous section starts on the next page and uses its own page layout.

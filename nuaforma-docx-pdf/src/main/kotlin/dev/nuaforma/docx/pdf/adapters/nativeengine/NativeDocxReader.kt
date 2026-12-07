@@ -721,6 +721,7 @@ internal class NativeDocxReader(
         var fieldCounter = 0
         var linkCounter = 0
         var sequenceIndex = 0
+        var coverForcesPageBoundary = false
 
         fun supportsOrdinaryPunctuation(text: String, language: String?): Boolean =
             !usesEastAsianPunctuation(language) && automaticTextSpacing.supportsUniformAlignment(text)
@@ -1725,7 +1726,7 @@ internal class NativeDocxReader(
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
             footer: Boolean = false, trailingPicturePair: Boolean = false,
-            paragraphRelativeBandCell: Boolean = false): PdfAnchoredImage {
+            paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -1968,6 +1969,23 @@ internal class NativeDocxReader(
                 return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order)
             }
             val pageFixed = vertical.second == PdfBoxAnchor.PAGE
+            val coverTop = if (pageFixed) vertical.first else page.margins.top + vertical.first
+            val coverBottom = coverTop + converted.height
+            val coversBody = horizontal <= page.margins.left && horizontal + converted.width >= page.width - page.margins.right &&
+                coverTop <= page.margins.top + .05f && coverBottom >= page.height
+            val clipCover = isolatedCoverPicture && policy == PdfImageWrap.BOTH && link == null &&
+                one("positionH").attribute("", "relativeFrom") == "page" && horizontal >= 0f && coverTop >= 0f &&
+                (horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f) &&
+                (coversBody || pageFixed && !continuousTail)
+            if (clipCover) {
+                source.current = anchor
+                val visible = WordPageBandPictureClip.clip(converted, horizontal, coverTop, page)
+                    ?: reject("Cover picture has no usable area inside the page")
+                // A wrap spanning the whole body cannot leave room for a following continuous section.
+                coverForcesPageBoundary = coversBody
+                return PdfAnchoredImage(visible.image, visible.left, visible.top, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+                    .withDrawingOrder(order)
+            }
             val fitsWidth = horizontal >= 0f && horizontal + converted.width <= page.width + .001f
             val fitsHeight = !pageFixed || vertical.first >= 0f && vertical.first + converted.height <= page.height + .001f
             val bounds = if (fitsWidth && fitsHeight) {
@@ -4734,14 +4752,20 @@ internal class NativeDocxReader(
                             val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame) && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && (paragraph.borders == null || isolatedCoverFrame)
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
-                                footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair)
+                                footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
+                                isolatedCoverPicture = isolatedCoverFrame && placedBoxes.singleOrNull()?.let { frame ->
+                                    frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
+                                } == true && paragraph.endDestinations.isEmpty() &&
+                                    (paragraph.spaceBefore == 0f || paragraph.spaceBefore <= 24f && block.one("pPr")?.one("spacing") == null))
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it
                             watermarks.read(it, page) { node, message -> source.current = node; reject(message) }
                         }
                         val borders = paragraph.borders.takeUnless { isolatedCoverFrame && it == PdfParagraphBorders() }
-                        val placedParagraph = paragraph.copy(anchoredImages = anchoredImages + headerMarks, borders = borders)
+                        val clippedCover = isolatedCoverFrame && anchoredImages.singleOrNull()?.wrap == PdfImageWrap.NONE
+                        val format = if (clippedCover) paragraph.format.copy(keepWithNext = false, keepLines = false) else paragraph.format
+                        val placedParagraph = paragraph.copy(anchoredImages = anchoredImages + headerMarks, borders = borders, format = format)
                         val output = if (trailingPicturePair) placedParagraph.withUnderlineTrailingSpaces(false) else placedParagraph
                         if (trailingPicturePair) {
                             val (left, right) = anchoredImages.sortedBy { it.left }
@@ -4869,7 +4893,7 @@ internal class NativeDocxReader(
             if (footnoteRestart == "eachSect") sourceNotes.restartFootnoteNumbering()
             val geometry = readGeometry(section); page = geometry.first; margins = geometry.second
             sectionGrid = section.one("docGrid")
-            if (continuousTail && index == 1) {
+            if (continuousTail && !coverForcesPageBoundary && index == 1) {
                 for (reference in section.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
                     source.current = reference
                     pageBandTarget(reference.name.localPart.removeSuffix("Reference"), reference)
@@ -4906,7 +4930,8 @@ internal class NativeDocxReader(
             PdfPageSequence(page, blocks, flow, numbering.copy(alignParity = evenAndOddHeaders && numbering.start != null))
                 .withPageFrame(frame).withExactBottomLeadingSuppression(formatting.suppressBottomSpacing)
         }
-        val sequences = if (continuousTail) {
+        val samePageTail = continuousTail && !coverForcesPageBoundary
+        val sequences = if (samePageTail) {
             source.current = finalSection
             activePart = "word/document.xml"
             val (first, tail) = parsedSequences
@@ -4954,7 +4979,7 @@ internal class NativeDocxReader(
             try { node.elements().map { readParagraph(it, ownRelations) } }
             finally { currentNoteKind = null }
         }
-        if (continuousTail && notes.isNotEmpty()) {
+        if (samePageTail && notes.isNotEmpty()) {
             source.current = finalSection
             activePart = "word/document.xml"
             reject("Notes in a terminal continuous section document are not qualified")
@@ -5088,7 +5113,7 @@ internal class NativeDocxReader(
             }
         }
         val pageBudget = when {
-            continuousTail -> 1
+            samePageTail -> 1
             sequences.size == 1 -> sequences.single().flow?.maxPages ?: 1
             else -> 32
         }

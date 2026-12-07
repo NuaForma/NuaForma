@@ -93,9 +93,9 @@ class NativeTextFramePlacementTest {
             .replace("relativeHeight=\"0\"", "relativeHeight=\"262144\"")
         val preamble = photoDocument.substringBefore("<w:body>").replace("<w:document ",
             """<w:document xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" """)
-        fun readCover(extraText: String = ""): PdfDocument {
-            val body = "<w:p><w:pPr>$section</w:pPr>$photo<w:r><w:drawing>$box</w:drawing></w:r>$extraText</w:p>" +
-                "<w:p><w:r><w:t>Second page</w:t></w:r></w:p>$section"
+        fun readCover(extraText: String = "", picture: String = photo, following: String = section): PdfDocument {
+            val body = "<w:p><w:pPr>$section</w:pPr>$picture<w:r><w:drawing>$box</w:drawing></w:r>$extraText</w:p>" +
+                "<w:p><w:r><w:t>Second page</w:t></w:r></w:p>$following"
             val xml = "$preamble<w:body>$body</w:body></w:document>"
             return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
                 .read(PdfFixture.zip(photoSource + (part to xml.toByteArray())))
@@ -105,6 +105,23 @@ class NativeTextFramePlacementTest {
         assertEquals(PdfBoxWrap.NONE, cover.filterIsInstance<PdfTextBox>().single().wrap)
         assertEquals(PdfImageWrap.BOTH, cover.filterIsInstance<PdfParagraph>().single().anchoredImages.single().wrap)
         assertThrows(NativeDocxReadException::class.java) { readCover("<w:r><w:t>Visible cover flow</w:t></w:r>") }
+
+        val fullBleed = photo.replace("cx=\"7264400\" cy=\"10185400\"", "cx=\"7620000\" cy=\"11430000\"")
+        val continuous = if (section.contains("<w:type ")) {
+            section.replace(Regex("<w:type [^>]*/>"), """<w:type w:val="continuous"/>""")
+        } else section.replace("</w:sectPr>", """<w:type w:val="continuous"/></w:sectPr>""")
+        for (next in listOf(section, continuous)) {
+            val model = readCover(picture = fullBleed, following = next)
+            assertEquals(2, model.pageSequences.size)
+            val picture = model.pageSequences.first().blocks.filterIsInstance<PdfParagraph>().single().anchoredImages.single()
+            assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+            assertEquals(PdfImageWrap.NONE, picture.wrap)
+            assertEquals(model.page.width, picture.image.width, .001f)
+            assertEquals(model.page.height, picture.image.height, .001f)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readCover(picture = fullBleed.replace("cy=\"11430000\"", "cy=\"10185400\""), following = continuous)
+        }
     }
 
     @Test
