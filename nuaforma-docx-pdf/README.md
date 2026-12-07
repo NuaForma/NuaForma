@@ -287,6 +287,7 @@ Fixed flat body tables with one solid color can use different qualified direct c
 A background header picture can retain a closed tight wrapping contour that sits wholly above the body. Other kinds of shaped wrapping require separate qualification.
 
 Qualified fixed table cells can suppress the end mark while retaining visible text and ordinary tab layout.
+An ordinary vertically merged origin can also suppress the final end mark while retaining all of its printed paragraphs.
 
 Existing external-link targets can remain clickable inside a fixed unrotated text frame. Annotations use translated physical page coordinates.
 
@@ -538,6 +539,7 @@ A full-width automatic margin anchor can reuse a saved two-column grid with a sp
 An ordinary modern automatic body table can protect a merged cell’s physical preference when the column minimums fit the preferred table width. Unresolved competing widths produce a measured layout rejection. A paragraph set to stay with the next block can stay with the first printable fragment of a single-cell body row.
 
 Explicit script theme roles in regular and high-ANSI run slots can select a script face according to the saved `themeFontLang` setting. This covers qualified Arabic, Hebrew and East Asian theme choices for otherwise ordinary text. Complex shaping and font permissions retain their existing rules.
+Explicitly directed separators in a Hebrew paragraph use the saved complex-script font and size, including spaces, dashes, periods, and commas.
 With explicit default fonts for every script and no theme font assignments, a validated theme language leaves the selected faces unchanged.
 
 Ordinary paginated body text can use a bounded negative right paragraph indent when the printed glyphs remain inside the physical page. For an ordinary exact-height body line, `suppressBottomSpacing` may remove trailing space at a page boundary if the measured text fits. Word’s first-line suppression is accepted when no exact or minimum body line heights are active and there are no notes. For a single-column body, the section may explicitly use one footnote column or the default.

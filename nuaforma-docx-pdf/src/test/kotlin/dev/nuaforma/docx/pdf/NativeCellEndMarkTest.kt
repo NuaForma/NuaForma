@@ -59,6 +59,31 @@ class NativeCellEndMarkTest {
     }
 
     @Test
+    fun `hiding the end mark in a merged origin retains all of its printed paragraphs`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        fun render(toggle: String) = Loader.loadPDF(support.generate(PdfFixture.zip(parts.apply {
+            val base = fixture(original, "", 22, true, null, true)
+            val ordinary = row(paragraph("FIRST_TEXT", 22) + paragraph("CELL_TEXT", 22), "", null)
+            val merge = row(paragraph("FIRST_TEXT", 22) + paragraph("CELL_TEXT", 22),
+                """<w:vMerge w:val="restart"/>$toggle""", null) + row(paragraph("", 22), "<w:vMerge/>", 280)
+            put(part, base.replace(ordinary, merge).toByteArray())
+        }), "standard"))
+        render("").use { expected -> render("<w:hideMark/>").use { actual ->
+            assertEquals(1, actual.numberOfPages)
+            val text = PDFTextStripper().getText(actual)
+            assertEquals(PDFTextStripper().getText(expected), text)
+            for (marker in listOf("FIRST_TEXT", "CELL_TEXT", "AFTER_CELL")) assertTrue(text.contains(marker))
+            assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        } }
+    }
+
+    @Test
     fun `invalid original cell mark toggles are diagnosed on the cell property`() {
         val support = NativeWordFeatureSupport(temporary)
         for (invalid in listOf("""<w:hideMark val="1"/>""", """<w:hideMark w:val="unknown"/>""",

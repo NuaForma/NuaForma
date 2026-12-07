@@ -65,6 +65,30 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
+    @Test fun `explicit Hebrew separators retain the complex-script family and size`() {
+        val latin = "Liberation Sans"
+        val script = "Hebrew Reference"
+        fun source(separator: String, forceRtl: Boolean = true) = mutate("word/document.xml") { xml ->
+            val rtl = if (forceRtl) "<w:rtl/>" else ""
+            val run = """<w:r><w:rPr><w:rFonts w:ascii="$latin" w:hAnsi="$latin" w:cs="$script"/>
+                <w:b w:val="0"/><w:bCs w:val="0"/><w:i w:val="0"/><w:iCs w:val="0"/>
+                <w:sz w:val="22"/><w:szCs w:val="26"/>$rtl</w:rPr><w:t xml:space="preserve">$separator</w:t></w:r>"""
+            xml.replaceFirst("</w:pPr>", "</w:pPr>$run")
+        }
+        fun model(bytes: ByteArray) = NativeDocxReader(GenerationContext()) { family, _, _ ->
+            when (family) { latin -> "latin"; script -> "hebrew"; else -> error("Unexpected family") }
+        }.read(bytes).blocks.filterIsInstance<PdfParagraph>().first().runs.filterIsInstance<PdfTextRun>().first()
+
+        for (separator in listOf(" - ", "–", ".", ",", " ")) {
+            val run = model(source(separator))
+            assertEquals(separator, run.text)
+            assertEquals("hebrew", run.style.fontId)
+            assertEquals(13f, run.style.size)
+        }
+        assertEquals("latin", model(source(" - ", forceRtl = false)).style.fontId)
+        for (unsupported in listOf("M", "123")) assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
+    }
+
     @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
         fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
         val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""

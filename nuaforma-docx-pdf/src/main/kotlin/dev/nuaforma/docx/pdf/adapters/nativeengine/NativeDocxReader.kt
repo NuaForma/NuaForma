@@ -806,10 +806,8 @@ internal class NativeDocxReader(
                 return resolveRun(properties, inherited, basicLatinOnly = basicLatinOnly, allowVisibleBorder = allowVisibleBorder)
             }
 
-            val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
-            var markerBaseHighlight = base.highlight
-            val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
-                val directHebrewText = hasHebrew && property === direct?.one("rPr") &&
+            val directHebrewText by lazy {
+                hasHebrew &&
                     geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && paragraph.elements()
                         .filter { it.name.namespaceURI == word && it.name.localPart == "r" }
                         .any { run -> run.elements().any { item -> item.name.namespaceURI == word && item.name.localPart == "t" &&
@@ -817,7 +815,11 @@ internal class NativeDocxReader(
                                 Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW && Character.isLetter(it)
                             } }
                         } }
-                val metrics = WordParagraphMark.metricProperties(property, directHebrewText) { node, valid ->
+            }
+            val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
+            var markerBaseHighlight = base.highlight
+            val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
+                val metrics = WordParagraphMark.metricProperties(property, property === direct?.one("rPr") && directHebrewText) { node, valid ->
                     source.current = node
                     check(valid, "Invalid paragraph-mark highlight")
                     markerBaseHighlight = WordRunBackground.highlight(node) { origin, message ->
@@ -1183,10 +1185,13 @@ internal class NativeDocxReader(
                         if (text.isEmpty()) return@mapNotNull null
                         check('\u00AD' !in text, "Use a Word soft-hyphen control for discretionary hyphenation")
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
-                        check(face.rtl != true || hebrew, "Only Hebrew text may force complex-script reading order in this proof")
+                        val hebrewSeparator = face.rtl == true && !hebrew && directHebrewText &&
+                            text.all { it in " -–.," }
+                        check(face.rtl != true || hebrew || hebrewSeparator,
+                            "Only Hebrew text and its ordinary separators may force complex-script reading order")
                         if (hebrew || face.rtl == true) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
-                        val printableFace = if (hebrew) {
+                        val printableFace = if (hebrew || hebrewSeparator) {
                             val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
                             val scriptSize = face.hebrewFace.size ?: reject("Hebrew text requires a resolved complex-script size")
                             check(face.bold == face.hebrewFace.bold && face.italic == face.hebrewFace.italic,
@@ -2977,8 +2982,12 @@ internal class NativeDocxReader(
                             val visible = end.runs.any { it is PdfTextRun && it.text.isNotBlank() }
                             val terminalBreak = end.runs.last() is PdfLineBreak
                             val ordinaryPrintedText = visible && !terminalBreak && end.format.textDirection == null
-                            val printedMergeOrigin = merge == "restart" && blocks.size == 1 && ordinaryPrintedText &&
-                                end.listLabel == null && end.runs.all { it is PdfTextRun }
+                            val printedMergeOrigin = merge == "restart" && ordinaryPrintedText &&
+                                end.listLabel == null && end.runs.all { it is PdfTextRun } && blocks.dropLast(1).all { block ->
+                                    block is PdfParagraph && block.format.textDirection == null && block.listLabel == null &&
+                                        block.contents == null && block.anchoredImages.isEmpty() && block.lines.isEmpty() &&
+                                        block.runs.all { it is PdfTextRun } && block.runs.any { it is PdfTextRun && it.text.isNotBlank() }
+                                }
                             val plainEmptyContinuation = merge == "continue" && blocks.size == 1 && !visible &&
                                 end.runs.all { it is PdfTextRun && it.text.isBlank() } && end.endDestinations.isEmpty() &&
                                 end.listLabel == null && end.contents == null && end.background == null &&
