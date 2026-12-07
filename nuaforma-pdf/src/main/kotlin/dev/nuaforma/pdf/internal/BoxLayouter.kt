@@ -34,16 +34,25 @@ internal object BoxLayouter {
             val required = width + padding.left + padding.right
             if (required > page.width + .001f) overflow("Auto-fitted text frame exceeds page width", required, page.width)
         }
+        val fixedSideText = box.wrap == PdfBoxWrap.BOTH && box.anchorParagraphId != null && box.autoFit == null &&
+            box.verticalAlignment == PdfVerticalAlignment.TOP && box.paragraphs.all { paragraph ->
+                !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.format.textDirection == null &&
+                    paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null || it is PdfLineBreak }
+            }
         var used = 0f
         var after = 0f
+        var finalLineHeight = 0f
         for ((index, p) in box.paragraphs.withIndex()) {
             PageLayouter.checkCancellation()
             if (p.runs.any { it is PdfPageBreak }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside frames are not qualified")
             if (p.format.pageBreakBefore) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside frames are unsupported")
             if (p.runs.any { it is PdfPageField }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Frame page fields are unsupported")
             val measured = FlowLayouter.paragraph(p, width, measurer, previous = box.paragraphs.getOrNull(index - 1), next = box.paragraphs.getOrNull(index + 1))
-            used += ParagraphSpacing.before(p, after, index == 0) + measured.height() + p.spaceAfter
-            after = p.spaceAfter
+            val last = index == box.paragraphs.lastIndex
+            val trailing = if (fixedSideText && last) 0f else p.spaceAfter
+            used += ParagraphSpacing.before(p, after, index == 0) + measured.height() + trailing
+            after = trailing
+            if (fixedSideText && last) finalLineHeight = measured.heights.lastOrNull() ?: 0f
         }
         val resolved = if (box.autoFit == null) box else {
             val fitWidth = maxOf(1f, width + padding.left + padding.right)
@@ -55,7 +64,8 @@ internal object BoxLayouter {
         val (x, y) = fixedPosition ?: locate(resolved, page, paragraphTop, halfStroke)
         val available = resolved.height - padding.top - padding.bottom
         val excess = used > available + .001f
-        if (excess && !resolved.visibleTextOverflow) overflow("Text exceeds frame content height", used, available)
+        val checkFinalInk = excess && fixedSideText && used - available < finalLineHeight
+        if (excess && !resolved.visibleTextOverflow && !checkFinalInk) overflow("Text exceeds frame content height", used, available)
         val contentBottom = padding.top + used
         val visibleWrappedOverflow = resolved.wrap == PdfBoxWrap.TOP_BOTTOM &&
             resolved.anchor == PdfBoxAnchor.PARAGRAPH && resolved.verticalAlignment == PdfVerticalAlignment.TOP
@@ -74,8 +84,11 @@ internal object BoxLayouter {
             PdfVerticalAlignment.CENTER -> (available - used) / 2
             PdfVerticalAlignment.BOTTOM -> available - used
         }
-        val local = PageLayouter.layout(PdfDocument(PdfPage(resolved.width, layoutHeight,
+        val measurementHeight = if (checkFinalInk) maxOf(layoutHeight, contentBottom) else layoutHeight
+        val local = PageLayouter.layout(PdfDocument(PdfPage(resolved.width, measurementHeight,
             padding.copy(top = padding.top + extra, bottom = 0f)), resolved.paragraphs), measurer)
+        if (checkFinalInk && (FlowLayouter.textInkBottom(local.elements, measurer) ?: Float.POSITIVE_INFINITY) > padding.top + available + .001f)
+            overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
             cornerRadius = resolved.cornerRadius)
         val elements = listOf(outline) + local.elements

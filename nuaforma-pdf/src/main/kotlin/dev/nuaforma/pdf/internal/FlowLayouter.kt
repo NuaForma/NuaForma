@@ -311,7 +311,7 @@ internal object FlowLayouter {
                         blockIndex > protectedThrough && !format.keepLines && !format.keepWithNext && !activeFrame && frames.isEmpty() &&
                         block.borders == null && block.background == null && block.lines.isEmpty() && block.listLabel == null
                     fun inkFits(index: Int, available: Float): Boolean = compactExact &&
-                        exactInkHeight(measured.lines[index], measurer)?.let { it <= available + .001f } == true
+                        textInkBottom(measured.lines[index], measurer)?.let { it <= available + .001f } == true
                     if (!fits(before + measured.heights.first()) && !inkFits(0, bottom - top - before)) nextPage() else top += before
                     if (!widowControl || format.keepLines) {
                         for ((lineIndex, line) in measured.lines.withIndex()) {
@@ -586,7 +586,7 @@ internal object FlowLayouter {
             runs.all { it is PdfTextRun }
     }
 
-    private fun exactInkHeight(elements: List<PositionedElement>, measurer: TextMeasurer): Float? {
+    internal fun textInkBottom(elements: List<PositionedElement>, measurer: TextMeasurer): Float? {
         val runs = elements.filterIsInstance<PositionedText>()
         if (runs.size != elements.size || runs.any { it.decoration || it.background != null || it.style.underline || it.style.strikethrough }) return null
         return runs.asSequence().filter { it.text.isNotBlank() }

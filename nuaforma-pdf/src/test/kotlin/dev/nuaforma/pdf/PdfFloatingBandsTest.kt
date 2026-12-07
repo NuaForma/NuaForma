@@ -1,5 +1,8 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.BoxLayouter
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -52,6 +55,17 @@ class PdfFloatingBandsTest {
             val header = PdfPageBand(8f, 80f, listOf(p("Header").copy(anchoredImages = anchors))).withContentReservation()
             assertThrows(PdfRenderException::class.java) { PdfEngine().render(PdfDocument(page, listOf(p("Body")), PdfFlow(header)), FoundationLetter.fonts()) }
         }
+    }
+
+    @Test
+    fun `fixed side frames fit painted text independently of their final leading and spacing`() {
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun frame(height: Float) = PdfTextBox(20f, 0f, 70f, height, listOf(p("Frame").copy(spaceAfter = 8f)),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        assertEquals(18f, BoxLayouter.layout(frame(18f), page, 40f, measurer).contentHeight, .001f)
+        assertEquals(17.5f, BoxLayouter.layout(frame(17.5f), page, 40f, measurer).contentHeight, .001f)
+        val overflow = assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(frame(16.9f), page, 40f, measurer) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
     }
 
     @Test
