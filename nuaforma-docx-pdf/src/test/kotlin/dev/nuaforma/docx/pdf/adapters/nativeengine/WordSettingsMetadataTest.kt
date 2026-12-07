@@ -471,4 +471,27 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `placement flags retain their restrictions for floating shapes in cells and floating tables`() {
+        val align = "doNotVertAlignCellWithSp"
+        val split = "doNotBreakConstrainedForcedTable"
+        val inline = """<w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:inline/></w:drawing>"""
+        val anchored = inline.replace("wp:inline", "wp:anchor")
+        val ordinary = "<w:tbl><w:tr><w:tc><w:p><w:r>$inline</w:r></w:p></w:tc></w:tr></w:tbl>"
+        val outside = "<w:p><w:r>$anchored</w:r></w:p>$ordinary"
+        for (story in listOf(ordinary, outside)) {
+            assertTrue(normalize("<w:compat><w:$align/><w:$split/></w:compat>", story).elements().single().elements().isEmpty())
+        }
+        val inside = ordinary.replace(inline, anchored)
+        val legacy = ordinary.replace(inline, "<w:pict/>")
+        for (story in listOf(inside, legacy)) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$align/></w:compat>", story) }
+        }
+        val floating = ordinary.replace("<w:tbl>", "<w:tbl><w:tblPr><w:tblpPr/></w:tblPr>")
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$split/></w:compat>", floating) }
+        for (flag in listOf(align, split)) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", ordinary) }
+        }
+    }
+
 }

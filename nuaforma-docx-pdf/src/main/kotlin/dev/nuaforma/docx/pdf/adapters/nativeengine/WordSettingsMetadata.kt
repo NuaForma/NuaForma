@@ -238,6 +238,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             "autofitToFirstFixedWidthCell" -> !containsWordNode { node ->
                 node.name.localPart == "tbl" && !hasFixedTableLayout(node) && canAutoFitUnspecifiedCells(node)
             }
+            "doNotVertAlignCellWithSp" -> !containsWordNode { node ->
+                node.name.localPart == "tc" && hasPotentialFloatingCellContent(node)
+            }
+            "doNotBreakConstrainedForcedTable" -> !containsWordNode { it.name.localPart == "tblpPr" }
             "displayHangulFixedWidth" -> !containsWordNode { node ->
                 when (node.name.localPart) {
                     "sym" -> true
@@ -420,6 +424,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private fun hasFixedTableLayout(table: XmlElement): Boolean =
         wordChild(table, "tblPr")?.let { wordChild(it, "tblLayout") }?.attribute(word, "type") == "fixed"
 
+    private fun hasPotentialFloatingCellContent(cell: XmlElement): Boolean = cell.descendants().any { node ->
+        context.checkActive()
+        when (node.name.namespaceURI) {
+            wordDrawing -> node.name.localPart == "anchor"
+            word -> node.name.localPart in setOf("pict", "framePr")
+            else -> false
+        }
+    }
+
     private fun canAutoFitUnspecifiedCells(table: XmlElement): Boolean {
         val entries = table.elements()
         if (entries.any { it.name.namespaceURI != word || it.name.localPart !in setOf("tblPr", "tblGrid", "tr") }) return true
@@ -508,7 +521,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
                     "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
-                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth")) {
+                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth",
+                    "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)

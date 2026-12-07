@@ -126,3 +126,18 @@ text was pixel-identical before and after toggling the setting within each
 renderer. The separate Hangul width option is accepted for documents
 without Hangul text, Hangul field instructions or symbol substitutions.
 [Word's fixed Hangul width option](https://learn.microsoft.com/en-us/dotnet/api/microsoft.office.interop.word.wdcompatibility?view=word-pia)
+
+
+## Floating table and cell placement switches
+
+The legacy cell alignment switch is inactive when no cell contains a
+potentially floating drawing or text frame. Floating objects anchored
+outside cells remain subject to their own placement rules. The
+row-splitting switch is inactive when no table can float.
+[Word's cell alignment switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotverticallyaligncellwithshape?view=openxml-3.0.1)
+[Word's row-splitting switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotbreakconstrainedforcedtable?view=openxml-3.0.1)
+
+The separate and combined switches left all 30 pages of the Word control
+pixel-identical. The synthetic table with explicit cell margins was also
+pixel-identical within Word and within native PDF/A-3b with both switches
+on or off.
