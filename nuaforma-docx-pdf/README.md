@@ -549,7 +549,7 @@ An isolated fixed body table anchored vertically to text can keep an explicit ho
 
 A fixed margin-offset table can retain direct thin horizontal rules and explicitly suppressed edges across horizontal spans when its saved grid and cell widths agree. The normal floating-table clearance checks apply to its surrounding body content.
 
-Word compatibility mode 14 can fit a styled 100%-width table to the current text area when its saved grid and cell percentages agree. Horizontal spans preserve row shading and solid horizontal rules, including different rule colors and widths. The qualified grid keeps the legacy side padding when a zero indent specifies it. Rows with conflicting rules still require an intact placement.
+Word compatibility mode 14 can fit a styled 100%-width table to the current text area when its saved grid and cell percentages agree. Horizontal spans preserve row shading and solid horizontal rules, including different rule colors and widths. The qualified grid keeps the legacy side padding when a zero indent specifies it. Fitted tables with horizontal rules can continue across pages within a row or between whole rows. Each page fragment retains its own top and bottom rules.
 
 An ordinary fixed 100%-width body table in compatibility mode 14 can also retain a corroborated percentage grid with merged cells and one repeating header row. With an explicit zero indent and direct outer cell margins, Word positions the grid using the first row's padding. Solid cell outlines can use 1–3 point strokes of the same color.
 

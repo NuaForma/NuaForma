@@ -10,7 +10,10 @@ internal object TableLayouter {
         val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null,
         val rectangle: PositionedRectangle? = null, val picture: CellPicture? = null,
         val verticalKeeps: List<ClosedFloatingPointRange<Float>> = emptyList())
-    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val singleCellBorderFlow: Boolean, val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
+    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>,
+        val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float,
+        val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val singleCellBorderFlow: Boolean,
+        val fittedMixedHorizontalRules: Boolean, val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
         val frame: Float get() = table.rows.indices.maxOf(::frameAt)
@@ -22,8 +25,9 @@ internal object TableLayouter {
 
         fun rowCells(index: Int) = cells.filter { it.placement.row == index }
 
-        fun fragmentClosing(row: Int): Float = if (singleCellBorderFlow)
-            table.rows[row].cells.single().borders?.bottom?.border?.width ?: 0f else closing
+        fun fragmentClosing(row: Int): Float = if (singleCellBorderFlow || fittedMixedHorizontalRules) {
+            table.rows[row].cells.maxOf { it.borders?.bottom?.border?.width ?: 0f }
+        } else closing
 
         fun rowsHeight(first: Int, last: Int): Float =
             if (first == last) heights[first] else offsets[last + 1] - offsets[first]
@@ -349,7 +353,7 @@ internal object TableLayouter {
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
         return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds,
-            hasMergedRowGroups, singleCellBorderFlow, bodyPage)
+            hasMergedRowGroups, singleCellBorderFlow, fittedMixedHorizontalRules, bodyPage)
     }
 
     private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&
@@ -509,6 +513,9 @@ internal object TableLayouter {
     fun canContinueBetweenRows(layout: Measured, row: Int): Boolean {
         val table = layout.table
         if (layout.singleCellBorderFlow) return row in 1 until table.rows.size
+        if (layout.fittedMixedHorizontalRules) {
+            return row in 1 until table.rows.size && layout.fragmentClosing(row - 1) / 2f <= layout.closing + .001f
+        }
         if (layout.hasMergedRowGroups) return row > 0 && canContinueBetweenMergedGroups(layout, row)
         val repeatedHeader = table.repeatedHeaderRows == 1
         if (row <= 0 || table.widthPolicy != PdfTableWidthPolicy.FIXED ||
@@ -548,7 +555,8 @@ internal object TableLayouter {
 
     fun canFragmentRow(layout: Measured, row: Int): Boolean =
         layout.rowCells(row).none { it.rotated != null } &&
-            (!layout.customBorders || layout.consistentBorders || layout.singleCellBorderFlow || canFragmentUniformRow(layout, row))
+            (!layout.customBorders || layout.consistentBorders || layout.singleCellBorderFlow ||
+                layout.fittedMixedHorizontalRules || canFragmentUniformRow(layout, row))
 
     private fun supportsSingleCellBorderFlow(table: PdfTable): Boolean =
         table.widthPolicy == PdfTableWidthPolicy.FIXED && table.repeatedHeaderRows == 0 &&

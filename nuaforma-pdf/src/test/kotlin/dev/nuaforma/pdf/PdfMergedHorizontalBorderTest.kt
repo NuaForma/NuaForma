@@ -5,6 +5,7 @@ import dev.nuaforma.pdf.internal.TableLayouter
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,11 +15,12 @@ class PdfMergedHorizontalBorderTest {
     private val black = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)), 2L)
     private val blue = PdfEdgeStroke(PdfBorder(.5f, PdfColor(32, 88, 170)), 1L)
 
-    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null, preferredWidth: Float? = null): PdfTable {
+    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null,
+        preferredWidth: Float? = null, finalBottom: PdfEdgeStroke? = null): PdfTable {
         val paragraph = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
             format = PdfParagraphFormat(exactLineHeight = 14f))
         val merged = PdfTableCell(listOf(paragraph), columnSpan = 2, borders = PdfCellBorders(bottom = black, left = side))
-        val flat = PdfTableCell(listOf(paragraph), borders = PdfCellBorders(top = top))
+        val flat = PdfTableCell(listOf(paragraph), borders = PdfCellBorders(top = top, bottom = finalBottom))
         return PdfTable(listOf(80f, 60f), listOf(PdfTableRow(listOf(merged)), PdfTableRow(listOf(flat, flat))),
             border = null, preferredWidth = preferredWidth?.let(PdfPreferredWidth::points))
     }
@@ -91,8 +93,20 @@ class PdfMergedHorizontalBorderTest {
         val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
         val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f), measure, 200f)
         assertEquals(listOf(0f, .5f), measured.topInsets)
+        assertTrue(TableLayouter.canFragmentRow(measured, 0))
+        assertEquals(.5f, measured.fragmentClosing(0))
+        assertFalse(TableLayouter.canContinueBetweenRows(measured, 1))
         assertThrows(PdfRenderException::class.java) {
             TableLayouter.measure(table(top = thick, preferredWidth = 135f), measure, 200f)
         }
+    }
+
+    @Test
+    fun `whole rows with fitted horizontal rules can close with their own colors`() {
+        val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f, finalBottom = black),
+            measure, 200f)
+        assertTrue(TableLayouter.canContinueBetweenRows(measured, 1))
+        assertFalse(TableLayouter.canContinueBetweenRows(measured, 0))
     }
 }
