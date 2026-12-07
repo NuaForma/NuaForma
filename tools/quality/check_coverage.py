@@ -36,9 +36,9 @@ def validate(root):
         raise ValueError("Coverage contains non-production classes")
     if NATIVE_DOCX_READER in all_production:
         reader = classes.get(NATIVE_DOCX_READER)
-        reader_lines = reader.find("counter[@type='LINE']") if reader is not None else None
+        reader_lines = reader.find("method[@name='readDocument']/counter[@type='LINE']") if reader is not None else None
         if reader_lines is None or int(reader_lines.get("covered", "0")) == 0:
-            raise ValueError("No coverage recorded for NativeDocxReader; check JaCoCo instrumentation")
+            raise ValueError("No coverage recorded for NativeDocxReader document parsing; check JaCoCo instrumentation")
     counters = {node.attrib["type"]: node.attrib for node in report.findall("counter")}
     if int(counters.get("LINE", {}).get("covered", "0")) <= 0:
         raise ValueError("No covered production lines were recorded")

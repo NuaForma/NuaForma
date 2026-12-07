@@ -3196,130 +3196,134 @@ internal class NativeDocxReader(
                                     policy.elements().any { WordTableBorders.compoundStyle(it) != null }
                                 }, "Compound cell borders require horizontal spans, complete rows and direct edges")
                         }
-                        val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
-                            edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
-                        val rowStroke = rowBorderOverrides[rowIndex]
-                        val cellBorders = if (suppressBandGrid) null else if (doubleTableBorder != null) {
-                            source.current = cell
-                            check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
-                            fallbackBorders
-                        } else if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
-                            else if (compoundTable) declaredCellBorders else if (sparseBorders) {
-                            source.current = cell
-                            val horizontalEdges = bottomOnly && edgePolicies.all { policy ->
-                                policy.elements().all { edge -> edge.name.namespaceURI == word &&
-                                    edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single" }
-                            } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
-                                it.border.width == tableBorders["bottom"]?.width
-                            }
-                            val styleBorders = cellStyles.mapNotNull { layer -> layer.one("tcPr")?.one("tcBorders")?.let { layer to it } }
-                            val matchingStyleOutline = uniformTableOutline != null && cp.one("gridSpan") == null &&
-                                cp.one("tcBorders") == null && styleBorders.all { (layer, _) ->
-                                    layer.name.localPart == "style" || layer.value("type") in setOf("wholeTable", "band1Horz", "band2Horz")
-                                } && edgePolicies.all { policy ->
-                                    policy.elements().all { edge ->
-                                        edge.name.namespaceURI == word && edge.name.localPart in outlineSides && edge.value("val") == "single"
-                                    }
-                                } && declaredCellBorders?.let { edges ->
-                                    listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { it.border == uniformTableOutline }
-                                } == true
-                            val bandBottom = multiBandRule && edgePolicies.all { policy -> policy.elements().all { edge ->
-                                edge.name.namespaceURI == word && edge.name.localPart == "bottom"
-                            } }
-                            val direct = cp.one("tcBorders")
-                            val bandRepeatedTop = multiBandRule && direct != null &&
-                                edgePolicies.filter { it !== direct }.all { policy -> policy.elements().all { edge ->
-                                    edge.name == javax.xml.namespace.QName(word, "bottom")
-                                } } &&
-                                declaredCellBorders?.top?.border == tableBorders["top"] &&
-                                direct.elements().all { edge -> edge.name.namespaceURI == word &&
-                                    (edge.name.localPart == "top" && edge.value("val") == "single" ||
-                                        edge.name.localPart == "bottom" && edge.value("val") == "nil")
-                                }
-                            val redundantOutline = repeatedSingleColumnOutline && direct != null &&
-                                edgePolicies.size == 1 && declaredCellBorders?.let { edges ->
-                                    direct.elements().all { edge ->
-                                        edge.value("val") == "single" && when (edge.name.localPart) {
-                                            "top" -> rowIndex == 0 && edges.top?.border == uniformTableOutline
-                                            "bottom" -> rowIndex == rowNodes.lastIndex && edges.bottom?.border == uniformTableOutline
-                                            "left" -> edges.left?.border == uniformTableOutline
-                                            "right" -> edges.right?.border == uniformTableOutline
-                                            else -> false
-                                        }
-                                    }
-                                } == true
-                            val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
-                                edgePolicies.size == 1 && edgePolicies.single() === direct &&
-                                direct.elements().all { edge ->
-                                    edge.value("val") in setOf("single", "dashed", "nil") ||
-                                        edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
-                                }
-
-                            val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
-                                edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
-                                    edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single"
+                        fun resolveCellBorders(): PdfCellBorders? {
+                            val declaredCellBorders = if (edgePolicies.isEmpty() && !compoundTable) null else
+                                edgePolicies.fold(fallbackBorders) { inherited, node -> readCellBorders(node, inherited) }
+                            val rowStroke = rowBorderOverrides[rowIndex]
+                            return if (suppressBandGrid) null else if (doubleTableBorder != null) {
+                                source.current = cell
+                                check(edgePolicies.isEmpty(), "Double table borders require no competing cell borders")
+                                fallbackBorders
+                            } else if (rowStroke != null) PdfCellBorders(rowStroke, rowStroke, rowStroke, rowStroke)
+                                else if (compoundTable) declaredCellBorders else if (sparseBorders) {
+                                source.current = cell
+                                val horizontalEdges = bottomOnly && edgePolicies.all { policy ->
+                                    policy.elements().all { edge -> edge.name.namespaceURI == word &&
+                                        edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single" }
                                 } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
-                                    it.border == tableBorders["top"]
+                                    it.border.width == tableBorders["bottom"]?.width
                                 }
-                            val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
-                                cp.one("vMerge") == null && uniformDirectHorizontal)
-                            val floatingCellEdges = floatingHorizontalRules && direct != null &&
-                                edgePolicies.singleOrNull() === direct && declaredCellBorders?.let { edges ->
-                                    edges.left == null && edges.right == null && listOfNotNull(edges.top, edges.bottom).all {
-                                        it.lineStyle == PdfLineStyle.SOLID && it.border in tableBorders.values
+                                val styleBorders = cellStyles.mapNotNull { layer -> layer.one("tcPr")?.one("tcBorders")?.let { layer to it } }
+                                val matchingStyleOutline = uniformTableOutline != null && cp.one("gridSpan") == null &&
+                                    cp.one("tcBorders") == null && styleBorders.all { (layer, _) ->
+                                        layer.name.localPart == "style" || layer.value("type") in setOf("wholeTable", "band1Horz", "band2Horz")
+                                    } && edgePolicies.all { policy ->
+                                        policy.elements().all { edge ->
+                                            edge.name.namespaceURI == word && edge.name.localPart in outlineSides && edge.value("val") == "single"
+                                        }
+                                    } && declaredCellBorders?.let { edges ->
+                                        listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { it.border == uniformTableOutline }
+                                    } == true
+                                val bandBottom = multiBandRule && edgePolicies.all { policy -> policy.elements().all { edge ->
+                                    edge.name.namespaceURI == word && edge.name.localPart == "bottom"
+                                } }
+                                val direct = cp.one("tcBorders")
+                                val bandRepeatedTop = multiBandRule && direct != null &&
+                                    edgePolicies.filter { it !== direct }.all { policy -> policy.elements().all { edge ->
+                                        edge.name == javax.xml.namespace.QName(word, "bottom")
+                                    } } &&
+                                    declaredCellBorders?.top?.border == tableBorders["top"] &&
+                                    direct.elements().all { edge -> edge.name.namespaceURI == word &&
+                                        (edge.name.localPart == "top" && edge.value("val") == "single" ||
+                                            edge.name.localPart == "bottom" && edge.value("val") == "nil")
                                     }
-                                } == true
-                            val centeredCellEdges = centeredMergedEdges && edgePolicies.all { policy ->
-                                policy.elements().all { edge -> edge.name.namespaceURI == word &&
-                                    edge.name.localPart in outlineSides && edge.value("val") in setOf("single", "nil", "none") }
-                            } && declaredCellBorders?.let { edges ->
-                                listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { stroke ->
-                                    stroke.lineStyle == PdfLineStyle.SOLID && stroke.border.color == tableBorders["top"]?.color &&
-                                        stroke.border.width in .5f.. .75f
-                                }
-                            } != false
-                            val legacyDirectEdges = legacyMixedFixedGrid && direct != null && edgePolicies.size == 1 &&
-                                edgePolicies.single() === direct && direct.elements().all {
-                                    it.name.namespaceURI == word && it.name.localPart in outlineSides && it.value("val") == "single"
+                                val redundantOutline = repeatedSingleColumnOutline && direct != null &&
+                                    edgePolicies.size == 1 && declaredCellBorders?.let { edges ->
+                                        direct.elements().all { edge ->
+                                            edge.value("val") == "single" && when (edge.name.localPart) {
+                                                "top" -> rowIndex == 0 && edges.top?.border == uniformTableOutline
+                                                "bottom" -> rowIndex == rowNodes.lastIndex && edges.bottom?.border == uniformTableOutline
+                                                "left" -> edges.left?.border == uniformTableOutline
+                                                "right" -> edges.right?.border == uniformTableOutline
+                                                else -> false
+                                            }
+                                        }
+                                    } == true
+                                val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
+                                    edgePolicies.size == 1 && edgePolicies.single() === direct &&
+                                    direct.elements().all { edge ->
+                                        edge.value("val") in setOf("single", "dashed", "nil") ||
+                                            edge.value("val") == "none" && edge.value("sz") in setOf(null, "0")
+                                    }
+
+                                val uniformDirectHorizontal = uniformSparseGrid && direct != null &&
+                                    edgePolicies.size == 1 && edgePolicies.single() === direct && direct.elements().all { edge ->
+                                        edge.name.localPart in setOf("top", "bottom") && edge.value("val") == "single"
+                                    } && listOfNotNull(declaredCellBorders?.top, declaredCellBorders?.bottom).all {
+                                        it.border == tableBorders["top"]
+                                    }
+                                val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
+                                    cp.one("vMerge") == null && uniformDirectHorizontal)
+                                val floatingCellEdges = floatingHorizontalRules && direct != null &&
+                                    edgePolicies.singleOrNull() === direct && declaredCellBorders?.let { edges ->
+                                        edges.left == null && edges.right == null && listOfNotNull(edges.top, edges.bottom).all {
+                                            it.lineStyle == PdfLineStyle.SOLID && it.border in tableBorders.values
+                                        }
+                                    } == true
+                                val centeredCellEdges = centeredMergedEdges && edgePolicies.all { policy ->
+                                    policy.elements().all { edge -> edge.name.namespaceURI == word &&
+                                        edge.name.localPart in outlineSides && edge.value("val") in setOf("single", "nil", "none") }
                                 } && declaredCellBorders?.let { edges ->
-                                    listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all {
-                                        it.border.color == tableBorders["top"]?.color && it.border.width in .5f..1.5f
+                                    listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all { stroke ->
+                                        stroke.lineStyle == PdfLineStyle.SOLID && stroke.border.color == tableBorders["top"]?.color &&
+                                            stroke.border.width in .5f.. .75f
                                     }
-                                } == true
-                            val legacyHorizontalCell = passiveLegacyInnerRules && declaredCellBorders?.let { edges ->
-                                edges.left == null && edges.right == null &&
-                                    listOfNotNull(edges.top, edges.bottom).all { it.lineStyle == PdfLineStyle.SOLID }
-                            } != false
-                            check(uniformMergedCell || centeredCellEdges || legacyHorizontalCell ||
-                                legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
-                                cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || floatingCellEdges || redundantOutline ||
-                                    (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
-                                "Independent table edges with merged, nested or custom-bordered cells are not qualified")
-                            val inherited = tableCellEdges(rowIndex, column, span)
-                            val overridingEdges = when {
-                                horizontalEdges || bandBottom || bandRepeatedTop -> declaredCellBorders
-                                matchingStyleOutline -> {
-                                    // Under a uniform table outline, Word applies horizontal band lines across the row.
-                                    // Cell-side styles do not introduce an interior vertical edge without an insideV line.
-                                    val bands = styleBorders.filter { (layer, _) -> layer.value("type") in setOf("band1Horz", "band2Horz") }
-                                    bands.fold(PdfCellBorders()) { chosen, (_, declaration) -> readCellBorders(declaration, chosen) }
+                                } != false
+                                val legacyDirectEdges = legacyMixedFixedGrid && direct != null && edgePolicies.size == 1 &&
+                                    edgePolicies.single() === direct && direct.elements().all {
+                                        it.name.namespaceURI == word && it.name.localPart in outlineSides && it.value("val") == "single"
+                                    } && declaredCellBorders?.let { edges ->
+                                        listOfNotNull(edges.top, edges.left, edges.bottom, edges.right).all {
+                                            it.border.color == tableBorders["top"]?.color && it.border.width in .5f..1.5f
+                                        }
+                                    } == true
+                                val legacyHorizontalCell = passiveLegacyInnerRules && declaredCellBorders?.let { edges ->
+                                    edges.left == null && edges.right == null &&
+                                        listOfNotNull(edges.top, edges.bottom).all { it.lineStyle == PdfLineStyle.SOLID }
+                                } != false
+                                check(uniformMergedCell || centeredCellEdges || legacyHorizontalCell ||
+                                    legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
+                                    cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
+                                    (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || floatingCellEdges || redundantOutline ||
+                                        (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
+                                    "Independent table edges with merged, nested or custom-bordered cells are not qualified")
+                                val inherited = tableCellEdges(rowIndex, column, span)
+                                val overridingEdges = when {
+                                    horizontalEdges || bandBottom || bandRepeatedTop -> declaredCellBorders
+                                    matchingStyleOutline -> {
+                                        // Under a uniform table outline, Word applies horizontal band lines across the row.
+                                        // Cell-side styles do not introduce an interior vertical edge without an insideV line.
+                                        val bands = styleBorders.filter { (layer, _) -> layer.value("type") in setOf("band1Horz", "band2Horz") }
+                                        bands.fold(PdfCellBorders()) { chosen, (_, declaration) -> readCellBorders(declaration, chosen) }
+                                    }
+                                    else -> null
                                 }
-                                else -> null
+                                when {
+                                    centeredCellEdges || legacyHorizontalCell ->
+                                        edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
+                                    independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ->
+                                        readCellBorders(requireNotNull(direct), inherited)
+                                    overridingEdges != null -> inherited.copy(
+                                        top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
+                                    else -> inherited
+                                }
+                            } else declaredCellBorders?.takeUnless {
+                                cellMargins == null && it == fallbackBorders && (suppressGrid || border == null ||
+                                    edgePolicies.none { policy -> policy.elements().any { it.value("val") == "none" } })
                             }
-                            when {
-                                centeredCellEdges || legacyHorizontalCell ->
-                                    edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
-                                independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ->
-                                    readCellBorders(requireNotNull(direct), inherited)
-                                overridingEdges != null -> inherited.copy(
-                                    top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
-                                else -> inherited
-                            }
-                        } else declaredCellBorders?.takeUnless {
-                            cellMargins == null && it == fallbackBorders && (suppressGrid || border == null ||
-                                edgePolicies.none { policy -> policy.elements().any { it.value("val") == "none" } })
                         }
+
+                        val cellBorders = resolveCellBorders()
                         // Explicit horizontal padding cannot place text inside a visible border's inner half.
                         val leftInset = (cellBorders?.left?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
                         val rightInset = (cellBorders?.right?.border?.width ?: if (cellBorders == null) border?.width ?: 0f else 0f) / 2
@@ -3704,395 +3708,399 @@ internal class NativeDocxReader(
                         "Nested tables require every row of the parent table to stay together")
                 }
             }
-            var mergedMonoEdges = false
-            var savedFullWidthBorderGrid = false
-            var legacySavedMergedBorderGrid = false
-            var floatingCompleteColorGrid = false
-            if (customBorders) {
-                val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
-                    val edges = cell.borders!!
-                    listOfNotNull(edges.top, edges.right, edges.bottom, edges.left) +
-                        cell.continuationSideBorders.flatMap { listOfNotNull(it.left, it.right) }
+            fun finishTable(): PdfTable {
+                var mergedMonoEdges = false
+                var savedFullWidthBorderGrid = false
+                var legacySavedMergedBorderGrid = false
+                var floatingCompleteColorGrid = false
+                if (customBorders) {
+                    val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
+                        val edges = cell.borders!!
+                        listOfNotNull(edges.top, edges.right, edges.bottom, edges.left) +
+                            cell.continuationSideBorders.flatMap { listOfNotNull(it.left, it.right) }
+                    }
+                    val styles = cellEdges.map { it.border }.distinct()
+                    val uniformEdgeWidth = styles.map { it.width }.distinct().size == 1
+                    // The shared border resolver can choose a winner for competing collinear strokes.
+                    val flatBodyEdges = depth == 0 && !fields && !naturalWidths &&
+                        rows.all { row -> row.cells.all { cell ->
+                            cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
+                        } }
+                    val uniformWidths = bottomOnly && styles.all { it.width == tableBorders["bottom"]?.width }
+                    val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && uniformEdgeWidth
+                    val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
+                    val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
+                    floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
+                        floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
+                        !regions.active && headerCount == 0 && exactPhysicalGrid && cellMargins != null &&
+                        tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
+                        position.value("tblpX") == null && edgeAlignment == null &&
+                        regions.indentation()?.value("w") in setOf(null, "0") &&
+                        rowNodes.none { it.one("tblPrEx") != null } && cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
+                        rows.all { it.exactHeight == null }
+                    val fixedMixedSpanningEdges = bodyCellEdgeGrid && !automaticLayout && !naturalWidths && !hasRaisedCellBorders &&
+                        hasVerticalMerges && headerFlags.none { it } && continuations.isEmpty() && rowNodes.none { it.one("tblPrEx") != null } &&
+                        kotlin.math.abs(dimension(tableWidth) - widths.sum()) <= .01f &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1f } &&
+                        styles.map { it.color }.distinct().size <= 2 &&
+                        rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                            cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph }
+                        } } && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, widths,
+                            allowCellBorders = true, allowVerticalContinuations = true)
+                    // Equal-width single rules use the same color precedence on each overlapping grid segment.
+                    val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
+                        !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
+                        (modernTableAlignment || compatibilityModes.singleOrNull()?.value("val") == "14") &&
+                        !hasRaisedCellBorders && declarations.values.none { WordTableBorders.borderNumber(it) > 1 } &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && !hasVerticalMerges && headerFlags.none { it } &&
+                        rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                        rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                            row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } } }
+                    // A full-width saved grid can keep its column boundaries when only horizontal rule widths differ.
+                    savedFullWidthBorderGrid = border != null && !uniformEdgeWidth && automaticLayout && !naturalWidths &&
+                        modernTableAlignment && depth == 0 && !fields && position == null && !regions.active &&
+                        alignment == PdfTableAlignment.LEFT && preferredTableWidth?.percent == 100f &&
+                        resolvedTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .051f } == true &&
+                        !hasRaisedCellBorders && declarations.values.all { it.value("val") == "single" } &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
+                        styles.all { it.color == border.color && it.width in border.width..(2 * border.width) } &&
+                        headerFlags.none { it } && rows.size > 1 &&
+                        rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                        rows.all { row ->
+                            row.exactHeight == null && row.continuationParagraph == null && row.cells.isNotEmpty() && row.cells.all { cell ->
+                                cell.rowSpan <= 8 && cell.continuationSideBorders.isEmpty() && cell.blocks.all { it is PdfParagraph } &&
+                                    cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
+                                        edges.top != null && edges.bottom != null } == true
+                            }
+                        } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
+                    // Legacy Word retains the physical column widths when the table and every complete
+                    // cell span have matching point preferences, even with automatic layout selected.
+                    legacySavedMergedBorderGrid = legacyStoredLeftGrid && !naturalWidths && border?.width == .5f &&
+                        styles.size > 1 && !hasRaisedCellBorders && !rowExceptionBorders && !hasVerticalMerges && headerFlags.none { it } &&
+                        declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && styles.all { it.color == border.color && it.width in .5f..1.5f } &&
+                        rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
+                        rows.all { it.exactHeight == null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true) &&
+                        tableWidth?.let { requested ->
+                            when (requested.value("type")) {
+                                "dxa" -> kotlin.math.abs(dimension(requested) - widths.sum()) < .01f && rows.all(WordTableBorders::allCellBordersVisible)
+                                "auto" -> !automaticLayout && requested.value("w") == "0" &&
+                                    (rows.all(WordTableBorders::allCellBordersVisible) || WordTableBorders.hasSharedOutlineOnFinalRows(rows))
+                                else -> false
+                            }
+                        } == true
+                    mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
+                        depth == 0 && !fields && !naturalWidths && border == null && (!sparseBorders || centeredMergedEdges) &&
+                        position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
+                        (!hasVerticalMerges || headerFlags.none { it }) &&
+                        rows.any { row -> row.cells.any { it.columnSpan > 1 || it.rowSpan > 1 } } &&
+                        rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                            row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } } }
+                    val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
+                        modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
+                    val legacyMixedHorizontalRules = passiveLegacyInnerRules &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f }
+                    val fixedPercentageCellRules = legacyFixedPercentageGrid && border == null &&
+                        !hasVerticalMerges && headerCount <= 1 && styles.map { it.color }.distinct().size == 1 &&
+                        rows.all { row -> row.cells.all { cell ->
+                            cell.borders?.let { edges ->
+                                edges.left == edges.right &&
+                                    listOf(edges.left, edges.right, edges.top, edges.bottom).all {
+                                        it != null && it.lineStyle == PdfLineStyle.SOLID && it.border.width in 1f..3f
+                                    }
+                            } == true
+                        } }
+                    val legacyFineCellGrid = depth == 0 && !fields && !modernTableAlignment && layout == "fixed" &&
+                        position == null && !regions.active && !rowExceptionBorders && headerFlags.none { it } &&
+                        alignment == PdfTableAlignment.LEFT && border?.width == .5f && tableBorders.keys == borderNames.toSet() &&
+                        tableBorders.values.all { it == border } && declarations.values.all { it.value("val") == "single" } &&
+                        styles.size == 2 && border in styles && styles.single { it != border }.width == .25f &&
+                        cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && exactPhysicalGrid &&
+                        rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                            cell.rowSpan == 1 && cell.columnSpan == 1 && cell.blocks.all { it is PdfParagraph }
+                        } }
+                    check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
+                        floatingColorEdges || floatingCompleteColorGrid ||
+                        mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
+                        legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
+                        fixedPercentageCellRules || legacyFineCellGrid ||
+                        fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
+                        completeBodyCellOutlines && !sparseBorders && border == null ||
+                        automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
+                        if (uniformEdgeWidth) "Independent cell-border colors require a qualified table grid"
+                        else "Mixed cell-border widths require a fixed flat body table with one solid color")
                 }
-                val styles = cellEdges.map { it.border }.distinct()
-                val uniformEdgeWidth = styles.map { it.width }.distinct().size == 1
-                // The shared border resolver can choose a winner for competing collinear strokes.
-                val flatBodyEdges = depth == 0 && !fields && !naturalWidths &&
-                    rows.all { row -> row.cells.all { cell ->
+                val count = headerFlags.takeWhile { it }.size
+                check(headerFlags.drop(count).none { it }, "Table headers must be leading rows")
+                source.current = regions.property("jc") ?: table
+                check(depth == 0 || alignment == PdfTableAlignment.LEFT || fixedNestedMargins, "Aligned nested Word tables are not yet qualified")
+                check(modernTableAlignment || alignment == PdfTableAlignment.LEFT || preferredTableWidth?.percent == null,
+                    "Legacy aligned percentage tables are not yet qualified")
+                val legacyRightCellStroke = if (!modernTableAlignment && alignment == PdfTableAlignment.RIGHT && customBorders &&
+                    depth == 0 && !fields && position == null && !automaticLayout && !regions.active && cellMargins != null &&
+                    borderLayers.isEmpty() && tableWidth?.value("type") == "dxa" && WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)) {
+                    rows.first().cells.first().borders?.right?.border?.takeIf { candidate ->
+                        rows.all { row -> row.cells.all { cell ->
+                            val edges = cell.borders
+                            edges != null && listOf(edges.top, edges.right, edges.bottom, edges.left).all { stroke ->
+                                stroke != null && stroke.border == candidate && stroke.lineStyle == PdfLineStyle.SOLID
+                            }
+                        } }
+                    }
+                } else null
+                check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders || legacyRightCellStroke != null,
+                    "Legacy right-aligned tables with custom cell borders are not yet qualified")
+                val declaredIndent = regions.indentation()
+                val indent = declaredIndent?.let { node ->
+                    WordNumericSpellings.tableIndentPoints(node) { origin, message -> source.current = origin; reject(message) }
+                } ?: 0f
+                // Word clamps negative indentation in nested tables without changing the source property.
+                val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
+                val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
+                    else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
+                val halfBorder = (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
+                val physicalIndent = when (alignment) {
+                    PdfTableAlignment.CENTER -> 0f
+                    PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f
+                    PdfTableAlignment.LEFT -> if (depth == 0 && !modernTableAlignment) {
+                        // Legacy Word distinguishes an omitted indent from an explicitly declared zero.
+                        if (declaredIndent == null) 0f else indent - (legacyFixedEdgePadding?.first ?: padding.left)
+                    } else effectiveIndent + halfBorder
+                }
+                val legacyOverflow = if (depth == 0 && !modernTableAlignment) when {
+                    alignment == PdfTableAlignment.RIGHT -> padding.right + halfBorder
+                    alignment == PdfTableAlignment.LEFT && declaredIndent != null && preferredTableWidth?.percent != null -> padding.right
+                    else -> 0f
+                } else 0f
+                val contentWidth = page.width - page.margins.left - page.margins.right
+                val savedWidth = widths.sum()
+                val savedGridOverhang = physicalIndent + savedWidth - contentWidth
+                val savedOverhangingGrid = automaticLayout && !naturalWidths && depth == 0 && !fields &&
+                    position == null && alignment == PdfTableAlignment.LEFT && modernTableAlignment &&
+                    physicalIndent < 0f && page.margins.left + physicalIndent >= 0f &&
+                    savedGridOverhang in .001f..page.margins.right &&
+                    preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true &&
+                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                        row.cells.all { it.rowSpan == 1 && it.blocks.all { block -> block is PdfParagraph } } &&
+                        row.cells.runningFold(0) { column, cell -> column + cell.columnSpan }.let { bounds ->
+                            bounds.last() == widths.size && row.cells.withIndex().all { (index, cell) ->
+                                val saved = widths.subList(bounds[index], bounds[index + 1]).sum()
+                                cell.preferredWidth?.points?.let { kotlin.math.abs(it - saved) <= .05f }
+                                    ?: (cell.columnSpan == widths.size && cell.preferredWidth == null)
+                            }
+                        }
+                    }
+                val fixedIndentedGrid = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
+                    position == null && !regions.active && alignment == PdfTableAlignment.LEFT && physicalIndent > 0f &&
+                    borderLayers.isEmpty() && !customBorders && widths.size in 2..8 &&
+                    savedGridOverhang in .001f..page.margins.right && preferredTableWidth?.points?.let {
+                        kotlin.math.abs(it - savedWidth) <= .01f
+                    } == true && exactPhysicalGrid
+                val hasProtectedSpan = rows.any { row -> row.cells.any { it.protectPreferredWidth && it.columnSpan > 1 } }
+                // For ordinary tabbed cells, the explicit point widths and matching grid give us a resolved
+                // width without estimating the intrinsic widths of the tab fields.
+                val fixedOverhangingGrid = savedOverhangingGrid && !hasProtectedSpan &&
+                    rows.any { row -> row.cells.any { cell ->
+                        cell.blocks.filterIsInstance<PdfParagraph>().any { paragraph ->
+                            val tabs = paragraph.runs.count { it is PdfTab }
+                            tabs > 1 || tabs == 1 && !paragraph.format.tabs?.stops.isNullOrEmpty()
+                        }
+                    } }
+                val savedHeadingAnchor = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
+                    position?.let(::marginTableAnchor) == true && headerCount == 0 && !regions.active &&
+                    alignment == PdfTableAlignment.LEFT && contentWidth - savedWidth in 0f..1f &&
+                    preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .01f } == true &&
+                    WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
+                val savedAnchoredWidth = savedHeadingAnchor || floatingCompleteColorGrid ||
+                    (centeredFloating || edgeAlignment != null || fixedBlankMarginTable) && automaticLayout && !naturalWidths &&
+                    (preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true ||
+                        (edgeAlignment == PdfTableAlignment.LEFT || fixedBlankMarginTable) && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") &&
+                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                        row.cells.size == widths.size && row.cells.withIndex().all { (col, cell) ->
+                            cell.columnSpan == 1 && cell.rowSpan == 1 &&
+                                cell.preferredWidth?.points?.let { kotlin.math.abs(it - widths[col]) <= .05f } == true &&
+                                cell.blocks.all { it is PdfParagraph }
+                        }
+                    }
+                val spareWidth = contentWidth - savedWidth
+                val wideCenteredAnchor = centeredFloating && spareWidth > 24f && spareWidth <= 72f
+                val centeredBeforeBreak = wideCenteredAnchor && blankFlowToPageBreak(table)
+                val centeredBesideBlankFlow = wideCenteredAnchor && !centeredBeforeBreak && !automaticLayout &&
+                    position.value("vertAnchor") == "text" && body.elements().dropWhile { it !== table }.drop(1).firstOrNull()?.let { next ->
+                        next.name == javax.xml.namespace.QName(word, "p") &&
+                            next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
+                    } == true
+                val centeredHalfOverhang = -spareWidth / 2f
+                val centeredOverhang = if (centeredFloating && centeredHalfOverhang > 0f && floatingOffset != null &&
+                    centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
+                        page.margins.right - physicalIndent - halfBorder) && (!automaticLayout || savedAnchoredWidth))
+                    centeredHalfOverhang + physicalIndent else 0f
+                val legacyAnchorOverflow = if (legacyRightAnchor) padding.right else 0f
+                val edgeOffset = when (edgeAlignment) {
+                    PdfTableAlignment.LEFT -> 0f
+                    PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow
+                    else -> null
+                }
+                if (position != null) {
+                    source.current = position
+                    val floating = bodyTableAnchors
+                    val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
+                        ranges.any { (_, blocks) -> table in blocks }
+                    val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
+                        (modernTableAlignment || legacyRightAnchor) && alignment == PdfTableAlignment.LEFT && indent == 0f
+                    if (edgeAlignment != null) {
+                        check(ordinaryBody, "A margin-aligned floating table requires ordinary body flow and a qualified compatibility mode")
+                        check(!legacyRightAnchor || !regions.active && (!customBorders || legacyOmittedAnchorBorders) && !sparseBorders &&
+                            position.value("tblpY") == "1" && overlap?.value("val") == "never",
+                            "A legacy right-aligned table requires an ordinary grid, zero vertical offset and nonoverlap")
+                        check(!automaticLayout || savedAnchoredWidth, "A margin-aligned floating table requires a fixed or resolved physical grid")
+                        val leftStroke = rows.maxOf { it.cells.firstOrNull()?.borders?.left?.border?.width ?: 0f }
+                        val rightStroke = rows.maxOf { it.cells.lastOrNull()?.borders?.right?.border?.width ?: 0f }
+                        check(page.margins.left + requireNotNull(edgeOffset) >= maxOf(halfBorder, leftStroke / 2f) &&
+                            page.margins.right >= legacyAnchorOverflow + maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
+                            "A margin-aligned floating table cannot extend beyond the physical page")
+                    }
+                    val widthFits = when {
+                        fixedBlankMarginTable -> spareWidth >= 24f
+                        floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
+                        edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
+                        edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
+                        centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || centeredBeforeBreak || centeredBesideBlankFlow
+                        floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
+                        floatingOffset == null -> spareWidth in 0f..0.25f
+                        else -> spareWidth >= 0f
+                    }
+                    val fixedWidth = (!automaticLayout || savedAnchoredWidth) &&
+                        (pageAnchored || fixedBlankMarginTable || position.value("leftFromText") == "180") && widthFits
+                    // No text can flow beside a nonoverlapping table that fills the column.
+                    val flatRows = rows.all { row -> row.cells.all { cell ->
                         cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
                     } }
-                val uniformWidths = bottomOnly && styles.all { it.width == tableBorders["bottom"]?.width }
-                val flatUniformWidth = flatBodyEdges && position == null && modernTableAlignment && uniformEdgeWidth
-                val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
-                val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
-                floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
-                    floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
-                    !regions.active && headerCount == 0 && exactPhysicalGrid && cellMargins != null &&
-                    tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
-                    position.value("tblpX") == null && edgeAlignment == null &&
-                    regions.indentation()?.value("w") in setOf(null, "0") &&
-                    rowNodes.none { it.one("tblPrEx") != null } && cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
-                    rows.all { it.exactHeight == null }
-                val fixedMixedSpanningEdges = bodyCellEdgeGrid && !automaticLayout && !naturalWidths && !hasRaisedCellBorders &&
-                    hasVerticalMerges && headerFlags.none { it } && continuations.isEmpty() && rowNodes.none { it.one("tblPrEx") != null } &&
-                    kotlin.math.abs(dimension(tableWidth) - widths.sum()) <= .01f &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1f } &&
-                    styles.map { it.color }.distinct().size <= 2 &&
-                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
-                        cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph }
-                    } } && WordTableWidths.matchesSavedTrailingOmissions(rowNodes, widths,
-                        allowCellBorders = true, allowVerticalContinuations = true)
-                // Equal-width single rules use the same color precedence on each overlapping grid segment.
-                val horizontalMergedColorEdges = uniformEdgeWidth && depth == 0 && !fields && !naturalWidths &&
-                    !automaticLayout && position == null && alignment == PdfTableAlignment.LEFT && !regions.active &&
-                    (modernTableAlignment || compatibilityModes.singleOrNull()?.value("val") == "14") &&
-                    !hasRaisedCellBorders && declarations.values.none { WordTableBorders.borderNumber(it) > 1 } &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && !hasVerticalMerges && headerFlags.none { it } &&
-                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
-                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
-                        row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } } }
-                // A full-width saved grid can keep its column boundaries when only horizontal rule widths differ.
-                savedFullWidthBorderGrid = border != null && !uniformEdgeWidth && automaticLayout && !naturalWidths &&
-                    modernTableAlignment && depth == 0 && !fields && position == null && !regions.active &&
-                    alignment == PdfTableAlignment.LEFT && preferredTableWidth?.percent == 100f &&
-                    resolvedTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .051f } == true &&
-                    !hasRaisedCellBorders && declarations.values.all { it.value("val") == "single" } &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
-                    styles.all { it.color == border.color && it.width in border.width..(2 * border.width) } &&
-                    headerFlags.none { it } && rows.size > 1 &&
-                    rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
-                    rows.all { row ->
-                        row.exactHeight == null && row.continuationParagraph == null && row.cells.isNotEmpty() && row.cells.all { cell ->
-                            cell.rowSpan <= 8 && cell.continuationSideBorders.isEmpty() && cell.blocks.all { it is PdfParagraph } &&
-                                cell.borders?.let { edges -> edges.left?.border == border && edges.right?.border == border &&
-                                    edges.top != null && edges.bottom != null } == true
-                        }
-                    } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths)
-                // Legacy Word retains the physical column widths when the table and every complete
-                // cell span have matching point preferences, even with automatic layout selected.
-                legacySavedMergedBorderGrid = legacyStoredLeftGrid && !naturalWidths && border?.width == .5f &&
-                    styles.size > 1 && !hasRaisedCellBorders && !rowExceptionBorders && !hasVerticalMerges && headerFlags.none { it } &&
-                    declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && styles.all { it.color == border.color && it.width in .5f..1.5f } &&
-                    rows.size > 1 && rows.any { row -> row.cells.any { it.columnSpan > 1 } } &&
-                    rows.all { it.exactHeight == null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true) &&
-                    tableWidth?.let { requested ->
-                        when (requested.value("type")) {
-                            "dxa" -> kotlin.math.abs(dimension(requested) - widths.sum()) < .01f && rows.all(WordTableBorders::allCellBordersVisible)
-                            "auto" -> !automaticLayout && requested.value("w") == "0" &&
-                                (rows.all(WordTableBorders::allCellBordersVisible) || WordTableBorders.hasSharedOutlineOnFinalRows(rows))
-                            else -> false
-                        }
+                    val singleMerge = widths.size == 1 && rows.size == 2 && rows.first().cells.singleOrNull()?.let { cell ->
+                        cell.rowSpan == 2 && cell.blocks.none { it is PdfTable } && rows.last().continuationParagraph != null
                     } == true
-                mergedMonoEdges = styles.size > 1 && styles.map { it.color }.distinct().size == 1 &&
-                    depth == 0 && !fields && !naturalWidths && border == null && (!sparseBorders || centeredMergedEdges) &&
-                    position == null && modernTableAlignment && alignment != PdfTableAlignment.RIGHT && continuations.isEmpty() &&
-                    (!hasVerticalMerges || headerFlags.none { it }) &&
-                    rows.any { row -> row.cells.any { it.columnSpan > 1 || it.rowSpan > 1 } } &&
-                    rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
-                        row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } } }
-                val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
-                    modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
-                val legacyMixedHorizontalRules = passiveLegacyInnerRules &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f }
-                val fixedPercentageCellRules = legacyFixedPercentageGrid && border == null &&
-                    !hasVerticalMerges && headerCount <= 1 && styles.map { it.color }.distinct().size == 1 &&
-                    rows.all { row -> row.cells.all { cell ->
-                        cell.borders?.let { edges ->
-                            edges.left == edges.right &&
-                                listOf(edges.left, edges.right, edges.top, edges.bottom).all {
-                                    it != null && it.lineStyle == PdfLineStyle.SOLID && it.border.width in 1f..3f
-                                }
-                        } == true
-                    } }
-                val legacyFineCellGrid = depth == 0 && !fields && !modernTableAlignment && layout == "fixed" &&
-                    position == null && !regions.active && !rowExceptionBorders && headerFlags.none { it } &&
-                    alignment == PdfTableAlignment.LEFT && border?.width == .5f && tableBorders.keys == borderNames.toSet() &&
-                    tableBorders.values.all { it == border } && declarations.values.all { it.value("val") == "single" } &&
-                    styles.size == 2 && border in styles && styles.single { it != border }.width == .25f &&
-                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && exactPhysicalGrid &&
-                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
-                        cell.rowSpan == 1 && cell.columnSpan == 1 && cell.blocks.all { it is PdfParagraph }
-                    } }
-                check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
-                    floatingColorEdges || floatingCompleteColorGrid ||
-                    mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
-                    legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
-                    fixedPercentageCellRules || legacyFineCellGrid ||
-                    fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
-                    completeBodyCellOutlines && !sparseBorders && border == null ||
-                    automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
-                    if (uniformEdgeWidth) "Independent cell-border colors require a qualified table grid"
-                    else "Mixed cell-border widths require a fixed flat body table with one solid color")
-            }
-            val count = headerFlags.takeWhile { it }.size
-            check(headerFlags.drop(count).none { it }, "Table headers must be leading rows")
-            source.current = regions.property("jc") ?: table
-            check(depth == 0 || alignment == PdfTableAlignment.LEFT || fixedNestedMargins, "Aligned nested Word tables are not yet qualified")
-            check(modernTableAlignment || alignment == PdfTableAlignment.LEFT || preferredTableWidth?.percent == null,
-                "Legacy aligned percentage tables are not yet qualified")
-            val legacyRightCellStroke = if (!modernTableAlignment && alignment == PdfTableAlignment.RIGHT && customBorders &&
-                depth == 0 && !fields && position == null && !automaticLayout && !regions.active && cellMargins != null &&
-                borderLayers.isEmpty() && tableWidth?.value("type") == "dxa" && WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)) {
-                rows.first().cells.first().borders?.right?.border?.takeIf { candidate ->
-                    rows.all { row -> row.cells.all { cell ->
-                        val edges = cell.borders
-                        edges != null && listOf(edges.top, edges.right, edges.bottom, edges.left).all { stroke ->
-                            stroke != null && stroke.border == candidate && stroke.lineStyle == PdfLineStyle.SOLID
-                        }
-                    } }
+                    val exactPercentage = automaticLayout && floatingOffset == null && preferredTableWidth?.percent == 100f &&
+                        spareWidth in 0f..1.001f && (flatRows || singleMerge)
+                    check(ordinaryBody && (fixedWidth || exactPercentage),
+                        if (floatingOffset == null) "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
+                        else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
+                    val otherObjects = !fixedBlankMarginTable && (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
+                        it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
+                    }
+                    val separateOffsets = floating.size > 1 && body.descendants().none {
+                        it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
+                    } && floating.all { anchor -> anchor.value("tblpX") != null || anchor.value("tblpXSpec") == "center" }
+                    check((floating.size == 1 || separateOffsets || sequentialMarginTables) && !otherObjects,
+                        "Overlapping body objects with text-relative tables are not qualified")
                 }
-            } else null
-            check(modernTableAlignment || alignment != PdfTableAlignment.RIGHT || !customBorders || legacyRightCellStroke != null,
-                "Legacy right-aligned tables with custom cell borders are not yet qualified")
-            val declaredIndent = regions.indentation()
-            val indent = declaredIndent?.let { node ->
-                WordNumericSpellings.tableIndentPoints(node) { origin, message -> source.current = origin; reject(message) }
-            } ?: 0f
-            // Word clamps negative indentation in nested tables without changing the source property.
-            val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
-            val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
-                else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
-            val halfBorder = (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
-            val physicalIndent = when (alignment) {
-                PdfTableAlignment.CENTER -> 0f
-                PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f
-                PdfTableAlignment.LEFT -> if (depth == 0 && !modernTableAlignment) {
-                    // Legacy Word distinguishes an omitted indent from an explicitly declared zero.
-                    if (declaredIndent == null) 0f else indent - (legacyFixedEdgePadding?.first ?: padding.left)
-                } else effectiveIndent + halfBorder
-            }
-            val legacyOverflow = if (depth == 0 && !modernTableAlignment) when {
-                alignment == PdfTableAlignment.RIGHT -> padding.right + halfBorder
-                alignment == PdfTableAlignment.LEFT && declaredIndent != null && preferredTableWidth?.percent != null -> padding.right
-                else -> 0f
-            } else 0f
-            val contentWidth = page.width - page.margins.left - page.margins.right
-            val savedWidth = widths.sum()
-            val savedGridOverhang = physicalIndent + savedWidth - contentWidth
-            val savedOverhangingGrid = automaticLayout && !naturalWidths && depth == 0 && !fields &&
-                position == null && alignment == PdfTableAlignment.LEFT && modernTableAlignment &&
-                physicalIndent < 0f && page.margins.left + physicalIndent >= 0f &&
-                savedGridOverhang in .001f..page.margins.right &&
-                preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true &&
-                rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
-                    row.cells.all { it.rowSpan == 1 && it.blocks.all { block -> block is PdfParagraph } } &&
-                    row.cells.runningFold(0) { column, cell -> column + cell.columnSpan }.let { bounds ->
-                        bounds.last() == widths.size && row.cells.withIndex().all { (index, cell) ->
-                            val saved = widths.subList(bounds[index], bounds[index + 1]).sum()
-                            cell.preferredWidth?.points?.let { kotlin.math.abs(it - saved) <= .05f }
-                                ?: (cell.columnSpan == widths.size && cell.preferredWidth == null)
+                val fixedOffset = when (alignment) {
+                    PdfTableAlignment.LEFT -> physicalIndent
+                    PdfTableAlignment.CENTER -> (contentWidth - widths.sum()) / 2 + physicalIndent
+                    PdfTableAlignment.RIGHT -> contentWidth - widths.sum() - halfBorder + physicalIndent
+                }
+                val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
+                // A fixed page-band table may enter the right margin. Physical page bounds still apply.
+                val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid || centeredMergedEdges ||
+                    savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null || floatingCompleteColorGrid
+                if (overwidePercent != null) {
+                    source.current = tableWidth
+                    check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
+                        "An overwide table cannot extend beyond the physical page")
+                }
+                val fixedOverflow = when {
+                    centeredOverhang > 0f -> centeredOverhang
+                    edgeOffset != null -> legacyAnchorOverflow
+                    depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
+                        (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)
+                    else -> 0f
+                }
+                val savedCompoundTableWidth = savedWidth.takeIf {
+                    compoundTable && automaticLayout && !naturalWidths && tableWidth?.value("type") == "auto" &&
+                        tableWidth.value("w") == "0" && rows.all { row ->
+                            var column = 0
+                            row.cells.all { cell ->
+                                val end = column + cell.columnSpan
+                                val width = widths.subList(column, end).sum()
+                                column = end
+                                cell.preferredWidth?.points?.let { preferred -> kotlin.math.abs(preferred - width) <= .01f } == true
+                            }
+                        }
+                }
+                val finalTableWidth = if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
+                    centeredMergedEdges && automaticLayout && mergedMonoEdges ||
+                    centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
+                else tableWidthFloor?.let { minimum ->
+                    PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))
+                } ?: resolvedTableWidth ?: savedCompoundTableWidth?.let(PdfPreferredWidth::points)
+                val positionedIndent = edgeOffset ?: (physicalIndent + (floatingMarginOffset
+                    ?: if (centeredFloating) (contentWidth - savedWidth) / 2f else 0f))
+                // An explicitly bordered complete column retains its saved width when Word places it
+                // inside the physical page but beyond the text margin.
+                val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
+                val savedGridOverflow = if (fixedIndentedGrid || savedOverhangingGrid &&
+                    (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
+                val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
+                    savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
+                val centeredBandOverflow = if (reverseBandGrid) maxOf(0f, (savedWidth - contentWidth) / 2f) else 0f
+                if (centeredBandOverflow > 0f) {
+                    source.current = requireNotNull(visualDirection)
+                    val leftStroke = rows.single().cells.first().borders?.left?.border?.width ?: border?.width ?: 0f
+                    val rightStroke = rows.single().cells.last().borders?.right?.border?.width ?: border?.width ?: 0f
+                    check(centeredBandOverflow + leftStroke / 2f <= page.margins.left + .001f &&
+                        centeredBandOverflow + rightStroke / 2f <= page.margins.right + .001f,
+                        "The centered right-to-left page-band table exceeds the physical page")
+                }
+                val layoutRows = if (savedFullWidthBorderGrid) {
+                    val defaultWidth = requireNotNull(border).width
+                    val bottomWidths = FloatArray(rows.size) { defaultWidth }
+                    rows.forEachIndexed { index, row ->
+                        for (cell in row.cells) {
+                            val lastRow = index + cell.rowSpan - 1
+                            bottomWidths[lastRow] = maxOf(bottomWidths[lastRow], cell.borders?.bottom?.border?.width ?: defaultWidth)
                         }
                     }
-                }
-            val fixedIndentedGrid = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
-                position == null && !regions.active && alignment == PdfTableAlignment.LEFT && physicalIndent > 0f &&
-                borderLayers.isEmpty() && !customBorders && widths.size in 2..8 &&
-                savedGridOverhang in .001f..page.margins.right && preferredTableWidth?.points?.let {
-                    kotlin.math.abs(it - savedWidth) <= .01f
-                } == true && exactPhysicalGrid
-            val hasProtectedSpan = rows.any { row -> row.cells.any { it.protectPreferredWidth && it.columnSpan > 1 } }
-            // For ordinary tabbed cells, the explicit point widths and matching grid give us a resolved
-            // width without estimating the intrinsic widths of the tab fields.
-            val fixedOverhangingGrid = savedOverhangingGrid && !hasProtectedSpan &&
-                rows.any { row -> row.cells.any { cell ->
-                    cell.blocks.filterIsInstance<PdfParagraph>().any { paragraph ->
-                        val tabs = paragraph.runs.count { it is PdfTab }
-                        tabs > 1 || tabs == 1 && !paragraph.format.tabs?.stops.isNullOrEmpty()
+                    rows.mapIndexed { index, row ->
+                        val floor = row.minimumHeight
+                        val topWidth = row.cells.maxOf { it.borders?.top?.border?.width ?: defaultWidth }
+                        val previousBottom = bottomWidths.getOrNull(index - 1)
+                        // The Word row minimum includes the winning stroke shared with the previous row.
+                        if (floor != null && previousBottom != null && previousBottom > topWidth) {
+                            source.current = rowNodes[index].one("trPr")?.one("trHeight") ?: rowNodes[index]
+                            val height = floor + (previousBottom - topWidth)
+                            check(height <= 14_400f, "Minimum row height exceeds the physical layout limit")
+                            PdfTableRow(row.cells, row.allowSplit, row.splitOversized, height)
+                        } else row
                     }
-                } }
-            val savedHeadingAnchor = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
-                position?.let(::marginTableAnchor) == true && headerCount == 0 && !regions.active &&
-                alignment == PdfTableAlignment.LEFT && contentWidth - savedWidth in 0f..1f &&
-                preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .01f } == true &&
-                WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
-            val savedAnchoredWidth = savedHeadingAnchor || floatingCompleteColorGrid ||
-                (centeredFloating || edgeAlignment != null || fixedBlankMarginTable) && automaticLayout && !naturalWidths &&
-                (preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true ||
-                    (edgeAlignment == PdfTableAlignment.LEFT || fixedBlankMarginTable) && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") &&
-                rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
-                    row.cells.size == widths.size && row.cells.withIndex().all { (col, cell) ->
-                        cell.columnSpan == 1 && cell.rowSpan == 1 &&
-                            cell.preferredWidth?.points?.let { kotlin.math.abs(it - widths[col]) <= .05f } == true &&
-                            cell.blocks.all { it is PdfParagraph }
-                    }
+                } else rows
+                // These cells already carry their effective strokes, including explicitly absent shared edges.
+                val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
+                val sideClearance = position?.value("leftFromText")?.toIntOrNull()?.div(20f)?.takeIf { clearance ->
+                    floatingMarginOffset != null && positionedIndent > clearance && positionedIndent + savedWidth + clearance >= contentWidth
                 }
-            val spareWidth = contentWidth - savedWidth
-            val wideCenteredAnchor = centeredFloating && spareWidth > 24f && spareWidth <= 72f
-            val centeredBeforeBreak = wideCenteredAnchor && blankFlowToPageBreak(table)
-            val centeredBesideBlankFlow = wideCenteredAnchor && !centeredBeforeBreak && !automaticLayout &&
-                position.value("vertAnchor") == "text" && body.elements().dropWhile { it !== table }.drop(1).firstOrNull()?.let { next ->
-                    next.name == javax.xml.namespace.QName(word, "p") &&
-                        next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
-                } == true
-            val centeredHalfOverhang = -spareWidth / 2f
-            val centeredOverhang = if (centeredFloating && centeredHalfOverhang > 0f && floatingOffset != null &&
-                centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
-                    page.margins.right - physicalIndent - halfBorder) && (!automaticLayout || savedAnchoredWidth))
-                centeredHalfOverhang + physicalIndent else 0f
-            val legacyAnchorOverflow = if (legacyRightAnchor) padding.right else 0f
-            val edgeOffset = when (edgeAlignment) {
-                PdfTableAlignment.LEFT -> 0f
-                PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow
-                else -> null
-            }
-            if (position != null) {
-                source.current = position
-                val floating = bodyTableAnchors
-                val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
-                    ranges.any { (_, blocks) -> table in blocks }
-                val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
-                    (modernTableAlignment || legacyRightAnchor) && alignment == PdfTableAlignment.LEFT && indent == 0f
-                if (edgeAlignment != null) {
-                    check(ordinaryBody, "A margin-aligned floating table requires ordinary body flow and a qualified compatibility mode")
-                    check(!legacyRightAnchor || !regions.active && (!customBorders || legacyOmittedAnchorBorders) && !sparseBorders &&
-                        position.value("tblpY") == "1" && overlap?.value("val") == "never",
-                        "A legacy right-aligned table requires an ordinary grid, zero vertical offset and nonoverlap")
-                    check(!automaticLayout || savedAnchoredWidth, "A margin-aligned floating table requires a fixed or resolved physical grid")
-                    val leftStroke = rows.maxOf { it.cells.firstOrNull()?.borders?.left?.border?.width ?: 0f }
-                    val rightStroke = rows.maxOf { it.cells.lastOrNull()?.borders?.right?.border?.width ?: 0f }
-                    check(page.margins.left + requireNotNull(edgeOffset) >= maxOf(halfBorder, leftStroke / 2f) &&
-                        page.margins.right >= legacyAnchorOverflow + maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
-                        "A margin-aligned floating table cannot extend beyond the physical page")
-                }
-                val widthFits = when {
-                    fixedBlankMarginTable -> spareWidth >= 24f
-                    floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
-                    edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
-                    edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
-                    centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || centeredBeforeBreak || centeredBesideBlankFlow
-                    floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
-                    floatingOffset == null -> spareWidth in 0f..0.25f
-                    else -> spareWidth >= 0f
-                }
-                val fixedWidth = (!automaticLayout || savedAnchoredWidth) &&
-                    (pageAnchored || fixedBlankMarginTable || position.value("leftFromText") == "180") && widthFits
-                // No text can flow beside a nonoverlapping table that fills the column.
-                val flatRows = rows.all { row -> row.cells.all { cell ->
-                    cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
-                } }
-                val singleMerge = widths.size == 1 && rows.size == 2 && rows.first().cells.singleOrNull()?.let { cell ->
-                    cell.rowSpan == 2 && cell.blocks.none { it is PdfTable } && rows.last().continuationParagraph != null
-                } == true
-                val exactPercentage = automaticLayout && floatingOffset == null && preferredTableWidth?.percent == 100f &&
-                    spareWidth in 0f..1.001f && (flatRows || singleMerge)
-                check(ordinaryBody && (fixedWidth || exactPercentage),
-                    if (floatingOffset == null) "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
-                    else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
-                val otherObjects = !fixedBlankMarginTable && (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
-                    it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
-                }
-                val separateOffsets = floating.size > 1 && body.descendants().none {
-                    it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
-                } && floating.all { anchor -> anchor.value("tblpX") != null || anchor.value("tblpXSpec") == "center" }
-                check((floating.size == 1 || separateOffsets || sequentialMarginTables) && !otherObjects,
-                    "Overlapping body objects with text-relative tables are not qualified")
-            }
-            val fixedOffset = when (alignment) {
-                PdfTableAlignment.LEFT -> physicalIndent
-                PdfTableAlignment.CENTER -> (contentWidth - widths.sum()) / 2 + physicalIndent
-                PdfTableAlignment.RIGHT -> contentWidth - widths.sum() - halfBorder + physicalIndent
-            }
-            val fixedPageBandWidth = fields && modernTableAlignment && alignment == PdfTableAlignment.LEFT
-            // A fixed page-band table may enter the right margin. Physical page bounds still apply.
-            val fixedWidthGeometry = !automaticLayout || automaticOmissionGrid || legacyBorderlessOmissionGrid || automaticShortSpanGrid || centeredMergedEdges ||
-                savedFullWidthBorderGrid || legacyAutomaticOutline || legacySavedMergedBorderGrid || overwidePercent != null || floatingCompleteColorGrid
-            if (overwidePercent != null) {
-                source.current = tableWidth
-                check(page.margins.left + fixedOffset >= -.001f && savedGridOverhang <= page.margins.right + .001f,
-                    "An overwide table cannot extend beyond the physical page")
-            }
-            val fixedOverflow = when {
-                centeredOverhang > 0f -> centeredOverhang
-                edgeOffset != null -> legacyAnchorOverflow
-                depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
-                    (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)
-                else -> 0f
-            }
-            val savedCompoundTableWidth = savedWidth.takeIf {
-                compoundTable && automaticLayout && !naturalWidths && tableWidth?.value("type") == "auto" &&
-                    tableWidth.value("w") == "0" && rows.all { row ->
-                        var column = 0
-                        row.cells.all { cell ->
-                            val end = column + cell.columnSpan
-                            val width = widths.subList(column, end).sum()
-                            column = end
-                            cell.preferredWidth?.points?.let { preferred -> kotlin.math.abs(preferred - width) <= .01f } == true
+                return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
+                    when {
+                        naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
+                        automaticLayout && overwidePercent == null && !singleBandRule && !savedAnchoredWidth &&
+                            !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline &&
+                            !legacySavedMergedBorderGrid && !legacyStyledPercentageGrid ->
+                            PdfTableWidthPolicy.AUTO_FIT
+                        else -> PdfTableWidthPolicy.FIXED
+                    },
+                    preferredWidth = finalTableWidth)
+                        .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow, centeredBandOverflow))
+                        .withAlignment(alignment)
+                        // Until the anchor starts, Word can retain body content above the wide centered table.
+                        .let { result ->
+                            if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
+                            else result.withTextRelativeTopOffset(floatingOffset,
+                                centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
+                                .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
+                                .withSideAnchorClearance(sideClearance)
                         }
-                    }
             }
-            val finalTableWidth = if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
-                centeredMergedEdges && automaticLayout && mergedMonoEdges ||
-                centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
-            else tableWidthFloor?.let { minimum ->
-                PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))
-            } ?: resolvedTableWidth ?: savedCompoundTableWidth?.let(PdfPreferredWidth::points)
-            val positionedIndent = edgeOffset ?: (physicalIndent + (floatingMarginOffset
-                ?: if (centeredFloating) (contentWidth - savedWidth) / 2f else 0f))
-            // An explicitly bordered complete column retains its saved width when Word places it
-            // inside the physical page but beyond the text margin.
-            val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
-            val savedGridOverflow = if (fixedIndentedGrid || savedOverhangingGrid &&
-                (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
-            val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
-                savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
-            val centeredBandOverflow = if (reverseBandGrid) maxOf(0f, (savedWidth - contentWidth) / 2f) else 0f
-            if (centeredBandOverflow > 0f) {
-                source.current = requireNotNull(visualDirection)
-                val leftStroke = rows.single().cells.first().borders?.left?.border?.width ?: border?.width ?: 0f
-                val rightStroke = rows.single().cells.last().borders?.right?.border?.width ?: border?.width ?: 0f
-                check(centeredBandOverflow + leftStroke / 2f <= page.margins.left + .001f &&
-                    centeredBandOverflow + rightStroke / 2f <= page.margins.right + .001f,
-                    "The centered right-to-left page-band table exceeds the physical page")
-            }
-            val layoutRows = if (savedFullWidthBorderGrid) {
-                val defaultWidth = requireNotNull(border).width
-                val bottomWidths = FloatArray(rows.size) { defaultWidth }
-                rows.forEachIndexed { index, row ->
-                    for (cell in row.cells) {
-                        val lastRow = index + cell.rowSpan - 1
-                        bottomWidths[lastRow] = maxOf(bottomWidths[lastRow], cell.borders?.bottom?.border?.width ?: defaultWidth)
-                    }
-                }
-                rows.mapIndexed { index, row ->
-                    val floor = row.minimumHeight
-                    val topWidth = row.cells.maxOf { it.borders?.top?.border?.width ?: defaultWidth }
-                    val previousBottom = bottomWidths.getOrNull(index - 1)
-                    // The Word row minimum includes the winning stroke shared with the previous row.
-                    if (floor != null && previousBottom != null && previousBottom > topWidth) {
-                        source.current = rowNodes[index].one("trPr")?.one("trHeight") ?: rowNodes[index]
-                        val height = floor + (previousBottom - topWidth)
-                        check(height <= 14_400f, "Minimum row height exceeds the physical layout limit")
-                        PdfTableRow(row.cells, row.allowSplit, row.splitOversized, height)
-                    } else row
-                }
-            } else rows
-            // These cells already carry their effective strokes, including explicitly absent shared edges.
-            val defaultBorder = border.takeUnless { compoundTable || doubleTableBorder != null || legacySavedMergedBorderGrid }
-            val sideClearance = position?.value("leftFromText")?.toIntOrNull()?.div(20f)?.takeIf { clearance ->
-                floatingMarginOffset != null && positionedIndent > clearance && positionedIndent + savedWidth + clearance >= contentWidth
-            }
-            return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
-                when {
-                    naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
-                    automaticLayout && overwidePercent == null && !singleBandRule && !savedAnchoredWidth &&
-                        !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline &&
-                        !legacySavedMergedBorderGrid && !legacyStyledPercentageGrid ->
-                        PdfTableWidthPolicy.AUTO_FIT
-                    else -> PdfTableWidthPolicy.FIXED
-                },
-                preferredWidth = finalTableWidth)
-                    .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow, centeredBandOverflow))
-                    .withAlignment(alignment)
-                    // Until the anchor starts, Word can retain body content above the wide centered table.
-                    .let { result ->
-                        if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
-                        else result.withTextRelativeTopOffset(floatingOffset,
-                            centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
-                            .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
-                            .withSideAnchorClearance(sideClearance)
-                    }
+
+            return finishTable()
         }
 
         fun readBox(pict: XmlElement, partRelations: Map<String, String>, fields: Boolean = false): PdfTextBox {

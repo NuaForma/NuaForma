@@ -87,7 +87,8 @@ class CoverageInventoryTest(unittest.TestCase):
             report = root / check_coverage.REPORT
             report.parent.mkdir(parents=True)
             template = (f'<report><package><class name="{check_coverage.NATIVE_DOCX_READER}">'
-                        '<counter type="LINE" covered="{covered}" missed="2"/></class></package>'
+                        '<method name="readDocument"><counter type="LINE" covered="{covered}" missed="2"/></method>'
+                        '<counter type="LINE" covered="1" missed="2"/></class></package>'
                         '<counter type="LINE" covered="1" missed="2"/></report>')
             with patch.object(check_coverage, "MODULES", ("module",)):
                 report.write_text(template.format(covered=0))

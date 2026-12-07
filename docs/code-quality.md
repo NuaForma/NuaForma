@@ -20,7 +20,7 @@ The report merges execution data from all existing module JVM test suites agains
 
 JaCoCo measures JVM execution in those Gradle test processes, not browser JavaScript, Python helpers, independent consumers or sandboxed renderer/validator child JVMs. Do not propagate the test agent into isolated children, change sandbox rules or interpret unmeasured child execution as a failed runtime test. Run Playground JavaScript checks separately. Coverage percentages and static findings are useful signals, not proof of security, behavioral correctness or document fidelity.
 
-The inventory check requires recorded execution for `NativeDocxReader`. Its integration tests can pass even when JaCoCo cannot instrument the class, for example when instrumentation pushes a large method beyond the JVM method-size limit.
+The inventory check requires recorded execution in `NativeDocxReader.readDocument`. Its integration tests can pass even when JaCoCo cannot instrument the class, for example when instrumentation pushes a large method beyond the JVM method-size limit. The document reader completes table construction in a separate method to leave space for the coverage probes.
 
 ## GitHub Actions
 
