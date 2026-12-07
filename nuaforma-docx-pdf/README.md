@@ -171,6 +171,8 @@ Negative Word top and bottom margins fix the corresponding body edge at their ab
 
 A header/footer without printed content may be omitted when its saved distance leaves no usable band inside the margin. This applies only to plain blank paragraphs without borders, line decorations, anchored images, lists, fields, destinations or outline roles. Visible content and decorated whitespace still require valid band geometry; they are never dropped to make conversion succeed. Bands with valid geometry retain their existing behavior.
 
+For ordinary body flow, a first-page or even-page header or footer reserves space only on pages that print that band. Other pages use their own measured bands and the section margins.
+
 Numbering definitions may retain validated list-gallery template codes, tentative-level flags and positive decimal durable instance identifiers. Those authoring attributes are excluded without changing the existing list rules. Explicitly disabled `restartNumberingAfterBreak` is accepted; enabled section-dependent numbering restarts remain unsupported. Actual numbering formats, levels, counters, style links and printed formatting still pass the existing strict reader.
 
 Known paragraph revision/collaboration identifiers are removed from the print copy, including those retained on note separators. Unused complex-script size/bold/italic properties are excluded only when the existing document-wide script check finds no complex text or forced complex-script use; malformed fallback properties still reject. Actual complex-script formatting keeps the existing strict checks.

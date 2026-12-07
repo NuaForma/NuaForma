@@ -9,7 +9,7 @@ internal object ImageFlow {
 
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
-                  sideFrame: PdfTextBox? = null): Float {
+                  sideFrame: PdfTextBox? = null, pageGeometry: ((Int) -> PdfPage)? = null): Float {
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
@@ -28,7 +28,6 @@ internal object ImageFlow {
         if (p.background != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds beside floating images are not qualified")
         val clean = p.copy(spaceBefore = 0f, spaceAfter = 0f, anchoredImages = emptyList(), borders = null, lines = emptyList())
         val width = page.width - page.margins.left - page.margins.right
-        val bottom = page.height - page.margins.bottom
         val base = FlowLayouter.paragraph(clean, width, measurer)
         val height = base.lineHeight
         if (base.heights.any { it != height })
@@ -40,22 +39,34 @@ internal object ImageFlow {
         val required = maxOf(height * minimumLines, p.anchoredImages.filter { it.anchor == PdfBoxAnchor.PARAGRAPH }.maxOfOrNull {
             it.top + it.image.height + it.distances.bottom + if (it.wrap == PdfImageWrap.TOP_BOTTOM) height * minimumLines else 0f
         } ?: 0f)
-        if (required > bottom - page.margins.top + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
         var frameOrigin = initialTop
         val fittedFrame = sideFrame?.takeIf { it.autoFit == PdfTextBoxAutoFit.HEIGHT }
             ?.let { BoxLayouter.layout(it, page, page.margins.top, measurer) }
         val frameExtent = sideFrame?.let { it.top + (fittedFrame?.box?.height ?: it.height) + it.wrapPadding.bottom } ?: 0f
-        if (frameExtent > bottom - page.margins.top + .001f)
-            fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
-        if (start + required > bottom + .001f || frameOrigin + frameExtent > bottom + .001f) {
-            anchorPage++
-            start = page.margins.top
-            frameOrigin = start
+        fun checkPage(index: Int) { if (index >= budget) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded") }
+        fun geometry(index: Int): PdfPage {
+            checkPage(index)
+            return pageGeometry?.invoke(index) ?: page
         }
 
-        fun checkPage(index: Int) { if (index >= budget) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded") }
-
-        checkPage(anchorPage)
+        val initialBottom = page.height - page.margins.bottom
+        if (pageGeometry == null) {
+            val capacity = initialBottom - page.margins.top
+            if (required > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
+            if (frameExtent > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+        }
+        var anchorGeometry = page
+        if (start + required > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
+            anchorPage++
+            anchorGeometry = geometry(anchorPage)
+            start = anchorGeometry.margins.top
+            frameOrigin = start
+        }
+        val bottom = anchorGeometry.height - anchorGeometry.margins.bottom
+        if (start + required > bottom + .001f)
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
+        if (frameOrigin + frameExtent > bottom + .001f)
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         val placements = p.anchoredImages.map { anchor ->
             val y = anchor.top + if (anchor.anchor == PdfBoxAnchor.PARAGRAPH) start else 0f
             val outside = anchor.left < -.001f || anchor.left + anchor.image.width > page.width + .001f ||
@@ -89,8 +100,8 @@ internal object ImageFlow {
             preceding += image
         }
         val frame = sideFrame?.let {
-            if (fittedFrame != null && frameOrigin == page.margins.top) fittedFrame
-            else BoxLayouter.layout(it, page, frameOrigin, measurer)
+            if (fittedFrame != null && anchorGeometry == page && frameOrigin == page.margins.top) fittedFrame
+            else BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer)
         }
         val frameExclusion = frame?.let {
             val bounds = it.paintBounds()
@@ -119,11 +130,16 @@ internal object ImageFlow {
                 if (slots.size >= 100_001) fail(PdfFailureCode.RESOURCE_LIMIT, "Wrapped line budget exceeded")
                 var number = slots.lastOrNull()?.page ?: anchorPage
                 var y = slots.lastOrNull()?.let { it.top + height } ?: start
-                if (slots.size in forced) { number++; y = page.margins.top }
+                if (slots.size in forced) { number++; y = geometry(number).margins.top }
                 while (true) {
                     PageLayouter.checkCancellation()
-                    if (y + height > bottom + .001f) { number++; y = page.margins.top }
-                    checkPage(number)
+                    val geometry = geometry(number)
+                    if (y + height > geometry.height - geometry.margins.bottom + .001f) {
+                        if (y == geometry.margins.top) fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped line cannot fit a fresh page")
+                        number++
+                        y = geometry(number).margins.top
+                        continue
+                    }
                     val active = local[number].orEmpty().filter { y < it.bottom - .001f && y + height > it.top + .001f }
                     var regions = listOf(page.margins.left to page.width - page.margins.right)
                     for (area in active) {

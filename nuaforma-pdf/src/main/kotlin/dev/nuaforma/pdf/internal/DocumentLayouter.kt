@@ -11,7 +11,8 @@ internal data class DocumentLayout(
 
 /** Body pagination and page-band resolution shared by ordinary and iterated documents. */
 internal object DocumentLayouter {
-    private data class Pass(val layout: DocumentLayout, val sequences: List<Triple<Int, Int, Int>>)
+    private data class Pass(val layout: DocumentLayout, val sequences: List<Triple<Int, Int, Int>>,
+                            val pageSpecificBands: List<Boolean>)
 
     fun plain(document: PdfDocument, measurer: TextMeasurer, control: PdfRenderControl): DocumentLayout {
         if (document.pageSequences.none { sequence -> sequence.flow?.bands.orEmpty().any { it.reserveContentSpace } })
@@ -21,8 +22,11 @@ internal object DocumentLayouter {
             control.checkActive()
             val actual = plainPass(document, measurer, control, estimate)
             val stable = document.pageSequences.indices.all { index ->
-                val (offset, _, start) = actual.sequences[index]
-                PageBandReservation.page(document.pageSequences[index], index, start, actual.layout, measurer) == actual.layout.pages[offset].page
+                val (offset, count, start) = actual.sequences[index]
+                val sequence = document.pageSequences[index]
+                if (actual.pageSpecificBands[index]) (0 until count).all { local ->
+                    PageBandReservation.page(sequence, index, start, actual.layout, measurer, local) == actual.layout.pages[offset + local].page
+                } else PageBandReservation.page(sequence, index, start, actual.layout, measurer) == actual.layout.pages[offset].page
             }
             if (stable) return decorate(actual, document, measurer)
             estimate = actual.layout
@@ -35,6 +39,7 @@ internal object DocumentLayouter {
         val displayNumbers = mutableListOf<Int>()
         val displayLabels = mutableListOf<String>()
         val sequences = mutableListOf<Triple<Int, Int, Int>>()
+        val pageSpecificBands = mutableListOf<Boolean>()
         var next = 1
         for ((sequenceIndex, sequence) in document.pageSequences.withIndex()) {
             control.checkActive()
@@ -46,8 +51,18 @@ internal object DocumentLayouter {
             }
             val remaining = document.maxPages - layouts.size
             if (remaining <= 0) limit("Document page budget exceeded")
-            val page = PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer)
             val notes = NoteResolver.forPageSequence(document, sequence)
+            val specific = notes.isEmpty() && sequence.flow?.let { flow ->
+                (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }
+            } == true
+            val geometry: ((Int) -> PdfPage)? = if (specific) {
+                val measured = mutableMapOf<Int, PdfPage>()
+                val forPage: (Int) -> PdfPage = { local -> measured.getOrPut(local) {
+                    PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer, local)
+                } }
+                forPage
+            } else null
+            val page = geometry?.invoke(0) ?: PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer)
             sequence.blocks.filterIsInstance<PdfParagraph>().forEach {
                 ParagraphBounds.check(it, page, allowFlowRightOverhang = sequence.flow != null && notes.isEmpty())
             }
@@ -57,17 +72,18 @@ internal object DocumentLayouter {
             val pages = when {
                 notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
-                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom)
+                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom, geometry)
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
+            pageSpecificBands += specific
             layouts += pages
             displayNumbers += pages.indices.map { start + it }
             displayLabels += pages.indices.map { sequence.numbering.label(start + it) }
             next = start + pages.size
         }
         return Pass(DocumentLayout(layouts, displayNumbers, displayLabels,
-            sequenceCounts = sequences.withIndex().associate { (index, entry) -> "sequence$index" to entry.second }), sequences)
+            sequenceCounts = sequences.withIndex().associate { (index, entry) -> "sequence$index" to entry.second }), sequences, pageSpecificBands)
     }
 
     private fun decorate(pass: Pass, document: PdfDocument, measurer: TextMeasurer): DocumentLayout {

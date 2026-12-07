@@ -502,7 +502,7 @@ class WordFloatingBandsTest {
             "<wp14:pctWidth>0</wp14:pctWidth>" to "<wp14:pctWidth>100001</wp14:pctWidth>",
             "<wp14:pctHeight>0</wp14:pctHeight>" to "<wp14:pctHeight>-1</wp14:pctHeight>",
             "relativeFrom=\"margin\"><wp14:pctWidth>" to "relativeFrom=\"unknown\"><wp14:pctWidth>",
-            "<wp:wrapNone/>" to "<wp:wrapSquare wrapText=\"bothSides\"/>")) {
+            "<wp:wrapNone/>" to "<wp:wrapSquare wrapText=\"largest\"/>")) {
             val entries = parts(source("a4"))
             entries["word/footer1.xml"] = entries.getValue("word/footer1.xml").decodeToString().replace(old, replacement).toByteArray()
             assertThrows(NativeDocxReadException::class.java) { NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)) }
