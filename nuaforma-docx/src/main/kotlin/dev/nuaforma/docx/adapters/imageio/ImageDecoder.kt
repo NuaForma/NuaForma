@@ -10,6 +10,7 @@ import java.awt.image.ColorConvertOp
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.function.IntUnaryOperator
 import java.util.zip.CRC32
 import javax.imageio.ImageIO
 import javax.imageio.IIOImage
@@ -21,9 +22,10 @@ internal object ImageDecoder {
     class Decoded(val bytes: ByteArray, val width: Int, val height: Int)
 
     fun decode(bytes: ByteArray, context: ContentPipeContext, reserve: (Int, Int) -> Unit): Decoded =
-        decode(bytes, context, false, reserve)
+        decode(bytes, context, false, reserve = reserve)
 
-    fun decode(bytes: ByteArray, context: ContentPipeContext, cmykForPrint: Boolean, reserve: (Int, Int) -> Unit): Decoded {
+    fun decode(bytes: ByteArray, context: ContentPipeContext, cmykForPrint: Boolean,
+               transformRgb: IntUnaryOperator? = null, reserve: (Int, Int) -> Unit): Decoded {
         try {
             val format = if (bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(PNG)) "png"
                 else if (bytes.size >= 4 && bytes[0] == (-1).toByte() && bytes[1] == 0xd8.toByte()) "jpeg" else invalid()
@@ -59,6 +61,12 @@ internal object ImageDecoder {
                                 for (y in 0 until height) {
                                     context.checkActive()
                                     image.getRGB(0, y, width, 1, row, 0, width)
+                                    if (transformRgb != null) {
+                                        for (i in row.indices) {
+                                            val color = row[i]
+                                            row[i] = (color and -0x1000000) or (transformRgb.applyAsInt(color and 0xffffff) and 0xffffff)
+                                        }
+                                    }
                                     normalized.setRGB(0, y, width, 1, row, 0, width)
                                 }
                             }

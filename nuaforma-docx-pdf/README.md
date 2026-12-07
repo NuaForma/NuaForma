@@ -324,6 +324,8 @@ Fixed unwrapped page-band pictures may retain their visible portion when a physi
 
 An empty DrawingML picture stretch uses the full destination rectangle, like an explicit empty `fillRect`. Missing or repeated stretch elements and inset fill rectangles remain outside the qualified picture profile.
 
+An embedded PNG or JPEG can carry one DrawingML duotone. The renderer maps the source luminance to the two sRGB, black/white preset, or document theme colors, preserving transparency. Qualified theme colors can apply a tint followed by saturation modulation. [Office duotone behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/c4fb5e6e-431f-4152-91d2-3b48831d77af)
+
 A picture whose stored transform qualifies for aspect fitting retains its source crop. The fitted size stays within the original inline allocation.
 
 A terminal cell preference within the qualified downward rounding tolerance retains the saved fixed-table grid.

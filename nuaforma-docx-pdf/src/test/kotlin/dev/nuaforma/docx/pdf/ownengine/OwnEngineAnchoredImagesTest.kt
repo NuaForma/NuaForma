@@ -47,6 +47,25 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `an embedded picture duotone enters the shared renderer as recolored pixels`() {
+        val original = OwnEngineDocxReader().read(source("both-sides"))
+        val colored = rewrite("both-sides") { xml ->
+            val blip = requireNotNull(Regex("<a:blip\\b[^>]*/>").find(xml))
+            xml.replaceRange(blip.range, blip.value.removeSuffix("/>") + """>
+                <a:duotone><a:srgbClr val="000000"/><a:srgbClr val="FF0000"/></a:duotone></a:blip>""")
+        }
+        val model = OwnEngineDocxReader().read(colored)
+        fun picture(document: PdfDocument) = document.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single().image
+        assertEquals(picture(original).width, picture(model).width)
+        assertEquals(picture(original).height, picture(model).height)
+        assertFalse(picture(original).bytes().contentEquals(picture(model).bytes()))
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            assertTrue(PDFTextStripper().getText(pdf).contains("A001"))
+            assertEquals(1, (0 until pdf.numberOfPages).sumOf { pdf.getPage(it).resources.xObjectNames.count() })
+        }
+    }
+
+    @Test
     fun `body table pictures preserve their signed offsets and Word square wrapping flag`() {
         fun source(wrap: String) = rewrite("both-sides") { xml ->
             val drawing = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml))

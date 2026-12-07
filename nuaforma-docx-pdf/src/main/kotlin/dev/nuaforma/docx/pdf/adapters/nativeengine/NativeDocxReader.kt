@@ -52,6 +52,8 @@ internal class NativeDocxReader(
     private val jpegs = NativeJpegImages(context)
     private val svgPictures = mutableMapOf<String, ByteArray>()
     private var svgPictureBytes = 0L
+    private val duotonePictures = mutableMapOf<Pair<String, WordPictureDuotone>, ByteArray>()
+    private var duotonePictureBytes = 0L
     private var metafiles = dev.nuaforma.docx.pdf.adapters.nativeengine.emf.NativeEmfImages(context, null, false)
     private val lineReader = NativeDocxLines({ node -> source.current = node; activePart = provenance[node] ?: activePart }, ::reject)
     private val vectorReader = NativeDocxVectors({ node -> source.current = node; activePart = provenance[node] ?: activePart }, ::reject)
@@ -1264,7 +1266,7 @@ internal class NativeDocxReader(
                         null
                     } else {
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough, "Navigation or text decorations on pictures are not qualified")
-                        val picture = image(item, partRelations, parts, containTransform = true)
+                        val picture = image(item, partRelations, parts, themeColors, containTransform = true)
                         val padding = WordInlineImagePadding.inline(item) { origin, message -> source.current = origin; reject(message) }
                         PdfImageRun(picture.image).withPadding(padding.copy(right = padding.right + picture.blankRight,
                             bottom = padding.bottom + picture.blankBottom))
@@ -1897,7 +1899,7 @@ internal class NativeDocxReader(
             val container = XmlElement(node.name).also { it.children += inline }
             val fitStoredPicture = !pageBand && policy == PdfImageWrap.NONE && relativeSizes.isEmpty() && link == null &&
                 one("positionH").elements().singleOrNull()?.name?.localPart == "posOffset"
-            val converted = image(container, partRelations, parts, uniformCellPictureExtent = cellRelative,
+            val converted = image(container, partRelations, parts, themeColors, uniformCellPictureExtent = cellRelative,
                 renderedSize = renderedSize, containTransform = fitStoredPicture).image
             if (cellRelative) {
                 source.current = anchor
@@ -5296,7 +5298,7 @@ internal class NativeDocxReader(
 
     private data class ResolvedPicture(val image: PdfImage, val blankRight: Float, val blankBottom: Float)
 
-    private fun image(node: XmlElement, relations: Map<String, String>, parts: Map<String, ByteArray>,
+    private fun image(node: XmlElement, relations: Map<String, String>, parts: Map<String, ByteArray>, theme: WordThemeColors,
                       uniformCellPictureExtent: Boolean = false, renderedSize: Pair<Float, Float>? = null,
                       containTransform: Boolean = false): ResolvedPicture {
         source.current = node
@@ -5341,9 +5343,16 @@ internal class NativeDocxReader(
             requireNotNull(target)
         }
         WordPictureMetadata.normalize(inline) { invalid, message -> source.current = invalid; reject(message) }
+        val blip = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "blip" }
+            ?: reject("Missing image relationship")
+        val duotone = WordPictureDuotone.read(blip, theme) { invalid, message ->
+            source.current = invalid
+            reject(message)
+        }
+        val qualifiedEffectElements = if (duotone == null) emptySet() else blip.elements().single().descendants().toSet()
         val allowed = mapOf(wp to setOf("inline", "extent", "effectExtent", "docPr", "cNvGraphicFramePr"), drawing to setOf("graphic", "graphicData", "graphicFrameLocks", "blip", "srcRect", "stretch", "fillRect", "xfrm", "off", "ext", "prstGeom", "avLst"),
             picture to setOf("pic", "nvPicPr", "cNvPr", "cNvPicPr", "blipFill", "spPr"))
-        inline.descendants().firstOrNull { it.name.localPart !in (allowed[it.name.namespaceURI] ?: emptySet()) }?.let { unsupported ->
+        inline.descendants().firstOrNull { it !in qualifiedEffectElements && it.name.localPart !in (allowed[it.name.namespaceURI] ?: emptySet()) }?.let { unsupported ->
             source.current = unsupported
             val child = unsupported.elements().firstOrNull()?.name?.localPart?.take(64)
             val construct = unsupported.name.localPart.take(64) + (child?.let { "/$it" } ?: "")
@@ -5357,13 +5366,14 @@ internal class NativeDocxReader(
             WordInlineImagePadding.read(effect) { origin, message -> source.current = origin; reject(message) }
         }
         val extent = inline.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == "extent" } ?: reject("Missing image extent")
-        val blip = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "blip" } ?: reject("Missing image relationship")
         imageAttributes(blip) { name, value ->
             name.namespaceURI == rel && name.localPart == "embed" || WordPictureMetadata.compressionState(name, value)
         }
         source.current = blip
         val target = preferredSvg ?: relations[blip.attribute(rel, "embed")] ?: reject("Missing embedded image")
         at(blip, target.startsWith("media/"), "Invalid image relationship")
+        if (duotone != null) at(blip, target.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in setOf("png", "jpg", "jpeg"),
+            "Picture duotone requires an embedded PNG or JPEG")
         val transform = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "xfrm" } ?: reject("Missing image transform")
         imageAttributes(transform) { _, _ -> false }
         val offset = transform.elements().singleOrNull { it.name.localPart == "off" } ?: reject("Missing image offset")
@@ -5427,7 +5437,15 @@ internal class NativeDocxReader(
         } catch (_: IllegalArgumentException) {
             reject("Combined image crops remove the entire visible source")
         }
-        val image = PdfImage(pixels, width, height, sourceCrop)
+        val colored = duotone?.let { effect ->
+            duotonePictures.getOrPut(target to effect) {
+                val mapped = effect.apply(pixels, context)
+                duotonePictureBytes += mapped.size
+                NativeConversionBudget.PICTURE_EFFECT_IMAGES.check(context, duotonePictureBytes, minOf(8_388_608L, context.limits.maxExpandedBytes))
+                mapped
+            }
+        } ?: pixels
+        val image = PdfImage(colored, width, height, sourceCrop)
         return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
     }
 

@@ -17,7 +17,8 @@ internal enum class NativeConversionBudget(private val description: String, priv
     NEEDED_FONT_SIZE("Native PDF font bytes"),
     SUPPLIED_FONT_COUNT("Supplied PDF font resources", "fonts"),
     SUPPLIED_FONT_SIZE("Current supplied PDF font resource"),
-    SVG_IMAGES("Rasterized SVG images");
+    SVG_IMAGES("Rasterized SVG images"),
+    PICTURE_EFFECT_IMAGES("Rasterized picture effects");
 
     fun check(context: GenerationContext, required: Long, available: Long) {
         if (required <= available) return
