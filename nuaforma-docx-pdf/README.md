@@ -356,6 +356,8 @@ Fixed square-wrapped body frames can reach the left or right text margin. Two su
 
 Foreground body frames at the left text margin can wrap around a validated rectangular contour. Fixed frames retain a saved automatic rectangular contour that extends slightly beyond their measured dimensions.
 
+External hyperlinks in fixed, unrotated foreground side frames remain clickable at their final page positions.
+
 The first body paragraph can own both page-positioned and paragraph-positioned side frames. An inline picture can keep its own full line when its painted bounds clear the side-frame exclusions.
 
 A fixed top-aligned side frame can omit the empty space after its final paragraph when checking whether the contents fit. Its last line can also use its painted text bounds within the frame's inner padding.

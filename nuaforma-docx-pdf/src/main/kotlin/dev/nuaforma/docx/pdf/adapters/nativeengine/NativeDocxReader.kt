@@ -3692,6 +3692,9 @@ internal class NativeDocxReader(
             val wrapInsets = shapedWrap?.insets
             val exterior = WordInlineImagePadding.read(one(anchor, wp, "effectExtent")) { origin, message -> source.current = origin; reject(message) }
             val graphic = one(one(anchor, drawing, "graphic"), drawing, "graphicData")
+            source.current = graphic
+            check(graphic.attribute("", "uri") != "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+                "Grouped DrawingML shapes in a text frame are not supported")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
             val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)

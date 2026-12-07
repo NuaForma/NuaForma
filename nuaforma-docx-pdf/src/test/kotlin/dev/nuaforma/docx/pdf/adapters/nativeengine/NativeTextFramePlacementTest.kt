@@ -672,6 +672,11 @@ class NativeTextFramePlacementTest {
             assertEquals(27.35f, box.top, .01f)
             assertEquals(layer, box.drawingOrder?.layer)
         }
+        val grouped = topAndBottom.replace("uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\"",
+            "uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\"")
+        val failure = assertThrows(NativeDocxReadException::class.java) { read(payload(grouped)) }
+        assertEquals("Grouped DrawingML shapes in a text frame are not supported", failure.message)
+        assertTrue(failure.sourceContext.path.orEmpty().endsWith("/x:graphic[1]/x:graphicData[1]"))
     }
 
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",

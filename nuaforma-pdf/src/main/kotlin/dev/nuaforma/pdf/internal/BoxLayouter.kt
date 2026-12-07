@@ -9,11 +9,13 @@ internal object BoxLayouter {
         inlineBodyNavigation: Boolean = false): PositionedBox {
         if (box.inlineParagraph != null)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require ordinary body flow")
+        val sideFrameLinks = box.anchor == PdfBoxAnchor.PARAGRAPH && box.wrap == PdfBoxWrap.BOTH &&
+            box.anchorParagraphId != null && box.autoFit == null && box.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
         if (box.paragraphs.any { paragraph ->
                 paragraph.endDestinations.isNotEmpty() || paragraph.runs.any { run ->
                     when (run) {
                         is PdfTextRun -> run.navigation?.let { link ->
-                            box.rotation != 0f || box.anchor != PdfBoxAnchor.PAGE ||
+                            box.rotation != 0f || box.anchor != PdfBoxAnchor.PAGE && !sideFrameLinks ||
                                 !inlineBodyNavigation && (link.link !is PdfLink.External || link.destinations.isNotEmpty())
                         } ?: false
                         is PdfTab -> run.navigation != null
