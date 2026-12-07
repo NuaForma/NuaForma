@@ -502,13 +502,16 @@ internal object PdfBoxWriter {
                                     }
                                     val image = images.getOrPut(element.image.rasterIdentity) {
                                         val bytes = element.image.bytes()
-                                        val jpeg = element.image.jpeg
+                                        val jpeg = element.image.jpegDimensions
                                         val decoded = if (jpeg == null) {
                                             validatePng(bytes)
                                             val dimensions = ByteBuffer.wrap(bytes, 16, 8).order(ByteOrder.BIG_ENDIAN)
                                             val bytesPerPixel = if ((bytes[24].toInt() and 255) > 8) 8 else 4
                                             dimensions.int.toLong() * dimensions.int.toLong() * bytesPerPixel
-                                        } else jpeg.width.toLong() * jpeg.height * 4
+                                        } else {
+                                            val (width, height) = jpeg
+                                            width.toLong() * height * 4
+                                        }
                                         if (decoded > control.maxDecodedImageBytes - decodedImageBytes) fail(PdfFailureCode.RESOURCE_LIMIT, "Decoded image budget exceeded")
                                         decodedImageBytes += decoded
                                         if (jpeg == null) {
@@ -517,12 +520,13 @@ internal object PdfBoxWriter {
                                             try { PDImageXObject.createFromByteArray(pdf, bytes, "image") }
                                             catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied PNG") }
                                         } else try {
+                                            val (width, height) = jpeg
                                             PDImageXObject(pdf, ByteArrayInputStream(bytes), COSName.DCT_DECODE,
-                                                jpeg.width, jpeg.height, 8, PDDeviceRGB.INSTANCE).also { xobject ->
+                                                width, height, 8, PDDeviceRGB.INSTANCE).also { xobject ->
                                                 val decodedImage = xobject.image
                                                     ?: fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied JPEG")
                                                 try {
-                                                    if (decodedImage.width != jpeg.width || decodedImage.height != jpeg.height)
+                                                    if (decodedImage.width != width || decodedImage.height != height)
                                                         fail(PdfFailureCode.INVALID_RESOURCE, "JPEG dimensions differ from their declaration")
                                                 } finally { decodedImage.flush() }
                                             }

@@ -1134,36 +1134,32 @@ class PdfFont @JvmOverloads constructor(val id: String, bytes: ByteArray, val em
 
 /** Embedded raster bytes and explicit physical dimensions; no external resource lookup. */
 class PdfImage private constructor(
-    private val raster: Raster, val width: Float, val height: Float, val crop: PdfImageCrop,
-    override val semantics: PdfBlockSemantics?,
+    private val content: ByteArray, val width: Float, val height: Float, val crop: PdfImageCrop,
+    override val semantics: PdfBlockSemantics?, private val pixelDimensions: Pair<Int, Int>?,
+    private val imageIdentity: Any,
 ) : PdfBlock {
-    private class Raster(bytes: ByteArray, val jpeg: OpaqueJfif.Dimensions? = null) {
-        private val content: ByteArray
-        init {
-            require(bytes.size in 24..4_194_304) { "PNG exceeds the foundation limit" }
-            content = bytes.copyOf()
-        }
-        fun bytes(): ByteArray = content.copyOf()
-        val byteSize: Int get() = content.size
-    }
+    @get:JvmSynthetic
+    internal val rasterIdentity: Any get() = imageIdentity
 
     @get:JvmSynthetic
-    internal val rasterIdentity: Any get() = raster
-
-    @get:JvmSynthetic
-    internal val jpeg: OpaqueJfif.Dimensions? get() = raster.jpeg
+    internal val jpegDimensions: Pair<Int, Int>? get() = pixelDimensions
 
     @JvmOverloads
     constructor(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop(), semantics: PdfBlockSemantics? = null) :
-        this(Raster(bytes), width, height, crop, semantics)
+        this(copyPng(bytes), width, height, crop, semantics, null, Any())
 
     companion object {
+        private fun copyPng(bytes: ByteArray): ByteArray {
+            require(bytes.size in 24..4_194_304) { "PNG exceeds the foundation limit" }
+            return bytes.copyOf()
+        }
+
         /** Preserve a bounded, opaque baseline JFIF raster while stripping non-image metadata. */
         @JvmStatic
         @JvmOverloads
         fun fromBaselineJfif(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop()): PdfImage {
             val jpeg = OpaqueJfif.read(bytes)
-            return PdfImage(Raster(jpeg.bytes, jpeg.dimensions), width, height, crop, null)
+            return PdfImage(jpeg.bytes, width, height, crop, null, jpeg.dimensions.width to jpeg.dimensions.height, Any())
         }
     }
 
@@ -1171,7 +1167,7 @@ class PdfImage private constructor(
         require(width.isFinite() && height.isFinite() && width in 1f..14_400f && height in 1f..14_400f) { "Invalid image dimensions" }
     }
 
-    fun bytes(): ByteArray = raster.bytes()
+    fun bytes(): ByteArray = content.copyOf()
 
     /** Crop amounts are measured in physical points of the current image. */
     fun withPhysicalCrop(left: Float, top: Float, right: Float, bottom: Float): PdfImage {
@@ -1179,13 +1175,15 @@ class PdfImage private constructor(
         if (left == 0f && top == 0f && right == 0f && bottom == 0f) return this
         val horizontal = (1.0 - crop.left - crop.right) / width
         val vertical = (1.0 - crop.top - crop.bottom) / height
-        return PdfImage(raster, width - left - right, height - top - bottom,
+        return PdfImage(content, width - left - right, height - top - bottom,
             PdfImageCrop((crop.top + top * vertical).toFloat(), (crop.right + right * horizontal).toFloat(),
-                (crop.bottom + bottom * vertical).toFloat(), (crop.left + left * horizontal).toFloat()), semantics)
+                (crop.bottom + bottom * vertical).toFloat(), (crop.left + left * horizontal).toFloat()),
+            semantics, pixelDimensions, imageIdentity)
     }
 
-    internal fun withSemantics(value: PdfBlockSemantics): PdfImage = PdfImage(raster, width, height, crop, value)
+    internal fun withSemantics(value: PdfBlockSemantics): PdfImage =
+        PdfImage(content, width, height, crop, value, pixelDimensions, imageIdentity)
 
-    internal val byteSize: Int get() = raster.byteSize
+    internal val byteSize: Int get() = content.size
 
 }
