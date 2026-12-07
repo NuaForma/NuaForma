@@ -3729,6 +3729,7 @@ internal class NativeDocxReader(
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,
             firstBodyParagraph: Boolean = false, isolatedFooterFrames: Boolean = false,
             inlineHost: PdfParagraph? = null, isolatedBodyFrame: Boolean = false, bodySpaceBefore: Float = 0f, firstHeaderFrame: Boolean = false,
+            laterHeaderFrame: Boolean = false, isolatedHeaderFrame: Boolean = false,
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null): PdfTextBox? {
             source.current = node
@@ -3751,7 +3752,8 @@ internal class NativeDocxReader(
             }
             val marginAligned = leadingMarginFrames != null && !inline && !fields &&
                 hasMarginAlignment("H", "center") && hasMarginAlignment("V", "top")
-            val order = if (inline) null else WordDrawingOrder.read(anchor, allowRelocation = footer || marginAligned) { origin, message ->
+            val order = if (inline) null else WordDrawingOrder.read(anchor,
+                allowRelocation = footer || marginAligned || isolatedHeaderFrame) { origin, message ->
                 source.current = origin
                 reject(message)
             }
@@ -4109,10 +4111,12 @@ internal class NativeDocxReader(
             val owner = bodyOwner?.takeIf { (reference == "paragraph" || fixedPageSideWrap) && !fields &&
                 (wrapped == null || sideWrap) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) }
+            val fixedLaterHeader = laterHeaderFrame && wrapped == null && rotation == 0f &&
+                autoFit == null && relativeSizes.isEmpty()
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || wrapped != null || owner != null ||
-                    firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
-                "Paragraph-relative frames require an ordinary body paragraph or a fixed frame in the first header paragraph")
+                    fixedLaterHeader || firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
+                "Paragraph-relative frames require an ordinary body paragraph or a qualified fixed header frame")
             val verticalCoordinate = vertical.elements().single()
             val verticalPageAlignment = if (reference == "page" && verticalCoordinate.name.namespaceURI == wp &&
                 verticalCoordinate.name.localPart == "align" && verticalCoordinate.attributes.isEmpty() && verticalCoordinate.elements().isEmpty()) {
@@ -4124,11 +4128,12 @@ internal class NativeDocxReader(
                 }
             } else null
             if (leavesOtherObjects) {
-                // The page-band layouter rejects overlap after resolving all of the footer objects.
-                check(footer && autoFit == null && rotation == 0f && reference == "page" &&
+                // A fixed isolated header has no other floating object that could relocate its frame.
+                check((footer || isolatedHeaderFrame && wrapped == null && relativeSizes.isEmpty()) &&
+                    autoFit == null && rotation == 0f && reference == "page" &&
                     verticalCoordinate.name.localPart == "posOffset" &&
                     one(anchor, wp, "positionH").elements().single().name.localPart == "posOffset",
-                    "A no-overlap footer frame requires fixed physical coordinates")
+                    "A no-overlap page-band frame requires qualified fixed physical coordinates")
             }
             val top = if (verticalPageAlignment == null) offset(vertical) else 0f
             val placement = if (reference == "paragraph") PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
@@ -4478,6 +4483,11 @@ internal class NativeDocxReader(
                         val isolatedHeaderPicture = fields && root.name.localPart == "hdr" && root.elements().size == 1 &&
                             frames.size == 1 && images.size == 1 && blankAnchorHost &&
                             paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
+                        val isolatedHeaderFrame = firstHeaderFrame && root.elements().size == 1 &&
+                            unprintedBand(listOf(paragraph))
+                        val laterHeaderFrame = fields && root.name.localPart == "hdr" && index > 0 &&
+                            frames.size == 1 && boxes.singleOrNull()?.name?.localPart == "drawing" &&
+                            paragraph.background == null && unprintedBand(listOf(paragraph))
                         val isolatedFooterFrames = fields && root.name.localPart == "ftr" && root.elements().size == 1 &&
                             boxes.isNotEmpty() && images.isEmpty() && boxes.all { it.name.localPart == "drawing" } &&
                             unprintedBand(listOf(paragraph)) && paragraph.background == null &&
@@ -4499,7 +4509,8 @@ internal class NativeDocxReader(
                                 isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
                                 bodySpaceBefore = paragraph.spaceBefore,
-                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop, bodyOwner = bodyOwner,
+                                firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop,
+                                laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame, bodyOwner = bodyOwner,
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup) }
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)

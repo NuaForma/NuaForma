@@ -522,6 +522,7 @@ Development diagnostics name the conversion stage and its specific measured byte
 A qualified inline or fixed unwrapped body picture preserves its declared viewport while fitting its stored aspect ratio. A supported inline EMF can use the same fitted geometry. A leading inline picture can share an ordinary left-aligned body paragraph with text, using its reserved width and baseline when the text wraps. Recognized drawing creation identifiers do not affect the render. A horizontal non-wrapping line can retain Word's unused vertical-distance markers and inactive saved fill. An ordinary body line can preserve Word's layout-in-cell setting outside a table.
 
 A full-width solid background in the first header paragraph clips to the paper and preserves the positions of the frame, logo and body text.
+A fixed, unwrapped frame can also use an unprinted later header paragraph as its origin. A single fixed page-positioned frame in an otherwise empty header can retain its saved no-overlap setting.
 
 Unwrapped body pictures align to the top, center or bottom of a physical page using the outer extent and effect distances.
 
