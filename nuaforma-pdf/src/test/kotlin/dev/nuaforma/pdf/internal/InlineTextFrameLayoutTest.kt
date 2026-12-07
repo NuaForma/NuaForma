@@ -36,7 +36,7 @@ class InlineTextFrameLayoutTest {
     @Test
     fun `inline frames reject mismatched line policies and report the physical width limit`() {
         for (format in listOf(PdfParagraphFormat(exactLineHeight = 20f),
-            PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT), PdfParagraphFormat(keepWithNext = true),
+            PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT),
             PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY),
             PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(.95f)))) {
             val host = paragraph(format)
@@ -124,6 +124,35 @@ class InlineTextFrameLayoutTest {
         assertEquals(2, pages.size)
         assertEquals("Filler", pages.first().elements.filterIsInstance<PositionedText>().single().text)
         assertEquals("Heading", pages.last().elements.filterIsInstance<PositionedText>().single().text)
+        assertEquals(34f, pages.last().elements.filterIsInstance<PositionedBox>().single().top)
+    }
+
+    @Test
+    fun `an inline frame stays with ordinary text unless that text starts on a forced new page`() {
+        val filler = PdfParagraph(listOf(PdfTextRun("Filler", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 170f))
+        val host = paragraph(PdfParagraphFormat(keepWithNext = true)).copy(spaceAfter = 0f)
+        val kept = frame.withInlineParagraph(host)
+        for (forced in listOf(false, true)) {
+            val after = PdfParagraph(listOf(PdfTextRun("After", style)), spaceAfter = 0f,
+                format = PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = forced))
+            val pages = FlowLayouter.layout(PdfDocument(page, listOf(filler, kept, after), PdfFlow()), metrics)
+            assertEquals(2, pages.size)
+            assertEquals(!forced, pages.last().elements.any { it is PositionedBox })
+            assertEquals("After", pages.last().elements.filterIsInstance<PositionedText>().single().text)
+        }
+    }
+
+    @Test
+    fun `a keep chain continues from a heading through an inline frame to the next paragraph`() {
+        val filler = PdfParagraph(listOf(PdfTextRun("Filler", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 156f))
+        val heading = PdfParagraph(listOf(PdfTextRun("Heading", style)), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val kept = frame.withInlineParagraph(paragraph(PdfParagraphFormat(keepWithNext = true)).copy(spaceAfter = 0f))
+        val after = PdfParagraph(listOf(PdfTextRun("After", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 14f))
+        val pages = FlowLayouter.layout(PdfDocument(page, listOf(filler, heading, kept, after), PdfFlow()), metrics)
+        assertEquals(2, pages.size)
+        assertEquals(listOf("Filler"), pages.first().elements.filterIsInstance<PositionedText>().map { it.text })
+        assertEquals(listOf("Heading", "After"), pages.last().elements.filterIsInstance<PositionedText>().map { it.text })
         assertEquals(34f, pages.last().elements.filterIsInstance<PositionedBox>().single().top)
     }
 

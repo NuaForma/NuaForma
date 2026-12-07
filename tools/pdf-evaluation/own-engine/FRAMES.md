@@ -138,3 +138,11 @@ trailing-space variant pixel for pixel. Normal and larger leading
 breaks matched equivalent split-paragraph controls in both renderers.
 The measured movement of the frame and surrounding text differed by
 at most 0.10 pt between Word and the engine.
+
+A fixed inline body frame can keep the start of the following paragraph
+on the same page. This setting also participates in a keep chain that
+starts at a preceding heading. An explicit page break ends the chain.
+
+Four two-page native PDF/A-3b controls matched Word's page assignments
+for the frame, heading and following paragraph. The largest measured
+text position difference was 0.40 pt.

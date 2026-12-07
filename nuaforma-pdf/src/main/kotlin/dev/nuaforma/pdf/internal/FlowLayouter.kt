@@ -84,6 +84,17 @@ internal object FlowLayouter {
 
         fun freshHeight() = bottom - page.margins.top
 
+        fun keepBefore(index: Int, before: Float): Float {
+            if (index < protectedThrough) return before
+            val group = ParagraphKeeps.measure(document.blocks, index, ::measuredAt, measurer, width,
+                allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page) ?: return before
+            if (group.minimum > freshHeight() + .001f) overflow()
+            protectedThrough = group.lastIndex
+            if (fits(before + group.minimum)) return before
+            nextPage()
+            return 0f
+        }
+
         fun avoid(height: Float) {
             while (true) {
                 top = WrappedFrameParagraphs.firstClearPosition(exclusions[pages.lastIndex].orEmpty(), top, height)
@@ -112,6 +123,7 @@ internal object FlowLayouter {
                         val line = InlineTextFrameLayout.measure(block, inline, page, measurer)
                         if (line.height > freshHeight() + .001f) overflow()
                         var before = ParagraphSpacing.before(inline, after, top <= page.margins.top + .001f, format.pageBreakBefore)
+                        if (format.keepWithNext) before = keepBefore(blockIndex, before)
                         if (!fits(before + line.height)) {
                             nextPage()
                             before = ParagraphSpacing.before(inline, 0f, true, true)
@@ -244,17 +256,7 @@ internal object FlowLayouter {
                         top += after
                         continue
                     }
-                    if (format.keepWithNext && blockIndex >= protectedThrough) {
-                        val group = ParagraphKeeps.measure(document.blocks, blockIndex, ::measuredAt, measurer, width,
-                            allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page)
-                        if (group != null) {
-                            if (group.minimum > freshHeight() + .001f) overflow()
-                            if (!fits(before + group.minimum)) {
-                                nextPage(); before = 0f
-                            }
-                            protectedThrough = group.lastIndex
-                        }
-                    }
+                    if (format.keepWithNext) before = keepBefore(blockIndex, before)
                     if (format.keepLines) {
                         val contentHeight = measured.height()
                         if (contentHeight > freshHeight() + .001f) overflow()

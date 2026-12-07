@@ -90,11 +90,15 @@ internal object ParagraphKeeps {
                         return if (index > start + 1) Group(minimum, index - 1) else null
                     }
                     val inline = block.inlineParagraph ?: unsupported()
-                    if (inline.format.pageBreakBefore)
+                    if (index > start && inline.format.pageBreakBefore)
                         return if (index > start + 1) Group(minimum, index - 1) else null
-                    val before = ParagraphSpacing.before(inline, previousAfter, false)
+                    val before = if (index == start) 0f else ParagraphSpacing.before(inline, previousAfter, false)
                     val line = InlineTextFrameLayout.measure(block, inline, bodyPage, measurer)
-                    return Group(full + before + line.height, index)
+                    minimum = full + before + line.height
+                    if (!inline.format.keepWithNext || index == blocks.lastIndex)
+                        return if (index == start) null else Group(minimum, index)
+                    previousAfter = inline.spaceAfter
+                    full = minimum + previousAfter
                 }
             }
             index++

@@ -9,7 +9,7 @@ internal object InlineTextFrameLayout {
     fun measure(frame: PdfTextBox, paragraph: PdfParagraph, page: PdfPage, measurer: TextMeasurer): Line {
         val format = paragraph.format
         val multiple = format.automaticLineSpacing?.multiple ?: 1f
-        if (format.exactLineHeight != null || format.textDirection != null || format.keepWithNext ||
+        if (format.exactLineHeight != null || format.textDirection != null ||
             format.alignment == PdfAlignment.JUSTIFY || multiple < 1f)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require automatic or minimum line spacing")
         ParagraphBounds.check(paragraph, page)
