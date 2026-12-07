@@ -65,6 +65,20 @@ class PdfAutoTableWidthsTest {
         assertEquals(twoTabs, PageLayouter.intrinsicWidths(PdfParagraph(shaded, format = justified), measurer))
     }
     @Test
+    fun `blank default tabs contribute intrinsic width only through the last shaded advance`() {
+        val normal = PdfTab(PdfTextStyle("regular", 10f))
+        val shaded = PdfTab(normal.style.withBackground(PdfColor(219, 229, 241)))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, alignment = PdfAlignment.JUSTIFY,
+            tabs = PdfTabSettings(defaultInterval = 24f))
+        for ((tabs, width) in listOf(listOf(normal, normal) to 0f, listOf(shaded, normal) to 24f,
+            listOf(normal, shaded, normal) to 48f, listOf(shaded, shaded, shaded) to 72f)) {
+            val result = PageLayouter.intrinsicWidths(PdfParagraph(tabs, format = format), measurer)
+            assertEquals(width, result.minimum)
+            assertEquals(width, result.maximum)
+        }
+    }
+
+    @Test
     fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
         val source = table(listOf(cell("\u00ADsection\u00ADbreak\u00ADworks\u00AD", PdfPreferredWidth.points(54f)),
             cell("DONE", PdfPreferredWidth.points(44f))))

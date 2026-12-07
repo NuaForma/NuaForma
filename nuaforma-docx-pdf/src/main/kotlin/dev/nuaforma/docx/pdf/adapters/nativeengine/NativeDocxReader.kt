@@ -1417,7 +1417,10 @@ internal class NativeDocxReader(
                         is PdfLineBreak -> true
                         is PdfTab -> geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && geometry.tabStops.isEmpty() &&
                             it.navigation == null && !it.style.underline && !it.style.strikethrough
-                        is PdfTextRun -> it.navigation == null && it.style.fontFeatures == PdfFontFeatures() &&
+                        is PdfTextRun -> it.navigation?.let { navigation ->
+                            navigation.link is PdfLink.External && navigation.destinations.isEmpty() && it.text.none(Char::isWhitespace)
+                        } != false &&
+                            it.style.fontFeatures == PdfFontFeatures() &&
                             (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
                         else -> false
                     }

@@ -880,6 +880,7 @@ internal object PageLayouter {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with tabs or floating images are not qualified")
         val tabIndex = paragraph.runs.indexOfFirst { it is PdfTab }
         if (tabIndex >= 0) {
+            blankDefaultTabWidths(paragraph, tabIndex)?.let { return it }
             simpleInteriorTabWidths(paragraph, tabIndex, measurer)?.let { return it }
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
@@ -963,6 +964,24 @@ internal object PageLayouter {
 
     private fun nextDefaultTab(cursor: Float, interval: Float): Float =
         (kotlin.math.floor((cursor + .001f) / interval) + 1) * interval
+
+    private fun blankDefaultTabWidths(paragraph: PdfParagraph, tabIndex: Int): IntrinsicWidths? {
+        val format = paragraph.format
+        val settings = format.tabs ?: PdfTabSettings()
+        val firstLineLeft = format.leftIndent + format.firstLineIndent
+        if (tabIndex != 0 || paragraph.listLabel != null || paragraph.eastAsianCharacterWrapping ||
+            format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || format.textDirection != null ||
+            settings.stops.isNotEmpty() || firstLineLeft < 0f || format.rightIndent < 0f) return null
+        val tabs = paragraph.runs.filterIsInstance<PdfTab>()
+        if (tabs.size != paragraph.runs.size || tabs.any { tab ->
+                tab.navigation != null || tab.style.underline || tab.style.strikethrough || tab.style.runBorder != null
+            }) return null
+        val lastPaintedTab = tabs.indexOfLast { it.style.background != null }
+        val end = if (lastPaintedTab < 0) firstLineLeft
+            else nextDefaultTab(firstLineLeft, settings.defaultInterval) + lastPaintedTab * settings.defaultInterval
+        val width = end + format.rightIndent
+        return IntrinsicWidths(width, width, 0f)
+    }
 
     private fun simpleInteriorTabWidths(paragraph: PdfParagraph, index: Int, measurer: TextMeasurer): IntrinsicWidths? {
         val runs = paragraph.runs

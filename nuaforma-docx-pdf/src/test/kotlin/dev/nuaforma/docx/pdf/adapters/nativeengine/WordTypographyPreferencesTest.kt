@@ -14,6 +14,7 @@ import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.NativeWordFeatureSupport
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfLink
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTextRun
 import org.apache.pdfbox.Loader
@@ -118,6 +119,28 @@ class WordTypographyPreferencesTest {
         val legacy = paragraph(enabled)
         assertTrue(legacy.explicitLineBreaksOnly)
         assertNull((legacy.runs.single() as PdfTextRun).style.automaticHyphenation)
+    }
+
+    @Test
+    fun `German paragraphs keep ordinary hyphenation outside a short external link`() {
+        val mode = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val url = "https://example.invalid/mitarbeit"
+        val parts = PdfFixture.unzip(source(mode + "<w:autoHyphenation/>", text = "Mitarbeitervertretung ")).toMutableMap()
+        val document = "word/document.xml"
+        val rels = "word/_rels/document.xml.rels"
+        val language = """<w:lang w:val="de-DE"/>"""
+        val link = """<w:hyperlink xmlns:r="$relationships" r:id="german-link"><w:r><w:rPr>$language</w:rPr><w:t>Information</w:t></w:r></w:hyperlink>"""
+        parts[document] = parts.getValue(document).decodeToString().replace("<w:b/>", language)
+            .replace("</w:p>", "$link</w:p>").toByteArray()
+        parts[rels] = parts.getValue(rels).decodeToString().replace("</Relationships>",
+            """<Relationship Id="german-link" Type="$relationships/hyperlink" TargetMode="External" Target="$url"/></Relationships>""").toByteArray()
+        val paragraph = read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertFalse(paragraph.explicitLineBreaksOnly)
+        assertNotNull(runs.first().style.automaticHyphenation)
+        assertNull(runs.last().style.automaticHyphenation)
+        assertEquals(url, (runs.last().navigation?.link as PdfLink.External).uri)
     }
 
     @Test
