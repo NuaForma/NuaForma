@@ -59,7 +59,7 @@ internal object PageLayouter {
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f,
-        fixedBodyCell: Boolean = false): PageLayout {
+        fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -107,7 +107,11 @@ internal object PageLayouter {
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL character spacing is not qualified")
                     val automaticSpacing = format.automaticLineSpacing != null || block.minimumLineHeight != null || block.lineGridPitch != null
-                    if (automaticSpacing && format.textDirection != null) automaticBox(block, measurer, allowMixed = false)
+                    val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && rtlBodyIndent && block.lineGridPitch == null && block.runs.all { run ->
+                        run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
+                    } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
+                    if (automaticSpacing && format.textDirection != null && !ordinaryHebrewMetrics)
+                        automaticBox(block, measurer, allowMixed = false)
                     if (format.textDirection != null && block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi tabs and inline images are not qualified")
                     if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !rtlList && !rtlBodyIndent && format.firstLineIndent != 0f)

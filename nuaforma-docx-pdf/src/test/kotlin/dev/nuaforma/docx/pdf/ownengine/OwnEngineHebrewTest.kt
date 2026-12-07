@@ -65,7 +65,7 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
-    @Test fun `explicit Hebrew separators and dotted dates retain the complex-script family and size`() {
+    @Test fun `explicit Hebrew separators and qualified numeric marks retain the complex-script family and size`() {
         val latin = "Liberation Sans"
         val script = "Hebrew Reference"
         fun source(separator: String, forceRtl: Boolean = true) = mutate("word/document.xml") { xml ->
@@ -79,15 +79,36 @@ class OwnEngineHebrewTest {
             when (family) { latin -> "latin"; script -> "hebrew"; else -> error("Unexpected family") }
         }.read(bytes).blocks.filterIsInstance<PdfParagraph>().first().runs.filterIsInstance<PdfTextRun>().first()
 
-        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026")) {
+        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026", "4 – ")) {
             val run = model(source(separator))
             assertEquals(separator, run.text)
             assertEquals("hebrew", run.style.fontId)
             assertEquals(13f, run.style.size)
         }
         assertEquals("latin", model(source(" - ", forceRtl = false)).style.fontId)
-        for (unsupported in listOf("M", "123", "12.11.26"))
+        for (unsupported in listOf("M", "123", "12.11.26", "12 – ", "4 – M"))
             assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
+    }
+
+    @Test fun `ordinary Hebrew body lines measure their own mixed font sizes`() {
+        val source = mutate("word/document.xml") { xml ->
+            val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val added = """<w:r><w:rPr><w:rtl/><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Liberation Sans"/>
+                <w:b/><w:bCs/><w:i w:val="0"/><w:iCs w:val="0"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
+                <w:t xml:space="preserve"> תוספת</w:t></w:r>"""
+            val autospace = """<w:spacing w:line="240" w:lineRule="auto"/>"""
+            val mark = """<w:rPr><w:rtl/><w:b/><w:bCs/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>"""
+            val changed = first.value.replace("</w:pPr>", "$autospace$mark</w:pPr>").replace("</w:p>", "$added</w:p>")
+            xml.replaceRange(first.range, changed)
+        }
+        val model = read(source)
+        val first = model.blocks.filterIsInstance<PdfParagraph>().first()
+        assertEquals(listOf(18f, 10f), first.runs.filterIsInstance<PdfTextRun>().map { it.style.size })
+        assertNull(first.minimumLineStyle)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            val content = PDFTextStripper().getText(pdf)
+            assertTrue(content.contains("דוח התקדמות הפרויקט") && content.contains("תוספת"))
+        }
     }
 
     @Test fun `ordinary Hebrew body paragraphs map signed Word indents to physical page sides`() {

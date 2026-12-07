@@ -66,7 +66,7 @@ internal object FlowLayouter {
             }
             val measured = paragraph(content, width, measurer, previous = document.blocks.getOrNull(index - 1) as? PdfParagraph,
                 next = document.blocks.getOrNull(index + 1) as? PdfParagraph, permitMarginOverflow = true,
-                rightMarginAllowance = page.margins.right)
+                rightMarginAllowance = page.margins.right, ordinaryBody = true)
             if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
@@ -609,14 +609,16 @@ internal object FlowLayouter {
 
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
-        leftMarkerAllowance: Float = 0f, fixedBodyCell: Boolean = false, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
+        leftMarkerAllowance: Float = 0f, fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false,
+        lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
         val normalized = p.copy(spaceBefore = 0f, spaceAfter = 0f, borders = null, lines = emptyList()).withBackground(null)
         val local = PageLayouter.layout(PdfDocument(PdfPage(width, 14_400f, PdfMargins(0f, 0f, 0f, 0f)), listOf(normalized)),
             measurer, lineArea, measurement = true, permitMarginOverflow = permitMarginOverflow,
-            rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = fixedBodyCell)
+            rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = fixedBodyCell,
+            ordinaryBody = ordinaryBody)
         val heights = local.lineBoxes.map { it.height }
         val height = heights.firstOrNull() ?: p.format.exactLineHeight ?: PageLayouter.automaticBox(p, measurer)?.first
             ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph line metrics are unavailable")

@@ -43,6 +43,7 @@ internal class NativeDocxReader(
     private val horizontalEastAsianScripts = setOf(Character.UnicodeScript.HAN,
         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
     private val dottedDate = Regex("[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{4}")
+    private val hebrewNumberSeparator = Regex("[0-9] +–")
 
     private val provenance = java.util.IdentityHashMap<XmlElement, String>()
     private var activePart = "package"
@@ -1188,9 +1189,11 @@ internal class NativeDocxReader(
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
                         val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew && directHebrewText &&
-                            (text.all { it in " -–.," } || dottedDate.matches(text.trim(' ')))
+                            (text.all { it in " -–.," } || text.trim(' ').let {
+                                dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
+                            })
                         check(face.rtl != true || hebrew || hebrewNeutral,
-                            "Only Hebrew text, ordinary separators and dotted dates may force complex-script reading order")
+                            "Only Hebrew text, ordinary separators, dotted dates and single digits followed by a spaced en dash may force complex-script reading order")
                         if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew || hebrewNeutral) {
@@ -1386,7 +1389,14 @@ internal class NativeDocxReader(
                 markStyle?.size == firstText.style.size && markStyle.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
                 runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
                     it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
-            val minimumMarkStyle = markStyle.takeUnless { usesModernPrintedMetrics || usesSameSizePrintedMetrics }
+            val usesHebrewPrintedMetrics = topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
+                geometry.automatic != null && geometry.minimum == null && directHebrewText &&
+                markFace?.rtl == true && markStyle?.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
+                runs.all { it is PdfTextRun && it.navigation == null && it.semantics == null &&
+                    it.style.baselineShift == 0f && it.style.runBorder == null }
+            val minimumMarkStyle = markStyle.takeUnless {
+                usesModernPrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
+            }
             val printedRuns = if (runs.isEmpty() || alignedTabSpacer) listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) else runs
             val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
                 geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
