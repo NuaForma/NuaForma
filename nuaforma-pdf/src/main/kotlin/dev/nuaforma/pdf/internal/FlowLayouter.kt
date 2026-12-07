@@ -488,7 +488,11 @@ internal object FlowLayouter {
                                 continue
                             }
                             // An oversized group starts on a fresh page and then follows normal row pagination.
-                            if (groupHeight > freshData(groupHeight) + .001f) unprotectedThrough = keepEnd
+                            if (groupHeight > freshData(groupHeight) + .001f) {
+                                if (measured.hasMergedRowGroups)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Merged row group exceeds a fresh page with conflicting borders")
+                                unprotectedThrough = keepEnd
+                            }
                         }
                         val row = block.rows[index]
                         val height = measured.heights[index]

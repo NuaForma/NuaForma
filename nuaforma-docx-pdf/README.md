@@ -316,7 +316,7 @@ The preference to save a document preview image leaves PDF output unchanged.
 
 Page-fixed unwrapped pictures can keep an external link whose clickable rectangle follows the picture.
 
-Qualified horizontal borders of equal width can retain regional colors across cells and horizontal merges. In qualified ordinary body tables, competing borders of one color can retain the physical side edges of cells merged across up to four rows.
+Qualified horizontal borders of equal width can retain regional colors across cells and horizontal merges. In qualified ordinary body tables, competing borders of one color can retain the physical side edges of cells merged across up to four rows. A fixed grid can move an entire vertical merge group to the next page when each side of the break has a complete solid rule of the same color. The two pages retain their respective rule widths.
 
 A bounded final EMF object deletion can immediately precede a valid end record when only that deletion falls outside the recorded count. Near the right edge of a sufficiently wide unscaled RGB source-copy bitmap, up to two uncovered columns can be clipped without changing the source scale or bitmap limits.
 
@@ -549,6 +549,8 @@ With explicit default fonts for every script and no theme font assignments, a va
 Ordinary paginated body text can use a bounded negative right paragraph indent when the printed glyphs remain inside the physical page. For an ordinary exact-height body line, `suppressBottomSpacing` may remove trailing space at a page boundary if the measured text fits. Word’s first-line suppression is accepted when no exact or minimum body line heights are active and there are no notes. For a single-column body, the section may explicitly use one footnote column or the default.
 
 An eligible left-aligned picture on its own body line can extend into the free right page margin. Layout failures report the applicable measured width.
+
+Two non-overlapping pictures with saved rectangular tight contours can retain their behind-text drawing order and paragraph offsets in an unprinted closing sequence. Their contours leave the remaining empty paragraphs clear.
 
 A validated shadow occlusion flag leaves an unshadowed raster unchanged. A single pair of differently cased identifiers for the same inactive flag is also qualified. Actual shadow effects and unknown extension payloads remain subject to profile checks.
 

@@ -67,6 +67,48 @@ class PdfBorderFragmentationTest {
         inspect(engine.render(document(false, false, split = false), fonts))
     }
 
+    @Test fun `fixed tables keep vertical merges together and preserve each page edge`() {
+        val color = PdfColor(0, 0, 0)
+        val thin = PdfEdgeStroke(PdfBorder(.5f, color))
+        val thick = PdfEdgeStroke(PdfBorder(1f, color))
+        fun cell(text: String, top: PdfEdgeStroke?, bottom: PdfEdgeStroke?, span: Int = 1, columns: Int = 1) =
+            PdfTableCell(listOf(paragraph(text)), rowSpan = span, columnSpan = columns, borders = PdfCellBorders(top, thick, bottom, thick))
+        fun table(bottom: PdfEdgeStroke?) = PdfTable(
+            listOf(70f, 90f),
+            listOf(
+                PdfTableRow(listOf(cell("FIRST", thick, bottom), cell("ROW", thick, thick)), minimumHeight = 50f),
+                PdfTableRow(listOf(cell("SECOND", thin, null), cell("MERGED", thin, thick, span = 2)), minimumHeight = 24f),
+                PdfTableRow(listOf(cell("THIRD", null, thick)), minimumHeight = 24f),
+                PdfTableRow(listOf(cell("FINAL", null, thin, columns = 2)), minimumHeight = 20f),
+            ), border = null,
+        )
+        val page = PdfPage(200f, 120f, PdfMargins(20f, 20f, 20f, 20f))
+        val engine = PdfEngine()
+        val fonts = FoundationLetter.fonts()
+        Loader.loadPDF(engine.render(PdfDocument(page, listOf(table(thick)), PdfFlow()), fonts)).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val first = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+            assertTrue(first.contains("FIRST"))
+            assertFalse(first.contains("MERGED"))
+            val second = PDFTextStripper().apply { startPage = 2 }.getText(pdf)
+            assertTrue(second.contains("SECOND") && second.contains("THIRD") && second.contains("FINAL"))
+            assertEquals(1, Regex("MERGED").findAll(second).count())
+            for ((index, width) in listOf(1f, .5f).withIndex()) {
+                val tokens = PDFStreamParser(pdf.getPage(index)).parse()
+                assertTrue(tokens.indices.any { i ->
+                    val operator = tokens[i] as? Operator
+                    operator?.name == "re" && i >= 4 &&
+                        (tokens[i - 1] as COSNumber).floatValue() == width &&
+                        (tokens[i - 2] as COSNumber).floatValue() >= 160f
+                })
+            }
+        }
+        val failure = assertThrows(PdfRenderException::class.java) {
+            engine.render(PdfDocument(page, listOf(table(null)), PdfFlow()), fonts)
+        }
+        assertTrue(failure.message.orEmpty().contains("Conflicting custom table borders across pages"))
+    }
+
     @Test fun `fragment state stays request local with a shared engine and fonts`() {
         val engine=PdfEngine();val fonts=FoundationLetter.fonts();val pool=Executors.newFixedThreadPool(3)
         try {

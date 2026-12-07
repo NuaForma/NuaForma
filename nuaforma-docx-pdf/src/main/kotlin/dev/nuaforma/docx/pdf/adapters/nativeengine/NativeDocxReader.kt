@@ -1657,7 +1657,7 @@ internal class NativeDocxReader(
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
-            footer: Boolean = false): PdfAnchoredImage {
+            footer: Boolean = false, trailingPicturePair: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1757,9 +1757,13 @@ internal class NativeDocxReader(
                 renderedSize == null && vertical.second == PdfBoxAnchor.PARAGRAPH && sourceOrder.layer == PdfDrawingLayer.FOREGROUND
             val tightContour = wrap.name.localPart == "wrapTight"
             val throughContour = wrap.name.localPart == "wrapThrough"
+            val unprintedTailContour = trailingPicturePair && tightContour && relativeSizes.isEmpty() &&
+                sourceOrder.layer == PdfDrawingLayer.BACKGROUND && vertical.second == PdfBoxAnchor.PARAGRAPH &&
+                vertical.first >= number(anchor.attribute("", "distT") ?: "0") / 12700 &&
+                listOf("positionH", "positionV").all { one(it).elements().single().name.localPart == "posOffset" }
             val bodyContour = (tightContour || throughContour) && !pageBand && singleBodyPicture &&
                 vertical.second == PdfBoxAnchor.PARAGRAPH
-            val wrapInsets = if (bodyContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+            val wrapInsets = if (bodyContour || unprintedTailContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
             check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
@@ -1768,16 +1772,20 @@ internal class NativeDocxReader(
                     check(bodyContour, "Through wrapping requires one rectangular picture anchored to a body paragraph")
                     PdfImageWrap.BOTH
                 }
-                "wrapTight" -> if (bodyContour) PdfImageWrap.BOTH else {
-                    check(isolatedHeaderPicture && vertical.second == PdfBoxAnchor.PAGE &&
-                        sourceOrder.layer == PdfDrawingLayer.BACKGROUND,
-                        "Tight image wrapping requires a behind-text picture in an otherwise empty header")
-                    val edge = WordImageWrapContour.bottom(wrap) { origin, message -> source.current = origin; reject(message) }
-                    val height = number(extent.attribute("", "cy")) / 12700
-                    val distance = number(anchor.attribute("", "distB") ?: "0") / 12700
-                    check(vertical.first + height * edge + distance <= page.margins.top + .001f,
-                        "Tight header image contour extends below the body margin")
-                    PdfImageWrap.NONE
+                "wrapTight" -> when {
+                    bodyContour -> PdfImageWrap.BOTH
+                    unprintedTailContour -> PdfImageWrap.NONE
+                    else -> {
+                        check(isolatedHeaderPicture && vertical.second == PdfBoxAnchor.PAGE &&
+                            sourceOrder.layer == PdfDrawingLayer.BACKGROUND,
+                            "Tight image wrapping requires an isolated header picture or a qualified unprinted body tail")
+                        val edge = WordImageWrapContour.bottom(wrap) { origin, message -> source.current = origin; reject(message) }
+                        val height = number(extent.attribute("", "cy")) / 12700
+                        val distance = number(anchor.attribute("", "distB") ?: "0") / 12700
+                        check(vertical.first + height * edge + distance <= page.margins.top + .001f,
+                            "Tight header image contour extends below the body margin")
+                        PdfImageWrap.NONE
+                    }
                 }
                 "wrapNone" -> { check(wrap.attributes.isEmpty(), "Invalid image wrapping"); PdfImageWrap.NONE }
                 "wrapTopAndBottom" -> { check(wrap.attributes.isEmpty(), "Invalid image wrapping"); PdfImageWrap.TOP_BOTTOM }
@@ -1818,6 +1826,9 @@ internal class NativeDocxReader(
                     kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
                 val passiveHeaderRight = topBottomHeader && padding.left == 0f && padding.top == 0f &&
                     padding.bottom == 0f && padding.right in 0f..0.5f
+                if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
+                    padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
+                    "Unsupported trailing tight image effect extent")
                 if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
                     !passiveHeaderRight && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
@@ -1885,7 +1896,8 @@ internal class NativeDocxReader(
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
                 PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700, number(anchor.attribute("", "distR") ?: "0") / 12700,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
-                    number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link).withWrapInsets(wrapInsets)
+                    number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
+                .withWrapInsets(wrapInsets.takeUnless { unprintedTailContour })
         }
 
         fun readBandCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
@@ -4309,10 +4321,20 @@ internal class NativeDocxReader(
         }
 
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
+            fun unprintedTail(block: PdfBlock, syntheticMark: Boolean = false): Boolean = block is PdfParagraph && block.background == null &&
+                block.endDestinations.isEmpty() && block.borders == null && block.lines.isEmpty() &&
+                block.anchoredImages.isEmpty() && block.contents == null && block.listLabel == null &&
+                block.format.outlineLevel == null && block.runs.all { run ->
+                    run is PdfTextRun && run.text == " " && run.navigation == null && run.semantics == null &&
+                        run.style.background == null && run.style.runBorder == null &&
+                        (syntheticMark || block.underlineTrailingSpaces != null || !run.style.underline && !run.style.strikethrough)
+                }
+
             val emptyFollowers = if (fields) emptyMap() else WordZeroHeightParagraphs.tableFollowers(root)
             val hiddenMarks = mutableSetOf<PdfParagraph>()
             val leadingMarginFrames = mutableListOf<Pair<PdfTextBox, Boolean>>()
             var marginGroupOpen = !fields
+            var trailingPictureHost: Pair<XmlElement, PdfParagraph>? = null
             val ordinary = root.elements().filter { it.name.localPart != "sectPr" }.flatMapIndexed { index, block ->
                 when (block.name.localPart) {
                     "p" -> {
@@ -4405,17 +4427,41 @@ internal class NativeDocxReader(
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
                         if (isolatedFooterFrames && placedBoxes.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                             isShortAbsoluteFooterHost(paragraph, boxes.single())) return@flatMapIndexed placedBoxes
+                        // The stored contours can only affect the host or later body text.
+                        val trailingPicturePair = !fields && frames.size == 2 && images.size == 2 &&
+                            plain.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") } &&
+                            unprintedTail(paragraph, syntheticMark = true) &&
+                            block !in sectionEnds && images.all { image ->
+                                image.elements().single().elements().any { it.name == javax.xml.namespace.QName(wp, "wrapTight") }
+                            } && body.elements().dropWhile { it !== block }.drop(1).all { next ->
+                                next.name.namespaceURI == word && (next.name.localPart == "sectPr" ||
+                                    next.name.localPart == "p" && next !in sectionEnds &&
+                                        next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") })
+                            }
                         val anchoredImages = images.map {
                             val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
-                                footer = fields && root.name.localPart == "ftr")
+                                footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair)
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it
                             watermarks.read(it, page) { node, message -> source.current = node; reject(message) }
                         }
-                        val output = paragraph.copy(anchoredImages = anchoredImages + headerMarks)
+                        val placedParagraph = paragraph.copy(anchoredImages = anchoredImages + headerMarks)
+                        val output = if (trailingPicturePair) placedParagraph.withUnderlineTrailingSpaces(false) else placedParagraph
+                        if (trailingPicturePair) {
+                            val (left, right) = anchoredImages.sortedBy { it.left }
+                            source.current = images.first()
+                            check(left.left + left.image.width <= right.left + .001f,
+                                "Trailing tight-wrapped pictures overlap")
+                            val freeLeft = left.left - left.distances.left - page.margins.left
+                            val freeRight = page.width - page.margins.right - right.left - right.image.width - right.distances.right
+                            val markSize = paragraph.minimumLineStyle?.size ?: 1f
+                            check(freeLeft >= markSize || freeRight >= markSize,
+                                "Trailing tight-wrapped pictures leave no clear space for the paragraph mark")
+                            trailingPictureHost = images.first() to output
+                        }
                         if (!fields && hasHiddenEmptyMark(block, output)) hiddenMarks += output
                         placedBoxes + output
                     }
@@ -4425,6 +4471,11 @@ internal class NativeDocxReader(
                     }
                     else -> reject("Unsupported block")
                 }
+            }
+            trailingPictureHost?.let { (origin, host) ->
+                source.current = origin
+                check(ordinary.dropWhile { it !== host }.drop(1).all { unprintedTail(it) },
+                    "Trailing tight-wrapped pictures require an unprinted document tail")
             }
             return leadingMarginFrames.map { (frame, _) -> frame } + omitHiddenEmptyMarks(ordinary, hiddenMarks)
         }

@@ -8,7 +8,7 @@ internal object TableLayouter {
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
         val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null,
         val rectangle: PositionedRectangle? = null)
-    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val borderGroup: Any = Any()) {
+    data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>, val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float, val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
         val frame: Float get() = table.rows.indices.maxOf(::frameAt)
@@ -137,6 +137,19 @@ internal object TableLayouter {
             table.rows.none { row -> row.omittedLeadingColumns != 0 || row.omittedTrailingColumns != 0 ||
                 row.cells.any { cell -> cell.rowSpan != 1 || cell.blocks.any { it !is PdfParagraph } } }
         val keepGroupEnds = table.rows.indices.toMutableList()
+        val placements = table.placements()
+        val hasMergedRowGroups = mergedMonoEdges && table.widthPolicy == PdfTableWidthPolicy.FIXED &&
+            table.repeatedHeaderRows == 0 && placements.any { it.cell.rowSpan > 1 }
+        if (hasMergedRowGroups) {
+            for (placement in placements) {
+                val last = placement.row + placement.cell.rowSpan - 1
+                for (row in placement.row until last) keepGroupEnds[row] = maxOf(keepGroupEnds[row], last)
+            }
+            // Overlapping spans form one group, including spans in different columns.
+            for (row in keepGroupEnds.lastIndex - 1 downTo 0) {
+                keepGroupEnds[row] = keepGroupEnds[keepGroupEnds[row]]
+            }
+        }
         if (canKeepParagraphs) {
             for (index in table.rows.lastIndex - 1 downTo 0) {
                 PageLayouter.checkCancellation()
@@ -148,7 +161,7 @@ internal object TableLayouter {
         val paddedMarkers = depth == 0 && !band
         // Retain clearance even when a wider neighboring stroke wins edge resolution.
         val markerClearance = if (paddedMarkers) (styles.maxOfOrNull { it.width } ?: 0f) / 2f else 0f
-        val cells = table.placements().map { placement ->
+        val cells = placements.map { placement ->
             PageLayouter.checkCancellation()
             val margins = placement.cell.margins ?: table.cellMargins
             val leftMarkerAllowance = if (paddedMarkers) (margins.left - markerClearance).coerceAtLeast(0f) else 0f
@@ -304,7 +317,7 @@ internal object TableLayouter {
         val closing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
-        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds)
+        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds, hasMergedRowGroups)
     }
 
     private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&
@@ -422,6 +435,7 @@ internal object TableLayouter {
 
     fun canContinueBetweenRows(layout: Measured, row: Int): Boolean {
         val table = layout.table
+        if (layout.hasMergedRowGroups) return row > 0 && canContinueBetweenMergedGroups(layout, row)
         val repeatedHeader = table.repeatedHeaderRows == 1
         if (row <= 0 || table.widthPolicy != PdfTableWidthPolicy.FIXED ||
             table.repeatedHeaderRows != 0 && !repeatedHeader ||
@@ -439,6 +453,23 @@ internal object TableLayouter {
         val outline = table.border ?: above.firstOrNull()?.let { border(it, top = false) } ?: return false
         return above.all { border(it, top = false) == outline } && below.all { border(it, top = true) == outline } &&
             (!repeatedHeader || layout.rowCells(0).all { border(it, top = false) == outline })
+    }
+
+    private fun canContinueBetweenMergedGroups(layout: Measured, row: Int): Boolean {
+        if (layout.keepGroupEnds[row - 1] >= row) return false
+        val above = layout.cells.filter { it.placement.row + it.placement.cell.rowSpan == row }
+        val below = layout.rowCells(row)
+        fun continuous(cells: List<Cell>, select: (PdfCellBorders) -> PdfEdgeStroke?): PdfBorder? {
+            if (cells.sumOf { it.placement.cell.columnSpan } != layout.table.columnWidths.size) return null
+            val strokes = cells.map { it.placement.cell.borders?.let(select) }
+            val first = strokes.firstOrNull() ?: return null
+            return first.border.takeIf { stroke ->
+                strokes.all { it?.lineStyle == PdfLineStyle.SOLID && it.border == stroke }
+            }
+        }
+        val bottom = continuous(above, PdfCellBorders::bottom) ?: return false
+        val top = continuous(below, PdfCellBorders::top) ?: return false
+        return bottom.color == top.color && bottom.width / 2f <= layout.closing + .001f
     }
 
     fun canFragmentRow(layout: Measured, row: Int): Boolean =

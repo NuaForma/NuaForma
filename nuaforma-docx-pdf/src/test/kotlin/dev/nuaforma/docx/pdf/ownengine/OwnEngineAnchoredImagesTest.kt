@@ -170,6 +170,45 @@ class OwnEngineAnchoredImagesTest {
         }
     }
 
+    @Test fun `two trailing tight pictures retain their saved geometry without wrapping empty paragraphs`() {
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>
+            <wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        fun input(wrap: String, tail: String = "<w:p/>", secondOffset: Int = 1_524_000, marked: Boolean = true) = rewrite("left") { xml ->
+            val picture = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val first = picture.value.replace("""behindDoc="0"""", """behindDoc="1"""")
+                .replace(Regex("<wp:wrapSquare[^>]*/>"), wrap)
+            val second = first.replaceFirst("<wp:posOffset>0", "<wp:posOffset>$secondOffset")
+                .replace("""id="1"""", """id="2"""")
+                .replace("""relativeHeight="0"""", """relativeHeight="1"""")
+            val hostMark = if (marked) """<w:pPr><w:rPr><w:u w:val="single"/></w:rPr></w:pPr>""" else ""
+            xml.removeRange(picture.range).replace("<w:sectPr>", "<w:p>$hostMark$first$second</w:p>$tail<w:sectPr>")
+        }
+        val tight = OwnEngineDocxReader().read(input(contour))
+        val images = tight.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }
+        assertEquals(2, images.size)
+        assertEquals(120f, images[1].left - images[0].left, .001f)
+        assertTrue(images.all { it.wrap == PdfImageWrap.NONE && it.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND })
+        val engine = PdfEngine()
+        val plain = OwnEngineDocxReader().read(input("<wp:wrapNone/>", marked = false))
+        Loader.loadPDF(engine.render(plain, fonts())).use { expected ->
+            Loader.loadPDF(engine.render(tight, fonts())).use { actual ->
+                assertEquals(1, actual.numberOfPages)
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OwnEngineDocxReader().read(input(contour, tail = "<w:p><w:r><w:t>Visible text</w:t></w:r></w:p>"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OwnEngineDocxReader().read(input(contour, secondOffset = 127_000))
+        }
+    }
+
     @Test fun `unqualified wrapping external images flips and crops reject explicitly`() {
         for ((old, replacement) in listOf(
             "wrapSquare" to "wrapTight", "wrapText=\"largest\"" to "wrapText=\"unknown\"",
