@@ -174,16 +174,19 @@ class NativeFullWidthFloatingTableTest {
         val part = "word/document.xml"
         val entries = PdfFixture.unzip(template(support, floating = true, full = true))
         val body = entries.getValue(part).decodeToString()
-        fun input(y: Int, prefix: String = ""): ByteArray {
+        fun input(y: Int, prefix: String = "", clearance: Int = 180, right: Int = clearance): ByteArray {
             val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
                 """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                .replace("""w:leftFromText="180" w:rightFromText="180"""",
+                    """w:leftFromText="$clearance" w:rightFromText="$right"""")
                 .replace("<w:body>", "<w:body>$prefix")
             return PdfFixture.zip(entries + (part to modified.toByteArray()))
         }
 
         val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(3000))
         assertEquals(150f, model.blocks.filterIsInstance<PdfTable>().single().pageRelativeTopOffset)
-        val positions = listOf(input(3000), input(3000, paragraph("ADDED")), input(3400)).map { source ->
+        val positions = listOf(input(3000), input(3000, paragraph("ADDED")), input(3400),
+            input(3000, clearance = 141)).map { source ->
             Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
                 val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
                 val table = markers.getValue("FIRST_CELL").y
@@ -193,6 +196,41 @@ class NativeFullWidthFloatingTableTest {
         }
         assertEquals(positions[0], positions[1], .001f)
         assertEquals(20f, positions[2] - positions[0], .001f)
+        assertEquals(positions[0], positions[3], .001f)
+        for (invalid in listOf(input(3000, clearance = 141, right = 140), input(3000, clearance = 19))) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(invalid)
+            }
+        }
+    }
+
+    @Test
+    fun `a full-width table may start in a clear upper page margin`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val body = entries.getValue(part).decodeToString()
+        fun input(y: Int, visiblePrefix: Boolean = false): ByteArray {
+            val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                .let { if (visiblePrefix) it else it.replace("BEFORE_TABLE", "") }
+            return PdfFixture.zip(entries + (part to modified.toByteArray()))
+        }
+
+        val page = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(600)).page
+        val insideLeadingBlank = (page.margins.top * 20).toInt() + 10
+        val positions = listOf(600, 800, insideLeadingBlank).map { offset ->
+            Loader.loadPDF(support.generate(input(offset), "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
+                assertTrue(markers.getValue("AFTER_TABLE").y > markers.getValue("FIRST_CELL").y)
+                markers.getValue("FIRST_CELL").y
+            }
+        }
+        assertEquals(10f, positions[1] - positions[0], .001f)
+        assertEquals((insideLeadingBlank - 800) / 20f, positions[2] - positions[1], .001f)
+        assertThrows(GenerationException::class.java) { support.generate(input(600, visiblePrefix = true), "standard") }
+        assertThrows(GenerationException::class.java) { support.generate(input(0), "standard") }
     }
 
     @Test

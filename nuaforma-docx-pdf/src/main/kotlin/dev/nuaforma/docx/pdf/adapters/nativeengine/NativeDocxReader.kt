@@ -2185,8 +2185,11 @@ internal class NativeDocxReader(
                     previous.name == javax.xml.namespace.QName(word, "p") && previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
                 } == true && blankFlowToPageBreak(table)
             val pageAnchored = position?.let { anchor ->
-                anchor.value("vertAnchor") == "page" && marginTableAnchor(anchor) &&
-                    anchor.value("tblpY")?.toIntOrNull()?.let { it / 20f >= page.margins.top } == true
+                val sideClearance = anchor.value("leftFromText")?.toIntOrNull()
+                anchor.value("vertAnchor") == "page" && horizontalAnchor == "margin" &&
+                    anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
+                    sideClearance in 20..180 && anchor.value("rightFromText")?.toIntOrNull() == sideClearance &&
+                    anchor.value("tblpY")?.toIntOrNull() in 0..32767
             } == true
             val edgeAlignment = position?.takeIf { !fixedBlankMarginTable && horizontalAnchor in setOf(null, "margin") && it.value("tblpX") == null }
                 ?.let { anchor ->
@@ -2230,7 +2233,7 @@ internal class NativeDocxReader(
                     "Only a qualified text-relative table position is supported")
                 when (if (edgeAlignment != null) "margin" else horizontalAnchor) {
                     "margin", "text" -> {
-                        check(fixedBlankMarginTable || leftClearance == 180 && (edgeAlignment != null || horizontalAnchor == "margin" || floatingMarginOffset != null),
+                        check(pageAnchored || fixedBlankMarginTable || leftClearance == 180 && (edgeAlignment != null || horizontalAnchor == "margin" || floatingMarginOffset != null),
                             "The text-relative horizontal anchor has unsupported positioning or side clearance")
                         check(overlap == null || overlap.value("val") == "never", "Overlapping floating tables are not qualified")
                         val saved = anchor.value("tblpY")?.toIntOrNull()?.takeIf { it in 0..32767 || fixedBlankMarginTable }
@@ -3723,7 +3726,8 @@ internal class NativeDocxReader(
                     floatingOffset == null -> spareWidth in 0f..0.25f
                     else -> spareWidth >= 0f
                 }
-                val fixedWidth = (!automaticLayout || savedAnchoredWidth) && (fixedBlankMarginTable || position.value("leftFromText") == "180") && widthFits
+                val fixedWidth = (!automaticLayout || savedAnchoredWidth) &&
+                    (pageAnchored || fixedBlankMarginTable || position.value("leftFromText") == "180") && widthFits
                 // No text can flow beside a nonoverlapping table that fills the column.
                 val flatRows = rows.all { row -> row.cells.all { cell ->
                     cell.columnSpan == 1 && cell.rowSpan == 1 && cell.blocks.none { it is PdfTable }
