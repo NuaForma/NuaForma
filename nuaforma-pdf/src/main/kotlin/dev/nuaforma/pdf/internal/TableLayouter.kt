@@ -37,6 +37,8 @@ internal object TableLayouter {
     fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false,
                 bodyPage: PdfPage? = null): Measured {
         require(depth <= 1) { "Only one nested table level is supported" }
+        if ((depth > 0 || band) && source.columnWidths.size > 16)
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Wide fixed tables require the main body flow")
         if ((band || depth > 0) && source.requiresWholeNestedRow())
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Splittable rows with nested tables require ordinary body flow")
         if (source.anchoredTopOffset != null && (depth > 0 || band))

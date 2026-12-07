@@ -553,6 +553,8 @@ Word compatibility mode 14 can fit a styled 100%-width table to the current text
 
 An ordinary fixed 100%-width body table in compatibility mode 14 can also retain a corroborated percentage grid with merged cells and one repeating header row. With an explicit zero indent and direct outer cell margins, Word positions the grid using the first row's padding. Solid cell outlines can use 1–3 point strokes of the same color.
 
+An explicit fixed body table can use up to 20 columns within the shared grid budget. A legacy fixed percentage from 100% to 101% can use the saved column proportions when the grid agrees with the requested width and both direct outer cell paddings fit within the physical page.
+
 A fixed table that covers the body column can use an explicit top offset from the physical page. A bounded sequence of full-width left-margin anchors can share a page, with body text flowing in the remaining space and consecutive tables keeping their vertical positions clear of each other.
 
 A full-width automatic margin anchor can reuse a saved two-column grid with a spanning first row when all physical widths agree. A neutral automatic row shading exception preserves the underlying table fill.

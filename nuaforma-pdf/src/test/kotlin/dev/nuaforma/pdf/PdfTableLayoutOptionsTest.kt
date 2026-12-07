@@ -26,6 +26,25 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `fixed tables can use wider grids within the existing grid budget`() {
+        val widths = List(20) { 13f }
+        val spanning = PdfTableRow(listOf(PdfTableCell(listOf(text.copy(format = PdfParagraphFormat(exactLineHeight = 14f))), columnSpan = widths.size)))
+        assertEquals(400, PdfTable(widths, List(400) { spanning }).rows.size)
+        assertEquals(20, PdfTable(widths, listOf(PdfTableRow(List(20) { cell }))).rows.single().cells.size)
+        rejected("Table grid budget exceeded") { PdfTable(widths, List(401) { spanning }) }
+        rejected("Invalid table widths") {
+            PdfTable(widths, listOf(spanning), widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+        }
+        rejected("Invalid table widths") { PdfTable(widths + 12f, listOf(spanning)) }
+        val wide = PdfTable(widths, listOf(spanning))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        assertEquals(20, TableLayouter.measure(wide, measurer, 300f).table.columnWidths.size)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(wide, measurer, 300f, depth = 1)
+        }.code)
+    }
+
+    @Test
     fun `a small upward offset uses only the space of the preceding blank paragraph`() {
         val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
         val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }

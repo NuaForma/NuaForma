@@ -277,7 +277,7 @@ class PdfTableCell private constructor(
         this.blocks.subList(0, this.blocks.lastIndex) else this.blocks
     init {
         require(this.blocks.size in 1..128 && this.blocks.all { it is PdfParagraph || it is PdfTable }) { "Invalid cell blocks" }
-        require(columnSpan in 1..16 && rowSpan in 1..500) { "Invalid cell span" }
+        require(columnSpan in 1..PdfTable.MAX_FIXED_COLUMNS && rowSpan in 1..500) { "Invalid cell span" }
         require(!protectPreferredWidth || rowSpan == 1 && (preferredWidth?.points ?: 0f) > 0f) {
             "Protected cell width requires a positive physical preference within one row"
         }
@@ -324,7 +324,7 @@ class PdfTableRow private constructor(cells: List<PdfTableCell>, val allowSplit:
 
     val cells: List<PdfTableCell> = Collections.unmodifiableList(ArrayList(cells))
     init {
-        require(this.cells.size in 0..16) { "Invalid column count" }
+        require(this.cells.size in 0..PdfTable.MAX_FIXED_COLUMNS) { "Invalid column count" }
         require(omittedLeadingColumns in 0..15 && omittedTrailingColumns in 0..15 &&
             omittedLeadingColumns + omittedTrailingColumns <= 15) { "Invalid omitted table-column count" }
         require(continuationTopBorder.isFinite() && continuationTopBorder in 0f..6f &&
@@ -429,9 +429,16 @@ class PdfTable private constructor(
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
     val rows: List<PdfTableRow> = Collections.unmodifiableList(ArrayList(rows))
+
+    companion object {
+        const val MAX_FIXED_COLUMNS = 20
+        const val MAX_GRID_SLOTS = 8_000
+    }
+
     init {
         val variedMargins = this.rows.any { row -> row.cells.any { it.margins != null && it.margins != cellMargins } }
-        require(this.columnWidths.size in 1..16 && this.columnWidths.all {
+        val maximumColumns = if (widthPolicy == PdfTableWidthPolicy.FIXED) MAX_FIXED_COLUMNS else 16
+        require(this.columnWidths.size in 1..maximumColumns && this.columnWidths.all {
             it.isFinite() && when {
                 widthPolicy == PdfTableWidthPolicy.AUTO_FIT -> it in 0f..14_400f
                 variedMargins || widthPolicy == PdfTableWidthPolicy.FIXED -> it > 0f
@@ -439,6 +446,7 @@ class PdfTable private constructor(
             }
         }) { "Invalid table widths" }
         require(this.rows.size in 1..500) { "Invalid table rows" }
+        require(this.rows.size <= MAX_GRID_SLOTS / this.columnWidths.size) { "Table grid budget exceeded" }
         require(repeatedHeaderRows in 0..minOf(4, this.rows.size - 1)) { "Invalid repeated table headers" }
         require(leftIndent.isFinite() && leftIndent in -14_400f..14_400f) { "Invalid table indentation" }
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }

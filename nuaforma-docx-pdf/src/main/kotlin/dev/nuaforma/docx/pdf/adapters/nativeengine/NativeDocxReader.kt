@@ -2299,7 +2299,12 @@ internal class NativeDocxReader(
                 if (!minimalPackage || depth != 0 || fields || position != null) reject("Missing table grid")
                 WordTableWidths.gridFromPhysicalRows(rowNodes) ?: reject("A missing table grid requires consistent physical cell widths")
             }
-            check(savedWidths.size in 1..16, "Invalid table grid")
+            source.current = grid ?: table
+            val maximumColumns = if (depth == 0 && !fields && properties.one("tblLayout")?.value("type") == "fixed")
+                PdfTable.MAX_FIXED_COLUMNS else 16
+            check(savedWidths.size in 1..maximumColumns,
+                "Unsupported table grid column count: ${savedWidths.size}; maximum: $maximumColumns")
+            check(rowNodes.size <= PdfTable.MAX_GRID_SLOTS / savedWidths.size, "Table grid budget exceeded")
             val regions = NativeDocxTableStyles(tableStyles, properties, rowNodes.size,
                 savedWidths.size, headerCount, context) { node, message -> source.current = node; reject(message) }
             val alignment = regions.property("jc")?.let { property ->
@@ -2359,9 +2364,11 @@ internal class NativeDocxReader(
             val centeredSavedFit = centeredPhysicalWidths?.let { it.sum() > sectionWidth } == true &&
                 sectionWidth - savedWidths.sum() in 0f..1f
             val savedGridWidth = savedWidths.sum()
+            val legacyFixedPercentage = tableWidth?.takeIf { it.value("type") == "pct" }?.value("w")?.toIntOrNull()
+                ?.takeIf { it in 5000..5050 }
             val legacyFixedPercentageGrid = layout == "fixed" && compatibilityModes.singleOrNull()?.value("val") == "14" &&
                 !fields && depth == 0 && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
-                tableWidth?.value("type") == "pct" && tableWidth.value("w") == "5000" &&
+                legacyFixedPercentage != null &&
                 regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } != false &&
                 savedGridWidth - sectionWidth in -.051f..(page.margins.right - 1.5f) &&
                 WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
@@ -2402,8 +2409,10 @@ internal class NativeDocxReader(
                 savedWidths.map { it * target / savedGridWidth }
             }
             // Legacy Word anchors its first cell's text at the margin and includes both outer paddings in the grid.
-            val fixedPercentageWidths = legacyFixedEdgePadding?.let { (left, right) ->
-                val target = sectionWidth + left + right
+            val fixedPercentageWidth = legacyFixedEdgePadding?.let { (left, right) ->
+                sectionWidth * requireNotNull(legacyFixedPercentage) / 5000f + left + right
+            }
+            val fixedPercentageWidths = fixedPercentageWidth?.let { target ->
                 savedWidths.map { it * target / savedGridWidth }
             }
             val widths = fittedLegacyWidths ?: fixedPercentageWidths ?: explicitRows ?:
@@ -2453,7 +2462,10 @@ internal class NativeDocxReader(
                 val textWidth = page.width - page.margins.left - page.margins.right
                 // Word retains the saved grid when the cell proportions agree with it. Rounding
                 // before saving can shift the preferred overall size by a little over a point.
-                check(automaticLayout && depth == 0 && !fields && modernTableAlignment && position == null &&
+                val fixedPercentageMatches = legacyFixedPercentageGrid && fixedPercentageWidth?.let {
+                    kotlin.math.abs(it - savedGridWidth) <= .11f
+                } == true
+                check(fixedPercentageMatches || automaticLayout && depth == 0 && !fields && modernTableAlignment && position == null &&
                     alignment == PdfTableAlignment.LEFT && tableWidth === properties.one("tblW") &&
                     kotlin.math.abs(textWidth * overwidePercent / 100f - widths.sum()) <= 1.5f &&
                     WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths),
@@ -2461,7 +2473,7 @@ internal class NativeDocxReader(
             }
             val preferredTableWidth = if (automaticLayout && overwidePercent == null) preferredWidth(tableWidth) else null
             if (naturalWidths) automaticDimension(requireNotNull(tableWidth))
-            else if (!automaticLayout) {
+            else if (!automaticLayout && !legacyFixedPercentageGrid) {
                 val fixedWidth = tableWidth ?: reject("Missing table width")
                 if (fixedWidth.value("type") == "auto") automaticDimension(fixedWidth)
                 else if (fixedWidth.value("type") == "pct") {
@@ -2469,7 +2481,7 @@ internal class NativeDocxReader(
                     val percent = requireNotNull(preferredWidth(fixedWidth)?.percent)
                     val textWidth = page.width - page.margins.left - page.margins.right
                     val indentation = regions.indentation()
-                    check(legacyFixedPercentageGrid || modernTableAlignment && depth == 0 && !fields && position == null &&
+                    check(modernTableAlignment && depth == 0 && !fields && position == null &&
                         alignment == PdfTableAlignment.LEFT &&
                         (indentation == null || indentation.value("type") == "dxa" && indentation.value("w") == "0") &&
                         rowNodes.none { it.one("tblPrEx") != null } &&
@@ -3028,7 +3040,7 @@ internal class NativeDocxReader(
                             }
                         } ?: PdfCellTextDirection.HORIZONTAL
                         val span = cp.one("gridSpan")?.let { attributes(it, setOf("val")); number(it.value("val")).toInt() } ?: 1
-                        check(span in 1..16 && column + span <= lastColumn, "Invalid grid span")
+                        check(span in 1..(lastColumn - column), "Invalid grid span")
                         val cellStyles = regions.layers(rowIndex, column, span)
                         val uniformHorizontalRegion = regions.active && span > 1 && depth == 0 && !fields &&
                             position == null && (modernTableAlignment || legacyStyledPercentageGrid) && (column until column + span).all { slot ->

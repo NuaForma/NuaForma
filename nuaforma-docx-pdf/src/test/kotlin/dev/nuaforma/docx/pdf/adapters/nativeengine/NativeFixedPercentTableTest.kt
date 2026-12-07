@@ -77,9 +77,28 @@ class NativeFixedPercentTableTest {
         assertEquals(PdfColor(255, 255, 255), following.borders?.right?.border?.color)
     }
 
+    @Test
+    fun `a wide legacy fixed grid can corroborate an overwide percentage`() {
+        val table = read("5030", compatibility = "14", narrowPage = true,
+            percentCells = true, mixedBorders = true, indent = 0, cellEdgePadding = 126, wideGrid = true)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(18, table.columnWidths.size)
+        assertEquals(233.92f, table.columnWidths.sum(), .01f)
+        assertEquals(18, table.rows.first().cells.single().columnSpan)
+        assertEquals(-6.3f, table.leftIndent, .01f)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("5030", compatibility = "14", narrowPage = true,
+                percentCells = true, indent = 0, cellEdgePadding = 100, wideGrid = true)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("5030", compatibility = "14", narrowPage = true, automatic = true, percentCells = true, wideGrid = true)
+        }
+    }
+
     private fun read(width: String, kind: String = "pct", cellWidth: Int = 2280, compatibility: String = "15",
         indent: Int? = null, automatic: Boolean = false, narrowPage: Boolean = false,
-        percentCells: Boolean = false, mixedBorders: Boolean = false, cellEdgePadding: Int? = null): PdfTable {
+        percentCells: Boolean = false, mixedBorders: Boolean = false, cellEdgePadding: Int? = null,
+        wideGrid: Boolean = false): PdfTable {
         val parts = PdfFixture.parts()
         val part = "word/document.xml"
         val original = parts.getValue(part).decodeToString()
@@ -110,12 +129,17 @@ class NativeFixedPercentTableTest {
         }
         val indentation = indent?.let { """<w:tblInd w:w="$it" w:type="dxa"/>""" }.orEmpty()
         val layout = if (automatic) "" else """<w:tblLayout w:type="fixed"/>"""
-        val spanning = if (mixedBorders) "<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(4680, 2)}</w:tr>" else ""
+        val columns = if (wideGrid) List(18) { 260 } else listOf(2400, 2280)
+        val grid = columns.joinToString("") { """<w:gridCol w:w="$it"/>""" }
+        val spanning = if (mixedBorders)
+            "<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(4680, columns.size)}</w:tr>" else ""
+        val firstRow = columns.joinToString("") { cell(it) }
+        val secondRow = if (wideGrid) firstRow else cell(2400) + cell(cellWidth)
         val body = """<w:tbl><w:tblPr><w:tblW w:w="$width" w:type="$kind"/>$indentation$layout
             <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>
             <w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>
-            <w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2280"/></w:tblGrid>
-            $spanning<w:tr>${cell(2400)}${cell(2280)}</w:tr><w:tr>${cell(2400)}${cell(cellWidth)}</w:tr></w:tbl>"""
+            <w:tblGrid>$grid</w:tblGrid>
+            $spanning<w:tr>$firstRow</w:tr><w:tr>$secondRow</w:tr></w:tbl>"""
         var section = "<w:sectPr" + original.substringAfter("<w:sectPr")
         if (narrowPage) section = section.replace("w:left=\"1440\"", "w:left=\"3920\"")
             .replace("w:right=\"1440\"", "w:right=\"3920\"")
