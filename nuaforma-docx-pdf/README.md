@@ -528,3 +528,5 @@ Qualified modern centered two-column tables can keep a full-width merged heading
 Wider centered tables with complete matching cell outlines can preserve horizontal merges when a complete physical row confirms the saved column grid. An unmerged cell with a zero automatic width can take its preference from that grid. The renderer still measures the bound cell content when fitting the table.
 
 The same centered table profile supports single-column vertical merges alongside horizontal spans. When a consistent grid has been fitted to the section width, the stored grid guides the cell and table width preferences.
+
+A plain empty paragraph immediately after the final table can stay on that page when it fits inside the original bottom margin and exceeds the footer reservation by at most a quarter point. Visible final content and space reserved for footnotes keep their normal placement rules.

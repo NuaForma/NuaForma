@@ -13,7 +13,8 @@ internal object FlowLayouter {
     }
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, pageBudget: Int = document.maxPages,
-        suppressExactBottomLeading: Boolean = false): List<PageLayout> {
+        suppressExactBottomLeading: Boolean = false,
+        nominalBottom: Float = document.page.height - document.page.margins.bottom): List<PageLayout> {
         val policy = requireNotNull(document.flow)
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
@@ -222,6 +223,8 @@ internal object FlowLayouter {
                     }
                     val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                     var before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
+                    if (frames.isEmpty() && !activeFrame && ParagraphSpacing.finalTableMarkFits(document.blocks, blockIndex,
+                            top + before + measured.height(), bottom, nominalBottom)) continue
                     if (measured.breakAfter.isNotEmpty()) {
                         if (activeFrame)
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks with wrapped frames are not qualified")

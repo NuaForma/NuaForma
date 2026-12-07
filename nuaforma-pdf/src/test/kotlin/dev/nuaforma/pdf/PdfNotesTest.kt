@@ -25,6 +25,23 @@ class PdfNotesTest {
     private val measure = TextMeasurer { value, style -> TextMetrics(value.length * style.size / 2f,
         style.size * .8f + style.baselineShift, style.size * .2f - style.baselineShift) }
 
+    @Test fun `an unpainted final table mark fits in the footer reservation after earlier footnotes`() {
+        val foot = note("first", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("call", foot.id, marker), PdfPageBreak(style)), after = 0f)
+        val smallPage = page.copy(height = 180f)
+        val footer = PdfPageBand(25f, 20f, listOf(p(listOf(PdfTextRun("Footer", style)), after = 0f))).withContentReservation()
+        val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(text("Table")))),
+            minimumHeight = 107.2f)), border = null)
+        for ((end, count) in listOf(text(" ") to 2, text("Visible") to 3)) {
+            val document = PdfDocument(smallPage, listOf(owner, table, end), PdfFlow(footer = footer), notes = listOf(foot))
+            Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+                assertEquals(count, pdf.numberOfPages)
+                val first = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+                assertTrue(first.contains("Note first"))
+            }
+        }
+    }
+
     @Test fun `footnotes and endnotes retain stable structure correct references raised glyphs and real backlinks`() {
         val foot = note("foot", PdfNoteKind.FOOTNOTE)
         val end = note("end", PdfNoteKind.ENDNOTE)

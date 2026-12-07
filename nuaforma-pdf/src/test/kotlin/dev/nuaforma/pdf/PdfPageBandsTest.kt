@@ -25,6 +25,22 @@ class PdfPageBandsTest {
     }
     private fun sequence(policy: PdfFlow) = PdfPageSequence(page, List(24) { p("Body ${it + 1}") }, policy)
 
+    @Test fun `an unpainted final table mark can fit within the nominal bottom margin`() {
+        val footer = PdfPageBand(24f, 20f, listOf(p("Footer"))).withContentReservation()
+        val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Table")))),
+            minimumHeight = 98.2f)), border = null)
+        val blank = p(" ")
+        val tall = blank.copy(format = PdfParagraphFormat(exactLineHeight = 15f))
+        val highlighted = blank.copy(runs = listOf(PdfTextRun(" ", style.withBackground(PdfColor(255, 255, 0)))))
+        for ((last, pages) in listOf(listOf(blank) to 1, listOf(tall) to 2, listOf(p("Visible")) to 2,
+            listOf(highlighted) to 2, listOf(blank, blank) to 2)) {
+            val document = PdfDocument(page, listOf(table) + last, PdfFlow(footer = footer))
+            Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+                assertEquals(pages, pdf.numberOfPages)
+            }
+        }
+    }
+
     @Test fun `first page overrides even selection and restarts at each range while parity stays global`() {
         val policy = variants("A", true)
         Loader.loadPDF(PdfEngine().render(PdfDocument(List(3) { sequence(policy) }), FoundationLetter.fonts())).use { pdf ->

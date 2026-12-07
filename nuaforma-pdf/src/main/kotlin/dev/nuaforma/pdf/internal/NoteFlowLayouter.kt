@@ -7,7 +7,8 @@ internal object NoteFlowLayouter {
     private data class Work(val block: PdfBlock?, val startNotes: PdfNoteSeparator? = null)
     private data class BlankImageWrap(val left: Float, val top: Float, val bottom: Float)
 
-    fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl): List<PageLayout> {
+    fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl,
+               nominalBottom: Float = document.page.height - document.page.margins.bottom): List<PageLayout> {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val physicalBottom = page.height - page.margins.bottom
@@ -110,6 +111,9 @@ internal object NoteFlowLayouter {
                     if (endnotes != null && p.breakAfter.isNotEmpty()) unsupported("Explicit page breaks inside notes are not qualified")
                     val forcedStart = block.format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                     var before = ParagraphSpacing.before(block, after, bodyItems == 0, forcedStart)
+                    if (endnotes == null && notes.bodyBottom == physicalBottom && !notes.hasPending && blankImageWrap == null &&
+                        ParagraphSpacing.finalTableMarkFits(bodyBlocks, blockIndex, top + before + p.height(),
+                            physicalBottom, nominalBottom)) continue
                     if (block.format.keepWithNext && blockIndex >= protectedThrough) {
                         val groupBlocks = if (blockIndex < document.blocks.size) document.blocks else bodyBlocks
                         val group = ParagraphKeeps.measure(groupBlocks, blockIndex,

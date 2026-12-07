@@ -53,10 +53,11 @@ internal object DocumentLayouter {
             }
             notes.forEach { note -> note.paragraphs.forEach { ParagraphBounds.check(it, page) } }
             val single = PdfDocument(page, sequence.blocks, sequence.flow, document.referenceTargets, notes)
+            val nominalBottom = sequence.page.height - sequence.page.margins.bottom
             val pages = when {
-                notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control)
+                notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
-                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading)
+                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom)
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
