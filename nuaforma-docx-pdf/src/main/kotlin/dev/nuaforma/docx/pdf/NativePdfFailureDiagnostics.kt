@@ -160,7 +160,7 @@ internal object NativePdfFailureDiagnostics {
         "Archival output requires an independent validator",
         "Automatic inline image spacing is not qualified",
         "Automatic table minimum widths exceed the containing width or layout limit",
-        "Automatic table widths require plain terminal tabs or a consecutive run of undecorated interior default tabs",
+        "Automatic table widths require plain terminal tabs or consecutive interior default tabs with optional background shading",
         "Automatic table widths with tabs or floating images are not qualified",
         "Bidi contents are not qualified",
         "Bidi justification is not qualified",

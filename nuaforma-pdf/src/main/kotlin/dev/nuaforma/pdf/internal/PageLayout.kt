@@ -223,7 +223,7 @@ internal object PageLayouter {
                     val defaultTabHyphenation = label == null && lineArea == null &&
                         format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && format.tabs?.stops.isNullOrEmpty() &&
                         block.runs.none { run ->
-                            run is PdfTab && (run.navigation != null || run.style.underline || run.style.strikethrough || run.style.background != null)
+                            run is PdfTab && (run.navigation != null || run.style.underline || run.style.strikethrough)
                         }
                     val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation)
@@ -973,7 +973,7 @@ internal object PageLayouter {
         val tabs = runs.drop(index).takeWhile { it is PdfTab }.filterIsInstance<PdfTab>()
         if (format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || format.textDirection != null || settings.stops.isNotEmpty() ||
             left < 0 || format.rightIndent < 0 || tabs.any { tab ->
-                tab.navigation != null || tab.style.underline || tab.style.strikethrough || tab.style.background != null
+                tab.navigation != null || tab.style.underline || tab.style.strikethrough
             }) return null
         val prefix = runs.subList(0, index)
         val suffix = runs.subList(index + tabs.size, runs.size)
@@ -1029,7 +1029,8 @@ internal object PageLayouter {
             last.style.strikethrough || last.style.background != null ||
             runs.subList(lastTextIndex + 1, runs.size).any { (it as PdfTextRun).style != last.style } ||
             paragraph.runs.subList(runs.size, paragraph.runs.size).any { (it as PdfTab).style != last.style })
-            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths require plain terminal tabs or a consecutive run of undecorated interior default tabs")
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
+                "Automatic table widths require plain terminal tabs or consecutive interior default tabs with optional background shading")
         return runs
     }
 

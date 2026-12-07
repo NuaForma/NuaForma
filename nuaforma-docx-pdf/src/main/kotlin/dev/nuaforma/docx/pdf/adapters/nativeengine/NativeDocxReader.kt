@@ -1416,7 +1416,7 @@ internal class NativeDocxReader(
                     when (it) {
                         is PdfLineBreak -> true
                         is PdfTab -> geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && geometry.tabStops.isEmpty() &&
-                            it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
+                            it.navigation == null && !it.style.underline && !it.style.strikethrough
                         is PdfTextRun -> it.navigation == null && it.style.fontFeatures == PdfFontFeatures() &&
                             (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
                         else -> false
