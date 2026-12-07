@@ -8,6 +8,7 @@ import dev.nuaforma.pdf.*
 internal class NativeDocxNotes(
     roots: Map<PdfNoteKind, XmlElement>, private val numbering: Map<PdfNoteKind, Numbering>,
     private val fail: (String) -> Nothing,
+    isParagraphStyle: (String) -> Boolean = { false },
     focus: (XmlElement) -> Unit = {},
 ) {
     data class Numbering(val start: Int, val format: PdfNumberFormat, val specialIds: Set<String> = emptySet(), val chicago: Boolean = false)
@@ -45,6 +46,7 @@ internal class NativeDocxNotes(
                     "separator", "continuationSeparator" -> {
                         specialIds += raw
                         if (!policies.add(type)) fail("Duplicate note separator")
+                        if (hasOnlyPolicies) removeInactiveSeparatorStyle(node, isParagraphStyle, fail)
                         if (!hasOnlyEndnotePolicies || !isBlankEndnotePolicy(node, type, fail)) {
                             val trailingBlankLimit = when {
                                 hasOnlyPolicies -> 8
@@ -239,6 +241,21 @@ internal class NativeDocxNotes(
                 }) return false
             separatorRunProperties(properties, fail, allowStyle = false)
             return true
+        }
+
+        private fun removeInactiveSeparatorStyle(node: XmlElement, isParagraphStyle: (String) -> Boolean,
+            fail: (String) -> Nothing) {
+            val paragraph = node.elements().firstOrNull()?.takeIf { plainPolicyElement(it, "p") } ?: return
+            val properties = paragraph.elements().singleOrNull { plainPolicyElement(it, "pPr") } ?: return
+            val styles = properties.elements().filter { it.name.namespaceURI == W && it.name.localPart == "pStyle" }
+            if (styles.isEmpty()) return
+            val style = styles.singleOrNull() ?: fail("Duplicate inactive note separator style")
+            val name = style.attribute(W, "val")
+            if (style.attributes.size != 1 || name == null || !isParagraphStyle(name) ||
+                style.elements().isNotEmpty() || style.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) {
+                fail("Invalid inactive note separator paragraph style")
+            }
+            properties.children.remove(style)
         }
 
         private fun validateSeparator(node: XmlElement, type: String, fail: (String) -> Nothing, trailingBlankLimit: Int) {

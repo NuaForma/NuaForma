@@ -63,3 +63,10 @@ If the whole document references just one footnote, the reader accepts a section
 `numRestart="eachSect"` policy. A restart cannot change the ordinal in this case.
 The document-wide starting value and number format still apply. Other section-local
 numbering overrides and cases with multiple referenced footnotes retain the existing checks.
+
+Policy-only footnote and endnote parts may also contain a known paragraph-style
+reference on the first separator paragraph. The reference does not affect output
+because there are no note definitions in that part. Separator structure is still
+validated, and notes with actual definitions use the normal separator checks.
+Independent Word and native PDF comparisons found identical pages within each
+renderer with and without the reference, including a style with large spacing.

@@ -651,7 +651,9 @@ internal class NativeDocxReader(
             check(("word/$target" in parts) == relations.values.contains(target), "Notes relationship/part mismatch")
             parts["word/$target"]?.let { kind to parse(it, "word/$target") }
         }.toMap()
-        val sourceNotes = NativeDocxNotes(noteRoots, noteNumbering, ::reject) { node ->
+        val sourceNotes = NativeDocxNotes(noteRoots, noteNumbering, ::reject, isParagraphStyle = { id ->
+            styles[id]?.value("type") == "paragraph"
+        }) { node ->
             source.current = node
             activePart = provenance[node] ?: activePart
         }

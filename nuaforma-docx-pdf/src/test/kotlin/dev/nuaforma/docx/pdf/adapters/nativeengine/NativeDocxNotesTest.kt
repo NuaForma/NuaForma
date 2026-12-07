@@ -194,4 +194,25 @@ class NativeDocxNotesTest {
         assertNotNull(endnotes(endBlank))
         assertThrows(IllegalArgumentException::class.java) { endnotes(endBlank + regular.replace("w:footnote", "w:endnote")) }
     }
+    @Test
+    fun `style references on policy-only separators do not affect either note story`() {
+        for (kind in PdfNoteKind.entries) {
+            val name = NativeDocxNotes.kindName(kind)
+            fun policy(id: Int, control: String, style: String = """<w:pStyle w:val="SeparatorStyle"/>""") =
+                """<w:$name w:id="$id" w:type="$control"><w:p><w:pPr>$style</w:pPr><w:r><w:$control/></w:r></w:p></w:$name>"""
+
+            fun read(content: String): NativeDocxNotes = NativeDocxNotes(
+                mapOf(kind to xml("""<w:${name}s xmlns:w="$namespace">$content</w:${name}s>""")),
+                NativeDocxNotes.defaults(), ::fail, isParagraphStyle = { it == "SeparatorStyle" },
+            )
+
+            val both = policy(-1, "separator") + policy(0, "continuationSeparator")
+            assertTrue(read(both).readDefinitions { _, _ -> error("An unused separator must not be read as a note") }.isEmpty())
+            assertThrows(IllegalArgumentException::class.java) { read(both + """<w:$name w:id="1"><w:p/></w:$name>""") }
+            assertThrows(IllegalArgumentException::class.java) { read(policy(-1, "separator", """<w:pStyle w:val="Missing"/>""")) }
+            assertThrows(IllegalArgumentException::class.java) { read(policy(-1, "separator",
+                """<w:pStyle w:val="SeparatorStyle"><w:t>visible</w:t></w:pStyle>""")) }
+        }
+    }
+
 }
