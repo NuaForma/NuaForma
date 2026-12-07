@@ -57,6 +57,33 @@ class NativeInactiveWrappingPreferencesTest {
         }
     }
 
+    @Test
+    fun `inactive legacy autofit settings preserve table widths and pixels`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val flags = "<w:doNotAutofitConstrainedTables/><w:autofitToFirstFixedWidthCell/>"
+        val table = """<w:tbl><w:tblPr><w:tblW w:type="auto" w:w="0"/><w:tblLayout w:type="autofit"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="2160"/></w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="1440"/></w:tcPr><w:p><w:r><w:t>LEFT CELL</w:t></w:r></w:p></w:tc>
+            <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2160"/></w:tcPr><w:p><w:r><w:t>RIGHT CELL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"""
+        fun source(settings: String) = fixture(settings) {
+            this["word/document.xml"] = getValue("word/document.xml").decodeToString()
+                .replace(Regex("<w:p>.*?</w:p>")) { table }.toByteArray()
+        }
+        Loader.loadPDF(support.generate(source(""), "pdfa-3b")).use { ordinary ->
+            Loader.loadPDF(support.generate(source(flags), "pdfa-3b")).use { qualified ->
+                assertEquals(1, qualified.numberOfPages)
+                assertEquals(PDFTextStripper().getText(ordinary), PDFTextStripper().getText(qualified))
+                assertImagesMatch(PDFRenderer(ordinary).renderImage(0), PDFRenderer(qualified).renderImage(0)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+    }
+
     private fun fixture(flags: String, document: MutableMap<String, ByteArray>.() -> Unit = {}): ByteArray = PdfFixture.zip(PdfFixture.parts().apply {
         this["word/document.xml"] = getValue("word/document.xml").decodeToString()
             .replace("Hello {name}", "Visible indented text")

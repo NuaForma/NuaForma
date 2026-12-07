@@ -195,6 +195,13 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 subtags.drop(1).any { it in setOf("hans", "hant", "jpan", "kore", "hang", "hani") }
         }
 
+        fun hasWrappingFloats(): Boolean = parts.values.any { root ->
+            root.descendants().any { node ->
+                context.checkActive()
+                canWrapFloatingObject(node)
+            }
+        }
+
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
             "balanceSingleByteDoubleByteWidth" -> {
                 val previousLatinProfile = !complexText && !containsWordNode { node ->
@@ -223,11 +230,12 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     else -> false
                 }
             }
-            "doNotSuppressIndentation" -> parts.values.none { root ->
-                root.descendants().any { node ->
-                    context.checkActive()
-                    canWrapFloatingObject(node)
-                }
+            "doNotSuppressIndentation" -> !hasWrappingFloats()
+            "doNotAutofitConstrainedTables" -> !containsWordNode { node ->
+                node.name.localPart == "tbl" && !hasFixedTableLayout(node)
+            } || !hasWrappingFloats()
+            "autofitToFirstFixedWidthCell" -> !containsWordNode { node ->
+                node.name.localPart == "tbl" && !hasFixedTableLayout(node) && canAutoFitUnspecifiedCells(node)
             }
             "allowHyphenationAtTrackBottom" -> !automaticHyphenation && !containsWordNode { node ->
                 node.name.localPart in setOf("softHyphen", "sym", "fldSimple", "instrText") ||
@@ -400,6 +408,28 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         else -> false
     }
 
+    private fun hasFixedTableLayout(table: XmlElement): Boolean =
+        wordChild(table, "tblPr")?.let { wordChild(it, "tblLayout") }?.attribute(word, "type") == "fixed"
+
+    private fun canAutoFitUnspecifiedCells(table: XmlElement): Boolean {
+        val entries = table.elements()
+        if (entries.any { it.name.namespaceURI != word || it.name.localPart !in setOf("tblPr", "tblGrid", "tr") }) return true
+        return entries.filter { it.name.localPart == "tr" }.any { row ->
+            row.elements().any cellEntry@{ cell ->
+                context.checkActive()
+                if (cell.name.namespaceURI != word) return@cellEntry true
+                if (cell.name.localPart in setOf("trPr", "tblPrEx")) return@cellEntry false
+                if (cell.name.localPart != "tc") return@cellEntry true
+                val width = wordChild(cell, "tcPr")?.let { wordChild(it, "tcW") }
+                width?.attribute(word, "type") !in setOf("dxa", "pct") ||
+                    (width?.attribute(word, "w")?.toIntOrNull() ?: 0) <= 0
+            }
+        }
+    }
+
+    private fun wordChild(parent: XmlElement, local: String): XmlElement? =
+        parent.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == local }
+
     private fun canUseWord97Wrapping(node: XmlElement): Boolean {
         val name = node.name.localPart
         if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
@@ -462,7 +492,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
-                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation")) {
+                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
+                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)

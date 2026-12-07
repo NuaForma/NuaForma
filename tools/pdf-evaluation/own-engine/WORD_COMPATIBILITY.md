@@ -93,3 +93,18 @@ The two-page Word export and native PDF/A-3b place the two fragments of a
 soft-hyphenated word on the same pages. Sample glyph positions differ by
 at most 0.12 pt. Changing the overridden setting preserves all pixels
 within each renderer.
+
+
+## Legacy table AutoFit settings
+
+The adapter accepts the option that keeps tables from shrinking beside
+floating content when all tables are fixed or when no object can cause
+side wrapping. The option that lets content override preferred column
+widths is accepted when every cell in an AutoFit table supplies a positive
+preferred width. Nested tables are checked independently.
+[Word's constrained AutoFit behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/4e337d41-9bc9-44af-84ba-ee65ff75f4ac)
+[Word's preferred cell width option](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.autofittofirstfixedwidthcell?view=openxml-3.0.1)
+
+Toggling both settings preserved all pixels in the 30-page Word control.
+A synthetic AutoFit table with explicit cell widths also preserves all
+pixels between native PDF/A-3b outputs.

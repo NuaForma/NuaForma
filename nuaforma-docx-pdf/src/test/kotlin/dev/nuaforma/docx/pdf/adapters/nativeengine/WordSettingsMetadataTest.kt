@@ -434,4 +434,27 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `table layout preferences are inert with complete widths and no side wrapping floats`() {
+        val constrained = "doNotAutofitConstrainedTables"
+        val widthOverride = "autofitToFirstFixedWidthCell"
+        val cell = """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="1440"/></w:tcPr><w:p/></w:tc>"""
+        val auto = "<w:tbl><w:tr>$cell</w:tr></w:tbl>"
+        val unspecified = auto.replace(Regex("<w:tcPr>.*?</w:tcPr>"), "")
+        val fixed = unspecified.replace("<w:tbl>", """<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>""")
+        val float = "<w:p><w:pPr><w:framePr/></w:pPr></w:p>"
+
+        assertTrue(normalize("<w:compat><w:$constrained/><w:$widthOverride/></w:compat>", auto).elements().single().elements().isEmpty())
+        assertTrue(normalize("<w:compat><w:$constrained/><w:$widthOverride/></w:compat>", fixed + float).elements().single().elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$constrained/></w:compat>", auto + float) }
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$widthOverride/></w:compat>", unspecified) }
+        assertTrue(normalize("""<w:compat><w:$constrained w:val="0"/><w:$widthOverride w:val="0"/></w:compat>""",
+            unspecified + float).elements().single().elements().isEmpty())
+        for (flag in listOf(constrained, widthOverride)) {
+            for (bad in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="invalid"/>""")) {
+                assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$bad</w:compat>", auto) }
+            }
+        }
+    }
+
 }
