@@ -220,7 +220,13 @@ internal object PageLayouter {
                     var lineWidth = 0f
                     var lineContainsAnchoredTab = false
                     val spaces = mutableListOf<Fragment>()
-                    val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping)
+                    val defaultTabHyphenation = label == null && lineArea == null &&
+                        format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && format.tabs?.stops.isNullOrEmpty() &&
+                        block.runs.none { run ->
+                            run is PdfTab && (run.navigation != null || run.style.underline || run.style.strikethrough || run.style.background != null)
+                        }
+                    val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
+                        defaultTabHyphenation)
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
@@ -964,12 +970,13 @@ internal object PageLayouter {
         val format = paragraph.format
         val left = format.leftIndent + format.firstLineIndent
         val settings = format.tabs ?: PdfTabSettings()
-        val tab = runs[index] as PdfTab
-        if (format.alignment != PdfAlignment.LEFT || format.textDirection != null || settings.stops.isNotEmpty() ||
-            left < 0 || format.rightIndent < 0 || tab.navigation != null || tab.style.underline || tab.style.strikethrough ||
-            tab.style.background != null) return null
+        val tabs = runs.drop(index).takeWhile { it is PdfTab }.filterIsInstance<PdfTab>()
+        if (format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || format.textDirection != null || settings.stops.isNotEmpty() ||
+            left < 0 || format.rightIndent < 0 || tabs.any { tab ->
+                tab.navigation != null || tab.style.underline || tab.style.strikethrough || tab.style.background != null
+            }) return null
         val prefix = runs.subList(0, index)
-        val suffix = runs.subList(index + 1, runs.size)
+        val suffix = runs.subList(index + tabs.size, runs.size)
         val tabField = suffix.takeWhile { it !is PdfLineBreak }
         val remainingLines = suffix.drop(tabField.size)
 
@@ -983,7 +990,8 @@ internal object PageLayouter {
         fun groups(runs: List<PdfInline>): List<List<Fragment>> =
             words(runs, measurer, bidi = false, eastAsianWrap = false)
 
-        val tabStart = nextDefaultTab(left + maximumLineWidth(groups(prefix)), settings.defaultInterval)
+        val tabStart = nextDefaultTab(left + maximumLineWidth(groups(prefix)), settings.defaultInterval) +
+            (tabs.size - 1) * settings.defaultInterval
         val fieldGroups = groups(tabField)
         val tabbedWidth = tabStart + maximumLineWidth(fieldGroups)
         if (format.leftIndent < 0f) {
@@ -1021,7 +1029,7 @@ internal object PageLayouter {
             last.style.strikethrough || last.style.background != null ||
             runs.subList(lastTextIndex + 1, runs.size).any { (it as PdfTextRun).style != last.style } ||
             paragraph.runs.subList(runs.size, paragraph.runs.size).any { (it as PdfTab).style != last.style })
-            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths require plain terminal tabs or one undecorated interior default tab")
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths require plain terminal tabs or a consecutive run of undecorated interior default tabs")
         return runs
     }
 
@@ -1046,7 +1054,8 @@ internal object PageLayouter {
         )
     }
 
-    private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean): List<List<Fragment>> {
+    private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean,
+                      defaultTabHyphenation: Boolean = false): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1140,7 +1149,7 @@ internal object PageLayouter {
                 groups[index][0] = gap.copy(metrics = measurer.gap(previous.text, gap.text, next.text, style))
             }
         }
-        if (!bidi && !horizontalEastAsian && shaped.none { it is PdfTab }) {
+        if (!bidi && !horizontalEastAsian && (defaultTabHyphenation || shaped.none { it is PdfTab })) {
             for ((index, group) in groups.withIndex()) {
                 val automatic = automaticBreaks(group, measurer) ?: continue
                 groups[index] = automatic

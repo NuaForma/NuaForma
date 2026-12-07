@@ -81,7 +81,7 @@ class NativeAutomaticCellTabsTest {
             support.generate(template(support, suffix, explicitTab = true), "standard")
         }
         val detail = failure.diagnostics.single().sourceContext?.explanation.orEmpty()
-        assertTrue(detail.contains("Automatic table widths require plain terminal tabs or one undecorated interior default tab"), detail)
+        assertTrue(detail.contains("Automatic table widths require plain terminal tabs or a consecutive run of undecorated interior default tabs"), detail)
     }
 
     @Test

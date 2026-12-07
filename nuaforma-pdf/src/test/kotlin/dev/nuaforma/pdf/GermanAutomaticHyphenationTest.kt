@@ -25,6 +25,20 @@ class GermanAutomaticHyphenationTest {
     }
 
     @Test
+    fun `German text can hyphenate after consecutive default tabs`() {
+        val page = PdfPage(210f, 160f, PdfMargins(20f, 20f, 20f, 20f))
+        val runs = listOf(PdfTextRun("Hinweis:", style), PdfTab(style), PdfTab(style), PdfTextRun("Mitarbeitervertretung", style))
+        val format = PdfParagraphFormat(exactLineHeight = 16f, tabs = PdfTabSettings(defaultInterval = 24f))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 6f, 10f, 2f) }
+        val lines = PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = format))), metrics).elements
+            .filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+        assertEquals(2, lines.size)
+        assertEquals("Mitarbeiter-", lines.first().filter { it.x >= 116f }.joinToString("") { it.text })
+        assertEquals(116f, lines.first().first { it.text.startsWith("Mit") }.x, .001f)
+        assertEquals("vertretung", lines.last().joinToString("") { it.text })
+    }
+
+    @Test
     fun `line breaking chooses the last fitting pattern without altering source text`() {
         val page = PdfPage(140f, 160f, PdfMargins(20f, 20f, 20f, 20f))
         val runs = listOf(PdfTextRun("die Mitar", style), PdfTextRun("beitervertretung", style))

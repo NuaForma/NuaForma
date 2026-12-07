@@ -92,7 +92,7 @@ The source profile preserves subscript in ordinary body text and table cells. Su
 
 Direct single-line borders around ordinary body text retain the rule, spacing and text shading. Adjacent runs with matching formatting share one box. The bordered group must fit without splitting across physical lines. Borders inherited from styles, unsupported stroke effects and mixed formatting inside a shared box report a diagnostic.
 
-Modern Word mode 15 supports automatic hyphenation for ordinary German body and table text. The PDF engine uses reformed German patterns and respects paragraph suppression, the uppercase policy and run-level proofing. Break positions follow the bundled dictionary and can differ from Word. Languages and layout combinations outside this profile retain the existing explicit-line qualification.
+Modern Word mode 15 supports automatic hyphenation for ordinary German body and table text, including plain default tabs in left-aligned or justified paragraphs. The PDF engine uses reformed German patterns and respects paragraph suppression, the uppercase policy and run-level proofing. Line breaks can differ from Word in narrow tabbed paragraphs. Languages and layout combinations outside this profile retain the existing explicit-line qualification.
 
 A centered two-column table with a merged heading and consistent physical cell preferences can use the fitted grid that Word saved within the text area. A fixed single-column table can inherit its physical width and repeat matching outer cell edges while retaining the absence of inner rules.
 
@@ -532,3 +532,5 @@ The same centered table profile supports single-column vertical merges alongside
 A plain empty paragraph immediately after the final table can stay on that page when it fits inside the original bottom margin and exceeds the footer reservation by at most a quarter point. Visible final content and space reserved for footnotes keep their normal placement rules.
 
 A qualified full-width percentage table can preserve its saved physical grid and explicit cell borders when those borders take precedence over a redundant single or outset table outline. An empty continuation of a vertical merge uses the alignment of the cell that owns its content.
+
+Automatic table widths can measure a consecutive group of plain default tabs between ordinary text fields in a left-aligned or justified paragraph. The explicit-stop and decorated-tab restrictions continue to apply.

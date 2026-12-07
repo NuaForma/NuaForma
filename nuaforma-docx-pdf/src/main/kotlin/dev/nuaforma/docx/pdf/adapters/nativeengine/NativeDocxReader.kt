@@ -1413,9 +1413,14 @@ internal class NativeDocxReader(
             val qualifiesGermanHyphenation = activeHyphenation && proofingOverrides != null && !fields &&
                 currentNoteKind == null && (topLevelBody || bodyCell) && geometry.direction == null && label == null &&
                 contents == null && lineDrawings.isEmpty() && content.all {
-                    it is PdfLineBreak || it is PdfTextRun && it.navigation == null &&
-                        it.style.fontFeatures == PdfFontFeatures() &&
-                        (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
+                    when (it) {
+                        is PdfLineBreak -> true
+                        is PdfTab -> geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && geometry.tabStops.isEmpty() &&
+                            it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
+                        is PdfTextRun -> it.navigation == null && it.style.fontFeatures == PdfFontFeatures() &&
+                            (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
+                        else -> false
+                    }
                 }
             val useExplicitLineBreaksOnly = activeHyphenation && !qualifiesGermanHyphenation && geometry.direction == null && label == null &&
                 contents == null && lineDrawings.isEmpty() && when {

@@ -55,6 +55,12 @@ class PdfAutoTableWidthsTest {
         val twoLines = PageLayouter.intrinsicWidths(PdfParagraph(continued, format = format), measurer)
         assertEquals(80f, twoLines.minimum)
         assertEquals(155f, twoLines.maximum)
+
+        val consecutive = tabbed.take(2) + PdfTab(style) + tabbed.last()
+        val justified = format.copy(alignment = PdfAlignment.JUSTIFY)
+        val twoTabs = PageLayouter.intrinsicWidths(PdfParagraph(consecutive, format = justified), measurer)
+        assertEquals(87f, twoTabs.minimum)
+        assertEquals(137f, twoTabs.maximum)
     }
     @Test
     fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
