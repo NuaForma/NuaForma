@@ -211,6 +211,22 @@ internal object FlowLayouter {
                     if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
+                    val movedPastFloatingTail = if ((format.keepWithNext || format.keepLines) && frames.isEmpty() && sideFrames.isEmpty() &&
+                        block.anchoredImages.isEmpty() && sideTables[pages.lastIndex].isNullOrEmpty() &&
+                        exclusions[pages.lastIndex].isNullOrEmpty()) {
+                        val obstruction = floating[pages.lastIndex].orEmpty().filter { area ->
+                            area.bottom >= bottom - .001f && area.top < bottom &&
+                                (area.wrap == PdfImageWrap.TOP_BOTTOM || area.wrap == PdfImageWrap.BOTH &&
+                                    area.left <= page.margins.left + .001f && area.right >= page.width - page.margins.right - .001f)
+                        }.minOfOrNull { it.top }
+                        obstruction != null && run {
+                            val firstLineTop = top + ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                            val firstLineBottom = firstLineTop + measuredAt(blockIndex).heights.first()
+                            obstruction < firstLineBottom - .001f
+                        }
+                    } else false
+                    // Measure the keep group on the next page when its first line has no usable area here.
+                    if (movedPastFloatingTail) nextPage()
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
                             pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
@@ -249,7 +265,8 @@ internal object FlowLayouter {
                         protectedThrough = maxOf(protectedThrough, last)
                     }
                     val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
-                    var before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
+                    var before = if (movedPastFloatingTail) 0f
+                        else ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
                     if (frames.isEmpty() && !activeFrame && ParagraphSpacing.finalTableMarkFits(document.blocks, blockIndex,
                             top + before + measured.height(), bottom, nominalBottom)) continue
                     if (measured.breakAfter.isNotEmpty()) {

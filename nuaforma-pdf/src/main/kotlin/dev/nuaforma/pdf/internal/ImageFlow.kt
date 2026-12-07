@@ -132,14 +132,13 @@ internal object ImageFlow {
         }
         val existing = pages.getOrNull(anchorPage).orEmpty()
         val preceding = existing.filterIsInstance<PositionedImage>().filter { it.foreground }.toMutableList()
-        val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }
-            .map { it.paintBounds() }.toMutableList()
+        val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }.toMutableList()
         val tables = sideTables[anchorPage].orEmpty()
         for ((image, _) in placements) {
             if (preceding.any { image.x < it.x + it.image.width - .001f && image.x + image.image.width > it.x + .001f &&
                     image.top < it.top + it.image.height - .001f && image.top + image.image.height > it.top + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating image layers are not qualified")
-            if (precedingFrames.any { image.paintBounds().overlaps(it) })
+            if (precedingFrames.any { image.paintBounds().overlaps(it.paintBounds()) })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
             preceding += image
         }
@@ -150,11 +149,13 @@ internal object ImageFlow {
         }
         val frameExclusions = frames.map {
             val bounds = it.paintBounds()
-            if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { bounds.overlaps(it) })
+            if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { previous ->
+                    bounds.overlaps(previous.paintBounds()) && !separatedTransparentFrameText(previous, it, measurer)
+                })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
             if (tables.any { bounds.overlaps(it.bounds) })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating table")
-            precedingFrames += bounds
+            precedingFrames += it
             val box = it.box
             val padding = box.wrapPadding
             val insets = box.wrapInsets
@@ -270,6 +271,34 @@ internal object ImageFlow {
     }
 
     private fun PositionedImage.paintBounds() = RectangleClip(x, top, x + image.width, top + image.height)
+
+    private fun separatedTransparentFrameText(first: PositionedBox, second: PositionedBox, measurer: TextMeasurer): Boolean {
+        fun PositionedBox.isTransparentFixedFrame(): Boolean =
+            box.anchor == PdfBoxAnchor.PAGE && box.autoFit == null && box.rotation == 0f &&
+                box.fill == null && box.border == null && box.backgroundPath == null && box.drawingOrder != null
+
+        fun PositionedBox.textExtent(): ClosedFloatingPointRange<Float>? {
+            var start = Float.POSITIVE_INFINITY
+            var end = Float.NEGATIVE_INFINITY
+            for (element in elements.drop(1)) {
+                if (element is PositionedDestination) continue
+                if (element !is PositionedText || element.decoration || element.background != null ||
+                    element.runBorderBox != null || element.style.underline || element.style.strikethrough ||
+                    element.style.syntheticBold) return null
+                if (element.text.isBlank()) continue
+                val ink = measurer.ink(element.text, element.style)
+                start = minOf(start, top + element.baseline - ink.ascent)
+                end = maxOf(end, top + element.baseline + ink.descent)
+            }
+            return (start..end).takeUnless { it.isEmpty() }
+        }
+
+        if (!first.isTransparentFixedFrame() || !second.isTransparentFixedFrame()) return false
+        val firstInk = first.textExtent() ?: return false
+        val secondInk = second.textExtent() ?: return false
+        // Both frames still exclude body flow through their full declared wrap contours.
+        return firstInk.endInclusive <= secondInk.start || secondInk.endInclusive <= firstInk.start
+    }
 
     private fun PositionedBox.paintBounds(): RectangleClip {
         val stroke = (box.border?.width ?: 0f) / 2f

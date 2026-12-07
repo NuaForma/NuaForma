@@ -656,6 +656,8 @@ A tight-wrapped picture anchored to the top margin can keep its printed bounds a
 
 A fixed tight-wrapped text frame can measure its vertical offset from the top text margin. Heading bookmarks inside the frame resolve to the printed text and can coexist with the generated outline destination.
 
+Two fixed transparent text frames can have intersecting wrap contours when their printed text is vertically separate. Both contours still reserve body space. A keep group can start on the next page when a full-width floating picture fills the remainder of the current text area.
+
 A full-width tight-wrapped picture can align to the physical right and bottom edges of the page. A small saved right-alignment effect clips the picture at the paper. Its wrap region ends at the lower text margin, while the image remains visible down to the physical page edge.
 
 An eligible baseline color JPEG can stay compressed in the PDF when its normalized PNG exceeds the image byte budget. The embedded stream omits EXIF, Photoshop metadata and comments. The original source, decoded image and output limits apply.
