@@ -621,6 +621,40 @@ class WordFloatingBandsTest {
     }
 
     @Test
+    fun `only fixed square footer wrapping below both text areas is inert`() {
+        val entries = parts(source("a4"))
+        val part = "word/footer1.xml"
+        val footer = entries.getValue(part).decodeToString()
+        val source = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)).pageSequences.first()
+        val logo = requireNotNull(source.flow?.footer).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.anchoredImages }.single()
+        val body = "word/document.xml"
+        val margins = Regex("""<w:pgMar\b[^>]*/>""")
+        entries[body] = entries.getValue(body).decodeToString().replace(margins) {
+            it.value.replace(Regex("""w:footer="[0-9]+""""), """w:footer="1200"""")
+                .replace(Regex("""w:bottom="[0-9]+""""), """w:bottom="1600"""")
+        }.toByteArray()
+        val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>""")
+        fun input(top: Float, wrapped: Boolean, distance: Int = 0): ByteArray {
+            val relative = kotlin.math.round((top - source.page.margins.top) * 12700).toLong()
+            var xml = footer.replace(position,
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>$relative</wp:posOffset></wp:positionV>""")
+            if (wrapped) xml = xml.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace("<wp:anchor distT=\"0\"", "<wp:anchor distT=\"${distance * 12700}\"")
+            return zip(entries + (part to xml.toByteArray()))
+        }
+
+        val provider = provider()
+        val below = source.page.height - maxOf(logo.image.height + 2f, 20f)
+        assertTrue(below > source.page.height - 60f)
+        sameRenderedPages(standardPdf(input(below, false), provider), standardPdf(input(below, true), provider))
+        for (invalid in listOf(input(source.page.height - 66f, true), input(below, true, distance = 50))) {
+            val failure = assertThrows(GenerationException::class.java) { standardPdf(invalid, provider) }
+            assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains("Wrapped floating images"))
+        }
+    }
+
+    @Test
     fun `page band clips a partly visible picture but rejects off-page body art and invisible band art`() {
         val entries = parts(source("a4"))
         val footer = entries.getValue("word/footer1.xml").decodeToString()

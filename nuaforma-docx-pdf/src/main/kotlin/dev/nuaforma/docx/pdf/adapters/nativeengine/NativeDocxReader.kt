@@ -1597,7 +1597,8 @@ internal class NativeDocxReader(
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
-            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false): PdfAnchoredImage {
+            isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
+            footer: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
 
@@ -1633,6 +1634,9 @@ internal class NativeDocxReader(
                 (declaredWidth * scale).toFloat() to (declaredHeight * scale).toFloat()
             }
             val imageWidth = renderedSize?.first ?: declaredWidth
+            val footerSquare = footer && !cellRelative && renderedSize == null &&
+                anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapSquare" &&
+                    it.attribute("", "wrapText") == "bothSides" }
 
             fun offset(name: String, horizontal: Boolean): Pair<Float, PdfBoxAnchor> {
                 val position = one(name)
@@ -1643,7 +1647,7 @@ internal class NativeDocxReader(
                 val unwrapped = anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" }
                 val bandTopMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
                     relative == "topMargin" && value.name.localPart == "posOffset"
-                val bandPrintMargin = pageBand && !horizontal && !cellRelative && unwrapped && renderedSize == null &&
+                val bandPrintMargin = pageBand && !horizontal && !cellRelative && (unwrapped || footerSquare) && renderedSize == null &&
                     relative == "margin" && value.name.localPart == "posOffset"
                 check(bandTopMargin || bandPrintMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
                     "Unsupported image reference area")
@@ -1743,19 +1747,22 @@ internal class NativeDocxReader(
                 source.current = effect
                 val tinyBottom = policy == PdfImageWrap.BOTH && !pageBand &&
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.05f
+                val footerBottom = footerSquare &&
+                    padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.5f
                 val contourRounding = bodyContour && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.25f && padding.bottom == 0f
                 // A plain picture can save its right/bottom contour inset a second time as an effect extent.
                 val repeatedContourInset = tightContour && wrapInsets != null && padding.left == 0f && padding.top == 0f &&
                     wrapInsets.left == 0f && wrapInsets.top == 0f && padding.right in .05f..1f && padding.bottom in .05f..1f &&
                     kotlin.math.abs(padding.right - wrapInsets.right) <= .01f && kotlin.math.abs(padding.bottom - wrapInsets.bottom) <= .01f
-                if (policy != PdfImageWrap.NONE && !tinyBottom && !contourRounding && !repeatedContourInset && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset && padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
-                if (tinyBottom) padding.bottom else 0f
+                if (tinyBottom || footerBottom) padding.bottom else 0f
             } ?: 0f
-            check(!pageBand || policy == PdfImageWrap.NONE, "Only unwrapped floating images are qualified in page bands")
+            check(!pageBand || policy == PdfImageWrap.NONE || footerSquare && vertical.second == PdfBoxAnchor.PAGE,
+                "Only unwrapped floating images are qualified in page bands")
             // Square wrapping is drawn in front of the text layer even if Word saved a behind-text editing flag.
             val order = if (wrap.name.localPart == "wrapSquare" || bodyContour) sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
             check(order.layer != PdfDrawingLayer.BACKGROUND || policy == PdfImageWrap.NONE, "Wrapped background pictures are not qualified")
@@ -2269,6 +2276,19 @@ internal class NativeDocxReader(
                 tableBorders.values.filterNotNull().distinct().size == 1 &&
                 declarations.values.all { it.value("val") in setOf("single", "nil", "none") }
             val directCellEdgeGrid = sparseBorders && bodyCellEdgeGrid && (!automaticLayout || savedAutoEdgeGrid) && exactPhysicalGrid
+            val floatingHorizontalRules = sparseBorders && modernTableAlignment && depth == 0 && !fields && !automaticLayout &&
+                floatingMarginOffset != null && floatingOffset != null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                headerCount == 0 && rowNodes.size in 2..8 && widths.size in 2..8 &&
+                tableBorders["left"] == null && tableBorders["right"] == null && tableBorders["insideV"] == null &&
+                tableBorders.values.filterNotNull().distinct().singleOrNull()?.width == .5f &&
+                directEdges.isNotEmpty() && directEdges.all { edge ->
+                    edge.name.namespaceURI == word && when (edge.value("val")) {
+                        "single" -> edge.name.localPart in setOf("top", "bottom") && edge.value("sz") == "4"
+                        "nil", "none" -> edge.name.localPart in marginSides
+                        else -> false
+                    }
+                } && rowNodes.none { it.one("tblPrEx") != null } &&
+                WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true)
             val savedLeadingDashGrid = dashedEdges.isNotEmpty() && bodyCellEdgeGrid && !naturalWidths &&
                 tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - widths.sum()) <= .01f } == true &&
                 WordTableWidths.matchesSavedLeadingOmission(rowNodes, widths)
@@ -2335,7 +2355,8 @@ internal class NativeDocxReader(
                     borderValues.filterNotNull().size == 1 && tableBorders.keys == borderNames.toSet() &&
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
                 check(ordinaryBodyEdges || centeredMergedEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
-                    legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid,
+                    legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid ||
+                    floatingHorizontalRules,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -2713,6 +2734,12 @@ internal class NativeDocxReader(
                                 }
                             val uniformMergedCell = uniformSparseGrid && (edgePolicies.isEmpty() ||
                                 cp.one("vMerge") == null && uniformDirectHorizontal)
+                            val floatingCellEdges = floatingHorizontalRules && direct != null &&
+                                edgePolicies.singleOrNull() === direct && declaredCellBorders?.let { edges ->
+                                    edges.left == null && edges.right == null && listOfNotNull(edges.top, edges.bottom).all {
+                                        it.lineStyle == PdfLineStyle.SOLID && it.border in tableBorders.values
+                                    }
+                                } == true
                             val centeredCellEdges = centeredMergedEdges && edgePolicies.all { policy ->
                                 policy.elements().all { edge -> edge.name.namespaceURI == word &&
                                     edge.name.localPart in outlineSides && edge.value("val") in setOf("single", "nil", "none") }
@@ -2732,7 +2759,7 @@ internal class NativeDocxReader(
                                 } == true
                             check(uniformMergedCell || centeredCellEdges || legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
                                 cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || redundantOutline ||
+                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || floatingCellEdges || redundantOutline ||
                                     (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
                                 "Independent table edges with merged, nested or custom-bordered cells are not qualified")
                             val inherited = tableCellEdges(rowIndex, column, span)
@@ -2748,7 +2775,8 @@ internal class NativeDocxReader(
                             }
                             when {
                                 centeredCellEdges -> edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
-                                independentStroke || uniformDirectHorizontal || legacyDirectEdges -> readCellBorders(requireNotNull(direct), inherited)
+                                independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ->
+                                    readCellBorders(requireNotNull(direct), inherited)
                                 overridingEdges != null -> inherited.copy(
                                     top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
                                 else -> inherited
@@ -4208,7 +4236,8 @@ internal class NativeDocxReader(
                         val anchoredImages = images.map {
                             val singleBodyPicture = !fields && frames.size == 1 && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
-                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
+                            readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
+                                footer = fields && root.name.localPart == "ftr")
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it

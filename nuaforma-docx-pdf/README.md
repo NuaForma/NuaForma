@@ -309,7 +309,7 @@ Qualified horizontal borders of equal width can retain regional colors across ce
 
 A bounded final EMF object deletion can immediately precede a valid end record when only that deletion falls outside the recorded count. Near the right edge of a sufficiently wide unscaled RGB source-copy bitmap, up to two uncovered columns can be clipped without changing the source scale or bitmap limits.
 
-Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop. A fixed unwrapped picture with a signed vertical offset from the body margin uses the top body margin as its origin. Bounded signed crop values can expose part of the original image rectangle without changing its layout size.
+Fixed unwrapped page-band pictures may retain their visible portion when a physical page edge clips the source crop. A fixed unwrapped picture with a signed vertical offset from the body margin uses the top body margin as its origin. A fixed footer picture with square wrapping on both sides uses the same coordinates when its wrapping exclusion is entirely below both the footer text and the body text area. Bounded signed crop values can expose part of the original image rectangle without changing its layout size.
 
 An empty DrawingML picture stretch uses the full destination rectangle, like an explicit empty `fillRect`. Missing or repeated stretch elements and inset fill rectangles remain outside the qualified picture profile.
 
@@ -493,6 +493,8 @@ An empty plain right tab within one twip of the text edge is consumed once. A su
 A fixed top-aligned inline text frame can show overflowing text inside the physical page while retaining its declared body line height. A preceding heading can stay with a dedicated inline frame, and an explicit page break before the frame still takes precedence.
 
 An isolated fixed body table anchored vertically to text can keep an explicit horizontal offset from the left margin when its width fits the text area. Visible text alongside the floating table still requires wrapping support.
+
+A fixed margin-offset table can retain direct thin horizontal rules and explicitly suppressed edges across horizontal spans when its saved grid and cell widths agree. The normal floating-table clearance checks apply to its surrounding body content.
 
 An ordinary modern automatic body table can protect a merged cell’s physical preference when the column minimums fit the preferred table width. Unresolved competing widths produce a measured layout rejection. A paragraph set to stay with the next block can stay with the first printable fragment of a single-cell body row.
 

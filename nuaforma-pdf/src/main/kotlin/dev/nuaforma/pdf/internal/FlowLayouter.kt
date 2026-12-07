@@ -713,7 +713,14 @@ internal object FlowLayouter {
         }
         if (top > band.maxHeight + 0.001f) overflow()
         val origin = if (footer) page.height - band.offset - top else band.offset
-        elements += PageBandObjects.place(floatingImages, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
+        // A fixed picture's exclusion below both the text area and footer cannot change either flow.
+        val footerTextEnd = maxOf(origin + top, page.height - page.margins.bottom)
+        val pictures = if (footer) floatingImages.map { (image, ownerTop) ->
+            if (image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.BOTH && image.wrapInsets == null &&
+                image.top - image.distances.top >= footerTextEnd) image.copy(wrap = PdfImageWrap.NONE) to ownerTop
+            else image to ownerTop
+        } else floatingImages
+        elements += PageBandObjects.place(pictures, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
         if (!band.reserveContentSpace && PageBandObjects.occupied(band, footer, page, elements to top) > band.offset + band.maxHeight + .001f) overflow()
         return elements to top
     }

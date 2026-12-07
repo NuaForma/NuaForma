@@ -10,6 +10,7 @@ import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -126,6 +127,43 @@ class NativeFullWidthFloatingTableTest {
         }
         assertThrows(NativeDocxReadException::class.java) { read("40", "w:tblpXSpec=\"center\"") }
         assertThrows(NativeDocxReadException::class.java) { read("40", anchor = "page") }
+    }
+
+    @Test
+    fun `fixed margin table retains direct horizontal edges on a saved spanning grid`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = false, full = false))
+        val document = entries.getValue(part).decodeToString()
+        val thin = """w:val="single" w:sz="4" w:color="225588""""
+        val hidden = """w:val="nil""""
+        val anchor = """<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="2000" w:tblpY="281"/>"""
+        val tableRules = """<w:tblBorders><w:top $thin/><w:left $hidden/><w:right $hidden/></w:tblBorders>"""
+        val margins = listOf("top", "left", "bottom", "right").joinToString("") {
+            """<w:$it w:type="dxa" w:w="0"/>"""
+        }
+        fun cell(width: Int, span: String, edge: String, name: String) =
+            """<w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$span<w:tcBorders><w:top $edge/><w:bottom $edge/><w:left $hidden/><w:right $hidden/></w:tcBorders></w:tcPr>${paragraph(name)}</w:tc>"""
+        val span = """<w:gridSpan w:val="2"/>"""
+        val table = """<w:tbl><w:tblPr>$anchor<w:tblW w:w="0" w:type="auto"/>$tableRules<w:tblLayout w:type="fixed"/>""" +
+            "<w:tblCellMar>$margins</w:tblCellMar></w:tblPr>" +
+            """<w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="200"/><w:gridCol w:w="900"/></w:tblGrid>""" +
+            "<w:tr>${cell(800, "", hidden, "A")}${cell(1100, span, hidden, "B")}</w:tr>" +
+            "<w:tr>${cell(1000, span, thin, "C")}${cell(900, "", thin, "D")}</w:tr></w:tbl>"
+        fun input(markup: String) = PdfFixture.zip(entries +
+            (part to (document.substringBefore("<w:body>") + "<w:body>" + paragraph("Before the table") + paragraph("") +
+                markup + "<w:sectPr>" + document.substringAfter("<w:sectPr>")).toByteArray()))
+        val bytes = input(table)
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(listOf(40f, 10f, 45f), model.columnWidths)
+        assertEquals(2, model.rows.last().cells.first().columnSpan)
+        assertNull(model.rows.first().cells.first().borders?.top)
+        assertEquals(PdfColor(34, 85, 136), model.rows.last().cells.first().borders?.top?.border?.color)
+        assertEquals(14f, model.textRelativeTopOffset)
+        Loader.loadPDF(support.generate(bytes, "standard")).use { assertEquals(1, it.numberOfPages) }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(table.replace("1100", "1120")))
+        }
     }
 
     @Test
