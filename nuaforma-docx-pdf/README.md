@@ -346,6 +346,8 @@ The checked setting for tracking future moved text does not alter the existing p
 
 Existing hyperlink relationship diagnostics report their source part and relationship position without displaying the destination value.
 
+A hidden Office Store task pane with an isolated internal package graph and no document bindings can be omitted from PDF conversion. The converter keeps the DOCX story content and uses the saved document without loading the add-in.
+
 Dedicated fixed horizontal inline text frames can retain their visible rectangle and body-line metrics.
 
 Qualified DrawingML text frames accept passive nonvisual identity properties. A fixed frame anchored to an ordinary body paragraph can reserve the full line width above and below its bounds, including when painted behind text.

@@ -125,6 +125,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 throw error
             }
             if (WordGlossaryPlaceholders.normalize(archive, context)) changed = true
+            if (WordInactiveTaskPane.normalize(archive, context)) changed = true
             if (WordCachedPictureLinks.normalize(archive.root(WordCachedPictureLinks.documentPart),
                     archive.root(WordCachedPictureLinks.relationshipsPart), archive.parts.keys, context)) {
                 archive.touch(WordCachedPictureLinks.documentPart)

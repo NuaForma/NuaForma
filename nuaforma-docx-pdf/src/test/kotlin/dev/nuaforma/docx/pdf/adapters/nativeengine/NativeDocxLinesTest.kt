@@ -45,6 +45,13 @@ class NativeDocxLinesTest {
         assertNotNull(current)
     }
 
+    @Test fun `a line inside a VML group identifies the group as the unsupported object`() {
+        val group = xml("""<v:group coordsize="1000,1000"><v:line from="0,10" to="1000,10"/></v:group>""")
+        val failure = assertThrows(IllegalArgumentException::class.java) { reader.drawing(group, page) }
+        assertEquals("Grouped VML drawing with lines requires group geometry", failure.message)
+        assertSame(group.elements().single(), current)
+    }
+
     @Test fun `border cascade replaces individual edges and nil clears inherited decoration`() {
         fun borders(content: String) = ConversionXml(GenerationContext()).read("""<w:pBdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">$content</w:pBdr>""".toByteArray())
         val top = reader.borders(borders("<w:top w:val=\"single\"/>"), null, noTheme)

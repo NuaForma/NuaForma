@@ -52,6 +52,8 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private fun vml(node: XmlElement, page: PdfPage): PdfLineDrawing {
         requireThat(node.elements().size == 1, "A line container requires one line")
         val line = node.elements().single(); focus(line)
+        requireThat(line.name.namespaceURI != v || line.name.localPart != "group",
+            "Grouped VML drawing with lines requires group geometry")
         requireThat(line.name.namespaceURI == v && line.name.localPart == "line", "Unsupported VML line geometry")
         attrs(line, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
         val entries = (line.attribute("", "style") ?: "").split(';').filter { it.isNotBlank() }.map {
