@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfRectangularWrapInsets
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -60,6 +61,24 @@ class WordImageWrapContourTest {
         assertRejected(wrap(triangle), "rectangular outline")
         assertRejected(wrap(vertices + vertices.drop(1)), "rectangular outline")
         assertRejected(wrap(listOf(0 to 0, 0 to 100, 0 to 200, 0 to 0)), "rectangular outline")
+    }
+
+    @Test
+    fun `only saved rectangular frame contours can extend slightly beyond the nominal extent`() {
+        fun rectangle(left: Int, right: Int) =
+            wrap(listOf(left to 0, right to 0, right to 21711, left to 21711, left to 0))
+        val saved = rectangle(0, 21623).replace("""edited="true"""", """edited="0"""")
+        val node = xml.read(saved.toByteArray())
+        val frame = WordImageWrapContour.frameRectangle(node, ::reject)
+        assertEquals(PdfRectangularWrapInsets(0f, 0f, 0f, 0f), frame.insets)
+        assertEquals(23f / 21600f, frame.extraRight, .0001f)
+        assertEquals(111f / 21600f, frame.extraBottom, .0001f)
+        assertThrows(NativeDocxReadException::class.java) { WordImageWrapContour.rectangle(node, 100f, 50f, ::reject) }
+        for (invalid in listOf(rectangle(0, 21623), saved.replace("21623", "21817"),
+            rectangle(200, 21623).replace("""edited="true"""", """edited="0""""))) {
+            val invalidNode = xml.read(invalid.toByteArray())
+            assertThrows(NativeDocxReadException::class.java) { WordImageWrapContour.frameRectangle(invalidNode, ::reject) }
+        }
     }
 
     @Test

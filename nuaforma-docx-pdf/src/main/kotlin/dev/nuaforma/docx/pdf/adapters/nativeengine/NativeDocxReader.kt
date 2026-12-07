@@ -3684,12 +3684,12 @@ internal class NativeDocxReader(
                     it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() } && order != null,
                     "Top-and-bottom frames require one ordinary body anchor")
             }
-            val wrapInsets = contour?.let {
+            val shapedWrap = contour?.let {
                 source.current = it
                 check(!fields && bodyOwner != null, "A shaped wrap contour requires one ordinary body frame")
-                val fractions = WordImageWrapContour.rectangle(it, 1f, 1f) { origin, message -> source.current = origin; reject(message) }
-                PdfRectangularWrapInsets(fractions.top, fractions.right, fractions.bottom, fractions.left)
+                WordImageWrapContour.frameRectangle(it) { origin, message -> source.current = origin; reject(message) }
             }
+            val wrapInsets = shapedWrap?.insets
             val exterior = WordInlineImagePadding.read(one(anchor, wp, "effectExtent")) { origin, message -> source.current = origin; reject(message) }
             val graphic = one(one(anchor, drawing, "graphic"), drawing, "graphicData")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
@@ -3908,16 +3908,23 @@ internal class NativeDocxReader(
 
             val (left, horizontalPageAlignment) = horizontal(width)
             fun clearance(name: String): Float = (anchor.attribute("", name)?.let(::numeric) ?: 0f) / 12_700f
+            if (shapedWrap?.extendsBeyondFrame == true) {
+                source.current = contour
+                check(autoFit == null, "A saved contour extending beyond its frame requires fixed dimensions")
+            }
             val wrapPadding = wrapped?.let {
-                PdfMargins(clearance("distT"), clearance("distR") + exterior.right,
-                    clearance("distB") + exterior.bottom, clearance("distL") + exterior.left)
+                val rightExtension = width * (shapedWrap?.extraRight ?: 0f)
+                val bottomExtension = height * (shapedWrap?.extraBottom ?: 0f)
+                PdfMargins(clearance("distT"), clearance("distR") + exterior.right + rightExtension,
+                    clearance("distB") + exterior.bottom + bottomExtension, clearance("distL") + exterior.left)
             }
             val wrapLeft = left + width * (wrapInsets?.left ?: 0f) - (wrapPadding?.left ?: 0f)
             val wrapRight = left + width * (1f - (wrapInsets?.right ?: 0f)) + (wrapPadding?.right ?: 0f)
             val remainingRight = page.width - page.margins.right - wrapRight
             val rightWrap = wrapped != null && topAndBottom == null && bodyOwner != null && wrapLeft > page.margins.left + .01f &&
                 remainingRight <= 18.001f
-            val leftWrap = square != null && bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
+            val leftWrap = (square != null || shapedWrap != null && order?.layer == PdfDrawingLayer.FOREGROUND) &&
+                bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
                 wrapRight > page.margins.left + .01f && remainingRight > .01f
             val sideWrap = leftWrap || rightWrap
             if (relativeSideWidth) {
@@ -3996,7 +4003,7 @@ internal class NativeDocxReader(
                     pageAlignment == null && exterior.top == 0f &&
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideWrap),
                     if (square != null) "Square-wrapped text frames must reach a text-area margin"
-                        else "Wrapped text frame contour must reach the right margin")
+                        else "Wrapped text frame contour must reach a text-area margin")
                 if (sideWrap) {
                     val flowPadding = if (rightWrap && square != null && remainingRight > 0f) padding.copy(right = padding.right + remainingRight)
                         else padding

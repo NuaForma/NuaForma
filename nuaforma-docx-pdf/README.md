@@ -354,6 +354,8 @@ Qualified square-wrapped side frames can grow vertically to fit their text. When
 
 Fixed square-wrapped body frames can reach the left or right text margin. Two such frames anchored to the same ordinary paragraph can share the page when their painted bounds are disjoint, with text flowing through the remaining column space.
 
+Foreground body frames at the left text margin can wrap around a validated rectangular contour. Fixed frames retain a saved automatic rectangular contour that extends slightly beyond their measured dimensions.
+
 The first body paragraph can own both page-positioned and paragraph-positioned side frames. An inline picture can keep its own full line when its painted bounds clear the side-frame exclusions.
 
 A fixed top-aligned side frame can omit the empty space after its final paragraph when checking whether the contents fit. Its last line can also use its painted text bounds within the frame's inner padding.

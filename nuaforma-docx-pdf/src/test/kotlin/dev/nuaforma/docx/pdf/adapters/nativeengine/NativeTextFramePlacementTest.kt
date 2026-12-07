@@ -349,7 +349,17 @@ class NativeTextFramePlacementTest {
         assertEquals(350f, tightNearRight.left, .001f)
         assertEquals(PdfBoxWrap.BOTH, tightNearRight.wrap)
         assertEquals(0f, tightNearRight.wrapPadding.right, .001f)
-        rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach the right margin")
+        val leftContour = drawing(635_000).replace("""<wp:wrapSquare wrapText="bothSides"/>""", contour
+            .replace("10800", "21711").replace("21600", "21553"))
+        val saved = read(payloadFor(leftContour))
+        assertEquals(PdfBoxWrap.BOTH, saved.wrap)
+        assertEquals(50f, saved.left, .001f)
+        assertEquals(47f / 21600f, saved.wrapInsets?.right ?: error("Missing contour"), .0001f)
+        assertEquals(left.wrapPadding.bottom + saved.height * 111f / 21600f, saved.wrapPadding.bottom, .001f)
+        assertNotNull(saved.anchorParagraphId)
+        rejected(payloadFor(leftContour.replace("<a:noAutofit/>", "<a:spAutoFit/>")),
+            "A saved contour extending beyond its frame requires fixed dimensions")
+        rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach a text-area margin")
     }
 
     @Test
