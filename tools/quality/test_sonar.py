@@ -77,25 +77,29 @@ class SonarEventTest(unittest.TestCase):
 
 
 class CoverageInventoryTest(unittest.TestCase):
-    def test_inventory_rejects_uninstrumented_native_reader(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            main = root / "module/build/classes/kotlin/main"
-            reader = main / (check_coverage.NATIVE_DOCX_READER + ".class")
-            reader.parent.mkdir(parents=True)
-            reader.touch()
-            report = root / check_coverage.REPORT
-            report.parent.mkdir(parents=True)
-            template = (f'<report><package><class name="{check_coverage.NATIVE_DOCX_READER}">'
-                        '<method name="readDocument"><counter type="LINE" covered="{covered}" missed="2"/></method>'
-                        '<counter type="LINE" covered="1" missed="2"/></class></package>'
-                        '<counter type="LINE" covered="1" missed="2"/></report>')
-            with patch.object(check_coverage, "MODULES", ("module",)):
-                report.write_text(template.format(covered=0))
-                with self.assertRaisesRegex(ValueError, "NativeDocxReader.*instrumentation"):
-                    check_coverage.validate(root)
-                report.write_text(template.format(covered=1))
-                self.assertEqual(check_coverage.validate(root)["LINE"]["covered"], "1")
+    def test_inventory_requires_covered_reader_and_layout_entry_points(self):
+        for class_name, method in (
+            ("dev/nuaforma/docx/pdf/adapters/nativeengine/NativeDocxReader", "readDocument"),
+            ("dev/nuaforma/pdf/internal/PageLayouter", "layout"),
+        ):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                main = root / "module/build/classes/kotlin/main"
+                production_class = main / (class_name + ".class")
+                production_class.parent.mkdir(parents=True)
+                production_class.touch()
+                report = root / check_coverage.REPORT
+                report.parent.mkdir(parents=True)
+                template = (f'<report><package><class name="{class_name}"><method name="{method}">'
+                            '<counter type="LINE" covered="{covered}" missed="2"/></method>'
+                            '<counter type="LINE" covered="1" missed="2"/></class></package>'
+                            '<counter type="LINE" covered="1" missed="2"/></report>')
+                with patch.object(check_coverage, "MODULES", ("module",)):
+                    report.write_text(template.format(covered=0))
+                    with self.assertRaisesRegex(ValueError, f"{method}.*instrumentation"):
+                        check_coverage.validate(root)
+                    report.write_text(template.format(covered=1))
+                    self.assertEqual(check_coverage.validate(root)["LINE"]["covered"], "1")
 
     def test_inventory_rejects_missing_data_and_test_classes(self):
         with tempfile.TemporaryDirectory() as directory:

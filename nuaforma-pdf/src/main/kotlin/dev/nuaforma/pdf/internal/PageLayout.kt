@@ -595,6 +595,170 @@ internal object PageLayouter {
                         return true
                     }
 
+                    fun placeTab(control: PdfTab, groupIndex: Int) {
+                        if (!rightTabFields && !centeredTabFields && !alignedLeadingTab && !rightTrailingTabs &&
+                            format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tab paragraphs require left alignment or qualified justification")
+                        line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
+                        val settings = format.tabs ?: PdfTabSettings()
+                        var cursor = lineLeft() + lineWidth
+                        val followingGroups = groups.subList(groupIndex + 1, groups.size)
+                        val fieldGroups = followingGroups.takeWhile { group -> group.none { it.tab != null || it.lineBreak != null } }
+                        val following = fieldGroups.flatten()
+                        val payloadWidth = following.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        var decimalWidth = 0f
+                        var decimalPrefix = DecimalTabs.prefixLength(following.joinToString("") { it.text }, settings)
+                        for (fragment in following) {
+                            if (decimalPrefix < fragment.text.length) {
+                                if (decimalPrefix > 0) decimalWidth += measurer.measure(fragment.text.take(decimalPrefix), requireNotNull(fragment.style)).width
+                                break
+                            }
+                            decimalWidth += fragment.metrics.width
+                            decimalPrefix -= fragment.text.length
+                        }
+                        val settingsRightEdge = settings.stops.lastOrNull()?.position
+                        val roundedStop = consumedRightEdgeStop?.takeIf { it == settingsRightEdge }
+                        consumedRightEdgeStop = null
+                        val plainTab = control.navigation == null && !control.style.underline &&
+                            !control.style.strikethrough && control.style.background == null
+                        val physicalRight = width + rightMarginAllowance
+                        val previousEdgeStop = roundedStop?.takeIf { stop ->
+                            plainTab && payloadWidth > 0f && following.all { it.style != null && it.navigation == null } &&
+                                line.all { fragment ->
+                                    val style = fragment.tab?.style
+                                    style != null && fragment.navigation == null && !fragment.decoration &&
+                                        !style.underline && !style.strikethrough && style.background == null
+                                } &&
+                                nextDefaultTab(stop, settings.defaultInterval) + payloadWidth <= physicalRight + .001f
+                        }
+                        val stopCursor = maxOf(cursor, previousEdgeStop ?: cursor)
+                        val explicit = settings.stops.firstOrNull { it.position > stopCursor + .001f }
+                        if ((rightTabFields || centeredTabFields) && explicit != settings.stops[alignedFieldIndex++]) {
+                            val message = if (rightTabFields) "Right-aligned tab fields require both explicit stops"
+                                else "Centered tab fields require their explicit stops in order"
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+                        }
+                        val position = explicit?.position ?: if (firstLine && defaultTabHyphenation &&
+                            format.textDirection == null && !block.eastAsianCharacterWrapping) {
+                            defaultTabFieldStart(format, stopCursor, settings.defaultInterval, 1)
+                        } else nextDefaultTab(stopCursor, settings.defaultInterval)
+                        val alignment = explicit?.alignment ?: PdfTabAlignment.LEFT
+                        val leader = explicit?.leader ?: PdfTabLeader.NONE
+                        val paragraphEdge = width - format.rightIndent
+                        val areaEdge = area().let { (left, span) -> minOf(width, left + span) }
+                        val useRightEdge = position > width + .001f && alignment != PdfTabAlignment.LEFT
+                        val alignedStart = if (useRightEdge) {
+                            lineEdge() - payloadWidth
+                        } else {
+                            position - when (alignment) {
+                                PdfTabAlignment.LEFT -> 0f
+                                PdfTabAlignment.RIGHT -> payloadWidth
+                                PdfTabAlignment.CENTER -> payloadWidth / 2
+                                PdfTabAlignment.DECIMAL -> decimalWidth
+                            }
+                        }
+                        var fieldEdge = when {
+                            useRightEdge -> lineEdge()
+                            alignment == PdfTabAlignment.RIGHT && position <= areaEdge + .001f ->
+                                maxOf(paragraphEdge, position)
+                            else -> paragraphEdge
+                        }
+                        // Word shifts a centered or decimal field left when its full text fits between the cursor and the edge.
+                        // Keep preceding content and continue to reject fields that cannot fit in the available interval.
+                        val lastStart = fieldEdge - payloadWidth
+                        fun startAtCursor(): Float {
+                            val ordinary = format.alignment == PdfAlignment.LEFT &&
+                                alignment in setOf(PdfTabAlignment.CENTER, PdfTabAlignment.DECIMAL)
+                            val candidate = if (ordinary && lastStart >= cursor - .001f)
+                                minOf(alignedStart, lastStart) else alignedStart
+                            return maxOf(cursor, candidate)
+                        }
+                        var start = startAtCursor()
+                        val anchored = alignment != PdfTabAlignment.LEFT
+                        val ordinaryEdge = format.alignment == PdfAlignment.LEFT && lineArea == null &&
+                            format.rightIndent == 0f && rightMarginAllowance > 0f && plainTab && leader == PdfTabLeader.NONE
+                        if (ordinaryEdge && explicit != null && explicit.position == settingsRightEdge &&
+                            alignment == PdfTabAlignment.RIGHT && payloadWidth == 0f &&
+                            position in paragraphEdge - .001f..paragraphEdge + .051f) {
+                            // A final right stop within the Word grid's edge rounding is consumed when capped to the line.
+                            consumedRightEdgeStop = position
+                        }
+                        if (previousEdgeStop != null && explicit == null && start > paragraphEdge)
+                            fieldEdge = start + payloadWidth
+                        if (anchored && start + payloadWidth > fieldEdge + .001f &&
+                            explicit != null && format.alignment == PdfAlignment.LEFT && lineArea == null &&
+                            following.all { it.style != null } && line.any { it.text.isNotBlank() }) {
+                            if (useRightEdge) {
+                                // An explicit right stop beyond the text area can continue into the physical right margin.
+                                if (alignment == PdfTabAlignment.RIGHT && rightMarginAllowance > 0f &&
+                                    position <= width + rightMarginAllowance + .001f) {
+                                    fieldEdge = minOf(width + rightMarginAllowance, start + payloadWidth)
+                                }
+                            } else {
+                                // An in-bounds stop can move its intact field to the following line.
+                                flush(justify = false)
+                                cursor = lineLeft()
+                                start = startAtCursor()
+                            }
+                        }
+                        lineContainsAnchoredTab = lineContainsAnchoredTab || anchored
+                        val nextControl = followingGroups.getOrNull(fieldGroups.size)?.singleOrNull()
+                        val continuesToManualBreak = nextControl?.lineBreak != null && !nextControl.pageBreak
+                        val paintedAtParagraphEnd = nextControl == null && control.style.background != null
+                        if (start > fieldEdge + .001f && explicit == null && settings.stops.isEmpty() &&
+                            defaultTabHyphenation && format.textDirection == null && !block.eastAsianCharacterWrapping &&
+                            !block.explicitLineBreaksOnly && control.style.runBorder == null &&
+                            line.none { it.tab != null } && line.any { it.text.isNotBlank() } &&
+                            (continuesToManualBreak || paintedAtParagraphEnd || following.any { it.text.isNotBlank() }) &&
+                            following.all { it.style != null && it.navigation == null }) {
+                            // Move an overflowing default tab and its field before handling any following break.
+                            val next = nextDefaultTab(format.leftIndent, settings.defaultInterval)
+                            if (next <= fieldEdge + .001f) {
+                                flush()
+                                cursor = lineLeft()
+                                start = next
+                            }
+                        }
+                        val unpaintedTrailingTab = !anchored && cursor <= fieldEdge + .001f &&
+                            leader == PdfTabLeader.NONE && control.navigation == null &&
+                            !control.style.underline && !control.style.strikethrough && control.style.background == null
+                        if (start > fieldEdge + .001f && unpaintedTrailingTab) {
+                            if (multiplePlainTrailingTabs && groupIndex > lastVisibleGroup && line.isNotEmpty()) {
+                                // A plain sequence resumes at the first available stop on the next line.
+                                flush(justify = false)
+                                cursor = lineLeft()
+                                val next = settings.stops.firstOrNull { it.position > cursor + .001f }?.position
+                                    ?: nextDefaultTab(cursor, settings.defaultInterval)
+                                start = if (next <= fieldEdge + .001f) next else cursor
+                            } else if (groupIndex == groups.lastIndex) {
+                                start = cursor
+                            }
+                        }
+                        if (start > fieldEdge + .001f && explicit != null && explicit.position == settingsRightEdge &&
+                            alignment == PdfTabAlignment.LEFT && leader == PdfTabLeader.UNDERSCORE && plainTab &&
+                            format.alignment == PdfAlignment.LEFT && format.textDirection == null && format.rightIndent == 0f &&
+                            control.style.runBorder == null && lineArea == null && rightMarginAllowance > 0f &&
+                            groupIndex == groups.lastIndex && start <= fieldEdge + .125f && start <= physicalRight) {
+                            // At the rounded edge Word keeps the leader on a blank line and drops it after text.
+                            if (line.any { it.text.isNotBlank() && !it.decoration }) start = cursor
+                            else fieldEdge = start
+                        }
+                        if (start > fieldEdge + .001f) overflow("Tab start exceeds line boundary", start, fieldEdge)
+                        if (alignment != PdfTabAlignment.LEFT && start + payloadWidth > fieldEdge + .001f)
+                            overflow("Aligned tab content exceeds line boundary", start + payloadWidth, fieldEdge)
+                        if (fieldEdge > paragraphEdge) rightTabEdge = maxOf(rightTabEdge ?: paragraphEdge, fieldEdge)
+                        val gap = maxOf(0f, start - cursor)
+                        val symbol = when (leader) { PdfTabLeader.NONE -> " "; PdfTabLeader.DOT -> "."; PdfTabLeader.HYPHEN -> "-"; PdfTabLeader.UNDERSCORE -> "_" }
+                        val metrics = measurer.measure(symbol, control.style)
+                        val count = if (leader == PdfTabLeader.NONE) 1 else kotlin.math.floor(gap / metrics.width).toInt()
+                        if (count > 4096) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Tab leader budget exceeded")
+                        val text = if (count > 0) symbol.repeat(count) else " "
+                        val offset = if (leader == PdfTabLeader.NONE || count == 0) 0f else (gap - count * metrics.width) / 2
+                        line += Fragment(text, control.style, metrics.copy(width = gap), tab = control,
+                            navigation = control.navigation, paintOffset = offset, decoration = leader != PdfTabLeader.NONE)
+                        lineWidth += gap
+                    }
+
                     for ((groupIndex, originalWord) in groups.withIndex()) {
                         val word = placeSoftHyphenWord(originalWord)
                         if (word.isEmpty()) continue
@@ -610,167 +774,7 @@ internal object PageLayouter {
                         }
                         val control = word.singleOrNull()?.tab
                         if (control != null) {
-                            if (!rightTabFields && !centeredTabFields && !alignedLeadingTab && !rightTrailingTabs &&
-                                format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
-                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tab paragraphs require left alignment or qualified justification")
-                            line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
-                            val settings = format.tabs ?: PdfTabSettings()
-                            var cursor = lineLeft() + lineWidth
-                            val followingGroups = groups.subList(groupIndex + 1, groups.size)
-                            val fieldGroups = followingGroups.takeWhile { group -> group.none { it.tab != null || it.lineBreak != null } }
-                            val following = fieldGroups.flatten()
-                            val payloadWidth = following.sumOf { it.metrics.width.toDouble() }.toFloat()
-                            var decimalWidth = 0f
-                            var decimalPrefix = DecimalTabs.prefixLength(following.joinToString("") { it.text }, settings)
-                            for (fragment in following) {
-                                if (decimalPrefix < fragment.text.length) {
-                                    if (decimalPrefix > 0) decimalWidth += measurer.measure(fragment.text.take(decimalPrefix), requireNotNull(fragment.style)).width
-                                    break
-                                }
-                                decimalWidth += fragment.metrics.width
-                                decimalPrefix -= fragment.text.length
-                            }
-                            val settingsRightEdge = settings.stops.lastOrNull()?.position
-                            val roundedStop = consumedRightEdgeStop?.takeIf { it == settingsRightEdge }
-                            consumedRightEdgeStop = null
-                            val plainTab = control.navigation == null && !control.style.underline &&
-                                !control.style.strikethrough && control.style.background == null
-                            val physicalRight = width + rightMarginAllowance
-                            val previousEdgeStop = roundedStop?.takeIf { stop ->
-                                plainTab && payloadWidth > 0f && following.all { it.style != null && it.navigation == null } &&
-                                    line.all { fragment ->
-                                        val style = fragment.tab?.style
-                                        style != null && fragment.navigation == null && !fragment.decoration &&
-                                            !style.underline && !style.strikethrough && style.background == null
-                                    } &&
-                                    nextDefaultTab(stop, settings.defaultInterval) + payloadWidth <= physicalRight + .001f
-                            }
-                            val stopCursor = maxOf(cursor, previousEdgeStop ?: cursor)
-                            val explicit = settings.stops.firstOrNull { it.position > stopCursor + .001f }
-                            if ((rightTabFields || centeredTabFields) && explicit != settings.stops[alignedFieldIndex++]) {
-                                val message = if (rightTabFields) "Right-aligned tab fields require both explicit stops"
-                                    else "Centered tab fields require their explicit stops in order"
-                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
-                            }
-                            val position = explicit?.position ?: if (firstLine && defaultTabHyphenation &&
-                                format.textDirection == null && !block.eastAsianCharacterWrapping) {
-                                defaultTabFieldStart(format, stopCursor, settings.defaultInterval, 1)
-                            } else nextDefaultTab(stopCursor, settings.defaultInterval)
-                            val alignment = explicit?.alignment ?: PdfTabAlignment.LEFT
-                            val leader = explicit?.leader ?: PdfTabLeader.NONE
-                            val paragraphEdge = width - format.rightIndent
-                            val areaEdge = area().let { (left, span) -> minOf(width, left + span) }
-                            val useRightEdge = position > width + .001f && alignment != PdfTabAlignment.LEFT
-                            val alignedStart = if (useRightEdge) {
-                                lineEdge() - payloadWidth
-                            } else {
-                                position - when (alignment) {
-                                    PdfTabAlignment.LEFT -> 0f
-                                    PdfTabAlignment.RIGHT -> payloadWidth
-                                    PdfTabAlignment.CENTER -> payloadWidth / 2
-                                    PdfTabAlignment.DECIMAL -> decimalWidth
-                                }
-                            }
-                            var fieldEdge = when {
-                                useRightEdge -> lineEdge()
-                                alignment == PdfTabAlignment.RIGHT && position <= areaEdge + .001f ->
-                                    maxOf(paragraphEdge, position)
-                                else -> paragraphEdge
-                            }
-                            // Word shifts a centered or decimal field left when its full text fits between the cursor and the edge.
-                            // Keep preceding content and continue to reject fields that cannot fit in the available interval.
-                            val lastStart = fieldEdge - payloadWidth
-                            fun startAtCursor(): Float {
-                                val ordinary = format.alignment == PdfAlignment.LEFT &&
-                                    alignment in setOf(PdfTabAlignment.CENTER, PdfTabAlignment.DECIMAL)
-                                val candidate = if (ordinary && lastStart >= cursor - .001f)
-                                    minOf(alignedStart, lastStart) else alignedStart
-                                return maxOf(cursor, candidate)
-                            }
-                            var start = startAtCursor()
-                            val anchored = alignment != PdfTabAlignment.LEFT
-                            val ordinaryEdge = format.alignment == PdfAlignment.LEFT && lineArea == null &&
-                                format.rightIndent == 0f && rightMarginAllowance > 0f && plainTab && leader == PdfTabLeader.NONE
-                            if (ordinaryEdge && explicit != null && explicit.position == settingsRightEdge &&
-                                alignment == PdfTabAlignment.RIGHT && payloadWidth == 0f &&
-                                position in paragraphEdge - .001f..paragraphEdge + .051f) {
-                                // A final right stop within the Word grid's edge rounding is consumed when capped to the line.
-                                consumedRightEdgeStop = position
-                            }
-                            if (previousEdgeStop != null && explicit == null && start > paragraphEdge)
-                                fieldEdge = start + payloadWidth
-                            if (anchored && start + payloadWidth > fieldEdge + .001f &&
-                                explicit != null && format.alignment == PdfAlignment.LEFT && lineArea == null &&
-                                following.all { it.style != null } && line.any { it.text.isNotBlank() }) {
-                                if (useRightEdge) {
-                                    // An explicit right stop beyond the text area can continue into the physical right margin.
-                                    if (alignment == PdfTabAlignment.RIGHT && rightMarginAllowance > 0f &&
-                                        position <= width + rightMarginAllowance + .001f) {
-                                        fieldEdge = minOf(width + rightMarginAllowance, start + payloadWidth)
-                                    }
-                                } else {
-                                    // An in-bounds stop can move its intact field to the following line.
-                                    flush(justify = false)
-                                    cursor = lineLeft()
-                                    start = startAtCursor()
-                                }
-                            }
-                            lineContainsAnchoredTab = lineContainsAnchoredTab || anchored
-                            val nextControl = followingGroups.getOrNull(fieldGroups.size)?.singleOrNull()
-                            val continuesToManualBreak = nextControl?.lineBreak != null && !nextControl.pageBreak
-                            val paintedAtParagraphEnd = nextControl == null && control.style.background != null
-                            if (start > fieldEdge + .001f && explicit == null && settings.stops.isEmpty() &&
-                                defaultTabHyphenation && format.textDirection == null && !block.eastAsianCharacterWrapping &&
-                                !block.explicitLineBreaksOnly && control.style.runBorder == null &&
-                                line.none { it.tab != null } && line.any { it.text.isNotBlank() } &&
-                                (continuesToManualBreak || paintedAtParagraphEnd || following.any { it.text.isNotBlank() }) &&
-                                following.all { it.style != null && it.navigation == null }) {
-                                // Move an overflowing default tab and its field before handling any following break.
-                                val next = nextDefaultTab(format.leftIndent, settings.defaultInterval)
-                                if (next <= fieldEdge + .001f) {
-                                    flush()
-                                    cursor = lineLeft()
-                                    start = next
-                                }
-                            }
-                            val unpaintedTrailingTab = !anchored && cursor <= fieldEdge + .001f &&
-                                leader == PdfTabLeader.NONE && control.navigation == null &&
-                                !control.style.underline && !control.style.strikethrough && control.style.background == null
-                            if (start > fieldEdge + .001f && unpaintedTrailingTab) {
-                                if (multiplePlainTrailingTabs && groupIndex > lastVisibleGroup && line.isNotEmpty()) {
-                                    // A plain sequence resumes at the first available stop on the next line.
-                                    flush(justify = false)
-                                    cursor = lineLeft()
-                                    val next = settings.stops.firstOrNull { it.position > cursor + .001f }?.position
-                                        ?: nextDefaultTab(cursor, settings.defaultInterval)
-                                    start = if (next <= fieldEdge + .001f) next else cursor
-                                } else if (groupIndex == groups.lastIndex) {
-                                    start = cursor
-                                }
-                            }
-                            if (start > fieldEdge + .001f && explicit != null && explicit.position == settingsRightEdge &&
-                                alignment == PdfTabAlignment.LEFT && leader == PdfTabLeader.UNDERSCORE && plainTab &&
-                                format.alignment == PdfAlignment.LEFT && format.textDirection == null && format.rightIndent == 0f &&
-                                control.style.runBorder == null && lineArea == null && rightMarginAllowance > 0f &&
-                                groupIndex == groups.lastIndex && start <= fieldEdge + .125f && start <= physicalRight) {
-                                // At the rounded edge Word keeps the leader on a blank line and drops it after text.
-                                if (line.any { it.text.isNotBlank() && !it.decoration }) start = cursor
-                                else fieldEdge = start
-                            }
-                            if (start > fieldEdge + .001f) overflow("Tab start exceeds line boundary", start, fieldEdge)
-                            if (alignment != PdfTabAlignment.LEFT && start + payloadWidth > fieldEdge + .001f)
-                                overflow("Aligned tab content exceeds line boundary", start + payloadWidth, fieldEdge)
-                            if (fieldEdge > paragraphEdge) rightTabEdge = maxOf(rightTabEdge ?: paragraphEdge, fieldEdge)
-                            val gap = maxOf(0f, start - cursor)
-                            val symbol = when (leader) { PdfTabLeader.NONE -> " "; PdfTabLeader.DOT -> "."; PdfTabLeader.HYPHEN -> "-"; PdfTabLeader.UNDERSCORE -> "_" }
-                            val metrics = measurer.measure(symbol, control.style)
-                            val count = if (leader == PdfTabLeader.NONE) 1 else kotlin.math.floor(gap / metrics.width).toInt()
-                            if (count > 4096) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Tab leader budget exceeded")
-                            val text = if (count > 0) symbol.repeat(count) else " "
-                            val offset = if (leader == PdfTabLeader.NONE || count == 0) 0f else (gap - count * metrics.width) / 2
-                            line += Fragment(text, control.style, metrics.copy(width = gap), tab = control,
-                                navigation = control.navigation, paintOffset = offset, decoration = leader != PdfTabLeader.NONE)
-                            lineWidth += gap
+                            placeTab(control, groupIndex)
                             continue
                         }
                         if (word.all { it.text.all { character -> character == ' ' } }) {
