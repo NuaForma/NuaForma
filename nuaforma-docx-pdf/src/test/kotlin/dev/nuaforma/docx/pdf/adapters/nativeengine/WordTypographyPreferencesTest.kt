@@ -144,6 +144,24 @@ class WordTypographyPreferencesTest {
     }
 
     @Test
+    fun `German text retains a bookmark and can wrap between manual breaks`() {
+        val mode = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val parts = PdfFixture.unzip(source(mode + "<w:autoHyphenation/>", text = "Mitarbeitervertretung")).toMutableMap()
+        val document = "word/document.xml"
+        val language = """<w:lang w:val="de-DE"/>"""
+        parts[document] = parts.getValue(document).decodeToString().replace("<w:b/>", language)
+            .replace("<w:r>", """<w:bookmarkStart w:id="1" w:name="Target"/><w:r>""")
+            .replace("</w:p>", """<w:bookmarkEnd w:id="1"/><w:r><w:rPr>$language</w:rPr><w:br/><w:t>Weitere Information</w:t></w:r></w:p>""")
+            .toByteArray()
+        val paragraph = read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+        assertFalse(paragraph.explicitLineBreaksOnly)
+        val first = paragraph.runs.first() as PdfTextRun
+        assertNotNull(first.style.automaticHyphenation)
+        assertNotNull(first.navigation?.destinations?.singleOrNull())
+        assertNull(first.navigation?.link)
+    }
+
+    @Test
     fun `body and table lines with automatic hyphenation must fit after binding`() {
         val support = NativeWordFeatureSupport(temporary)
         val document = "word/document.xml"

@@ -225,6 +225,9 @@ internal object PageLayouter {
                         block.runs.none { run ->
                             run is PdfTab && (run.navigation != null || run.style.underline || run.style.strikethrough)
                         }
+                    val justifyAfterDefaultTab = defaultTabHyphenation && format.alignment == PdfAlignment.JUSTIFY &&
+                        format.textDirection == null && !block.eastAsianCharacterWrapping &&
+                        block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                     val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation)
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
@@ -264,6 +267,27 @@ internal object PageLayouter {
                         val text = block.runs.joinToString("") { when (it) { is PdfTextRun -> it.text; is PdfLineBreak -> "\n"; else -> "" } }
                         java.text.Bidi(text, if (direction == PdfTextDirection.RIGHT_TO_LEFT) java.text.Bidi.DIRECTION_RIGHT_TO_LEFT else java.text.Bidi.DIRECTION_LEFT_TO_RIGHT)
                     }
+
+                    fun tabbedSpaceCompression(): Float {
+                        if (!justifyAfterDefaultTab || lineContainsAnchoredTab) return 0f
+                        val lastTab = line.indexOfLast { it.tab != null }
+                        if (lastTab < 1 || line[lastTab - 1].tab == null) return 0f
+                        val gaps = (line.drop(lastTab + 1).dropWhile { it.text.isBlank() } + spaces)
+                            .filter { it.text.isNotEmpty() && it.text.all { character -> character == ' ' } }
+                        if (gaps.any { gap ->
+                            gap.navigation != null || gap.style?.let { style ->
+                                style.underline || style.strikethrough || style.background != null || style.runBorder != null
+                            } != false
+                        }) return 0f
+                        return (gaps.minOfOrNull { it.metrics.width / it.text.length } ?: 0f) * gaps.sumOf { it.text.length } * .15f
+                    }
+
+                    fun fitsByCompressingTabbedSpaces(word: List<Fragment>, excess: Float): Boolean =
+                        !block.explicitLineBreaksOnly && excess <= tabbedSpaceCompression() + .001f && word.all { fragment ->
+                            fragment.navigation == null && fragment.style?.let { style ->
+                                style.runBorder == null && !style.underline && !style.strikethrough && style.background == null
+                            } == true
+                        }
 
                     fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false,
                         compressSpaces: Boolean = false) {
@@ -337,7 +361,8 @@ internal object PageLayouter {
                             index > lastTab && line[index].lineBreak == null && line[index].text.any { it != ' ' }
                         } ?: line.size
                         val lastContent = line.indexOfLast { it.lineBreak == null && it.text.any { char -> char != ' ' } }
-                        val stretch = if (justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
+                        val shrinkTabbedSpaces = remaining < 0f && -remaining <= tabbedSpaceCompression() + .001f
+                        val stretch = if (shrinkTabbedSpaces || justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
                             line.mapIndexed { index, fragment -> if (index > firstContent && index < lastContent &&
                                 fragment.text.all { it == ' ' }) fragment.text.length else 0 } else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
@@ -423,7 +448,7 @@ internal object PageLayouter {
                             checkCancellation()
                             val spacesWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             val room = availableWidth() - lineWidth - spacesWidth
-                            if (remaining <= room + .001f) break
+                            if (remaining <= room + .001f || fitsByCompressingTabbedSpaces(fragments, remaining - room)) break
                             val compression = if (format.alignment == PdfAlignment.JUSTIFY &&
                                 fragments.any { it.automaticBreak } && lineArea == null && line.any { it.text.isNotBlank() }) {
                                 // Word can fit a later dictionary break by reducing plain interword spaces.
@@ -675,7 +700,9 @@ internal object PageLayouter {
                             continue
                         }
                         if (!block.breakLongWords && placeWebAddress(word, wordWidth, spaceWidth)) continue
-                        val movesToNextLine = line.isNotEmpty() && lineWidth + spaceWidth + wordWidth > availableWidth() + .001f
+                        val exceedsRoom = wordWidth > remainingBeforeWrap + .001f &&
+                            !fitsByCompressingTabbedSpaces(word, wordWidth - remainingBeforeWrap)
+                        val movesToNextLine = line.isNotEmpty() && exceedsRoom
                         if (movesToNextLine) {
                             flush(justify = true)
                             spaces.clear()
@@ -722,7 +749,7 @@ internal object PageLayouter {
                             continue
                         }
                         if (!bodyPicture) {
-                            if (!movesToNextLine && lineWidth + spaceWidth + wordWidth > availableWidth() + .001f)
+                            if (!movesToNextLine && exceedsRoom)
                                 overflow(if (inlineImage == null) "Word and leading spaces exceed line width" else "Inline image exceeds line width",
                                     spaceWidth + wordWidth, availableWidth())
                             if (oversizedWord) overflow(if (inlineImage == null) "Word width exceeds line width" else "Inline image exceeds line width",
@@ -1191,7 +1218,7 @@ internal object PageLayouter {
         if (group.any { fragment ->
             val style = fragment.style ?: return@any true
             style.automaticHyphenation != policy || style.fontFeatures.active ||
-                style.runBorder != null || style.baselineShift != 0f || fragment.navigation != null ||
+                style.runBorder != null || style.baselineShift != 0f || fragment.navigation?.link != null ||
                 fragment.semantics != null || fragment.discretionaryHyphen || fragment.lineBreak != null
         }) return null
         val text = group.joinToString("") { it.text }

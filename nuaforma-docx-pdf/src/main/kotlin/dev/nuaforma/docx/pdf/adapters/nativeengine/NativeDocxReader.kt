@@ -1175,7 +1175,7 @@ internal class NativeDocxReader(
                         val navigation = if (link != null || destinations.isNotEmpty()) PdfTextNavigation(link, destinations, logicalLink) else null
                         val style = textStyle(printableFace)
                         val hyphenation = if (proofingOverrides != null && !geometry.suppressAutoHyphens &&
-                            !printableFace.noProof && style.languageTag.isModernGerman() && navigation == null)
+                            !printableFace.noProof && style.languageTag.isModernGerman() && link == null)
                             PdfAutomaticHyphenation(PdfHyphenationLanguage.GERMAN_1996, !formatting.doNotHyphenateCapitals)
                         else null
                         PdfTextRun(text, style.withAutomaticHyphenation(hyphenation), navigation)
@@ -1418,7 +1418,8 @@ internal class NativeDocxReader(
                         is PdfTab -> geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && geometry.tabStops.isEmpty() &&
                             it.navigation == null && !it.style.underline && !it.style.strikethrough
                         is PdfTextRun -> it.navigation?.let { navigation ->
-                            navigation.link is PdfLink.External && navigation.destinations.isEmpty() && it.text.none(Char::isWhitespace)
+                            navigation.link == null || navigation.link is PdfLink.External &&
+                                navigation.destinations.isEmpty() && it.text.none(Char::isWhitespace)
                         } != false &&
                             it.style.fontFeatures == PdfFontFeatures() &&
                             (it.style.languageTag.isModernGerman() || it.text.none(Char::isLetter))
