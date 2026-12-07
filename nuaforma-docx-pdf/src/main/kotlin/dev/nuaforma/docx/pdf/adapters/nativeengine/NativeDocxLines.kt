@@ -17,20 +17,29 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             it.name.namespaceURI == a && it.name.localPart == "prstGeom" && it.attribute("", "prst") == "line"
     }
 
-    fun borders(node: XmlElement, initial: PdfParagraphBorders?): PdfParagraphBorders {
+    fun borders(node: XmlElement, initial: PdfParagraphBorders?, theme: WordThemeColors): PdfParagraphBorders {
         focus(node); attrs(node, emptySet(), w)
         requireThat(node.elements().all { it.name.namespaceURI == w && it.name.localPart in setOf("top", "right", "bottom", "left", "between") }, "Unsupported paragraph border edge")
         requireThat(node.elements().map { it.name.localPart }.distinct().size == node.elements().size, "Duplicate paragraph border edge")
         fun edge(name: String, inherited: PdfParagraphEdge?): PdfParagraphEdge? {
             val e = node.elements().singleOrNull { it.name.localPart == name } ?: return inherited
-            focus(e); attrs(e, setOf("val", "sz", "space", "color"), w)
+            focus(e); attrs(e, setOf("val", "sz", "space", "color", "themeColor", "themeTint", "themeShade"), w)
             requireThat(e.elements().isEmpty(), "Unsupported paragraph border content")
+            val role = e.attribute(w, "themeColor")
+            val tint = e.attribute(w, "themeTint")
+            val shade = e.attribute(w, "themeShade")
+            requireThat(role == null || WordThemeColors.supportsBorderRole(role), "Unsupported paragraph border theme color")
+            requireThat(tint == null && shade == null ||
+                role != null && role != "none" && (tint == null || shade == null) &&
+                requireNotNull(tint ?: shade).matches(Regex("[0-9A-Fa-f]{2}")), "Invalid paragraph border theme transform")
             if (e.attribute(w, "val") in setOf("nil", "none")) return null
             val style = style(e.attribute(w, "val"))
             requireThat(name != "between" || style !in setOf(PdfLineStyle.THIN_THICK_SMALL_GAP, PdfLineStyle.THICK_THIN_SMALL_GAP),
                 "Compound borders between paragraphs are not qualified")
             val width = numeric(e.attribute(w, "sz"), 8f) / 8
-            return PdfParagraphEdge(PdfLineStroke(width, color(e.attribute(w, "color") ?: "auto"), style), numeric(e.attribute(w, "space"), 0f))
+            val explicit = color(e.attribute(w, "color") ?: "auto")
+            val ink = role?.let { theme.borderColor(e, it) } ?: explicit
+            return PdfParagraphEdge(PdfLineStroke(width, ink, style), numeric(e.attribute(w, "space"), 0f))
         }
         return PdfParagraphBorders(edge("top", initial?.top), edge("right", initial?.right), edge("bottom", initial?.bottom), edge("left", initial?.left), edge("between", initial?.between))
     }

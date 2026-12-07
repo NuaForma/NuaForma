@@ -4413,7 +4413,7 @@ internal class NativeDocxReader(
             val fill = themeColors.runFill(node)
             if (node.value("val") != "nil") result = result.copy(background = fill)
         }
-        property.one("pBdr")?.let { result = result.copy(borders = lineReader.borders(it, result.borders)) }
+        property.one("pBdr")?.let { result = result.copy(borders = lineReader.borders(it, result.borders, themeColors)) }
 
         fun flag(node: XmlElement): Boolean {
             attributes(node, setOf("val"))
