@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -28,6 +29,32 @@ class WordTextAlignmentTest {
         for (value in listOf("auto", "baseline")) assertDoesNotThrow { source("<w:textAlignment w:val=\"$value\"/>") }
         assertDoesNotThrow { normalize("<w:textAlignment w:val=\"auto\"/>") }
         assertDoesNotThrow { normalize("<w:textAlignment w:val=\"baseline\"/>", "中文 العربية") }
+    }
+
+    @Test
+    fun `only qualified modern Word body justification enables compact interword spacing`() {
+        fun policy(mode: Int, alignment: String, runProperties: String = "", family: String = "Verdana"): Float {
+            val parts = PdfFixture.parts()
+            fun edit(name: String, transform: (String) -> String) {
+                parts[name] = transform(parts.getValue(name).decodeToString()).toByteArray()
+            }
+            edit("word/document.xml") { it.replace("<w:p><w:r><w:rPr><w:b/></w:rPr>",
+                """<w:p><w:pPr><w:jc w:val="$alignment"/></w:pPr><w:r>$runProperties""") }
+            edit("word/styles.xml") { it.replace("DejaVu Sans", family) }
+            edit("[Content_Types].xml") { it.replace("</Types>",
+                """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""") }
+            edit("word/_rels/document.xml.rels") { it.replace("</Relationships>",
+                """<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>""") }
+            parts["word/settings.xml"] = """<w:settings xmlns:w="$word"><w:compat><w:compatSetting w:name="compatibilityMode"
+                w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/></w:compat></w:settings>""".toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+                .blocks.filterIsInstance<PdfParagraph>().single().justifiedSpaceCompression
+        }
+        assertEquals(.245f, policy(15, "both"))
+        assertEquals(0f, policy(15, "left"))
+        assertEquals(0f, policy(14, "both"))
+        assertEquals(0f, policy(15, "both", family = "DejaVu Sans"))
+        assertEquals(0f, policy(15, "both", """<w:rPr><w:u w:val="single"/></w:rPr>"""))
     }
 
     @Test

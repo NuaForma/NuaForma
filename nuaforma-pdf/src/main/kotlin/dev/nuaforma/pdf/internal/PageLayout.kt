@@ -309,6 +309,21 @@ internal object PageLayouter {
                             } == true
                         }
 
+                    val canCompressJustifiedSpaces = block.justifiedSpaceCompression > 0f &&
+                        format.alignment == PdfAlignment.JUSTIFY && lineArea == null && format.textDirection == null &&
+                        label == null && !block.explicitLineBreaksOnly && block.runs.all { run ->
+                            run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
+                                !run.style.underline && !run.style.strikethrough && run.style.background == null
+                        }
+
+                    fun fitsByCompressingJustifiedSpaces(excess: Float): Boolean {
+                        if (!canCompressJustifiedSpaces || line.isEmpty()) return false
+                        val gaps = (line.asSequence().dropWhile { it.text.all { char -> char == ' ' } } + spaces.asSequence())
+                            .filter { it.text.isNotEmpty() && it.text.all { char -> char == ' ' } }.toList()
+                        val smallestSpace = gaps.minOfOrNull { it.metrics.width / it.text.length } ?: return false
+                        return excess <= smallestSpace * gaps.sumOf { it.text.length } * block.justifiedSpaceCompression + .001f
+                    }
+
                     fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false,
                         compressSpaces: Boolean = false) {
                         if (line.isEmpty()) return
@@ -400,7 +415,9 @@ internal object PageLayouter {
                         } ?: line.size
                         val lastContent = line.indexOfLast { it.lineBreak == null && it.text.any { char -> char != ' ' } }
                         val shrinkTabbedSpaces = remaining < 0f && -remaining <= tabbedSpaceCompression() + .001f
-                        val stretch = if (shrinkTabbedSpaces || justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
+                        val shrinkJustifiedSpaces = remaining < 0f && canCompressJustifiedSpaces
+                        val stretch = if (shrinkTabbedSpaces || shrinkJustifiedSpaces ||
+                            justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
                             line.mapIndexed { index, fragment -> if (index > firstContent && index < lastContent &&
                                 fragment.style?.runBorder == null && fragment.text.all { it == ' ' }) fragment.text.length else 0 }
                             else List(line.size) { 0 }
@@ -786,7 +803,8 @@ internal object PageLayouter {
                                     !style.underline && !style.strikethrough &&
                                     measurer.ink(fragment.text, style).inkRight <= remainingBeforeWrap + .001f
                             } == true
-                        val exceedsRoom = excess > .001f && !finalWordFitsByInk && !fitsByCompressingTabbedSpaces(word, excess)
+                        val exceedsRoom = excess > .001f && !finalWordFitsByInk &&
+                            !fitsByCompressingTabbedSpaces(word, excess) && !fitsByCompressingJustifiedSpaces(excess)
                         val movesToNextLine = line.isNotEmpty() && exceedsRoom
                         if (movesToNextLine) {
                             flush(justify = true)

@@ -37,6 +37,27 @@ class PdfJustificationTest {
     }
 
     @Test
+    fun `small deficits compress spaces before an ordinary justified line wraps`() {
+        val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, exactLineHeight = 12f)
+        val plain = style.copy(underline = false)
+        fun lines(text: String, width: Float, fraction: Float, alignment: PdfAlignment = PdfAlignment.JUSTIFY): List<List<PositionedText>> {
+            val paragraph = PdfParagraph(listOf(PdfTextRun(text, plain)), format = format.copy(alignment = alignment))
+                .withJustifiedSpaceCompression(fraction)
+            val page = PdfPage(width, 100f, PdfMargins(0f, 0f, 0f, 0f))
+            return PageLayouter.layout(PdfDocument(page, listOf(paragraph)), measurer).elements.filterIsInstance<PositionedText>()
+                .groupBy { it.baseline }.values.toList()
+        }
+        val fitted = lines("aa bb cc dd", 38f, .245f)
+        assertEquals(listOf("aa bb cc", "dd"), fitted.map { line -> line.joinToString("") { it.text } })
+        assertEquals(listOf(0f, 10f, 14f, 24f, 28f), fitted.first().map { it.x })
+        assertEquals(listOf(0f, 10f, 14f, 24f, 28f), lines("aa bb cc", 38f, .245f).single().map { it.x })
+        assertEquals(listOf(0f, 10f, 15f), lines("aa bb", 38f, .245f).single().map { it.x })
+        assertEquals(2, lines("aa bb cc", 37f, .245f).size)
+        assertEquals(2, lines("aa bb cc", 38f, 0f).size)
+        assertEquals(2, lines("aa bb cc", 38f, .245f, PdfAlignment.LEFT).size)
+    }
+
+    @Test
     fun `a Hebrew hanging indent widens the first line at the right side only`() {
         val plain = style.copy(underline = false)
         val page = PdfPage(140f, 120f, PdfMargins(20f, 20f, 20f, 20f))

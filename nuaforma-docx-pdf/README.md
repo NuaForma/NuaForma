@@ -189,6 +189,8 @@ Unreleased #223 qualifies unused solid/null extended-pen metadata and valid BS_N
 
 Source #235 qualifies inherited/direct `w:jc=both`, numbering cleanup bookkeeping, internal JPEG/PNG package previews and valid Word font-save preferences. These passive preferences do not change supplied-font or PDF embedding policy. See [qualification and limits](../docs/word-justification-metadata.md).
 
+In ordinary modern Word body text using regular Verdana, a justified line can reduce the spaces between words to keep a word that falls just beyond the line width. A fitting final line retains its natural spacing.
+
 Unreleased #236 qualifies valid `autoSpaceDE`/`autoSpaceDN` switches for unaffected text and explicitly disabled settings, with field-aware guards for active East Asian spacing. See [qualification, references and limits](../docs/word-automatic-text-spacing.md). The shared PDF API and font policy are unchanged.
 
 Valid `adjustRightInd` paragraph switches are qualified for absent, default and vertical-only grids. Source/cleanup bytes and right-indent geometry are retained. See [automatic right-indent adjustment](../docs/word-right-indent-adjustment.md).

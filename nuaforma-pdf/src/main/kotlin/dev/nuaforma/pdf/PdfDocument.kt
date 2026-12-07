@@ -746,7 +746,7 @@ class PdfParagraph private constructor(
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
-        val pictureSpacingStyle: PdfTextStyle? = null)
+        val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -785,6 +785,12 @@ class PdfParagraph private constructor(
 
     fun withSoftLineBreakJustification(enabled: Boolean): PdfParagraph =
         if (enabled == justifySoftLineBreaks) this else withDecoration(decoration.copy(justifySoftLineBreaks = enabled))
+
+    /** Maximum fraction of an ordinary interword space that a justified line may remove to fit. */
+    val justifiedSpaceCompression: Float = decoration.justifiedSpaceCompression
+
+    fun withJustifiedSpaceCompression(fraction: Float): PdfParagraph =
+        if (fraction == justifiedSpaceCompression) this else withDecoration(decoration.copy(justifiedSpaceCompression = fraction))
 
     /** Allow horizontal line breaks between full-width East Asian characters. */
     val eastAsianCharacterWrapping: Boolean = decoration.eastAsianCharacterWrapping
@@ -861,6 +867,7 @@ class PdfParagraph private constructor(
         }
         require(minimumLineHeight == null || minimumLineHeight.isFinite() && minimumLineHeight in 0f..14_400f) { "Invalid minimum line height" }
         require(minimumLineHeight == null || format.exactLineHeight == null && format.automaticLineSpacing == null) { "Conflicting minimum line policy" }
+        require(justifiedSpaceCompression in 0f..0.5f) { "Invalid justified space compression" }
         require(lineGridPitch == null || lineGridPitch.isFinite() && lineGridPitch in 1f..14_400f &&
             format.exactLineHeight == null && (format.automaticLineSpacing?.multiple ?: 1f) == 1f && contents == null &&
             format.textDirection == null && this.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }) {
