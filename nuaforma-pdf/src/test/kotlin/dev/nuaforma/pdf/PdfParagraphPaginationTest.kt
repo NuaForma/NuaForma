@@ -74,14 +74,18 @@ class PdfParagraphPaginationTest {
         val next = PdfParagraph(listOf(PdfPageBreak(style), PdfTextRun("After break", style)), 0f, 0f,
             PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1f)))
         val preceding = p("Before break").copy(format = PdfParagraphFormat(exactLineHeight = 79f))
-        val result = pages(listOf(preceding, next))
-        assertEquals(2, result.size)
-        assertTrue(result[0].contains("Before break"))
-        assertTrue(result[1].contains("After break"))
-        val visible = next.copy(runs = listOf(PdfTextRun("Visible", style)) + next.runs)
-        val split = pages(listOf(preceding, visible))
-        assertEquals(3, split.size)
-        assertTrue(split[1].contains("Visible"))
+        val exact = next.copy(format = PdfParagraphFormat(exactLineHeight = 14f))
+        val minimum = next.copy(format = PdfParagraphFormat()).withMinimumLineHeight(14f)
+        for (paragraph in listOf(next, exact, minimum)) {
+            val result = pages(listOf(preceding, paragraph))
+            assertEquals(2, result.size)
+            assertTrue(result[0].contains("Before break"))
+            assertTrue(result[1].contains("After break"))
+            val visible = paragraph.copy(runs = listOf(PdfTextRun("Visible", style)) + paragraph.runs)
+            val split = pages(listOf(preceding, visible))
+            assertEquals(3, split.size)
+            assertTrue(split[1].contains("Visible"))
+        }
     }
 
     @Test fun `heading stays with the first atomic table row and with an image`() {

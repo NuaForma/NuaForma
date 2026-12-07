@@ -115,7 +115,8 @@ internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = fal
     (runs.firstOrNull() as? PdfPageBreak)?.let { first ->
         val following = runs.drop(1)
         val ordinaryText = ordinaryBody && listLabel == null && first.followingParagraphMark == null &&
-            format.automaticLineSpacing != null && background == null && borders == null &&
+            (format.automaticLineSpacing != null || format.exactLineHeight != null || minimumLineHeight != null) &&
+            background == null && borders == null &&
             following.all { it is PdfTextRun } && following.any { it is PdfTextRun && it.text.isNotBlank() }
         (first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
             format.textDirection == null && pageOffset == null && anchoredImages.isEmpty() && lines.isEmpty() &&

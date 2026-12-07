@@ -30,7 +30,7 @@ internal object NoteFlowLayouter {
         document.notes.forEach { index(it.paragraphs) }
 
         fun paragraph(p: PdfParagraph) = measured.getOrPut(p) {
-            val runs = if (p.hasHandledLeadingPageBreak()) p.runs.drop(1) else p.runs
+            val runs = if (p.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)) p.runs.drop(1) else p.runs
             FlowLayouter.paragraph(p.copy(runs = runs, anchoredImages = emptyList()), width, measurer,
                 previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p)
         }
@@ -102,7 +102,7 @@ internal object NoteFlowLayouter {
                     if (block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         unsupported("Bookmark destinations at page breaks with notes are not qualified")
                     val wrappedImages = block.anchoredImages.filter { it.wrap != PdfImageWrap.NONE }
-                    val leadingPageBreak = block.hasHandledLeadingPageBreak()
+                    val leadingPageBreak = block.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)
                     if (leadingPageBreak && endnotes != null) unsupported("Explicit page breaks inside notes are not qualified")
                     if (leadingPageBreak || block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)

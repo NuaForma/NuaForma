@@ -309,16 +309,16 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
-    fun `leading hard breaks keep headings and paragraph lines on the destination page with footnotes`() {
+    fun `leading hard breaks keep ordinary and grouped paragraphs on the destination page with footnotes`() {
         val provider = provider()
         val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
         fun call(text: String, note: Int) = """<w:p><w:r><w:t>$text</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="$note"/></w:r></w:p>"""
-        for (keep in listOf("keepNext", "keepLines")) {
+        for (properties in listOf("<w:keepNext/>", "<w:keepLines/>", "", """<w:spacing w:line="280" w:lineRule="exact"/>""")) {
             fun render(inline: Boolean): ByteArray {
                 val before = if (inline) "" else "<w:pageBreakBefore/>"
                 val breakRun = if (inline) """<w:r><w:br w:type="page"/></w:r>""" else ""
-                val second = if (keep == "keepLines") "<w:r><w:br/><w:t>SECOND_KEPT_LINE</w:t></w:r>" else ""
-                val heading = "<w:p><w:pPr><w:$keep/>$before</w:pPr>$breakRun<w:r><w:t>KEPT_HEADING</w:t></w:r>$second</w:p>"
+                val second = if (properties == "<w:keepLines/>") "<w:r><w:br/><w:t>SECOND_KEPT_LINE</w:t></w:r>" else ""
+                val heading = "<w:p><w:pPr>$properties$before</w:pPr>$breakRun<w:r><w:t>KEPT_HEADING</w:t></w:r>$second</w:p>"
                 val section = """<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
                 val body = call("FIRST", 1) + heading + call("SECOND", 2) + section
                 parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$body</w:body></w:document>""".toByteArray()
