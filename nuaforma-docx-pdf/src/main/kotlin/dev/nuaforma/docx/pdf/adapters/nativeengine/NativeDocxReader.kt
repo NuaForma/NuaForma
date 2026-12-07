@@ -5144,17 +5144,25 @@ internal class NativeDocxReader(
                 }
             }
             val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-            val hasEmptySectionMarkAfterTable = !continuousTail && index < ranges.lastIndex && content.last() in sectionEnds &&
-                headerReferences.isEmpty() && footerReferences.isEmpty() &&
-                section.one("pgNumType") == null && content.getOrNull(content.lastIndex - 1)?.name?.localPart == "tbl" &&
-                content.last().elements().singleOrNull()?.name?.localPart == "pPr"
-            // Word does not create a page just for this unpainted mark at a next-page section break.
-            val blocks = readBlocks(range, relations, false).let { blocks ->
-                val terminal = blocks.lastOrNull() as? PdfParagraph
-                if (hasEmptySectionMarkAfterTable && terminal != null && isUnpaintedSectionTerminator(terminal)) blocks.dropLast(1) else blocks
-            }
+            val bodyBlocks = readBlocks(range, relations, false)
             val header = band("header", headerReferences["default"])
             val footer = band("footer", footerReferences["default"])
+            val sectionMarkAfterTable = !continuousTail && index < ranges.lastIndex && content.last() in sectionEnds &&
+                section.one("pgNumType") == null && content.getOrNull(content.lastIndex - 1)?.name?.localPart == "tbl" &&
+                content.last().elements().singleOrNull()?.name?.localPart == "pPr"
+            val nextSize = ranges.getOrNull(index + 1)?.first?.one("pgSz")
+            val nextWidth = nextSize?.value("w")?.toIntOrNull()
+            val nextHeight = nextSize?.value("h")?.toIntOrNull()
+            val inheritedPageNumber = sectionMarkAfterTable && page.width > page.height &&
+                nextWidth != null && nextHeight != null && nextWidth < nextHeight &&
+                headerReferences.isEmpty() && footerReferences.keys == setOf("default") &&
+                section.one("footerReference") == null && section.one("titlePg") == null && isPageNumberOnlyFooter(footer)
+            val terminal = bodyBlocks.lastOrNull() as? PdfParagraph
+            // Word does not create a page just for an unpainted mark at a next-page section break.
+            val blocks = if (sectionMarkAfterTable && terminal != null &&
+                (headerReferences.isEmpty() && footerReferences.isEmpty() || inheritedPageNumber) &&
+                isUnpaintedSectionTerminator(terminal, allowAutomaticSpacing = inheritedPageNumber)) bodyBlocks.dropLast(1)
+            else bodyBlocks
             val first = if (section.one("titlePg")?.let(::pageToggle) == true)
                 PdfPageBands(band("header", headerReferences["first"]), band("footer", footerReferences["first"])) else null
             val even = if (evenAndOddHeaders)
@@ -5971,12 +5979,34 @@ internal class NativeDocxReader(
         wrap.attributes.all { (key, value) -> key.namespaceURI.isEmpty() && (key.localPart == "wrapText" ||
             key.localPart in setOf("distT", "distB", "distL", "distR") && value == anchor.attribute("", key.localPart)) }
 
-    private fun isUnpaintedSectionTerminator(paragraph: PdfParagraph): Boolean =
-        paragraph.format.exactLineHeight != null && !paragraph.format.pageBreakBefore && !paragraph.format.keepWithNext &&
-            !paragraph.format.keepLines && paragraph.spaceBefore == 0f && paragraph.spaceAfter == 0f &&
+    private fun isPageNumberOnlyFooter(footer: PdfPageBand?): Boolean {
+        val paragraphs = footer?.blocks?.filterIsInstance<PdfParagraph>() ?: return false
+        return paragraphs.size in 1..2 && paragraphs.size == footer.blocks.size &&
+            paragraphs.sumOf { it.runs.count { run -> run is PdfPageNumber } } == 1 &&
+            paragraphs.all { paragraph ->
+                paragraph.borders == null && paragraph.background == null && paragraph.lines.isEmpty() &&
+                    paragraph.anchoredImages.isEmpty() && paragraph.endDestinations.isEmpty() &&
+                    paragraph.runs.all { run -> run is PdfPageNumber ||
+                        run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                        run.style.background == null && !run.style.underline && !run.style.strikethrough
+                    }
+            }
+    }
+
+    private fun isUnpaintedSectionTerminator(paragraph: PdfParagraph, allowAutomaticSpacing: Boolean): Boolean {
+        val format = paragraph.format
+        val ordinarySpacing = format.exactLineHeight != null && paragraph.spaceAfter == 0f ||
+            allowAutomaticSpacing && paragraph.minimumLineHeight == null && when (format.automaticLineSpacing?.multiple) {
+                1f -> paragraph.spaceAfter == 0f
+                1.15f -> paragraph.spaceAfter == 10f
+                else -> false
+            }
+        return ordinarySpacing && !format.pageBreakBefore && !format.keepWithNext &&
+            !format.keepLines && paragraph.spaceBefore == 0f &&
             paragraph.format.leftIndent == 0f && paragraph.format.rightIndent == 0f && paragraph.format.firstLineIndent == 0f &&
-            paragraph.pageOffset == null && paragraph.background == null && unprintedBand(listOf(paragraph)) &&
+            paragraph.pageOffset == null && paragraph.background == null && paragraph.endDestinations.isEmpty() && unprintedBand(listOf(paragraph)) &&
             paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
+    }
 
     private fun isShortFooterParagraph(paragraph: PdfParagraph): Boolean {
         val format = paragraph.format
