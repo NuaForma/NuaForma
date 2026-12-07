@@ -35,3 +35,10 @@ bookmark and can appear in the generated contents. Its destination is on the
 same line as the number. If the heading has no printed number or text, it is
 omitted from the contents. Word exports confirm both cases for direct and
 style-based heading levels.
+
+An empty body paragraph with an explicitly hidden paragraph mark takes no
+print space in the qualified single-column flow. A numbered heading still
+advances its list counter and supplies a PDF bookmark, while the generated
+contents omit it. The bookmark lands on the next ordinary layout line. The
+Word and PDF/A-3b controls cover hidden and visible marks, numbered and
+unnumbered paragraphs, and generated contents with bookmarks.

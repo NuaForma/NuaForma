@@ -3912,8 +3912,63 @@ internal class NativeDocxReader(
             return listOfNotNull(blankLine, frame)
         }
 
+        fun hasHiddenEmptyMark(block: XmlElement, paragraph: PdfParagraph): Boolean {
+            if (block in sectionEnds || paragraph.format.pageBreakBefore || paragraph.format.keepWithNext ||
+                paragraph.format.textDirection != null || paragraph.background != null || paragraph.borders != null ||
+                paragraph.lines.isNotEmpty() || paragraph.pageOffset != null) return false
+            val properties = block.elements().singleOrNull()?.takeIf {
+                it.name.namespaceURI == word && it.name.localPart == "pPr"
+            } ?: return false
+            return properties.one("rPr")?.one("vanish")?.let { it.value("val") in setOf(null, "1", "on", "true") } == true
+        }
+
+        fun omitHiddenEmptyMarks(blocks: List<PdfBlock>, hidden: Set<PdfParagraph>): List<PdfBlock> {
+            if (hidden.isEmpty()) return blocks
+            val pending = mutableListOf<PdfParagraph>()
+            return buildList {
+                for (block in blocks) {
+                    if (block is PdfParagraph && block in hidden) {
+                        pending += block
+                        continue
+                    }
+                    if (pending.isEmpty()) {
+                        add(block)
+                        continue
+                    }
+                    val destinations = pending.mapNotNull { paragraph ->
+                        val title = paragraph.listLabel?.value?.text?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val level = paragraph.format.outlineLevel ?: return@mapNotNull null
+                        val id = paragraph.semantics?.id ?: return@mapNotNull null
+                        PdfDestination(id, title.take(256), level)
+                    }
+                    val host = block as? PdfParagraph
+                    val first = host?.runs?.firstOrNull() as? PdfTextRun
+                    val navigation = first?.navigation
+                    if (destinations.isEmpty()) {
+                        add(block)
+                    } else if (host != null && host.format.textDirection == null && first != null && first.text.isNotBlank() &&
+                        destinations.size + navigation?.destinations.orEmpty().size < 32) {
+                        // Word omits these headings from print and contents but keeps their outline titles.
+                        // The next layout line is a stable destination without a synthetic blank line.
+                        val landing = PdfTextNavigation(navigation?.link, destinations + navigation?.destinations.orEmpty(), navigation?.logicalId)
+                        add(host.copy(runs = listOf(first.copy(navigation = landing)) + host.runs.drop(1)))
+                    } else if (host != null && host.format.textDirection == null && host.listLabel == null &&
+                        host.contents == null && host.runs.all { it is PdfTextRun && it.text.isBlank() } &&
+                        destinations.size + host.endDestinations.size <= 32) {
+                        add(host.withEndDestinations(destinations + host.endDestinations))
+                    } else {
+                        addAll(pending)
+                        add(block)
+                    }
+                    pending.clear()
+                }
+                addAll(pending.filter { it.format.outlineLevel != null && !it.listLabel?.value?.text.isNullOrBlank() })
+            }
+        }
+
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean): List<PdfBlock> {
             val emptyFollowers = if (fields) emptyMap() else WordZeroHeightParagraphs.tableFollowers(root)
+            val hiddenMarks = mutableSetOf<PdfParagraph>()
             val leadingMarginFrames = mutableListOf<Pair<PdfTextBox, Boolean>>()
             var marginGroupOpen = !fields
             val ordinary = root.elements().filter { it.name.localPart != "sectPr" }.flatMapIndexed { index, block ->
@@ -4012,7 +4067,9 @@ internal class NativeDocxReader(
                             source.current = it
                             watermarks.read(it, page) { node, message -> source.current = node; reject(message) }
                         }
-                        placedBoxes + paragraph.copy(anchoredImages = anchoredImages + headerMarks)
+                        val output = paragraph.copy(anchoredImages = anchoredImages + headerMarks)
+                        if (!fields && hasHiddenEmptyMark(block, output)) hiddenMarks += output
+                        placedBoxes + output
                     }
                     "tbl" -> {
                         marginGroupOpen = false
@@ -4021,7 +4078,7 @@ internal class NativeDocxReader(
                     else -> reject("Unsupported block")
                 }
             }
-            return leadingMarginFrames.map { (frame, _) -> frame } + ordinary
+            return leadingMarginFrames.map { (frame, _) -> frame } + omitHiddenEmptyMarks(ordinary, hiddenMarks)
         }
 
         fun band(name: String, reference: XmlElement?): PdfPageBand? {
