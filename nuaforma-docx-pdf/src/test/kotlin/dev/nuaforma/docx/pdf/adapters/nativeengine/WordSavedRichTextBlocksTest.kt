@@ -2,6 +2,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -54,6 +55,57 @@ class WordSavedRichTextBlocksTest {
             val xml = ConversionXml(context).read(source.toByteArray())
             assertFalse(WordSavedRichTextBlocks.normalizeSource(xml, context))
             assertEquals("sdt", xml.elements().single().elements().single().name.localPart)
+        }
+    }
+
+    @Test
+    fun `page band title binding keeps the saved runs when the verified core title matches`() {
+        val xml = titleControl("Styled title")
+        val runs = xml.descendants().filter { it.name.localPart == "r" }.toList()
+        assertTrue(normalizeTitle(xml, "Styled title"))
+        assertEquals(runs, xml.descendants().filter { it.name.localPart == "r" }.toList())
+        assertFalse(xml.descendants().any { it.name.localPart == "sdt" })
+    }
+
+    @Test
+    fun `stale or unverifiable page band title reports its binding without exposing title values`() {
+        for ((title, relationships, reason) in listOf(
+            Triple("Different title", true, "The saved document title does not match the bound title"),
+            Triple("Styled title", false, "The bound document title is missing or invalid"),
+        )) {
+            val xml = titleControl("Styled title")
+            val failure = assertThrows(IllegalArgumentException::class.java) { normalizeTitle(xml, title, relationships) }
+            assertEquals("dataBinding: $reason", failure.message)
+            assertTrue(xml.descendants().any { it.name.localPart == "sdt" })
+        }
+        val other = titleControl("Styled title", xpath = "/meta:coreProperties[1]/data:subject[1]")
+        assertFalse(normalizeTitle(other, "Styled title"))
+        assertTrue(other.descendants().any { it.name.localPart == "sdt" })
+    }
+
+    private val core = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+    private val dc = "http://purl.org/dc/elements/1.1/"
+
+    private fun titleControl(value: String, xpath: String = "/meta:coreProperties[1]/data:title[1]") =
+        ConversionXml(GenerationContext()).read("""<w:hdr xmlns:w="$word"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+            <w:p><w:r><wps:txbx><w:txbxContent><w:sdt><w:sdtPr><w:rPr><w:caps/></w:rPr><w:id w:val="52"/>
+            <w:dataBinding w:prefixMappings="xmlns:meta='$core' xmlns:data='$dc' "
+                w:storeItemID="{6C3C8BC8-F283-45AE-878A-BAB7291924A1}" w:xpath="$xpath"/><w:text/></w:sdtPr>
+            <w:sdtEndPr/><w:sdtContent><w:p><w:r w:rsidR="1234ABCD"><w:rPr><w:caps/></w:rPr><w:t>$value</w:t></w:r></w:p></w:sdtContent>
+            </w:sdt></w:txbxContent></wps:txbx></w:r></w:p></w:hdr>""".toByteArray())
+
+    private fun normalizeTitle(root: XmlElement, value: String,
+        withRelationship: Boolean = true): Boolean {
+        val context = GenerationContext()
+        val xml = ConversionXml(context)
+        val corePart = xml.read("""<cp:coreProperties xmlns:cp="$core" xmlns:dc="$dc"><dc:title>$value</dc:title></cp:coreProperties>""".toByteArray())
+        val relations = xml.read("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="title" Target="docProps/core.xml"
+               Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"/>
+            </Relationships>""".toByteArray())
+        return WordSavedTitleBinding.normalize(root, { corePart }, { relations.takeIf { withRelationship } }, context) { node, reason ->
+            throw IllegalArgumentException("${node.name.localPart}: $reason")
         }
     }
 

@@ -212,6 +212,13 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     source.current = node
                     throw source.failure(message, part)
                 }
+                if (WordSavedTitleBinding.normalize(root, { archive.root("docProps/core.xml") }, { archive.root("_rels/.rels") }, context) { node, message ->
+                        source.current = node
+                        throw source.failure(message, part)
+                    }) {
+                    archive.touch(part)
+                    changed = true
+                }
                 WordFramePaint.validateSource(root, context) { node, message ->
                     source.current = node
                     throw source.failure(message, part)
