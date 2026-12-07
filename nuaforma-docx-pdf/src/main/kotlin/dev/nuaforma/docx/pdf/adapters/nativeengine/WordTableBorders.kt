@@ -281,12 +281,17 @@ internal object WordTableBorders {
             if (role != null) reject(node, "A themed border requires a solid line")
             return null
         }
-        if (size == null || size !in 1..48) reject(node, "Invalid solid table border width")
+        val width = when {
+            size != null && size > 0 -> size / 8f
+            // Word exports both a missing single-rule size and a stored zero as its thinnest rule.
+            kind == "single" -> 1f / 8f
+            else -> reject(node, "Invalid solid table border width")
+        }
         val themed = role?.let { theme.borderColor(node, it) }
-        if (themed != null) return PdfBorder(size / 8f, themed)
+        if (themed != null) return PdfBorder(width, themed)
         if (color == null) reject(node, "Missing solid table border color")
         val rgb = if (color == "auto") 0 else color.toInt(16)
-        return PdfBorder(size / 8f, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
+        return PdfBorder(width, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
     }
 
 }

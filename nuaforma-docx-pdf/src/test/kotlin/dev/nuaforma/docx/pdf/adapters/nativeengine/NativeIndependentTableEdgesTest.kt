@@ -91,6 +91,22 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `ordinary single edges with a zero or omitted width keep the thinnest visible rule`() {
+        val source = partialDirectBorders("fixed")
+        val declared = """<w:top w:val="single" w:sz="4""""
+        for (size in listOf(""" w:sz="0"""", "")) {
+            val table = readTable(source.replace(declared, """<w:top w:val="single"$size"""), 15)
+            val (suppressed, visible) = table.rows.single().cells
+            assertNull(suppressed.borders?.top)
+            assertEquals(.125f, visible.borders?.top?.border?.width)
+            assertEquals(PdfColor(0, 0, 0), visible.borders?.top?.border?.color)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(source.replace(declared, """<w:top w:val="inset" w:sz="0""""), 15)
+        }
+    }
+
+    @Test
     fun `direct dashed cell edges retain the Word stroke and distinct precedence`() {
         val original = partialDirectBorders("fixed")
         val solid = """<w:top w:val="single" w:sz="4"""

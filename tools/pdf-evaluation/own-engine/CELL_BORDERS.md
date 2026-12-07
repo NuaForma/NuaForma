@@ -63,3 +63,8 @@ sparse inherited outer rules and independently painted cell outlines when their
 explicit cell widths match the saved grid. The fixed and automatic variants of
 the qualified example rendered identically within both Word and the native
 PDF/A-3b converter.
+
+A single table rule with an omitted width or a stored zero uses the thinnest
+visible rule. Its declared color is retained. The Word controls paint both
+forms with the same geometry and appearance. Native PDF/A-3b controls match
+both forms to the explicit one-eighth-point rule.
