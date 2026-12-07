@@ -28,7 +28,11 @@ internal object NoteFlowLayouter {
         document.blocks.forEachIndexed { n, b -> if (b is PdfParagraph) neighbors[b] = (document.blocks.getOrNull(n - 1) as? PdfParagraph) to (document.blocks.getOrNull(n + 1) as? PdfParagraph) }
         document.notes.forEach { index(it.paragraphs) }
 
-        fun paragraph(p: PdfParagraph) = measured.getOrPut(p) { FlowLayouter.paragraph(p.copy(anchoredImages = emptyList()), width, measurer, previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p) }
+        fun paragraph(p: PdfParagraph) = measured.getOrPut(p) {
+            val runs = if (p.hasHandledLeadingPageBreak()) p.runs.drop(1) else p.runs
+            FlowLayouter.paragraph(p.copy(runs = runs, anchoredImages = emptyList()), width, measurer,
+                previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p)
+        }
 
         fun closePage() {
             if (!closed) {
@@ -97,12 +101,14 @@ internal object NoteFlowLayouter {
                     if (block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         unsupported("Bookmark destinations at page breaks with notes are not qualified")
                     val wrappedImages = block.anchoredImages.filter { it.wrap != PdfImageWrap.NONE }
-                    if (block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
+                    val leadingPageBreak = block.hasHandledLeadingPageBreak()
+                    if (leadingPageBreak && endnotes != null) unsupported("Explicit page breaks inside notes are not qualified")
+                    if (leadingPageBreak || block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)
                     if (p.breakAfter.isNotEmpty() && (block.format.keepWithNext || block.format.keepLines))
                         unsupported("Inline page breaks with paragraph keep rules are not qualified")
                     if (endnotes != null && p.breakAfter.isNotEmpty()) unsupported("Explicit page breaks inside notes are not qualified")
-                    val forcedStart = block.format.pageBreakBefore || explicitlyStartedPage == pages.lastIndex
+                    val forcedStart = block.format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                     var before = ParagraphSpacing.before(block, after, bodyItems == 0, forcedStart)
                     if (block.format.keepWithNext && blockIndex >= protectedThrough) {
                         val groupBlocks = if (blockIndex < document.blocks.size) document.blocks else bodyBlocks

@@ -353,7 +353,7 @@ Square-wrapped ordinary pictures retain Word's foreground layering and saved dra
 
 The qualified inactive punctuation overflow preference is retained for ordinary text. Active East Asian punctuation geometry remains separate.
 
-A leading explicit break keeps its physical page boundary before a supported paragraph with keep rules.
+A leading explicit page break keeps its physical boundary before a supported paragraph that keeps its lines together or stays with the following paragraph. This also applies to ordinary body flow with page-bottom footnotes.
 
 Explicitly positioned unwrapped pictures can fit their source aspect ratio into qualified page or margin percentages.
 

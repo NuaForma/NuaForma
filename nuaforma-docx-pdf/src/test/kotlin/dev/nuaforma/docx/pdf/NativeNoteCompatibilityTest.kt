@@ -309,6 +309,42 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
+    fun `leading hard breaks keep headings and paragraph lines on the destination page with footnotes`() {
+        val provider = provider()
+        val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+        fun call(text: String, note: Int) = """<w:p><w:r><w:t>$text</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="$note"/></w:r></w:p>"""
+        for (keep in listOf("keepNext", "keepLines")) {
+            fun render(inline: Boolean): ByteArray {
+                val before = if (inline) "" else "<w:pageBreakBefore/>"
+                val breakRun = if (inline) """<w:r><w:br w:type="page"/></w:r>""" else ""
+                val second = if (keep == "keepLines") "<w:r><w:br/><w:t>SECOND_KEPT_LINE</w:t></w:r>" else ""
+                val heading = "<w:p><w:pPr><w:$keep/>$before</w:pPr>$breakRun<w:r><w:t>KEPT_HEADING</w:t></w:r>$second</w:p>"
+                val section = """<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
+                val body = call("FIRST", 1) + heading + call("SECOND", 2) + section
+                parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$body</w:body></w:document>""".toByteArray()
+                return pdf(provider, PdfFixture.zip(parts), "pdfa-3b")
+            }
+            Loader.loadPDF(render(false)).use { reference ->
+                Loader.loadPDF(render(true)).use { inline ->
+                    assertEquals(2, inline.numberOfPages)
+                    for (page in 0..1) {
+                        assertImagesMatch(PDFRenderer(reference).renderImageWithDPI(page, 96f),
+                            PDFRenderer(inline).renderImageWithDPI(page, 96f)) {
+                            pixelTolerance = 0.0
+                            allowedDifferentPixelsPercent = 0.0
+                            threshold = 1
+                        }
+                        val contents = PDFTextStripper().apply { startPage = page + 1; endPage = page + 1 }.getText(inline)
+                        assertEquals(page == 1, contents.contains("KEPT_HEADING"))
+                        assertTrue(contents.contains("NOTE0${page + 1}"))
+                        assertFalse(contents.contains("NOTE0${2 - page}"))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `continued Chicago footnotes retain every line once and preserve page ownership`() {
         val parts = PdfFixture.unzip(requireNotNull(javaClass.getResourceAsStream("/own-engine-notes/split-note/source.docx")).use { it.readBytes() }).toMutableMap()
         parts["word/document.xml"] = parts.getValue("word/document.xml").decodeToString().replace("w:val=\"decimal\"", "w:val=\"chicago\"").toByteArray()
