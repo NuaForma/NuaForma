@@ -3043,8 +3043,9 @@ internal class NativeDocxReader(
                 val perimeter = setOf("top", "right", "bottom", "left")
                 val inactiveInside = depth == 0 && regions.hasInactiveInsideHorizontalBorder(node) && unmergedBandRows
                 val passiveInnerEdges = if (passiveLegacyInnerRules) regions.passiveSingleRowInnerEdges(node) else emptySet()
+                val bandEdges = if (inactiveInside && !fields && position == null) regions.redundantHorizontalBandEdges(node) else emptySet()
                 attributes(node, emptySet())
-                children(node, perimeter + passiveInnerEdges + if (inactiveInside) setOf("insideH") else emptySet())
+                children(node, perimeter + passiveInnerEdges + bandEdges + if (inactiveInside) setOf("insideH") else emptySet())
 
                 fun stroke(name: String): PdfEdgeStroke? {
                     val edge = node.one(name) ?: return when (name) { "top" -> inherited.top; "right" -> inherited.right; "bottom" -> inherited.bottom; else -> inherited.left }

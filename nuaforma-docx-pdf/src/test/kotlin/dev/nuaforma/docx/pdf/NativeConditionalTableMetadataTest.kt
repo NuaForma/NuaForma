@@ -74,6 +74,37 @@ class NativeConditionalTableMetadataTest {
         }
     }
 
+    @Test
+    fun `redundant nil interior and diagonal edges preserve a single row band`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source))
+        val stylesPart = "word/styles.xml"
+        val styles = parts.getValue(stylesPart).decodeToString()
+            .replaceFirst("""<w:tblStyleRowBandSize w:val="2"/>""", """<w:tblStyleRowBandSize w:val="1"/>""")
+        val band = requireNotNull(Regex("""<w:tblStylePr w:type="band1Horz">.*?</w:tblStylePr>""", RegexOption.DOT_MATCHES_ALL)
+            .find(styles)).value
+        fun nilEdges(vararg names: String) = names.joinToString("") { name -> """<w:$name w:val="nil"/>""" }
+        val emptyPerimeter = nilEdges("top", "left", "bottom", "right", "insideH")
+        val redundant = nilEdges("insideV", "tl2br", "tr2bl")
+        fun withBorders(edges: String): ByteArray {
+            val changed = band.replaceFirst("<w:tcPr>", "<w:tcPr><w:tcBorders>$edges</w:tcBorders>")
+            assertNotEquals(band, changed)
+            return PdfFixture.zip(parts + (stylesPart to styles.replaceFirst(band, changed).toByteArray()))
+        }
+        fun image(edges: String) = Loader.loadPDF(support.generate(withBorders(edges), "standard")).use {
+            PDFRenderer(it).renderImageWithDPI(0, 96f)
+        }
+
+        assertImagesMatch(image(emptyPerimeter), image(emptyPerimeter + redundant)) {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        val active = emptyPerimeter + """<w:tl2br w:val="single" w:sz="4" w:color="000000"/>"""
+        val failure = assertThrows(GenerationException::class.java) { support.generate(withBorders(active), "standard") }
+        assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().endsWith("/w:tl2br[1]"))
+    }
+
     private fun withMetadata(xml: String, record: String): String {
         val before = xml.substringBefore("<w:tbl>")
         val after = xml.substringAfter("</w:tbl>")

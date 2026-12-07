@@ -662,6 +662,8 @@ An eligible baseline color JPEG can stay compressed in the PDF when its normaliz
 
 Complete direct single-stroke cell borders can cover a uniform outset table outline. A qualified text-relative table with a complete saved grid retains its independent border colors, minimum row heights and physical width into the right margin.
 
+In an ordinary unmerged body table, a single-row horizontal style band with disabled perimeter edges can carry redundant disabled inner and diagonal edges. The supported table grid and direct cell strokes retain their original paint.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

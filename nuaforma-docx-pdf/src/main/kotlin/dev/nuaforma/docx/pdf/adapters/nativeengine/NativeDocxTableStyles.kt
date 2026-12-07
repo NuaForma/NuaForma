@@ -103,6 +103,25 @@ internal class NativeDocxTableStyles(
         }
     }
 
+    fun redundantHorizontalBandEdges(borders: XmlElement): Set<String> {
+        if (!hasInactiveInsideHorizontalBorder(borders) ||
+            listOf("top", "left", "bottom", "right").any { name -> !isEmptyNilEdge(child(borders, name)) }) {
+            return emptySet()
+        }
+        val candidates = setOf("insideV", "tl2br", "tr2bl")
+        val cellBorderLayers = (styles + conditional.map { it.second }).mapNotNull { layer ->
+            child(layer, "tcPr")?.let { child(it, "tcBorders") }
+        }
+        return candidates.filterTo(mutableSetOf()) { name ->
+            isEmptyNilEdge(child(borders, name)) && cellBorderLayers.none { layer ->
+                child(layer, name)?.let { !isEmptyNilEdge(it) } == true
+            }
+        }
+    }
+
+    private fun isEmptyNilEdge(edge: XmlElement?): Boolean =
+        edge != null && value(edge, "val") == "nil" && edge.attributes.size == 1 && edge.children.isEmpty()
+
     fun passiveSingleRowInnerEdges(borders: XmlElement): Set<String> {
         val owned = conditional.any { (kind, region) ->
             (kind == "lastRow" || kind == "firstRow" && headerRows <= 1 ||
