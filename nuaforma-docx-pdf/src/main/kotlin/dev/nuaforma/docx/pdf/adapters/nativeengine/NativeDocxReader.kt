@@ -2450,6 +2450,17 @@ internal class NativeDocxReader(
                 val options = exceptions.singleOrNull() ?: return@map null
                 source.current = options
                 attributes(options, emptySet())
+                options.one("shd")?.let { shading ->
+                    children(options, setOf("shd"))
+                    source.current = shading
+                    attributes(shading, setOf("val", "color", "fill"))
+                    children(shading, emptySet())
+                    check(modernTableAlignment && depth == 0 && !fields && !regions.active &&
+                        shading.value("val") == "clear" && shading.value("color") == "auto" && shading.value("fill") == "auto" &&
+                        shading.children.filterIsInstance<XmlText>().all { it.text.isBlank() },
+                        "Only neutral automatic row shading is qualified")
+                    return@map null
+                }
                 options.one("tblLook")?.let { look ->
                     children(options, setOf("tblLook"))
                     source.current = look
@@ -3337,7 +3348,12 @@ internal class NativeDocxReader(
                         tabs > 1 || tabs == 1 && !paragraph.format.tabs?.stops.isNullOrEmpty()
                     }
                 } }
-            val savedAnchoredWidth = (centeredFloating || edgeAlignment != null) && automaticLayout && !naturalWidths &&
+            val savedHeadingAnchor = automaticLayout && !naturalWidths && depth == 0 && !fields && modernTableAlignment &&
+                position?.let(::marginTableAnchor) == true && headerCount == 0 && !regions.active &&
+                alignment == PdfTableAlignment.LEFT && contentWidth - savedWidth in 0f..1f &&
+                preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .01f } == true &&
+                WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
+            val savedAnchoredWidth = savedHeadingAnchor || (centeredFloating || edgeAlignment != null) && automaticLayout && !naturalWidths &&
                 (preferredTableWidth?.points?.let { kotlin.math.abs(it - savedWidth) <= .05f } == true ||
                     edgeAlignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") &&
                 rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&

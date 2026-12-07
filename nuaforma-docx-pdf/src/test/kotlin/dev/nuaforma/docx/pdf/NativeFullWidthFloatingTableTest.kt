@@ -7,6 +7,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
+import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -212,6 +213,51 @@ class NativeFullWidthFloatingTableTest {
                     anchors.getValue("NEXT_CELL"), anchors.getValue("AFTER_TABLE")).map { it.y }
                 assertTrue(y.zipWithNext().all { (above, below) -> below > above })
             }
+        }
+    }
+
+    @Test
+    fun `neutral automatic row shading preserves the table fill`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = false, full = true))
+        val body = entries.getValue(part).decodeToString().replace("<w:tblLayout",
+            """<w:shd w:val="clear" w:color="auto" w:fill="000064"/><w:tblLayout""")
+        fun input(row: String) = PdfFixture.zip(entries + (part to body.replace("<w:tr>", "<w:tr>$row").toByteArray()))
+        val neutral = """<w:tblPrEx><w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:tblPrEx>"""
+        Loader.loadPDF(support.generate(input(""), "standard")).use { expected ->
+            Loader.loadPDF(support.generate(input(neutral), "standard")).use { actual ->
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                }
+            }
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(neutral.replace("w:fill=\"auto\"", "w:fill=\"FFFFFF\"")))
+        }
+    }
+
+    @Test
+    fun `an automatic full-width text anchor retains the exact spanning heading width`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val original = entries.getValue(part).decodeToString()
+        val width = requireNotNull(Regex("""<w:tblW w:w="(\d+)" w:type="dxa"""").find(original)).groupValues[1].toInt()
+        val heading = "<w:tr>" + cell(width, "FULL_HEADING").replace("</w:tcPr>", """<w:gridSpan w:val="2"/></w:tcPr>""") + "</w:tr>"
+        val candidate = original.replace("<w:tblLayout w:type=\"fixed\"/>", "")
+            .replace("</w:tblGrid>", "</w:tblGrid>$heading")
+            .replace("w:vertAnchor=\"text\" w:tblpY=\"1\"", """w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="81"""")
+        fun input(doc: String) = PdfFixture.zip(entries + (part to doc.toByteArray()))
+
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(candidate))
+        val table = model.blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(width / 20f, table.columnWidths.sum(), .001f)
+        assertEquals(2, table.rows.first().cells.single().columnSpan)
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(candidate.replace(heading,
+                heading.replace("w:w=\"$width\"", "w:w=\"${width - 100}\""))))
         }
     }
 
