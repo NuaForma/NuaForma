@@ -5676,7 +5676,7 @@ internal class NativeDocxReader(
             activePart = provenance[node] ?: activePart
             reject(message)
         }
-        children(property, setOf("pStyle", "bidi", "contextualSpacing", "spacing", "jc", "ind", "rPr", "mirrorIndents", "widowControl", "keepNext", "keepLines", "pageBreakBefore", "numPr", "outlineLvl", "tabs", "pBdr", "overflowPunct", "suppressAutoHyphens", "shd", "textAlignment", "framePr", "suppressOverlap", "snapToGrid"))
+        children(property, setOf("pStyle", "bidi", "contextualSpacing", "spacing", "jc", "ind", "rPr", "mirrorIndents", "widowControl", "keepNext", "keepLines", "pageBreakBefore", "numPr", "outlineLvl", "tabs", "pBdr", "overflowPunct", "suppressAutoHyphens", "shd", "textAlignment", "framePr", "suppressOverlap", "snapToGrid", "kinsoku"))
         var result = initial
         property.one("shd")?.let { node ->
             val fill = themeColors.runFill(node)
@@ -5689,6 +5689,11 @@ internal class NativeDocxReader(
             return when (node.value("val")) { null, "true", "1", "on" -> true; "false", "0", "off" -> false; else -> reject("Invalid paragraph toggle") }
         }
 
+        property.one("kinsoku")?.let { node ->
+            children(node, emptySet())
+            check(node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid paragraph line-breaking preference")
+            check(!flag(node), "Active East Asian prohibited line breaks are not qualified")
+        }
         property.one("snapToGrid")?.let { result = result.copy(snapToGrid = flag(it)) }
         property.one("bidi")?.let { check(it.elements().isEmpty(), "Invalid paragraph direction"); result = result.copy(direction = if (flag(it)) PdfTextDirection.RIGHT_TO_LEFT else PdfTextDirection.LEFT_TO_RIGHT) }
         for (name in listOf("overflowPunct", "suppressAutoHyphens")) property.one(name)?.let {

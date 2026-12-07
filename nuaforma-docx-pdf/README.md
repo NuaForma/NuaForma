@@ -392,7 +392,7 @@ The horizontal body-text profile includes Han, hiragana and katakana in ordinary
 
 Square-wrapped ordinary pictures retain Word's foreground layering and saved drawing order.
 
-The qualified inactive punctuation overflow preference is retained for ordinary text. Active East Asian punctuation geometry remains separate.
+The qualified inactive punctuation overflow preference is retained for ordinary text. An explicitly disabled East Asian prohibited-line-break preference also keeps the ordinary paragraph layout.
 
 A leading explicit page break keeps its physical boundary before a supported paragraph that keeps its lines together or stays with the following paragraph. This also applies to ordinary body flow with page-bottom footnotes.
 
@@ -553,7 +553,7 @@ Word compatibility mode 14 can fit a styled 100%-width table to the current text
 
 An ordinary fixed 100%-width body table in compatibility mode 14 can also retain a corroborated percentage grid with merged cells and one repeating header row. With an explicit zero indent and direct outer cell margins, Word positions the grid using the first row's padding. Solid cell outlines can use 1–3 point strokes of the same color.
 
-An explicit fixed body table can use up to 20 columns within the shared grid budget. A legacy fixed percentage from 100% to 101% can use the saved column proportions when the grid agrees with the requested width and both direct outer cell paddings fit within the physical page. A row can omit one trailing slot up to 2 points wide when its recorded percentage agrees with the saved grid.
+An explicit fixed body table can use up to 20 columns within the shared grid budget. A legacy fixed percentage from 100% to 101% can use the saved column proportions when the grid agrees with the requested width and both direct outer cell paddings fit within the physical page. A row can omit one trailing slot up to 2 points wide when its recorded percentage agrees with the saved grid. These fixed grids can continue between whole rows with one leading header and complete solid cell outlines in one color, including mixed widths between 1 and 3 points. The next page repeats the leading header. Line and row breaks can still differ from Word.
 
 A fixed table that covers the body column can use an explicit top offset from the physical page. A bounded sequence of full-width left-margin anchors can share a page, with body text flowing in the remaining space and consecutive tables keeping their vertical positions clear of each other.
 

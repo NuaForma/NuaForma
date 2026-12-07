@@ -108,7 +108,7 @@ class PdfMergedHorizontalBorderTest {
         val light = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
         val heavy = PdfEdgeStroke(PdfBorder(3f, blue.border.color), 2L)
         val full = PdfTableRow(listOf(PdfTableCell(listOf(content), columnSpan = 2,
-            borders = PdfCellBorders(heavy, light, light, light))))
+            borders = PdfCellBorders(heavy, light, heavy, light))))
         val shorter = PdfTableRow(listOf(PdfTableCell(listOf(content),
             borders = PdfCellBorders(light, light, light, light)))).withOmittedColumns(0, 1)
         fun source(slot: Float) = PdfTable(listOf(80f, slot), listOf(full, shorter), border = null, repeatedHeaderRows = 1,
@@ -122,6 +122,15 @@ class PdfMergedHorizontalBorderTest {
         assertTrue(vertical.any { it.x == 80f && it.top == layout.offsets[1] })
         assertFalse(vertical.any { it.x == 81.75f && it.top >= layout.offsets[1] })
         assertThrows(PdfRenderException::class.java) { TableLayouter.measure(source(3f), measure, 200f) }
+
+        val paginated = PdfTable(listOf(80f, 1.75f), listOf(full, full, shorter), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(81.75f), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measured = TableLayouter.measure(paginated, measure, 160f)
+        val firstTwo = measured.offsets[2] + measured.closing
+        val page = PdfPage(180f, firstTwo + 21f, PdfMargins(10f, 10f, 10f, 10f))
+        val pages = dev.nuaforma.pdf.internal.FlowLayouter.layout(PdfDocument(page, listOf(paginated), PdfFlow()), measure)
+        assertEquals(2, pages.size)
+        assertEquals(listOf(2, 2), pages.map { sheet -> sheet.elements.count { it is dev.nuaforma.pdf.internal.PositionedText } })
     }
 
     @Test

@@ -83,6 +83,20 @@ class WordTypographyPreferencesTest {
     }
 
     @Test
+    fun `explicitly disabled East Asian prohibited line breaks leave paragraph layout unchanged`() {
+        val plain = read(source()).blocks.single() as PdfParagraph
+        for (off in listOf("0", "false", "off")) {
+            val parsed = read(source(properties = """<w:kinsoku w:val="$off"/>""")).blocks.single() as PdfParagraph
+            assertEquals(plain.format, parsed.format)
+            assertEquals(plain.runs, parsed.runs)
+        }
+        for (unsupported in listOf("<w:kinsoku/>", """<w:kinsoku w:val="bogus"/>""",
+            """<w:kinsoku w:val="0"><w:p/></w:kinsoku>""", """<w:kinsoku w:val="0">text</w:kinsoku>""")) {
+            assertThrows(NativeDocxReadException::class.java) { read(source(properties = unsupported)) }
+        }
+    }
+
+    @Test
     fun `global automatic hyphenation has no effect on empty or punctuation-only paragraphs`() {
         for (text in listOf("", " ", "2026-12-02 — 1 / 3")) {
             val ordinary = read(source(text = text)).blocks.single() as PdfParagraph
