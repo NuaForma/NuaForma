@@ -2166,7 +2166,21 @@ internal class NativeDocxReader(
                     WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context,
                         requireSavedCellWidths = false, allowFullHeading = true,
                         verifiedSpanningGrid = centeredSavedSpanningGrid) { it.value("val") == "single" })
-            val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
+            val percentageOutline = tableBorders.values.distinct().singleOrNull()
+            val savedPercentageCellGrid = modernTableAlignment && depth == 0 && !fields && !regions.active &&
+                position == null && alignment == PdfTableAlignment.LEFT && automaticLayout && headerCount == 0 &&
+                preferredTableWidth?.percent == 100f && sectionWidth - widths.sum() in 0f..1f &&
+                (borderLayers.isEmpty() || borderLayers.singleOrNull() === properties.one("tblBorders") &&
+                    declarations.keys == marginSides && percentageOutline?.width == .75f &&
+                    declarations.values.all { it.value("val") in setOf("single", "outset") }) &&
+                grid != null && WordTableWidths.matchesSavedPercentageGrid(rowNodes, widths) &&
+                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context, verifiedSpanningGrid = true) { edge ->
+                    edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
+                        source.current = origin
+                        reject(message)
+                    }?.let { it.color == (percentageOutline?.color ?: PdfColor(0, 0, 0)) && it.width in .5f..0.75f } == true
+                }
+            val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline || savedPercentageCellGrid
             val directEdges = rowNodes.flatMap { row ->
                 row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
                     .flatMap { it.one("tcPr")?.one("tcBorders")?.elements().orEmpty() }
@@ -2743,7 +2757,7 @@ internal class NativeDocxReader(
                         } ?: PdfVerticalAlignment.TOP
                         val cellWidth = cp.one("tcW")
                         var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
-                        if (centeredSavedFit || centeredCompleteHeading &&
+                        if (centeredSavedFit || savedPercentageCellGrid || centeredCompleteHeading &&
                             (fittedCenteredSpan || centeredSavedSpanningGrid && cellWidth?.value("type") == "auto")) {
                             preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
                         }
@@ -2888,7 +2902,7 @@ internal class NativeDocxReader(
                                 }
                                 source.current = cp.one("vMerge") ?: cp
                                 val marker = blocks.singleOrNull() as? PdfParagraph
-                                val passiveContinuationAlignment = uniformSparseGrid && marker != null &&
+                                val passiveContinuationAlignment = (uniformSparseGrid || savedPercentageCellGrid) && marker != null &&
                                     marker.runs.all { it is PdfTextRun && it.text.isBlank() } && marker.background == null &&
                                     marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty()
                                 check(cp.one("vAlign") == null || origin.alignment == alignment || passiveContinuationAlignment,
@@ -2908,7 +2922,8 @@ internal class NativeDocxReader(
                                 val printedEdges = listOfNotNull(initialBorders?.top, initialBorders?.left, initialBorders?.right,
                                     cellBorders?.bottom, cellBorders?.left, cellBorders?.right)
                                 val compatibleSavedWidths = !automaticLayout || printedEdges.map { it.border }.distinct().size <= 1 ||
-                                    preferredTableWidth?.points != null && origin.preferredWidth?.points != null && preferredCellWidth?.points != null
+                                    (preferredTableWidth?.points != null || savedPercentageCellGrid) &&
+                                    origin.preferredWidth?.points != null && preferredCellWidth?.points != null
                                 val directExterior = originSuppliesFill && (border == null || compoundTable) && !sparseBorders && compatibleSavedWidths &&
                                     initialBorders != null && cellBorders != null && origin.sourceMargins == effectiveMargins
                                 // Interior edges cannot interrupt a merged cell. The final bottom edge still prints.
@@ -3344,7 +3359,7 @@ internal class NativeDocxReader(
                         }
                     }
             }
-            val finalTableWidth = if (centeredMergedEdges && automaticLayout && mergedMonoEdges ||
+            val finalTableWidth = if (savedPercentageCellGrid || centeredMergedEdges && automaticLayout && mergedMonoEdges ||
                 centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
             else tableWidthFloor?.let { minimum ->
                 PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))

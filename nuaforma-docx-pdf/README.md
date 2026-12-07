@@ -530,3 +530,5 @@ Wider centered tables with complete matching cell outlines can preserve horizont
 The same centered table profile supports single-column vertical merges alongside horizontal spans. When a consistent grid has been fitted to the section width, the stored grid guides the cell and table width preferences.
 
 A plain empty paragraph immediately after the final table can stay on that page when it fits inside the original bottom margin and exceeds the footer reservation by at most a quarter point. Visible final content and space reserved for footnotes keep their normal placement rules.
+
+A qualified full-width percentage table can preserve its saved physical grid and explicit cell borders when those borders take precedence over a redundant single or outset table outline. An empty continuation of a vertical merge uses the alignment of the cell that owns its content.
