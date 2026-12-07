@@ -33,6 +33,28 @@ class PdfNumberingTest {
         assertEquals(listOf("1","1","1","2","2","2","1","1"),resolve(custom,listOf(0,1,2,1,2,0,1,2)))
     }
 
+    @Test
+    fun `an unnumbered level retains literal punctuation and restarts its descendants`() {
+        val levels = listOf(rule("%1."), rule("", PdfNumberFormat.NONE), rule("%1.%2.%3."))
+        val steps = listOf(0, 1, 2, 1, 2, 0)
+        assertEquals(listOf("1.", "", "1..1.", "", "1..1.", "2."), resolve(levels, steps))
+        val literal = levels.toMutableList().apply { set(1, rule("(%2)", PdfNumberFormat.NONE)) }
+        assertEquals(listOf("1.", "()", "1..1.", "()", "1..1.", "2."), resolve(literal, steps))
+    }
+
+    @Test
+    fun `an empty marker reserves its suffix without adding printed text`() {
+        val style = PdfTextStyle("regular", 10f)
+        val label = PdfListLabel(PdfListValue("list", 0, null, ""), style, tabStop = 36f)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), 0f, 0f,
+            PdfParagraphFormat(leftIndent = 36f, firstLineIndent = -12f, exactLineHeight = 16f), label)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
     @Test fun `letter rollover matches Word repeated letters rather than spreadsheet column names`() {
         assertEquals(listOf("y)","z)","aa)","bb)"),resolve(listOf(rule("%1)",PdfNumberFormat.LOWER_LETTER,25)),List(4){0}))
         assertEquals(listOf("Z","AA","BB"),resolve(listOf(rule("%1",PdfNumberFormat.UPPER_LETTER,26)),List(3){0}))

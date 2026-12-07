@@ -9,7 +9,8 @@ internal class ReferenceValues(private val document: PdfDocument) {
     private val sequences = sequenceValues()
     private val definitions = linkedMapOf<String, List<PdfInline>>().apply {
         for (p in paragraphs) p.semantics?.let {
-            val label = p.listLabel?.let { label -> listOf(PdfTextRun(label.value.text + if (label.suffix == PdfListSuffix.NOTHING) "" else " ", label.style)) }.orEmpty()
+            val label = p.listLabel?.takeIf { it.value.text.isNotEmpty() }
+                ?.let { label -> listOf(PdfTextRun(label.value.text + if (label.suffix == PdfListSuffix.NOTHING) "" else " ", label.style)) }.orEmpty()
             put(it.id, label + p.runs)
         }
         document.referenceTargets.forEach { put(it.name, it.runs) }

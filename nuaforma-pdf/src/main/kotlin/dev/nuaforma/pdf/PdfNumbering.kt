@@ -3,7 +3,7 @@ package dev.nuaforma.pdf
 import java.util.Collections
 import java.util.Locale
 
-enum class PdfNumberFormat { DECIMAL, DECIMAL_ZERO, LOWER_LETTER, UPPER_LETTER, LOWER_ROMAN, UPPER_ROMAN, BULLET, HEBREW_NUMERAL }
+enum class PdfNumberFormat { DECIMAL, DECIMAL_ZERO, LOWER_LETTER, UPPER_LETTER, LOWER_ROMAN, UPPER_ROMAN, BULLET, HEBREW_NUMERAL, NONE }
 enum class PdfListSuffix { TAB, SPACE, NOTHING }
 
 /** Neutral sequence rules. Null restart means the previous level; -1 means never restart. */
@@ -12,7 +12,7 @@ data class PdfListLevel @JvmOverloads constructor(
     val restartAfter: Int? = null, val legal: Boolean = false,
 ) {
     init {
-        require(pattern.isNotEmpty() && pattern.length <= 128) { "Invalid list pattern" }
+        require((pattern.isNotEmpty() || format == PdfNumberFormat.NONE) && pattern.length <= 128) { "Invalid list pattern" }
         require(start in 0..1_000_000 && (restartAfter == null || restartAfter in -1..7)) { "Invalid list counter policy" }
     }
 }
@@ -29,7 +29,7 @@ data class PdfListStep @JvmOverloads constructor(val instanceId: String, val lev
 data class PdfListValue(val instanceId: String, val level: Int, val ordinal: Int?, val text: String) {
     init {
         require(instanceId.matches(Regex("[A-Za-z0-9_-]{1,64}")) && level in 0..8 && (ordinal == null || ordinal in 0..1_000_000)) { "Invalid list value" }
-        require(text.isNotEmpty() && text.length <= 256) { "Invalid list label" }
+        require((text.isNotEmpty() || ordinal == null) && text.length <= 256) { "Invalid list label" }
     }
 }
 
@@ -100,7 +100,8 @@ object PdfNumbering {
             val text = label(definition, step.level, state::get)
             characters += text.length
             require(characters <= 100_000) { "List label budget exceeded" }
-            val value = PdfListValue(step.instanceId, step.level, state[step.level].takeUnless { rule.format == PdfNumberFormat.BULLET }, text)
+            val printedOrdinal = state[step.level].takeUnless { rule.format in setOf(PdfNumberFormat.BULLET, PdfNumberFormat.NONE) }
+            val value = PdfListValue(step.instanceId, step.level, printedOrdinal, text)
             result(value, definition, state)
         })
     }
@@ -114,13 +115,15 @@ object PdfNumbering {
         return placeholders.replace(rule.pattern) { match ->
             val index = match.groupValues[1].toInt() - 1
             require(index <= level && counter(index) >= 0) { "Unresolved list placeholder" }
-            format(counter(index), if (rule.legal) PdfNumberFormat.DECIMAL else definition.levels[index].format)
+            val format = definition.levels[index].format
+            format(counter(index), if (rule.legal && format != PdfNumberFormat.NONE) PdfNumberFormat.DECIMAL else format)
         }.also { require('%' !in it) { "Invalid list placeholder" } }
     }
 
     private val placeholders = Regex("%([1-9])")
 
     internal fun format(value: Int, format: PdfNumberFormat): String = when (format) {
+        PdfNumberFormat.NONE -> ""
         PdfNumberFormat.DECIMAL -> value.toString()
         PdfNumberFormat.DECIMAL_ZERO -> value.toString().padStart(2, '0')
         PdfNumberFormat.LOWER_LETTER, PdfNumberFormat.UPPER_LETTER -> {

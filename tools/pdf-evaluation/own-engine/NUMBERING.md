@@ -101,3 +101,20 @@ Per-page maxima below compare matched line starts and baselines in points. Text,
 | shared | 7 | 4 | 4 | default | 0.060 | 0.130 |
 | shared | 8 | 5 | 2 | default | 0.060 | 0.210 |
 | shared | 9 | 6 | 2 | default | 0.060 | 0.240 |
+
+## Unnumbered list levels
+
+The DOCX reader accepts stored `none` levels. They still participate in
+counter restarts. A placeholder for an unnumbered level contributes no
+digits, while literal text and punctuation stay visible. A blank marker
+retains its tab or space placement and contributes neither printed glyphs
+nor a label to the PDF structure. Paragraph-number references through a
+blank ancestor use the resolved numeric labels. A direct reference to an
+unnumbered level or a reference through a literal unnumbered ancestor
+requires separate qualification.
+[Word's list level text rules](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.leveltext?view=openxml-3.0.1)
+
+The Word and PDF/A-3b controls agree on the text and restarts. For an empty
+marker with a hanging indent or a space or no suffix, the text starts within
+0.10 pt of Word. Positive first-line tabs and visible labels with default
+list stops retain existing differences in horizontal placement.

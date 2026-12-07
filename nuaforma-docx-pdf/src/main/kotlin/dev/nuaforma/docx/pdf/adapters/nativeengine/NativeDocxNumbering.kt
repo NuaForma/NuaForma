@@ -41,6 +41,9 @@ internal class NativeDocxNumbering(
     fun referenceNumber(source: XmlElement, target: XmlElement, policy: NativeDocxFields.ReferenceNumber): String {
         val targetPosition = positions[target] ?: return "0"
         val list = targetPosition.list
+        require(list.definition.levels[list.value.level].format != PdfNumberFormat.NONE) {
+            "Paragraph-number reference to an unnumbered list level is not qualified"
+        }
         if (list.value.ordinal == null) return "0"
         val current = positions[source]
         val sameList = current != null && current.story == targetPosition.story && current.list.value.instanceId == list.value.instanceId
@@ -51,7 +54,11 @@ internal class NativeDocxNumbering(
         var level = list.value.level
         while (level >= relativeStart) {
             val rule = list.definition.levels[level]
+            require(rule.format != PdfNumberFormat.NONE || rule.pattern.isEmpty()) {
+                "Paragraph-number reference with a literal unnumbered ancestor is not qualified"
+            }
             val first = placeholders.findAll(rule.pattern).minOfOrNull { it.groupValues[1].toInt() - 1 }
+                ?: level.takeIf { rule.format == PdfNumberFormat.NONE }
                 ?: throw IllegalArgumentException("Paragraph-number references require numeric list placeholders")
             require(first in 0..level) { "Invalid paragraph-number reference level" }
             fragments += list.labelAt(level).let { if (level == list.value.level) it.trimEnd('.') else it }
@@ -255,18 +262,19 @@ internal class NativeDocxNumbering(
     private fun rule(level: XmlElement, start: Int?): PdfListLevel {
         focus(level)
         require(level.one("lvlPicBulletId") == null) { "Visible picture bullets are outside the qualified profile" }
-        require(level.one("numFmt")?.value("val") != "none") { "Visible unnumbered list levels are outside the qualified profile" }
         require(level.one("legacy")?.let { flag(it, "legacy") } != true) { "Visible legacy list geometry is outside the qualified profile" }
         val format = when (level.one("numFmt")?.value("val") ?: "decimal") {
             "decimal" -> PdfNumberFormat.DECIMAL; "decimalZero" -> PdfNumberFormat.DECIMAL_ZERO
             "lowerLetter" -> PdfNumberFormat.LOWER_LETTER; "upperLetter" -> PdfNumberFormat.UPPER_LETTER
             "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN; "upperRoman" -> PdfNumberFormat.UPPER_ROMAN; "bullet" -> PdfNumberFormat.BULLET
             "hebrew1" -> PdfNumberFormat.HEBREW_NUMERAL
+            "none" -> PdfNumberFormat.NONE
             else -> throw IllegalArgumentException("Unsupported numbering format")
         }
         val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }
         val legal = level.one("isLgl")?.let { flag(it) } ?: false
-        val pattern = requireNotNull(level.one("lvlText")?.value("val")) { "Missing visible list pattern" }
+        val pattern = level.one("lvlText")?.value("val") ?: if (format == PdfNumberFormat.NONE) ""
+            else throw IllegalArgumentException("Missing visible list pattern")
         val fonts = level.one("rPr")?.one("rFonts")
         // Word displays this legacy Times New Roman marker as a printable bullet.
         val visiblePattern = if (format == PdfNumberFormat.BULLET && pattern == "\u007f" &&

@@ -1345,7 +1345,7 @@ internal class NativeDocxReader(
                 // In compatibility mode 15 Word ignores this legacy switch. In older modes it
                 // uses the explicit numbering stop or the default grid when the switch is on.
                 val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment
-                val implicitIndentTab = bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
+                val implicitIndentTab = entry.value.text.isEmpty() || bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
