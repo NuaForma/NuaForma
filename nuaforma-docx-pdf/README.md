@@ -523,6 +523,7 @@ A qualified inline or fixed unwrapped body picture preserves its declared viewpo
 
 A full-width solid background in the first header paragraph clips to the paper and preserves the positions of the frame, logo and body text.
 A fixed, unwrapped frame can also use an unprinted later header paragraph as its origin. A single fixed page-positioned frame in an otherwise empty header can retain its saved no-overlap setting.
+A qualifying centered header frame can resolve its width from the text margins and its height from the page. A full-width square-wrapped frame above the body margin reserves its measured height, trailing clearance and the unprinted anchor line.
 
 Unwrapped body pictures align to the top, center or bottom of a physical page using the outer extent and effect distances.
 

@@ -108,6 +108,31 @@ class PdfFloatingBandsTest {
     }
 
     @Test
+    fun `a full-width fixed header frame reserves its clearance and the empty anchor line`() {
+        val cases = listOf(PdfBoxWrap.NONE to null, PdfBoxWrap.BOTH to null, PdfBoxWrap.BOTH to PdfTextBoxAutoFit.HEIGHT)
+        val positions = cases.map { (wrap, autoFit) ->
+            val frame = PdfTextBox(20f, 18f, 200f, 20f, listOf(p("Frame")), PdfBoxAnchor.PAGE,
+                padding = PdfMargins(2f, 2f, 2f, 2f), wrap = wrap)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND))
+                .withAutoFit(autoFit)
+                .let { if (wrap == PdfBoxWrap.NONE) it else it.withWrapPadding(PdfMargins(0f, 0f, 1f, 0f)) }
+            val header = PdfPageBand(8f, 100f, listOf(frame, p(" "))).withContentReservation()
+            val found = mutableMapOf<String, Float>()
+            Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(p("Body")), PdfFlow(header)), FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun writeString(text: String, positions: List<org.apache.pdfbox.text.TextPosition>) {
+                        if (text in setOf("Frame", "Body")) found[text] = positions.first().yDirAdj
+                    }
+                }.getText(pdf)
+            }
+            found
+        }
+        assertEquals(positions[0].getValue("Frame"), positions[1].getValue("Frame"), .001f)
+        assertEquals(13f, positions[1].getValue("Body") - positions[0].getValue("Body"), .001f)
+        assertEquals(11.001f, positions[2].getValue("Body") - positions[0].getValue("Body"), .002f)
+    }
+
+    @Test
     fun `signed paragraph relative footer offsets preserve the ordinary text baseline`() {
         val anchored = image().copy(top = -12f, anchor = PdfBoxAnchor.PARAGRAPH)
         val plain = PdfPageBand(8f, 80f, listOf(p("Footer"))).withContentReservation()

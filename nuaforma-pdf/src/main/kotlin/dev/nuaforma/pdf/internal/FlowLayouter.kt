@@ -691,6 +691,15 @@ internal object FlowLayouter {
         val floatingImages = mutableListOf<Pair<PdfAnchoredImage, Float>>()
         val cellPictures = mutableListOf<PageBandObjects.CellPicture>()
         val floatingBoxes = mutableListOf<Pair<PdfTextBox, Float>>()
+        val wrappedHeaderFrame = (band.blocks.firstOrNull() as? PdfTextBox)?.takeIf { box ->
+            !footer && band.reserveContentSpace && band.blocks.size == 2 &&
+                box.anchor == PdfBoxAnchor.PAGE && box.wrap == PdfBoxWrap.BOTH &&
+                box.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
+                box.autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && box.pageAlignment == null &&
+                box.left <= page.margins.left + .001f && box.left + box.width >= page.width - page.margins.right - .001f &&
+                (band.blocks.last() as? PdfParagraph)?.let(::unprintedHeaderAnchor) == true
+        }
+        var headerFrameReservation = 0f
         val startsWithBackdrop = !footer && band.blocks.takeWhile { it is PdfTextBox }.filterIsInstance<PdfTextBox>()
             .any { PageBandObjects.isHeaderBackdrop(it, band.offset, page) }
         var measuredHeaderText = false
@@ -701,9 +710,20 @@ internal object FlowLayouter {
                     if (block.anchorParagraphId != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame owner requires body flow")
                     if (block.inlineParagraph != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require ordinary body flow")
                     val resolved = PdfTextBox(block.left, block.top, block.width, block.height, block.paragraphs.map(::resolve),
-                        block.anchor, block.rotation, block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, block.semantics).withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment).withVisibleTextOverflow(block.visibleTextOverflow)
+                        block.anchor, block.rotation, block.padding, block.fill, block.border, block.verticalAlignment,
+                        if (block === wrappedHeaderFrame) PdfBoxWrap.NONE else block.wrap, block.semantics)
+                        .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
+                        .withVisibleTextOverflow(block.visibleTextOverflow)
                         .withCornerRadius(block.cornerRadius)
-                    floatingBoxes += resolved to top
+                    if (block === wrappedHeaderFrame) {
+                        val fitted = if (resolved.autoFit == null) resolved else
+                            BoxLayouter.layout(resolved, page, band.offset, measurer).box
+                        val bottom = fitted.top + fitted.height + block.wrapPadding.bottom
+                        if (bottom > page.margins.top + .001f)
+                            fail(PdfFailureCode.CONTENT_OVERFLOW, "The square-wrapped header frame exceeds the top margin")
+                        headerFrameReservation = maxOf(0f, bottom - band.offset)
+                        floatingBoxes += fitted to top
+                    } else floatingBoxes += resolved to top
                 }
                 is PdfParagraph -> {
                     if (block.format.pageBreakBefore) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside page bands are unsupported")
@@ -756,16 +776,14 @@ internal object FlowLayouter {
         val wrappedHeader = floatingImages.singleOrNull()?.takeIf { (image, _) ->
             !footer && band.reserveContentSpace && image.wrap == PdfImageWrap.TOP_BOTTOM &&
                 image.anchor == PdfBoxAnchor.PARAGRAPH && image.link == null &&
-                image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND && headerOwner != null &&
-                headerOwner.background == null && headerOwner.borders == null && headerOwner.lines.isEmpty() &&
-                headerOwner.listLabel == null && headerOwner.contents == null && headerOwner.endDestinations.isEmpty() &&
-                headerOwner.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
-                    run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }
+                image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND &&
+                headerOwner?.let(::unprintedHeaderAnchor) == true
         }
         wrappedHeader?.first?.let { image ->
             // The empty anchor paragraph occupies its usual line below a top-and-bottom picture.
             top += maxOf(0f, image.top + image.image.height + image.distances.bottom)
         }
+        top += headerFrameReservation
         if (top > band.maxHeight + 0.001f) overflow()
         val origin = if (footer) page.height - band.offset - top else band.offset
         // A fixed picture's exclusion below both the text area and footer cannot change either flow.
@@ -781,6 +799,12 @@ internal object FlowLayouter {
         if (!band.reserveContentSpace && PageBandObjects.occupied(band, footer, page, elements to top) > band.offset + band.maxHeight + .001f) overflow()
         return elements to top
     }
+
+    private fun unprintedHeaderAnchor(paragraph: PdfParagraph): Boolean =
+        paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty() &&
+            paragraph.listLabel == null && paragraph.contents == null && paragraph.endDestinations.isEmpty() &&
+            paragraph.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
+                run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }
 
     internal fun placeLine(line: List<PositionedElement>, x: Float, top: Float, target: MutableList<PositionedElement>) {
         target += line.map { translate(it, x, top) }

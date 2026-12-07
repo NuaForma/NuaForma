@@ -3816,14 +3816,16 @@ internal class NativeDocxReader(
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
+            val squareHeaderFrame = square != null && isolatedHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND
             val marginFrame = square != null && footer && maySkipEmptyMarginFrame &&
                 one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (square != null) {
                 source.current = square
-                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame || marginAligned) && square.attributes.size == 1 &&
+                check(((isolatedBodyFrame || bodyOwner != null) && !fields || marginFrame || marginAligned || squareHeaderFrame) && square.attributes.size == 1 &&
                     square.attribute("", "wrapText") == "bothSides" && square.elements().isEmpty() &&
-                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && (marginAligned || order?.layer == PdfDrawingLayer.FOREGROUND),
-                    "Square-wrapped frames require one ordinary body anchor")
+                    square.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                    (marginAligned || squareHeaderFrame || order?.layer == PdfDrawingLayer.FOREGROUND),
+                    "Square-wrapped frames require a qualified body or header anchor")
             }
             topAndBottom?.let {
                 source.current = it
@@ -3982,7 +3984,13 @@ internal class NativeDocxReader(
             val savedAutofitHeight = square != null && bodyOwner != null && autoFit == PdfTextBoxAutoFit.HEIGHT && rotation == 0f &&
                 relativeSizes.singleOrNull()?.let { !it.horizontal && it.reference == "margin" } == true &&
                 one(anchor, wp, "positionV").attribute("", "relativeFrom") == "paragraph"
-            if (relativeSizes.isNotEmpty() && !relativeSideWidth && !savedAutofitHeight) {
+            val relativeHeaderFrame = isolatedHeaderFrame && (wrapped == null || squareHeaderFrame) &&
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && rotation == 0f && hasMarginAlignment("H", "center") &&
+                relativeSizes.singleOrNull { it.horizontal }?.let { it.reference == "margin" && it.fraction == 1.0 } == true &&
+                relativeSizes.singleOrNull { !it.horizontal }?.reference == "page" &&
+                one(anchor, wp, "positionV").attribute("", "relativeFrom") == "page" &&
+                one(anchor, wp, "positionV").elements().singleOrNull()?.name == javax.xml.namespace.QName(wp, "posOffset")
+            if (relativeSizes.isNotEmpty() && !relativeSideWidth && !savedAutofitHeight && !relativeHeaderFrame) {
                 source.current = anchor
                 val positionH = one(anchor, wp, "positionH")
                 val positionV = one(anchor, wp, "positionV")
@@ -4129,10 +4137,11 @@ internal class NativeDocxReader(
             } else null
             if (leavesOtherObjects) {
                 // A fixed isolated header has no other floating object that could relocate its frame.
-                check((footer || isolatedHeaderFrame && wrapped == null && relativeSizes.isEmpty()) &&
-                    autoFit == null && rotation == 0f && reference == "page" &&
+                check((footer || isolatedHeaderFrame && wrapped == null && relativeSizes.isEmpty() || relativeHeaderFrame) &&
+                    (autoFit == null || relativeHeaderFrame && autoFit == PdfTextBoxAutoFit.HEIGHT) &&
+                    rotation == 0f && reference == "page" &&
                     verticalCoordinate.name.localPart == "posOffset" &&
-                    one(anchor, wp, "positionH").elements().single().name.localPart == "posOffset",
+                    (relativeHeaderFrame || one(anchor, wp, "positionH").elements().single().name.localPart == "posOffset"),
                     "A no-overlap page-band frame requires qualified fixed physical coordinates")
             }
             val top = if (verticalPageAlignment == null) offset(vertical) else 0f
@@ -4143,6 +4152,15 @@ internal class NativeDocxReader(
             } else null
             fun positioned(wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox =
                 frame(left, top, placement, wrap).withDrawingOrder(order).withAutoFit(autoFit).withPageAlignment(pageAlignment)
+            if (squareHeaderFrame) {
+                source.current = requireNotNull(square)
+                val padding = requireNotNull(wrapPadding)
+                check(relativeHeaderFrame && horizontalPageAlignment == null && placement == PdfBoxAnchor.PAGE &&
+                    top >= padding.top && top + height + padding.bottom <= page.margins.top + .001f &&
+                    exterior.top == 0f && maxOf(exterior.left, exterior.right, exterior.bottom) <= 1f,
+                    "A full-width square-wrapped header frame must remain within the top margin")
+                return positioned(PdfBoxWrap.BOTH).withWrapPadding(padding)
+            }
             if (wrapped != null) {
                 source.current = wrapped
                 val padding = requireNotNull(wrapPadding)

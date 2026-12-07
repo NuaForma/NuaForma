@@ -66,14 +66,35 @@ class NativeHeaderParagraphFrameTest {
         assertThrows(GenerationException::class.java) { support.generate(nonIsolated, "standard") }
     }
 
-    private fun assertSamePage(support: NativeWordFeatureSupport, source: ByteArray, reference: ByteArray) {
+    @Test
+    fun `an isolated header frame resolves its margin width and page height percentages`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val absolute = rewrite(support.bytes(fixture)) {
+            it.replace("<w:r><w:t>HEADER CONTROL</w:t></w:r>", "")
+                .replace("""relativeFrom="paragraph"><wp:posOffset>101600""",
+                    """relativeFrom="page"><wp:posOffset>330200""")
+                .replace("<wp:posOffset>3175000", "<wp:posOffset>720090")
+                .replace("""cx="2286000" cy="508000"""", """cx="6120130" cy="320764"""")
+        }
+        val relative = rewrite(absolute) {
+            val sizing = """<wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>100000</wp14:pctWidth></wp14:sizeRelH>
+                <wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>3000</wp14:pctHeight></wp14:sizeRelV>"""
+            it.replace("""<wp:positionH relativeFrom="page"><wp:posOffset>720090</wp:posOffset>""",
+                """<wp:positionH relativeFrom="margin"><wp:align>center</wp:align>""")
+                .replace("</wp:anchor>", "$sizing</wp:anchor>")
+        }
+        // The fixed reference rounds the percentage-derived height to a whole EMU.
+        assertSamePage(support, relative, absolute, pixelDrift = .001)
+    }
+
+    private fun assertSamePage(support: NativeWordFeatureSupport, source: ByteArray, reference: ByteArray, pixelDrift: Double = 0.0) {
         Loader.loadPDF(support.generate(source, "standard")).use { actual ->
             Loader.loadPDF(support.generate(reference, "standard")).use { expected ->
                 assertEquals(1, actual.numberOfPages)
                 assertEquals(1, expected.numberOfPages)
                 assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
                     pixelTolerance = 0.0
-                    allowedDifferentPixelsPercent = 0.0
+                    allowedDifferentPixelsPercent = pixelDrift
                     threshold = 1
                 }
             }
