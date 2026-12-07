@@ -2,18 +2,30 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.contracts.CancellationToken
+import dev.nuaforma.contracts.DocumentFormat
+import dev.nuaforma.contracts.FormatRequest
 import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.contracts.GenerationLogging
+import dev.nuaforma.contracts.GenerationRequest
+import dev.nuaforma.contracts.GenerationRequirements
 import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.contracts.TemplateCleanupAction
 import dev.nuaforma.docx.pdf.PdfFixture
+import dev.nuaforma.docx.pdf.NativeWordFeatureSupport
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTextRun
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.nio.file.Path
 
 class WordTypographyPreferencesTest {
+    @TempDir lateinit var temporary: Path
     private val word = PdfFixture.W
 
     private fun source(settings: String = "", style: String = "", properties: String = "", text: String = "Visible text"): ByteArray {
@@ -57,8 +69,9 @@ class WordTypographyPreferencesTest {
             read(source(style = inherited, text = "文字。"))
         }
         assertEquals("word/styles.xml", overflow.part)
-        assertThrows(NativeDocxReadException::class.java) { read(source("<w:autoHyphenation/>", inherited,
-            "<w:overflowPunct w:val=\"0\"/><w:suppressAutoHyphens w:val=\"0\"/>")) }
+        val restored = read(source("<w:autoHyphenation/>", inherited,
+            "<w:overflowPunct w:val=\"0\"/><w:suppressAutoHyphens w:val=\"0\"/>")).blocks.single() as PdfParagraph
+        assertTrue(restored.explicitLineBreaksOnly)
         for (value in listOf("0", "1", "true", "false", "on", "off")) assertDoesNotThrow {
             read(source("<w:autoHyphenation w:val=\"0\"/><w:doNotHyphenateCaps/>", properties = "<w:suppressAutoHyphens w:val=\"$value\"/>"))
         }
@@ -77,11 +90,55 @@ class WordTypographyPreferencesTest {
             assertEquals(ordinary.paragraphMarkStyle, enabled.paragraphMarkStyle)
             assertEquals(ordinary.format, enabled.format)
         }
-        val active = assertThrows(NativeDocxReadException::class.java) {
-            read(source("<w:autoHyphenation/>", text = "Élan"))
+        val active = read(source("<w:autoHyphenation/>", text = "Élan")).blocks.single() as PdfParagraph
+        assertTrue(active.explicitLineBreaksOnly)
+    }
+
+    @Test
+    fun `body and table lines with automatic hyphenation must fit after binding`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val document = "word/document.xml"
+        val styles = "word/styles.xml"
+        fun input(enabled: Boolean, cell: Boolean, narrow: Boolean): ByteArray {
+            val parts = PdfFixture.unzip(source(if (enabled) "<w:autoHyphenation/>" else ""))
+            val xml = parts.getValue(document).decodeToString()
+            val content = """<w:r><w:t>{label}</w:t></w:r>""" +
+                """<w:r><w:br/><w:t>Reading room entry</w:t></w:r>"""
+            val paragraph = if (narrow && !cell) """<w:p><w:pPr><w:ind w:right="7960"/></w:pPr>$content</w:p>"""
+                else "<w:p>$content</w:p>"
+            val width = if (narrow) 1400 else 5200
+            val margins = listOf("top", "left", "bottom", "right").joinToString("", "<w:tblCellMar>", "</w:tblCellMar>") {
+                """<w:$it w:type="dxa" w:w="60"/>"""
+            }
+            val body = if (cell) """<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="$width"/><w:tblLayout w:type="fixed"/>$margins</w:tblPr>""" +
+                """<w:tblGrid><w:gridCol w:w="$width"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/></w:tcPr>""" +
+                "$paragraph</w:tc></w:tr></w:tbl>" else paragraph
+            val changed = xml.substringBefore("<w:body>") + "<w:body>$body<w:sectPr>" + xml.substringAfter("<w:sectPr>")
+            return PdfFixture.zip(parts + (document to changed.toByteArray()) +
+                (styles to parts.getValue(styles).decodeToString().replace("DejaVu Sans", "Liberation Sans").toByteArray()))
         }
-        assertEquals("word/settings.xml", active.part)
-        assertEquals("Active automatic hyphenation is not yet qualified", active.message)
+        fun render(input: ByteArray, profile: String): ByteArray {
+            val output = ByteArrayOutputStream()
+            val requirements = GenerationRequirements(FormatRequest(DocumentFormat.DOCX),
+                FormatRequest(DocumentFormat.PDF, mapOf("profile" to profile)))
+            support.provider.generate(GenerationRequest(input.inputStream(), requirements,
+                mapOf("label" to "Public library records")), output, GenerationContext())
+            return output.toByteArray()
+        }
+        for (cell in listOf(false, true)) {
+            Loader.loadPDF(render(input(enabled = false, cell, narrow = false), "pdfa-3b")).use { expected ->
+                Loader.loadPDF(render(input(enabled = true, cell, narrow = false), "pdfa-3b")).use { actual ->
+                    assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                    }
+                }
+            }
+            render(input(enabled = false, cell, narrow = true), "standard")
+            val failure = assertThrows(GenerationException::class.java) {
+                render(input(enabled = true, cell, narrow = true), "standard")
+            }
+            assertTrue(failure.cause?.message.orEmpty().contains("requires wrapping"))
+        }
     }
 
     @Test
@@ -148,8 +205,10 @@ class WordTypographyPreferencesTest {
         for (settings in listOf(flags + "<w:autoHyphenation/>", "<w:autoHyphenation/>" + flags)) {
             val paragraph = read(source(settings, properties = "<w:suppressAutoHyphens/>")).blocks.single() as PdfParagraph
             assertEquals(true, paragraph.underlineTrailingSpaces)
-            val failure = assertThrows(NativeDocxReadException::class.java) { read(source(settings)) }
-            assertEquals("word/settings.xml", failure.part)
+            assertFalse(paragraph.explicitLineBreaksOnly)
+            val active = read(source(settings)).blocks.single() as PdfParagraph
+            assertEquals(true, active.underlineTrailingSpaces)
+            assertTrue(active.explicitLineBreaksOnly)
         }
     }
 
@@ -173,14 +232,15 @@ class WordTypographyPreferencesTest {
     }
 
     @Test
-    fun `cleanup removes unqualified active preferences without deleting paragraph text or evaluating markers`() {
+    fun `cleanup retains measurable hyphenation while removing unsupported punctuation overflow`() {
         val input = source("<w:autoHyphenation/>", "<w:pPr><w:overflowPunct/></w:pPr>", text = "文字。 Keep {name}")
         val (cleaned, report) = NativeTemplateCleanup(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))).clean(input)
         val before = PdfFixture.unzip(input)
         val after = PdfFixture.unzip(cleaned)
         assertArrayEquals(before.getValue("word/document.xml"), after.getValue("word/document.xml"))
-        assertEquals(2, report.changes.size)
-        assertEquals(setOf("word/styles.xml", "word/settings.xml"), report.changes.map { it.part }.toSet())
+        assertEquals(1, report.changes.size)
+        assertEquals("word/styles.xml", report.changes.single().part)
+        assertArrayEquals(before.getValue("word/settings.xml"), after.getValue("word/settings.xml"))
         assertTrue(report.changes.all { it.action == TemplateCleanupAction.REMOVE_ELEMENT })
         assertDoesNotThrow { read(cleaned) }
     }

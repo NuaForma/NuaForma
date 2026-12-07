@@ -171,3 +171,10 @@ The 30-page Word export was pixel-identical in modes 11 and 12. Six
 synthetic comparison PDFs cover the ANSI switch in modes 11, 12 and 15.
 Each pair is pixel-identical within its renderer, and the Word and native
 glyph positions differ by at most 0.18 pt.
+
+Ordinary body and table-cell paragraphs can keep the document's automatic
+hyphenation setting when their text fits on each explicit line. The final
+renderer checks the line widths after template substitution. If the bound
+words require additional wrapping, the render reports the unsupported layout.
+Word and PDF/A-3b pairs with fitting lines were pixel-identical within each
+renderer with the setting enabled and disabled.

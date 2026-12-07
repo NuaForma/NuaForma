@@ -1397,6 +1397,8 @@ internal class NativeDocxReader(
                     }
                     fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")) ->
                         content.all { it is PdfTextRun || it is PdfPageField }
+                    !fields && (topLevelBody || bodyCell) ->
+                        content.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                     else -> false
                 }
             if (activeHyphenation && !useExplicitLineBreaksOnly) {
