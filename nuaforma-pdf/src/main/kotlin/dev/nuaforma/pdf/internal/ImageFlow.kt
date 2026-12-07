@@ -18,11 +18,13 @@ internal object ImageFlow {
                   sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,
                   sideTables: Map<Int, List<SideTable>> = emptyMap()): Float {
         val pictureOwner = sideFrames.isNotEmpty() && singlePictureOwner(p)
+        val hasTabs = p.runs.any { it is PdfTab }
+        val mayUseFullWidthTabs = hasTabs && p.runs.all { it is PdfTextRun || it is PdfTab && it.navigation == null }
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
             p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left text beside a floating image is not qualified"
-            else -> when (p.runs.firstOrNull { it !is PdfTextRun }) {
+            else -> when (p.runs.firstOrNull { it !is PdfTextRun && !(it is PdfTab && mayUseFullWidthTabs) }) {
                 is PdfTab -> "Tabs beside a floating image are not qualified"
                 is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
                 is PdfImageRun -> if (pictureOwner) null else "Inline drawings beside a floating image are not qualified"
@@ -202,7 +204,13 @@ internal object ImageFlow {
         var measured: FlowLayouter.MeasuredParagraph? = null
         for (attempt in 0 until 64) {
             slots = mutableListOf()
-            val candidate = FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).area }
+            val candidate = if (mayUseFullWidthTabs) {
+                // Tabs retain ordinary paragraph coordinates when no printed line loses horizontal space.
+                val indices = base.lines.indices.toList()
+                if (indices.any { index -> slot(index).area.let { it.left != 0f || it.width < width - .001f || it.continuesLine } })
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tab stops in a narrowed line beside a floating image are not qualified")
+                base.copy(regionIndices = indices)
+            } else FlowLayouter.paragraph(clean, width, measurer) { index -> slot(index).area }
             if (candidate.heights.any { it != height })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Variable natural line boxes beside floating images are not qualified")
             val regions = requireNotNull(candidate.regionIndices)

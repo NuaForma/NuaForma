@@ -58,7 +58,6 @@ class PdfAnchoredImageTest {
             base.copy(format = PdfParagraphFormat(keepWithNext = true)) to "Keep with next beside a floating image is not qualified",
             base.copy(format = PdfParagraphFormat(keepLines = true)) to "Keep lines together beside a floating image is not qualified",
             base.copy(format = PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT)) to "Right-to-left text beside a floating image is not qualified",
-            base.copy(runs = listOf(PdfTab(style), text)) to "Tabs beside a floating image are not qualified",
             base.copy(runs = listOf(PdfLineBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
             base.copy(runs = listOf(PdfImageRun(image()), text)) to "Inline drawings beside a floating image are not qualified",
         )
@@ -67,6 +66,30 @@ class PdfAnchoredImageTest {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
             assertEquals(message, error.message)
         }
+    }
+
+    @Test fun `an unwrapped image leaves visible tab stops and tab-only anchor spacing unchanged`() {
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(listOf(PdfTabStop(90f, PdfTabAlignment.RIGHT))))
+        val runSets = listOf(listOf(PdfTextRun("Label", style), PdfTab(style), PdfTextRun("Tail", style)), listOf(PdfTab(style)))
+        val image = PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.NONE)
+        for (runs in runSets) {
+            val host = paragraph("unused", format = format).copy(runs = runs)
+            val following = paragraph("Following line")
+            val control = layout(listOf(host, following)).single().elements.filterIsInstance<PositionedText>()
+            val actual = layout(listOf(host.copy(anchoredImages = listOf(image)), following)).single().elements
+            assertEquals(control, actual.filterIsInstance<PositionedText>())
+            val anchored = actual.filterIsInstance<PositionedImage>().single()
+            assertEquals(20f, anchored.x)
+            assertEquals(20f, anchored.top)
+        }
+    }
+
+    @Test fun `an active side exclusion still rejects a tab in a narrowed line`() {
+        val image = PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.RIGHT)
+        val host = paragraph("unused", listOf(image)).copy(runs = listOf(PdfTab(style), PdfTextRun("Label", style)))
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(host)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        assertEquals("Tab stops in a narrowed line beside a floating image are not qualified", error.message)
     }
 
     @Test fun `a right-side image keeps an ordinary list marker and the suffix tab in the left region`() {
