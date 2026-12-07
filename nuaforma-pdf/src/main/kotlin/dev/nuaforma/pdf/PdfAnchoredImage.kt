@@ -12,33 +12,39 @@ class PdfAnchoredImage private constructor(
     val cellRelative: Boolean,
     val wrapInsets: PdfMargins?,
     val anchorBeforeParagraphSpacing: Boolean,
+    val wrapLimitedToEmptyHost: Boolean,
 ) {
 
     @JvmOverloads constructor(image: PdfImage, left: Float, top: Float,
         anchor: PdfBoxAnchor = PdfBoxAnchor.PARAGRAPH, wrap: PdfImageWrap = PdfImageWrap.TOP_BOTTOM,
         distances: PdfMargins = PdfMargins(0f, 0f, 0f, 0f),
-    ) : this(image, left, top, anchor, wrap, distances, null, null, false, null, false)
+    ) : this(image, left, top, anchor, wrap, distances, null, null, false, null, false, false)
 
     fun withDrawingOrder(order: PdfDrawingOrder?): PdfAnchoredImage =
-        PdfAnchoredImage(image, left, top, anchor, wrap, distances, order, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing)
+        PdfAnchoredImage(image, left, top, anchor, wrap, distances, order, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost)
 
     /** Inset from the painted image rectangle to its rectangular text exclusion, in points. */
     fun withWrapInsets(insets: PdfMargins?): PdfAnchoredImage =
-        if (insets == wrapInsets) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, insets, anchorBeforeParagraphSpacing)
+        if (insets == wrapInsets) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, insets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost)
+
+    /** A conservative contour can participate in wrapping only within its empty owning paragraph. */
+    fun withWrapLimitedToEmptyHost(enabled: Boolean): PdfAnchoredImage =
+        if (enabled == wrapLimitedToEmptyHost) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances,
+            drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, enabled)
 
     /** An inert hyperlink covering a fixed unwrapped picture on the page. */
     fun withLink(link: PdfLink.External?): PdfAnchoredImage =
-        PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing)
+        PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost)
 
     /** Measure a top-and-bottom body picture's offset before its paragraph's leading space. */
     fun withAnchorBeforeParagraphSpacing(enabled: Boolean): PdfAnchoredImage =
         if (enabled == anchorBeforeParagraphSpacing) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances,
-            drawingOrder, link, cellRelative, wrapInsets, enabled)
+            drawingOrder, link, cellRelative, wrapInsets, enabled, wrapLimitedToEmptyHost)
 
     fun copy(image: PdfImage = this.image, left: Float = this.left, top: Float = this.top,
         anchor: PdfBoxAnchor = this.anchor, wrap: PdfImageWrap = this.wrap, distances: PdfMargins = this.distances,
     ): PdfAnchoredImage = PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, wrapInsets,
-        anchorBeforeParagraphSpacing)
+        anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost)
 
     operator fun component1(): PdfImage = image
 
@@ -54,7 +60,7 @@ class PdfAnchoredImage private constructor(
 
     override fun equals(other: Any?): Boolean = other is PdfAnchoredImage && image == other.image && left.toBits() == other.left.toBits() &&
         top.toBits() == other.top.toBits() && anchor == other.anchor && wrap == other.wrap && distances == other.distances && drawingOrder == other.drawingOrder && link == other.link && cellRelative == other.cellRelative && wrapInsets == other.wrapInsets &&
-        anchorBeforeParagraphSpacing == other.anchorBeforeParagraphSpacing
+        anchorBeforeParagraphSpacing == other.anchorBeforeParagraphSpacing && wrapLimitedToEmptyHost == other.wrapLimitedToEmptyHost
 
     override fun hashCode(): Int {
         var value = image.hashCode()
@@ -63,20 +69,22 @@ class PdfAnchoredImage private constructor(
         link?.let { value = 31 * value + it.hashCode() }
         wrapInsets?.let { value = 31 * value + it.hashCode() }
         if (anchorBeforeParagraphSpacing) value = 31 * value + 1
+        if (wrapLimitedToEmptyHost) value = 31 * value + 1
         return if (cellRelative) 31 * value + 1 else value
     }
 
     override fun toString(): String = "PdfAnchoredImage(image=$image, left=$left, top=$top, anchor=$anchor, wrap=$wrap, distances=$distances" +
         (drawingOrder?.let { ", drawingOrder=$it" } ?: "") + (if (link == null) "" else ", linked=true") +
         (if (cellRelative) ", cellRelative=true" else "") +
-        (if (anchorBeforeParagraphSpacing) ", anchorBeforeParagraphSpacing=true" else "") + ")"
+        (if (anchorBeforeParagraphSpacing) ", anchorBeforeParagraphSpacing=true" else "") +
+        (if (wrapLimitedToEmptyHost) ", wrapLimitedToEmptyHost=true" else "") + ")"
 
     companion object {
         /** Unwrapped picture anchored at an offset from a page-band cell's content. */
         @JvmStatic
         fun inTableCell(image: PdfImage, left: Float, top: Float, drawingOrder: PdfDrawingOrder? = null): PdfAnchoredImage =
             PdfAnchoredImage(image, left, top, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE,
-                PdfMargins(0f, 0f, 0f, 0f), drawingOrder, null, true, null, false)
+                PdfMargins(0f, 0f, 0f, 0f), drawingOrder, null, true, null, false, false)
     }
 
     init {
@@ -85,6 +93,8 @@ class PdfAnchoredImage private constructor(
         }
         require(wrapInsets == null || wrap != PdfImageWrap.NONE && wrapInsets.left + wrapInsets.right < image.width &&
             wrapInsets.top + wrapInsets.bottom < image.height) { "Image wrapping insets leave no exclusion area" }
+        require(!wrapLimitedToEmptyHost || !cellRelative && anchor == PdfBoxAnchor.PAGE && wrap == PdfImageWrap.BOTH &&
+            wrapInsets != null) { "Limited contour wrapping requires a fixed body picture with side wrapping" }
         require(!cellRelative || anchor == PdfBoxAnchor.PARAGRAPH && wrap in setOf(PdfImageWrap.NONE, PdfImageWrap.BOTH)) {
             "Invalid cell-relative picture"
         }

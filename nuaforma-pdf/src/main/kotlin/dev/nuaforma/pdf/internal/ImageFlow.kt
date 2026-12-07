@@ -121,6 +121,12 @@ internal object ImageFlow {
                 if (exclusion.bottom > bottom + .001f)
                     fail(PdfFailureCode.CONTENT_OVERFLOW,
                         "Wrapped image exceeds the bottom of the body area; required=${exclusion.bottom - start} pt; available=${bottom - start} pt")
+                if (anchor.wrapLimitedToEmptyHost) {
+                    val paintsText = p.runs.any { run -> run !is PdfTextRun || run.text.isNotBlank() ||
+                        run.style.background != null || run.style.runBorder != null || run.style.strikethrough || run.style.underline }
+                    if (p.listLabel != null || paintsText || base.lines.size != 1 || exclusion.bottom > start + height + .001f)
+                        fail(PdfFailureCode.UNSUPPORTED_TEXT, "A shaped picture contour reaches outside the empty anchor line")
+                }
             }
             position to exclusion
         }

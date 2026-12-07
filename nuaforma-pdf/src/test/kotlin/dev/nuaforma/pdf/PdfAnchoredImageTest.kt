@@ -172,6 +172,21 @@ class PdfAnchoredImageTest {
         assertTrue(thirdLineEnd(frame.withWrapInsets(PdfRectangularWrapInsets(0f, 0f, .5f, 0f))) > 130f)
     }
 
+    @Test fun `nonoverlapping fixed artwork can share a leading empty paragraph`() {
+        val picture = PdfAnchoredImage(image(), 20f, 0f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+            .withWrapInsets(PdfMargins(20f, 0f, 8f, 0f)).withWrapLimitedToEmptyHost(true)
+        val owner = paragraph(" ", listOf(picture)).copy(semantics = PdfBlockSemantics("owner"))
+
+        fun frame(top: Float) = PdfTextBox(20f, top, 60f, 55f, listOf(paragraph("Caption")), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+
+        val placed = layout(listOf(frame(48f), owner, paragraph("Text below the image"))).single().elements
+        assertEquals(0f, placed.filterIsInstance<PositionedImage>().single().top)
+        assertEquals(48f, placed.filterIsInstance<PositionedBox>().single().top)
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(25f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+    }
+
     @Test fun `a separated caption and picture can both flow beside an ordinary numbered item`() {
         val host = paragraph("Owner", listOf(PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH)))
         val item = paragraph("List words", format = PdfParagraphFormat(leftIndent = 24f, firstLineIndent = -16f, exactLineHeight = 14f))

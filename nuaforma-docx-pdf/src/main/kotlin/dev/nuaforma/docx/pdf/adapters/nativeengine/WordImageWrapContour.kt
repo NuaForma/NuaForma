@@ -26,6 +26,20 @@ internal object WordImageWrapContour {
             height * (scale - bottom) / scale, width * left / scale)
     }
 
+    data class PictureEnvelope(val insets: PdfMargins, val rectangular: Boolean)
+
+    fun firstPictureEnvelope(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): PictureEnvelope {
+        val points = vertices(wrap, reject)
+        val bounds = bounds(points)
+        if (bounds.left == bounds.right || bounds.top == bounds.bottom)
+            reject(wrap, "A floating picture contour must enclose an area")
+        val rectangle = isRectangle(points, bounds)
+        if (!rectangle && wrap.elements().single().attribute("", "edited") !in setOf(null, "0", "false"))
+            reject(wrap, "An edited picture contour requires a rectangular body exclusion")
+        return PictureEnvelope(PdfMargins(height * bounds.top / scale, width * (scale - bounds.right) / scale,
+            height * (scale - bounds.bottom) / scale, width * bounds.left / scale), rectangle)
+    }
+
     fun frameRectangle(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): FrameContour {
         val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
         val vertices = vertices(wrap, reject, if (saved) scale + scale / 100 else scale)
@@ -39,20 +53,25 @@ internal object WordImageWrapContour {
         return FrameContour(insets, extraRight, extraBottom)
     }
 
-    private fun rectangleBounds(wrap: XmlElement, vertices: List<Pair<Int, Int>>, reject: (XmlElement, String) -> Nothing): Bounds {
-        val left = vertices.minOf { it.first }
-        val right = vertices.maxOf { it.first }
-        val top = vertices.minOf { it.second }
-        val bottom = vertices.maxOf { it.second }
+    private fun bounds(points: List<Pair<Int, Int>>) =
+        Bounds(points.minOf { it.first }, points.minOf { it.second }, points.maxOf { it.first }, points.maxOf { it.second })
+
+    private fun isRectangle(vertices: List<Pair<Int, Int>>, bounds: Bounds): Boolean {
+        val (left, top, right, bottom) = bounds
         val spans = vertices.zipWithNext()
         val onPerimeter = spans.all { (a, b) ->
             (a.first == b.first && a.first in setOf(left, right)) ||
                 (a.second == b.second && a.second in setOf(top, bottom))
         }
         val twiceArea = spans.sumOf { (a, b) -> a.first.toLong() * b.second - a.second.toLong() * b.first }
-        if (!onPerimeter || kotlin.math.abs(twiceArea) != 2L * (right - left) * (bottom - top) || left == right || top == bottom)
+        return onPerimeter && kotlin.math.abs(twiceArea) == 2L * (right - left) * (bottom - top) && left != right && top != bottom
+    }
+
+    private fun rectangleBounds(wrap: XmlElement, vertices: List<Pair<Int, Int>>, reject: (XmlElement, String) -> Nothing): Bounds {
+        val bounds = bounds(vertices)
+        if (!isRectangle(vertices, bounds))
             reject(wrap, "Body image contour wrapping requires a rectangular outline")
-        return Bounds(left, top, right, bottom)
+        return bounds
     }
 
     private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = scale): List<Pair<Int, Int>> {

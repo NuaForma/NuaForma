@@ -180,10 +180,14 @@ internal object FlowLayouter {
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
                     val pictureOwner = ImageFlow.singlePictureOwner(block)
+                    val marginPictureWithFrame = sideFrames.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
+                        block.anchoredImages.singleOrNull()?.wrapLimitedToEmptyHost == true &&
+                        top <= page.margins.top + .001f
                     if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size || sideFrames.size > 2 || format.keepWithNext || format.keepLines ||
                             format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
-                    if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
+                    if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
+                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
                             sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")

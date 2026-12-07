@@ -1793,7 +1793,7 @@ internal class NativeDocxReader(
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
             footer: Boolean = false, trailingPicturePair: Boolean = false,
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
-            isolatedFooterPicture: Boolean = false): PdfAnchoredImage {
+            isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false): PdfAnchoredImage {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -1839,6 +1839,9 @@ internal class NativeDocxReader(
             val marginBodySquare = !pageBand && !cellRelative && singleBodyPicture && renderedSize == null &&
                 sourceOrder.layer == PdfDrawingLayer.FOREGROUND && one("positionV").attribute("", "relativeFrom") == "margin" &&
                 anchor.elements().any { it.name == QName(wp, "wrapSquare") && it.attribute("", "wrapText") == "bothSides" }
+            val marginContour = firstMarginPicture && renderedSize == null &&
+                sourceOrder.layer == PdfDrawingLayer.BACKGROUND && one("positionV").attribute("", "relativeFrom") == "margin" &&
+                anchor.elements().any { it.name == QName(wp, "wrapTight") }
 
             fun offset(name: String, horizontal: Boolean): Pair<Float, PdfBoxAnchor> {
                 val position = one(name)
@@ -1851,7 +1854,7 @@ internal class NativeDocxReader(
                     relative == "topMargin" && value.name.localPart == "posOffset"
                 val bandPrintMargin = pageBand && !horizontal && !cellRelative && (unwrapped || footerSquare) && renderedSize == null &&
                     relative == "margin" && value.name.localPart == "posOffset"
-                val bodyPrintMargin = marginBodySquare && !horizontal && value.name.localPart == "posOffset"
+                val bodyPrintMargin = (marginBodySquare || marginContour) && !horizontal && value.name.localPart == "posOffset"
                 check(bandTopMargin || bandPrintMargin || bodyPrintMargin || relative in (if (horizontal) setOf("page", "margin", "column") else setOf("page", "paragraph")),
                     "Unsupported image reference area")
                 val text = value.children.filterIsInstance<XmlText>().joinToString("") { it.text }
@@ -1893,7 +1896,7 @@ internal class NativeDocxReader(
                     }
                     else -> reject("Unsupported image offset")
                 }
-                if (bodyPrintMargin) check(amount >= 0f, "Margin-relative body picture requires a nonnegative offset")
+                if (bodyPrintMargin && !marginContour) check(amount >= 0f, "Margin-relative body picture requires a nonnegative offset")
                 return (base + amount) to if (relative == "paragraph") PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
             }
 
@@ -1911,9 +1914,12 @@ internal class NativeDocxReader(
                 sourceOrder.layer == PdfDrawingLayer.BACKGROUND && vertical.second == PdfBoxAnchor.PARAGRAPH &&
                 vertical.first >= number(anchor.attribute("", "distT") ?: "0") / 12700 &&
                 listOf("positionH", "positionV").all { one(it).elements().single().name.localPart == "posOffset" }
-            val bodyContour = (tightContour || throughContour) && !pageBand && singleBodyPicture &&
+            val bodyContour = marginContour || (tightContour || throughContour) && !pageBand && singleBodyPicture &&
                 vertical.second == PdfBoxAnchor.PARAGRAPH
-            val wrapInsets = if (bodyContour || unprintedTailContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+            val marginEnvelope = if (marginContour) WordImageWrapContour.firstPictureEnvelope(wrap, declaredWidth, declaredHeight) {
+                origin, message -> source.current = origin; reject(message)
+            } else null
+            val wrapInsets = marginEnvelope?.insets ?: if (bodyContour || unprintedTailContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
             check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
@@ -1989,11 +1995,14 @@ internal class NativeDocxReader(
                     padding.bottom == 0f && padding.right in 0f..1f
                 val marginPictureEffects = marginBodySquare && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.5f
+                val marginContourEffect = marginContour && padding.left == 0f && padding.top == 0f &&
+                    padding.right == 0f && padding.bottom in 0f..1f
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
                 if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
-                    !passiveTopBottomRight && !squarePictureRight && !marginPictureEffects && padding != PdfMargins(0f, 0f, 0f, 0f)) {
+                    !passiveTopBottomRight && !squarePictureRight && !marginPictureEffects && !marginContourEffect &&
+                    padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
@@ -2091,12 +2100,25 @@ internal class NativeDocxReader(
                     ?: reject("Anchored picture has no usable area inside the page")
                 Triple(visible.image, visible.left, visible.top)
             }
+            val bodyInsets = if (marginContour) {
+                source.current = wrap
+                val insets = requireNotNull(wrapInsets)
+                val topClearance = number(anchor.attribute("", "distT") ?: "0") / 12_700f
+                val clippedTop = maxOf(insets.top, page.margins.top - vertical.first + topClearance)
+                val rightEdge = horizontal + converted.width - insets.right + number(anchor.attribute("", "distR") ?: "0") / 12_700f
+                check(vertical.first in 0f..<page.margins.top && clippedTop + insets.bottom < converted.height &&
+                    horizontal + insets.left <= page.margins.left && rightEdge > page.margins.left &&
+                    rightEdge < page.width - page.margins.right,
+                    "A first-page margin picture requires a contour crossing into the left side of the body")
+                insets.copy(top = clippedTop)
+            } else wrapInsets.takeUnless { unprintedTailContour }
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
                 PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
                     number(anchor.attribute("", "distR") ?: "0") / 12700 + savedRight,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
                     number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
-                .withWrapInsets(wrapInsets.takeUnless { unprintedTailContour })
+                .withWrapInsets(bodyInsets)
+                .withWrapLimitedToEmptyHost(marginEnvelope?.rectangular == false)
                 .withAnchorBeforeParagraphSpacing(centeredTopBottomBody)
         }
 
@@ -4968,22 +4990,37 @@ internal class NativeDocxReader(
                         }
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
                             lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(), topLevelBody = !fields)
-                        val firstBodyParagraph = index == 0 && !fields && images.isEmpty() && paragraph.runs.none { it is PdfPageBreak }
+                        val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
+                        val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&
+                            paragraph.background == null && paragraph.endDestinations.isEmpty() &&
+                            paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore &&
+                            (paragraph.borders == null || paragraph.borders == PdfParagraphBorders())
+                        fun anchorWithWrap(node: XmlElement, wrap: String): XmlElement? =
+                            node.elements().singleOrNull()?.takeIf { anchor ->
+                                anchor.name == QName(wp, "anchor") && anchor.elements().any { it.name == QName(wp, wrap) }
+                            }
+                        fun verticalReference(anchor: XmlElement): String? =
+                            anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }?.attribute("", "relativeFrom")
+                        val firstMarginPicture = emptyArtHost && images.singleOrNull()?.let { image ->
+                            anchorWithWrap(image, "wrapTight")?.let(::verticalReference) == "margin"
+                        } == true
+                        val firstBodyParagraph = initialBody && (images.isEmpty() || firstMarginPicture)
                         val squareBodyFrames = boxes.size in 1..2 && boxes.all { box ->
                             box.name.localPart == "drawing" && box.elements().singleOrNull()?.elements()?.any {
                                 it.name == javax.xml.namespace.QName(wp, "wrapSquare")
                             } == true
                         }
-                        val firstContourFrame = firstBodyParagraph && boxes.size == 1 && frames.size == 1 &&
-                            unprintedBand(listOf(paragraph)) && paragraph.background == null &&
-                            paragraph.endDestinations.isEmpty() && boxes.single().elements().singleOrNull()?.let { anchor ->
-                                anchor.name == QName(wp, "anchor") && anchor.elements().any { it.name == QName(wp, "wrapTight") } &&
-                                    anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
-                                        ?.attribute("", "relativeFrom") == "page"
-                            } == true
+                        val contourFrame = if (firstBodyParagraph && emptyArtHost && boxes.size in 1..3) {
+                            val candidate = boxes.singleOrNull { node -> anchorWithWrap(node, "wrapTight")
+                                ?.let(::verticalReference) == "page" }
+                            candidate?.takeIf { boxes.all { node -> node === candidate ||
+                                anchorWithWrap(node, "wrapNone")?.let { anchor ->
+                                    verticalReference(anchor) == "page" && anchor.attribute("", "behindDoc") in setOf("1", "true")
+                                } == true } }
+                        } else null
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
-                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || firstContourFrame) &&
-                                images.isEmpty() && paragraph.contents == null &&
+                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || contourFrame != null) &&
+                                (images.isEmpty() || firstMarginPicture && contourFrame != null) && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val isolatedCoverFrame = !fields && sequenceIndex == 0 && index == 0 && root.elements().singleOrNull() === block &&
@@ -5066,7 +5103,7 @@ internal class NativeDocxReader(
                                 readFooterShapeGroup(drawing, partRelations)
                             } else if (drawing.name.localPart == "pict") readBox(drawing, partRelations, fields)
                             else readDrawingBox(drawing, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
-                                isolatedBodyFrame = !fields && frames.size == 1 && images.isEmpty() &&
+                                isolatedBodyFrame = drawing === contourFrame || !fields && frames.size == 1 && images.isEmpty() &&
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
                                 bodySpaceBefore = paragraph.spaceBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop,
@@ -5116,7 +5153,11 @@ internal class NativeDocxReader(
                                 paragraph.background == null && paragraph.lines.isEmpty() && (borders == null || borders == PdfParagraphBorders())
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
-                                isolatedFooterPicture = isolatedFooterPicture,
+                                isolatedFooterPicture = isolatedFooterPicture, firstMarginPicture = firstMarginPicture &&
+                                    (boxes.isEmpty() || boxes.size <= 3 && placedBoxes.all { frame ->
+                                        frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||
+                                            frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND)
+                                    }),
                                 isolatedCoverPicture = isolatedCoverFrame && placedBoxes.singleOrNull()?.let { frame ->
                                     frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
                                 } == true && paragraph.endDestinations.isEmpty() &&

@@ -196,6 +196,44 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a first tight picture paints above the margin but only wraps text in the body`() {
+        fun sourceWith(topOffset: Int, contourBottom: Int = 21_600, shaped: Boolean = false): ByteArray = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            val tight = drawing
+                .replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+                .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>"),
+                    """<wp:positionH relativeFrom="column"><wp:posOffset>-254000</wp:posOffset></wp:positionH>""")
+                .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>"),
+                    """<wp:positionV relativeFrom="margin"><wp:posOffset>$topOffset</wp:posOffset></wp:positionV>""")
+                .replace("""<wp:wrapSquare wrapText="bothSides"/>""",
+                    """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+                        <wp:lineTo x="21600" y="0"/><wp:lineTo x="${if (shaped) 19_000 else 21_600}" y="$contourBottom"/>
+                        <wp:lineTo x="0" y="$contourBottom"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>""")
+            check(drawing != tight && "<wp:wrapTight " in tight)
+            xml.replace("<w:r>$drawing</w:r>", "").replace("<w:body>", "<w:body><w:p><w:r>$tight</w:r></w:p>")
+        }
+        val model = OwnEngineDocxReader().read(sourceWith(-304_800))
+        val first = model.blocks.filterIsInstance<PdfParagraph>().first().anchoredImages.single()
+        assertEquals(PdfBoxAnchor.PAGE, first.anchor)
+        assertEquals(PdfImageWrap.BOTH, first.wrap)
+        assertEquals(model.page.margins.top - 24f, first.top, .001f)
+        assertEquals(24f, requireNotNull(first.wrapInsets).top, .001f)
+        assertEquals(96f, first.image.height, .001f)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            assertEquals(1, pdf.getPage(0).resources.xObjectNames.count())
+        }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(sourceWith(-1_219_200)) }
+        val shortEnvelope = OwnEngineDocxReader().read(sourceWith(-609_600, contourBottom = 11_250, shaped = true))
+        val limited = shortEnvelope.blocks.filterIsInstance<PdfParagraph>().first().anchoredImages.single()
+        assertTrue(limited.wrapLimitedToEmptyHost)
+        assertTrue(limited.copy().wrapLimitedToEmptyHost)
+        Loader.loadPDF(PdfEngine().render(shortEnvelope, fonts())).use { assertEquals(1, it.numberOfPages) }
+        val longEnvelope = OwnEngineDocxReader().read(sourceWith(-609_600, shaped = true))
+        val error = assertThrows(PdfRenderException::class.java) { PdfEngine().render(longEnvelope, fonts()) }
+        assertTrue(error.message.orEmpty().contains("outside the empty anchor line"), error.message)
+    }
+
+    @Test
     fun `margin relative square pictures keep their saved lower wrapping clearance without resizing`() {
         fun picture(effect: Int, right: Int = 2_540): PdfAnchoredImage {
             val drawing = rewrite("both-sides") { xml ->
