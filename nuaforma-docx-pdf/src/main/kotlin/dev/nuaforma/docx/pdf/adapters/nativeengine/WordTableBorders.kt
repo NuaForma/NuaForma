@@ -108,6 +108,7 @@ internal object WordTableBorders {
         context: GenerationContext,
         requireSavedCellWidths: Boolean = true,
         allowFullHeading: Boolean = false,
+        verifiedSpanningGrid: Boolean = false,
         matchesStroke: (XmlElement) -> Boolean = { it.attribute(word, "val") in solid },
     ): Boolean {
         val sides = setOf("top", "right", "bottom", "left")
@@ -117,17 +118,17 @@ internal object WordTableBorders {
             val cells = row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
             val omissions = rowProperties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter") }
             val heading = allowFullHeading && index == 0 && cells.size == 1
-            !omissions && (heading || cells.size == grid.size) && cells.zip(grid).all { (cell, column) ->
+            !omissions && (verifiedSpanningGrid || heading || cells.size == grid.size) && cells.withIndex().all { (column, cell) ->
                 val properties = cell.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "tcPr" }
                 val declarations = properties?.elements().orEmpty().filter { it.name.namespaceURI == word }
                 val width = declarations.singleOrNull { it.name.localPart == "tcW" }
                 val borders = declarations.singleOrNull { it.name.localPart == "tcBorders" }?.elements().orEmpty()
                 val preferred = width?.attribute(word, "w")
-                val matchesWidth = if (requireSavedCellWidths) preferred == column.attribute(word, "w")
+                val matchesWidth = if (requireSavedCellWidths) preferred == grid.getOrNull(column)?.attribute(word, "w")
                     else preferred?.toIntOrNull() in 1..288_000
                 val span = declarations.singleOrNull { it.name.localPart == "gridSpan" }
                 val matchingSpan = if (heading) span?.attribute(word, "val")?.toIntOrNull() == grid.size else span == null
-                width?.attribute(word, "type") == "dxa" && matchesWidth && matchingSpan &&
+                (verifiedSpanningGrid || width?.attribute(word, "type") == "dxa" && matchesWidth && matchingSpan) &&
                     declarations.none { it.name.localPart == "vMerge" } &&
                     cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
                     borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&

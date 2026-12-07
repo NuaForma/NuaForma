@@ -2133,28 +2133,31 @@ internal class NativeDocxReader(
                 (tableBorders.keys == marginSides || tableBorders.keys == setOf("bottom")) &&
                 tableBorders.values.distinct().singleOrNull() != null
             val inheritedTop = declarations["top"]
-            val centeredOverriddenOutline = modernTableAlignment && depth == 0 && !fields && position == null &&
-                alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths &&
-                tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+            val centeredAutomaticBody = modernTableAlignment && depth == 0 && !fields && position == null &&
+                alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths
+            val noTableWidthPreference = tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0"
+            val centeredSavedSpanningGrid = centeredAutomaticBody && noTableWidthPreference && widths.size > 2 && headerCount == 0 &&
+                regions.supportsHorizontalSpans() && WordTableWidths.matchesCenteredSpanningGrid(rowNodes, widths)
+            val centeredOverriddenOutline = centeredAutomaticBody && noTableWidthPreference &&
                 borderLayers.size == 1 && properties.one("tblBorders") == null &&
                 declarations.keys - "insideV" == marginSides + "insideH" && tableBorders["insideV"] == null &&
                 inheritedTop?.value("val") == "single" && declarations.all { (side, edge) ->
                     side == "insideV" || edge.attributes == inheritedTop.attributes
                 } &&
                 grid != null && WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context,
-                    requireSavedCellWidths = false, allowFullHeading = widths.size == 2 && regions.supportsHorizontalSpans()) { edge ->
+                    requireSavedCellWidths = false, allowFullHeading = widths.size == 2 && regions.supportsHorizontalSpans(),
+                    verifiedSpanningGrid = centeredSavedSpanningGrid) { edge ->
                         edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
                             source.current = origin
                             reject(message)
                         } == tableBorders["top"]
                     }
-            val centeredCompleteHeading = widths.size == 2 && modernTableAlignment && depth == 0 && !fields &&
-                position == null && alignment == PdfTableAlignment.CENTER && automaticLayout && !naturalWidths &&
-                headerCount == 0 && regions.supportsHorizontalSpans() &&
+            val centeredCompleteHeading = centeredAutomaticBody && headerCount == 0 && regions.supportsHorizontalSpans() &&
+                (centeredSavedSpanningGrid || widths.size == 2 && WordTableWidths.centeredHeadingPhysicalWidths(rowNodes) != null) &&
                 (centeredOverriddenOutline || borderLayers.isEmpty() && grid != null &&
                     WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context,
-                        requireSavedCellWidths = false, allowFullHeading = true) { it.value("val") == "single" }) &&
-                WordTableWidths.centeredHeadingPhysicalWidths(rowNodes) != null
+                        requireSavedCellWidths = false, allowFullHeading = true,
+                        verifiedSpanningGrid = centeredSavedSpanningGrid) { it.value("val") == "single" })
             val overriddenOutline = directOverriddenOutline || centeredOverriddenOutline
             val directEdges = rowNodes.flatMap { row ->
                 row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
@@ -2731,7 +2734,9 @@ internal class NativeDocxReader(
                         } ?: PdfVerticalAlignment.TOP
                         val cellWidth = cp.one("tcW")
                         var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
-                        if (centeredSavedFit) preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
+                        if (centeredSavedFit || centeredCompleteHeading && centeredSavedSpanningGrid && cellWidth?.value("type") == "auto") {
+                            preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
+                        }
                         var keepContentUnbroken = false
                         val protectPreferredWidth = cp.one("noWrap")?.let { node ->
                             val enabled = WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }
@@ -3329,7 +3334,8 @@ internal class NativeDocxReader(
                         }
                     }
             }
-            val finalTableWidth = if (centeredMergedEdges && automaticLayout && mergedMonoEdges) PdfPreferredWidth.points(widths.sum())
+            val finalTableWidth = if (centeredMergedEdges && automaticLayout && mergedMonoEdges ||
+                centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
             else tableWidthFloor?.let { minimum ->
                 PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))
             } ?: resolvedTableWidth ?: savedCompoundTableWidth?.let(PdfPreferredWidth::points)

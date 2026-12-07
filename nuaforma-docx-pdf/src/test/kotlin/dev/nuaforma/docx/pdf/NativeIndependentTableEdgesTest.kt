@@ -52,7 +52,7 @@ class NativeIndependentTableEdgesTest {
             val settings = "word/settings.xml"
             val base = original.getValue(part).decodeToString()
             fun render(inherited: Boolean, left: String = cellBorders, widthOffset: Int = 0, insideVertical: String = "",
-                heading: Boolean = false) = support.generate(PdfFixture.zip(
+                heading: Boolean = false, spanning: Boolean = false, automaticCell: Boolean = false) = support.generate(PdfFixture.zip(
                 original.mapValues { (name, bytes) ->
                     when (name) {
                         "word/styles.xml", "word/stylesWithEffects.xml" -> {
@@ -64,18 +64,28 @@ class NativeIndependentTableEdgesTest {
                         }
                         settings -> bytes.decodeToString().replace("""w:val="14"/>""", """w:val="15"/>""").toByteArray()
                         part -> {
-                            fun bordered(marker: String, width: Int, edges: String) = cell(marker).replace("2500", "$width")
+                            fun bordered(marker: String, width: Int, edges: String = cellBorders, span: Int = 1) = cell(marker)
+                                .replace("2500", "$width")
+                                .let { if (width == 0) it.replace("w:type=\"dxa\"", "w:type=\"auto\"") else it }
+                                .let { if (span > 1) it.replace("</w:tcPr>", """<w:gridSpan w:val="$span"/></w:tcPr>""") else it }
                                 .replace("</w:tcPr>", "<w:tcBorders>$edges</w:tcBorders></w:tcPr>")
-                            val first = if (heading) bordered("FULL_HEADING", 8600, left)
-                                .replace("</w:tcPr>", """<w:gridSpan w:val="2"/></w:tcPr>""")
+                            val widths = if (spanning) listOf(1600, 1700, 1900, 2000, 1400) else listOf(3400, 5200)
+                            val first = if (heading || spanning) bordered("FULL_HEADING", widths.sum(), left, widths.size)
                             else bordered("TOP_LEFT", 3400 + widthOffset, left) + bordered("TOP_RIGHT", 5200, cellBorders)
+                            val rows = if (spanning) {
+                                fun individualRow(automatic: Boolean) = widths.withIndex().joinToString("") { (index, width) ->
+                                    bordered("CELL_$index", if (automatic && index == 1) 0 else width)
+                                }
+                                val partial = bordered("LEFT", 1600) + bordered("MERGED", 5600 + widthOffset, span = 3) +
+                                    bordered("RIGHT", 1400)
+                                "<w:tr>$partial</w:tr><w:tr>${individualRow(automaticCell)}</w:tr><w:tr>${individualRow(false)}</w:tr>"
+                            } else "<w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset) + bordered("LOWER_RIGHT", 5200) + "</w:tr>"
+                            val columns = widths.joinToString("") { """<w:gridCol w:w="$it"/>""" }
                             val table = """<w:tbl><w:tblPr><w:tblStyle w:val="CellOutline"/><w:tblW w:type="auto" w:w="0"/>""" +
                                 """<w:jc w:val="center"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>""" +
                                 """<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>""" +
                                 """<w:tblLook w:val="0680"/></w:tblPr>""" +
-                                """<w:tblGrid><w:gridCol w:w="3400"/><w:gridCol w:w="5200"/></w:tblGrid>""" +
-                                "<w:tr>$first</w:tr><w:tr>" + bordered("LOWER_LEFT", 3400 + widthOffset, cellBorders) +
-                                bordered("LOWER_RIGHT", 5200, cellBorders) + "</w:tr></w:tbl>"
+                                "<w:tblGrid>$columns</w:tblGrid><w:tr>$first</w:tr>$rows</w:tbl>"
                             (base.substringBefore("<w:body>") + "<w:body>$table<w:sectPr>" +
                                 base.substringAfter("<w:sectPr>")).toByteArray()
                         }
@@ -102,6 +112,16 @@ class NativeIndependentTableEdgesTest {
                 allowedDifferentPixelsPercent = 0.0
                 threshold = 1
             }
+            val spanningReference = image(render(false, spanning = true))
+            for (automatic in listOf(false, true)) {
+                assertImagesMatch(spanningReference, image(render(true, spanning = true, automaticCell = automatic))) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+            val mismatchedSpan = assertThrows(GenerationException::class.java) { render(true, spanning = true, widthOffset = 120) }
+            assertTrue(mismatchedSpan.diagnostics.single().sourceContext?.explanation.orEmpty().contains("independent visibility"))
             for (unmatched in listOf(cellBorders.replace(rule("left"), ""), cellBorders.replace("sz=\"4", "sz=\"6"))) {
                 val rejected = assertThrows(GenerationException::class.java) { render(true, unmatched) }
                 assertTrue(rejected.diagnostics.single().sourceContext?.explanation.orEmpty().contains("independent visibility"))

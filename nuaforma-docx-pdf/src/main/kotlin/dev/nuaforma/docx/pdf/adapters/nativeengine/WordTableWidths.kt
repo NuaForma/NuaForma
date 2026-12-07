@@ -345,6 +345,19 @@ internal object WordTableWidths {
             matchesExactSpanningGrid(rows, widths, allowCellBorders = true)
     }
 
+    fun matchesCenteredSpanningGrid(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        val firstCells = rows.firstOrNull()?.elements().orEmpty().filter { it.name == QName(word, "tc") }
+        val heading = firstCells.singleOrNull()?.child("tcPr")?.child("gridSpan")
+        if (heading?.attribute(word, "val")?.toIntOrNull() != widths.size) return false
+        // A complete physical row confirms each column independently of any merged or automatic cell.
+        if (rows.none { row -> physicalRowWidths(row, widths.size)?.map { it / 20f } == widths }) return false
+        return rows.all { row ->
+            row.child("tblPrEx") == null && row.child("trPr")?.elements().orEmpty().none {
+                it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter")
+            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false, allowAutomaticCells = true)
+        }
+    }
+
     private fun matchesSpanningRow(
         row: XmlElement,
         widths: List<Float>,
@@ -353,6 +366,7 @@ internal object WordTableWidths {
         allowCellBorders: Boolean = true,
         leading: Int = 0,
         allowVerticalContinuations: Boolean = false,
+        allowAutomaticCells: Boolean = false,
     ): Boolean {
         var start = leading
         for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
@@ -367,8 +381,12 @@ internal object WordTableWidths {
             if (end > widths.size - trailing) return false
             val preference = properties.child("tcW") ?: return false
             val points = preference.attribute(word, "w")?.toIntOrNull()?.div(20f) ?: return false
-            if (preference.attribute(word, "type") != "dxa") return false
             val gridWidth = widths.subList(start, end).sum()
+            if (allowAutomaticCells && span == 1 && preference.attribute(word, "type") == "auto" && points == 0f) {
+                start = end
+                continue
+            }
+            if (preference.attribute(word, "type") != "dxa") return false
             if (shorterFullSpan) {
                 if (span != widths.size || points >= gridWidth - .001f) return false
             } else if (kotlin.math.abs(points - gridWidth) >= .01f) return false
