@@ -34,15 +34,19 @@ data class PdfVectorRun(
     }
 }
 
-/** A transparent inline rectangle with a centered outline and separate flow clearance. */
+/** An inline rectangle with opaque fill, a centered outline, or both, and separate flow clearance. */
 data class PdfRectangleRun @JvmOverloads constructor(
     val width: Float,
     val height: Float,
     val border: PdfBorder?,
     val clearance: PdfMargins = PdfMargins(0f, 0f, 0f, 0f),
+    val fill: PdfColor? = null,
 ) : PdfInlineVector {
     override val advanceWidth: Float get() = width + clearance.left + clearance.right
     override val advanceHeight: Float get() = height + clearance.top + clearance.bottom
+
+    fun copy(width: Float, height: Float, border: PdfBorder?, clearance: PdfMargins): PdfRectangleRun =
+        copy(width, height, border, clearance, fill)
 
     init {
         require(width.isFinite() && height.isFinite() && width >= .1f && height >= .1f &&

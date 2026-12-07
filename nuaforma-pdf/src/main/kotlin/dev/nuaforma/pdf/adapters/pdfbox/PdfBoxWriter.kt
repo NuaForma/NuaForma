@@ -220,15 +220,16 @@ internal object PdfBoxWriter {
                                 is PositionedVector -> {
                                     val run = element.run
                                     if (run is PdfRectangleRun) {
-                                        val stroke = run.border ?: continue
+                                        val stroke = run.border
+                                        if (stroke == null && run.fill == null) continue
                                         val x = element.x + run.clearance.left
                                         val top = element.top + run.clearance.top
-                                        val bleed = stroke.width / 2f
+                                        val bleed = (stroke?.width ?: 0f) / 2f
                                         if (x < bleed - .001f || top < bleed - .001f || x + run.width + bleed > canvasWidth + .001f ||
                                             top + run.height + bleed > canvasHeight + .001f)
                                             fail(PdfFailureCode.CONTENT_OVERFLOW, "An inline rectangle exceeds its physical page or frame")
                                         command("BMC", COSName.ARTIFACT)
-                                        paint(listOf(PositionedRectangle(x, top, run.width, run.height, null, stroke)),
+                                        paint(listOf(PositionedRectangle(x, top, run.width, run.height, run.fill, stroke)),
                                             canvasHeight, canvasWidth, originX, originTop)
                                         command("EMC")
                                         continue

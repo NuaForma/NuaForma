@@ -4821,7 +4821,15 @@ internal class NativeDocxReader(
                             images.isEmpty() && paragraph.runs.all { run -> run is PdfTextRun } && paragraph.contents == null &&
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
                         val placedBoxes = boxes.mapNotNull { drawing ->
-                            if (fields && root.name.localPart == "ftr" && WordFooterShapeGroup.matches(drawing)) {
+                            if (!fields && WordBodyRectangleGroup.matches(drawing)) {
+                                source.current = drawing
+                                check(bodyOwner != null && frames.size == 1 && paragraph.format.textDirection == null &&
+                                    paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty(),
+                                    "A rectangular drawing group requires one ordinary body paragraph")
+                                WordBodyRectangleGroup.read(drawing, page, themeColors, requireNotNull(bodyOwner)) { node, message ->
+                                    source.current = node; reject(message)
+                                }
+                            } else if (fields && root.name.localPart == "ftr" && WordFooterShapeGroup.matches(drawing)) {
                                 source.current = drawing
                                 check(index == 0 && frames.size == 1 && images.isEmpty() && paragraph.format.textDirection == null &&
                                     paragraph.format.leftIndent == 0f && paragraph.format.firstLineIndent == 0f &&

@@ -13,6 +13,7 @@ import javax.xml.namespace.QName
 internal class WordMarkupCompatibility(private val context: GenerationContext) {
     private val compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
     private val settings = QName("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "settings")
+    private val document = QName(settings.namespaceURI, "document")
     private val header = QName(settings.namespaceURI, "hdr")
     private val footer = QName(settings.namespaceURI, "ftr")
     // The WPS namespace is matched as a literal QName. No connection is opened.
@@ -87,6 +88,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     }
                     val group = branch.elements().singleOrNull()
                     val printGroup = when (story) {
+                        document -> namespaces == listOf(WordBodyRectangleGroup.namespace) && group?.let(WordBodyRectangleGroup::matches) == true
                         header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let(WordHeaderDrawingGroup::matches) == true
                         footer -> namespaces == listOf(WordFooterShapeGroup.namespace) && group?.let(WordFooterShapeGroup::matches) == true
                         else -> false

@@ -637,4 +637,6 @@ A fixed square-wrapped body picture can start within the space before its owning
 
 A low picture with top-and-bottom wrapping can stay on the page when the opening lines of its anchor paragraph fit above it. Qualified 12-point Calibri paragraphs in modern Word documents can use bounded interword space compression with justified, one-and-a-half line spacing.
 
+A fixed group of nonoverlapping rectangles in a single row can retain its fills, outlines and top-and-bottom wrapping as vector artwork in the PDF.
+
 In ordinary center- or right-aligned body lists with text only, the first line and its number or bullet move together.
