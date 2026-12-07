@@ -4014,6 +4014,8 @@ internal class NativeDocxReader(
                 visibleChildren.all { it.name.namespaceURI == wps && it.name.localPart in shapeChildren }, "Unsupported shape content")
             val nonvisual = one(shape, wps, "cNvSpPr")
             val passiveLocks = nonvisual.elements()
+            val implicitInlineTextRole = inline && nonvisual.attributes.isEmpty() && passiveLocks.isEmpty() &&
+                nonvisual.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
             val implicitTextRole = !inline && nonvisual.attributes.isEmpty() && passiveLocks.size <= 1 &&
                 nonvisual.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && passiveLocks.all { lock ->
                     lock.name == javax.xml.namespace.QName(drawing, "spLocks") && lock.elements().isEmpty() &&
@@ -4023,8 +4025,9 @@ internal class NativeDocxReader(
                                 value in setOf("0", "1", "false", "true")
                         }
                 }
-            check(plainBackdrop || implicitTextRole || nonvisual.attribute("", "txBox") in setOf("1", "true"), "Text frame required")
-            if (inline) check(nonvisual.attributes.size == 1 && nonvisual.elements().size <= 1 &&
+            check(plainBackdrop || implicitTextRole || implicitInlineTextRole || nonvisual.attribute("", "txBox") in setOf("1", "true"),
+                "Text frame required")
+            if (inline && !implicitInlineTextRole) check(nonvisual.attributes.size == 1 && nonvisual.elements().size <= 1 &&
                 nonvisual.elements().all { lock -> lock.name.namespaceURI == drawing && lock.name.localPart == "spLocks" &&
                     lock.elements().isEmpty() && lock.attributes.size == 1 &&
                     lock.attribute("", "noChangeArrowheads") in setOf("1", "true") }, "Unsupported nonvisual inline frame properties")
@@ -4129,6 +4132,21 @@ internal class NativeDocxReader(
             content?.let {
                 children(it, setOf("p"))
                 if (coverOverlay) NativeDocxBookmarks(context).omitTerminalFrameSelection(it, parsed.values)
+                if (inline && rotation == 0f && autoFit == null) {
+                    // The drawing's horizontal body mode controls layout in a fixed inline frame.
+                    for (paragraph in it.elements()) {
+                        val properties = paragraph.one("pPr") ?: continue
+                        val directions = properties.elements().filter { child -> child.name == QName(word, "textDirection") }
+                        if (directions.isEmpty()) continue
+                        source.current = directions.getOrNull(1) ?: directions.first()
+                        check(directions.size == 1, "Duplicate inline frame paragraph direction")
+                        val direction = directions.single()
+                        attributes(direction, setOf("val")); children(direction, emptySet())
+                        check(direction.value("val") == "btLr" && direction.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() },
+                            "Unsupported inline frame paragraph direction")
+                        properties.children.remove(direction)
+                    }
+                }
             }
             val strokes = props.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }
             check(strokes.size <= 1, "Duplicate shape border")
@@ -4250,8 +4268,9 @@ internal class NativeDocxReader(
                 check(!fields && rotation == 0f && autoFit == null && bodyProps.attribute("", "vertOverflow") == null,
                     "Inline text frames require fixed unrotated body geometry")
                 val inlineFrame = frame(0f, 0f, PdfBoxAnchor.PARAGRAPH)
+                val host = if (inlineHost.borders == PdfParagraphBorders()) inlineHost.copy(borders = null) else inlineHost
                 return inlineFrame.withVisibleTextOverflow(inlineFrame.verticalAlignment == PdfVerticalAlignment.TOP &&
-                    bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(inlineHost, exterior)
+                    bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(host, exterior)
             }
 
             val (savedLeft, horizontalPageAlignment) = horizontal(width)

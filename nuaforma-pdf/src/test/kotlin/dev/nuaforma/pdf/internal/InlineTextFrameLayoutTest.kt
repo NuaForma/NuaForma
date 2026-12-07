@@ -17,7 +17,8 @@ class InlineTextFrameLayoutTest {
 
     @Test
     fun `dedicated inline frames preserve alignment clearance and minimum height`() {
-        val positions = mapOf(PdfAlignment.LEFT to 38f, PdfAlignment.CENTER to 70.5f, PdfAlignment.RIGHT to 103f)
+        val positions = mapOf(PdfAlignment.LEFT to 38f, PdfAlignment.JUSTIFY to 38f,
+            PdfAlignment.CENTER to 70.5f, PdfAlignment.RIGHT to 103f)
         for ((alignment, left) in positions) {
             val format = PdfParagraphFormat(alignment = alignment, leftIndent = 10f, rightIndent = 12f, firstLineIndent = 5f)
             val padding = PdfMargins(4f, 5f, 6f, 3f)
@@ -37,7 +38,6 @@ class InlineTextFrameLayoutTest {
     fun `inline frames reject mismatched line policies and report the physical width limit`() {
         for (format in listOf(PdfParagraphFormat(exactLineHeight = 20f),
             PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT),
-            PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY),
             PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(.95f)))) {
             val host = paragraph(format)
             val error = assertThrows(PdfRenderException::class.java) {

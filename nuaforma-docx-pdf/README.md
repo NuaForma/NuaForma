@@ -620,3 +620,5 @@ A square-wrapped picture can repeat the anchor's wrap distances on the wrap elem
 A large square-wrapped picture on a dedicated first-page cover can retain its original size and be clipped at the physical paper edges. When the wrapping fills the entire body area, a following continuous section starts on the next page and uses its own page layout.
 
 A full-width square-wrapped picture in an otherwise empty two-paragraph footer reserves space for the picture and the following blank paragraph. An isolated transparent, empty vertical-text marker that fits entirely above the body can be omitted from the header.
+
+A fixed inline rectangle can carry text without an explicit text-box flag. Word places a rectangle alone on a justified line at the left edge. Its horizontal drawing mode determines text direction when Word saves a redundant vertical paragraph marker inside the rectangle.

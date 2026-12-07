@@ -234,6 +234,20 @@ class NativeTextFramePlacementTest {
         assertEquals(40f, frame.height)
         assertEquals(PdfAlignment.CENTER, frame.inlineParagraph?.format?.alignment)
         assertEquals(1.5f, frame.inlineParagraph?.format?.automaticLineSpacing?.multiple)
+        val implicit = read(body.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>"))
+        assertEquals(frame.paragraphs.single().runs, implicit.paragraphs.single().runs)
+        assertEquals(frame.inlineParagraph?.format, implicit.inlineParagraph?.format)
+        assertEquals(frame.width, implicit.width)
+        assertEquals(frame.height, implicit.height)
+        val noBorders = """<w:pBdr><w:top w:val="nil"/><w:bottom w:val="nil"/></w:pBdr>"""
+        assertNull(read(body.replace(hostGeometry, hostGeometry.replace("</w:pPr>", "$noBorders</w:pPr>"))).inlineParagraph?.borders)
+        val centered = body.replace("anchor=\"t\"", "anchor=\"ctr\"")
+        assertEquals(PdfVerticalAlignment.CENTER,
+            read(centered.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>")).verticalAlignment)
+        val direction = """<w:textDirection w:val="btLr"/>"""
+        val marked = inline.replaceFirst("<w:pPr>", "<w:pPr>$direction")
+        assertEquals(frame.paragraphs.single().runs, read(body.replace(inline, marked)).paragraphs.single().runs)
+        rejected(body.replace(inline, marked.replace(direction, direction + direction)), "Duplicate inline frame paragraph direction")
 
         val cases = listOf(
             inline.replace("<wp:inline>", "<wp:inline distT=\"1\">") to "Unsupported inline frame distances",
