@@ -129,7 +129,9 @@ internal object PageLayouter {
                             (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT || points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }))
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mixed Hebrew and LTR text is not qualified for logical extraction")
                     }
-                    if (label != null && !rtlList && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
+                    val alignedList = ordinaryBody && lineArea == null && format.textDirection == null &&
+                        block.runs.all { it is PdfTextRun }
+                    if (label != null && !rtlList && !alignedList && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "List body alignment is outside the qualified profile")
                     val markerText = label?.let { if (rtlList) rtlMarkerText(it) else it.value.text }
                     val marker = markerText?.let {
@@ -394,9 +396,14 @@ internal object PageLayouter {
                         val remaining = (availableWidth() - lineWidth).let { remaining ->
                             if (line.singleOrNull()?.vector is PdfHorizontalRuleRun) maxOf(0f, remaining) else remaining
                         }
+                        val alignmentOffset = when (format.alignment) {
+                            PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
+                            PdfAlignment.CENTER -> remaining / 2
+                            PdfAlignment.RIGHT -> remaining
+                        }
                         val prefix = markerText.orEmpty().length + if (markerText.isNullOrEmpty() || label.suffix == PdfListSuffix.NOTHING) 0 else 1
                         if (firstLine && label != null && !markerText.isNullOrEmpty() && !deferredListLabel) {
-                            val markerX = page.margins.left + area().left + markerLeft
+                            val markerX = page.margins.left + area().left + markerLeft + if (alignedList) alignmentOffset else 0f
                             val outline = label.markerOutline
                             elements += if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
                             else PositionedText(markerText, label.style, markerX, baseline, logicalOwner = block.semantics?.id,
@@ -405,11 +412,7 @@ internal object PageLayouter {
                                 background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
                                 physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
                         }
-                        var x = page.margins.left + lineLeft() + when (format.alignment) {
-                            PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
-                            PdfAlignment.CENTER -> remaining / 2
-                            PdfAlignment.RIGHT -> remaining
-                        }
+                        var x = page.margins.left + lineLeft() + alignmentOffset
                         val lastTab = line.indexOfLast { it.tab != null }
                         val firstContent = line.indices.firstOrNull { index ->
                             index > lastTab && line[index].lineBreak == null && line[index].text.any { it != ' ' }

@@ -628,3 +628,5 @@ A centered body picture with top-and-bottom wrapping includes a small saved righ
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.
 
 A centered top-and-bottom picture anchored to a body paragraph measures its vertical offset before the paragraph's leading space. Qualified margin-relative square pictures retain up to half a point of saved right and bottom wrap clearance.
+
+In ordinary center- or right-aligned body lists with text only, the first line and its number or bullet move together.

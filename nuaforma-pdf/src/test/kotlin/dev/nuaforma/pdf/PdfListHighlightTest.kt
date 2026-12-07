@@ -35,4 +35,21 @@ class PdfListHighlightTest {
             assertNull(items[1].background)
         }
     }
+
+    @Test
+    fun `centered and right aligned body lists move the number and text together`() {
+        val style = PdfTextStyle("regular", 10f)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val label = PdfListLabel(PdfListValue("list", 0, 1, "1."), style, tabStop = 40f)
+        for ((alignment, markerX) in listOf(PdfAlignment.LEFT to 35f, PdfAlignment.CENTER to 75f, PdfAlignment.RIGHT to 115f)) {
+            val paragraph = PdfParagraph(listOf(PdfTextRun("body", style)), listLabel = label,
+                format = PdfParagraphFormat(alignment = alignment, leftIndent = 30f, firstLineIndent = -15f))
+            val items = PageLayouter.layout(PdfDocument(page, listOf(paragraph)), measurer, ordinaryBody = true)
+                .elements.filterIsInstance<PositionedText>()
+            assertEquals(listOf("1.", "body"), items.map { it.text })
+            assertEquals(markerX, items.first().x, .001f)
+            assertEquals(markerX + 25f, items.last().x, .001f)
+        }
+    }
 }
