@@ -1615,6 +1615,9 @@ internal class NativeDocxReader(
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
                 .withMinimumLineStyle(if (splitTerminalMark || content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
+                .withPictureSpacingStyle(base.takeIf { topLevelBody && !fields && lineGrid == null &&
+                    direct?.one("spacing")?.value("line") != null && (geometry.automatic?.multiple ?: 1f) > 1f &&
+                    content.singleOrNull() is PdfImageRun }?.let(::textStyle))
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
                 .withBackground(geometry.background)
@@ -3727,7 +3730,14 @@ internal class NativeDocxReader(
             val rounding = if (geometry.attribute("", "prst") == "roundRect") {
                 WordFramePaint.roundedCornerScale(geometry) { origin, message -> source.current = origin; reject(message) }
             } else null
-            check(size.attributes == extent.attributes && (geometry.attribute("", "prst") == "rect" || rounding != null),
+            val firstSquareFrame = firstBodyParagraph && square != null && bodyOwner != null
+            val roundedExtent = firstSquareFrame && size.attributes.size == 2 && extent.attributes.size == 2 &&
+                listOf("cx", "cy").all { name ->
+                    val internal = size.attribute("", name)?.toDoubleOrNull()
+                    val external = extent.attribute("", name)?.toDoubleOrNull()
+                    internal != null && external != null && kotlin.math.abs(internal - external) <= 127.0
+                }
+            check((size.attributes == extent.attributes || roundedExtent) && (geometry.attribute("", "prst") == "rect" || rounding != null),
                 "Inconsistent frame geometry")
             if (outlinedRectangle) {
                 source.current = geometry
@@ -3800,7 +3810,9 @@ internal class NativeDocxReader(
                 source.current = element
                 WordAnchorMetadata.read(element, ::reject)
             }
-            if (relativeSizes.isNotEmpty()) {
+            val relativeSideWidth = firstSquareFrame && relativeSizes.singleOrNull()?.let { it.horizontal && it.reference == "margin" } == true &&
+                autoFit == null && rotation == 0f && one(anchor, wp, "positionH").attribute("", "relativeFrom") == "margin"
+            if (relativeSizes.isNotEmpty() && !relativeSideWidth) {
                 source.current = anchor
                 val positionH = one(anchor, wp, "positionH")
                 val positionV = one(anchor, wp, "positionV")
@@ -3888,6 +3900,10 @@ internal class NativeDocxReader(
             val leftWrap = square != null && bodyOwner != null && wrapLeft <= page.margins.left + .01f &&
                 wrapRight > page.margins.left + .01f && remainingRight > .01f
             val sideWrap = leftWrap || rightWrap
+            if (relativeSideWidth) {
+                source.current = anchor
+                check(sideWrap, "A relative-width side frame must reach a text-area margin")
+            }
             if (autoFit == PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && horizontalPageAlignment == null) {
                 val coordinate = one(anchor, wp, "positionH").elements().single()
                 source.current = coordinate
@@ -3917,7 +3933,7 @@ internal class NativeDocxReader(
             }
             val owner = bodyOwner?.takeIf { (reference == "paragraph" || fixedPageSideWrap) && !fields &&
                 (wrapped == null || sideWrap) && rotation == 0f &&
-                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && relativeSizes.isEmpty() }
+                autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && (relativeSizes.isEmpty() || relativeSideWidth) }
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
                 (reference == "page" || reference == "paragraph" && (firstBodyParagraph || wrapped != null || owner != null ||
                     firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
@@ -3955,7 +3971,8 @@ internal class NativeDocxReader(
                 val fullWidth = square != null && isolatedBodyFrame && forwardOwnerWrap && wrapLeft <= page.margins.left + .01f &&
                     wrapRight >= page.width - page.margins.right - .01f
                 val fitsHeight = autoFit == null || rightWrap && autoFit == PdfTextBoxAutoFit.HEIGHT
-                check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) && relativeSizes.isEmpty() &&
+                check(rotation == 0f && fitsHeight && (reference == "paragraph" || fixedPageSideWrap) &&
+                    (relativeSizes.isEmpty() || relativeSideWidth) &&
                     pageAlignment == null && exterior.top == 0f &&
                     maxOf(exterior.left, exterior.right, exterior.bottom) <= 3f && (fullWidth || sideWrap),
                     if (square != null) "Square-wrapped text frames must reach a text-area margin"

@@ -745,7 +745,8 @@ class PdfParagraph private constructor(
         val breakLongWords: Boolean = false, val background: PdfColor? = null,
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
-        val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null)
+        val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
+        val pictureSpacingStyle: PdfTextStyle? = null)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -767,6 +768,7 @@ class PdfParagraph private constructor(
     val spacing: PdfParagraphSpacing = decoration.spacing
     val pageOffset: PdfParagraphPageOffset? = decoration.pageOffset
     val minimumLineStyle: PdfTextStyle? = decoration.minimumLineStyle
+    val pictureSpacingStyle: PdfTextStyle? = decoration.pictureSpacingStyle
     val minimumLineHeight: Float? = decoration.minimumLineHeight
     val underlineTrailingSpaces: Boolean? = decoration.underlineTrailingSpaces
     val paragraphMarkStyle: PdfTextStyle? = decoration.paragraphMarkStyle
@@ -829,6 +831,9 @@ class PdfParagraph private constructor(
 
     /** Nonprinting font metrics can establish a minimum automatic line box without styling the text. */
     fun withMinimumLineStyle(style: PdfTextStyle?): PdfParagraph = withDecoration(decoration.copy(minimumLineStyle = style))
+
+    /** Use these text metrics to measure extra spacing after a standalone inline picture. */
+    fun withPictureSpacingStyle(style: PdfTextStyle?): PdfParagraph = withDecoration(decoration.copy(pictureSpacingStyle = style))
 
     fun copy(runs: List<PdfInline> = this.runs, spaceBefore: Float = this.spaceBefore, spaceAfter: Float = this.spaceAfter,
         format: PdfParagraphFormat = this.format, listLabel: PdfListLabel? = this.listLabel,

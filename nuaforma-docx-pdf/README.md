@@ -349,6 +349,8 @@ Fixed square-wrapped body frames can reach the left or right text margin. Two su
 
 The first body paragraph can own both page-positioned and paragraph-positioned side frames. An inline picture can keep its own full line when its painted bounds clear the side-frame exclusions.
 
+Fixed side frames owned by the first body paragraph can measure their width as a percentage of the text area. Horizontal alignment is resolved after sizing. Explicit automatic line spacing above single spacing for an ordinary standalone picture uses the paragraph's text style to measure the extra space.
+
 A fixed text-relative table at the right margin can share vertical space with these frames when their painted bounds are disjoint. The table's saved side clearance and the frame boundaries both constrain the available line width.
 
 The saved `spcFirstLastPara` switch is accepted in qualified fixed unrotated Word text boxes. Word's inline and anchored textbox exports preserve the same paragraph spacing for both switch values.

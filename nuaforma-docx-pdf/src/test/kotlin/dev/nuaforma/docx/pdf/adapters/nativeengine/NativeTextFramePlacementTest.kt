@@ -37,6 +37,23 @@ class NativeTextFramePlacementTest {
         assertEquals(part, error.part)
     }
 
+    @Test
+    fun `a fixed first-page side frame measures its percentage width from the text margins`() {
+        val relative = """<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH>"""
+        val anchored = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")
+            .replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>0</wp:posOffset>")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2286000" cy="508076"/>""")
+            .replace("</wp:anchor>", "$relative</wp:anchor>")
+        val xml = document.replace(floating, anchored)
+        val model = readModel(xml)
+        val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(.4f * (model.page.width - model.page.margins.left - model.page.margins.right), box.width, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, box.anchor)
+        assertNotNull(box.anchorParagraphId)
+        rejected(xml.replace("508076", "509000"), "Inconsistent frame geometry")
+    }
+
     private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {
         val attributes = document.substringAfter("<w:document").substringBefore(">")
         val parts = source.toMutableMap()

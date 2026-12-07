@@ -867,9 +867,12 @@ internal object PageLayouter {
             // An unprinted paragraph mark supplies a minimum box, not extra descent below a taller image.
             val fontHeight = fontBaseline + (minimum?.naturalDescent ?: 0f)
             val naturalHeight = maxOf(baseline, fontHeight)
-            // Unpainted tabs place the picture horizontally. Extra line spacing still uses the font's line height.
-            val spaced = if (tabbedPictureFont != null && multiple >= 1f)
-                naturalHeight + (multiple - 1f) * fontHeight else naturalHeight * multiple
+            val spacingMetrics = p.pictureSpacingStyle.takeIf { imagesOnly }?.let { measurer.measure("", it) }
+            val spacingHeight = spacingMetrics?.let { it.naturalAscent + it.naturalDescent + it.lineGap }
+                ?: fontHeight.takeIf { tabbedPictureFont != null }
+            // Extra spacing can follow the text line height while the picture retains its full height.
+            val spaced = if (spacingHeight != null && multiple >= 1f)
+                naturalHeight + (multiple - 1f) * spacingHeight else naturalHeight * multiple
             val height = maxOf(spaced, minimumHeight ?: 0f)
             checkAutomaticHeight(height, naturalHeight)
             return height to (baseline + if (minimumHeight != null) height - naturalHeight else 0f)

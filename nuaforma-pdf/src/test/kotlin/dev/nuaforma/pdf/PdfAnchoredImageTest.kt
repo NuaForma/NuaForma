@@ -171,6 +171,17 @@ class PdfAnchoredImageTest {
         assertEquals("An inline picture must clear its owning paragraph's side frames", overlap.message)
     }
 
+    @Test fun `standalone picture spacing adds text leading without stretching the image line`() {
+        val picture = PdfParagraph(listOf(PdfImageRun(image())), 0f, 0f,
+            PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1.5f)))
+        val following = paragraph("Following")
+        val original = layout(listOf(picture, following)).single().elements
+        val styled = layout(listOf(picture.withPictureSpacingStyle(style), following)).single().elements
+        assertEquals(original.filterIsInstance<PositionedImage>(), styled.filterIsInstance<PositionedImage>())
+        assertEquals(15f, original.filterIsInstance<PositionedText>().single().baseline -
+            styled.filterIsInstance<PositionedText>().single().baseline, .001f)
+    }
+
     @Test fun `tight side flow uses a continuation region only for words that fit`() {
         fun positioned(text: String, rightClearance: Float): List<PositionedText> {
             val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),
