@@ -188,6 +188,7 @@ internal class NativeDocxReader(
         val automaticHyphenationSource = parsed["word/settings.xml"]?.elements()?.firstOrNull {
             it.name.namespaceURI == word && it.name.localPart == "autoHyphenation"
         }
+        val savedFooterFrames = WordSavedFooterFrames(context).normalize(parsed)
         val formatting = WordSettingsMetadata(context).normalize(parsed) { name, node ->
             source.current = node
             source.failure("Unsupported Word document settings", name)
@@ -3229,6 +3230,7 @@ internal class NativeDocxReader(
                 if (shape.attribute("", "stroked") == "f") null else PdfBorder(points(shape.attribute("", "strokeweight")), color(shape.attribute("", "strokecolor")?.removePrefix("#") ?: reject("Explicit frame border required"))),
                 when (css["v-text-anchor"]) { "top" -> PdfVerticalAlignment.TOP; "middle" -> PdfVerticalAlignment.CENTER; "bottom" -> PdfVerticalAlignment.BOTTOM; else -> reject("Unsupported frame vertical alignment") },
                 if (wrapNode == null) PdfBoxWrap.NONE else PdfBoxWrap.TOP_BOTTOM)
+                .let { frame -> savedFooterFrames[pict]?.let(frame::withDrawingOrder) ?: frame }
         }
 
         fun readDrawingBox(node: XmlElement, partRelations: Map<String, String>, fields: Boolean = false,

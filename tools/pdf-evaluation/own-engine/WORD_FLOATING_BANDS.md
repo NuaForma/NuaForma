@@ -70,3 +70,14 @@ case preserves that placement when the group fits on the same page.
 Word and native PDF/A-3b controls differed by at most 0.08 pt vertically
 at the measured markers. An exclusion that would reach above the
 paragraph anchor remains outside this qualification for spaced owners.
+
+The native adapter qualifies Word's canonical rectangular VML text box
+when the complete page-relative object sits below the body on every
+candidate page. It retains the footer text, padding and foreground
+order. Wrap metadata on that object has no effect on body indentation.
+
+The original and equivalent rectangular Word variants matched on all 30
+pages of the qualification source. A separate one-page Word and native
+PDF/A-3b control matched each renderer's ordinary rectangle pixel for
+pixel. The measured footer text position differed by 0.10 pt between
+renderers.

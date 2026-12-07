@@ -1,0 +1,69 @@
+package dev.nuaforma.docx.pdf.adapters.nativeengine
+
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import dev.nuaforma.pdf.PdfDrawingLayer
+import dev.nuaforma.pdf.PdfDrawingOrder
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class WordSavedFooterFramesTest {
+    private val context = GenerationContext()
+    private val xml = ConversionXml(context)
+    private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private val footerPath = "word/footer1.xml"
+
+    private fun parts(top: String = "807pt", target: String = "Footer", path: String = footerPath,
+        shapePath: String = "m,l,21600r21600,l21600,xe"): Map<String, XmlElement> {
+        val footer = xml.read("""
+            <w:ftr xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml"
+                xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word"
+                xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+              <w:p><w:r><w:pict w14:anchorId="AB123456">
+                <v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="$shapePath">
+                  <v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/>
+                </v:shapetype>
+                <v:shape id="Footer" type="#_x0000_t202" filled="f" stroked="f" o:allowincell="f"
+                    style="position:absolute;margin-left:0;margin-top:$top;width:595.3pt;height:19.9pt;z-index:251657216;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;v-text-anchor:bottom">
+                  <v:textbox style="mso-next-textbox:#$target" inset=",0,,0"><w:txbxContent>
+                    <w:p><w:r><w:t>VISIBLE_FOOTER</w:t></w:r></w:p>
+                  </w:txbxContent></v:textbox>
+                  <w10:wrap anchorx="page" anchory="page"/>
+                </v:shape>
+              </w:pict></w:r></w:p>
+            </w:ftr>
+            """.trimIndent().toByteArray())
+        val main = xml.read("""<w:document xmlns:w="$word"><w:body><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
+            <w:pgMar w:bottom="1440"/></w:sectPr></w:body></w:document>""".trimIndent().toByteArray())
+        val settings = xml.read("""<w:settings xmlns:w="$word"><w:compat><w:doNotSuppressIndentation/></w:compat></w:settings>""".toByteArray())
+        return mapOf(path to footer, "word/document.xml" to main, "word/settings.xml" to settings)
+    }
+
+    private fun checkWrapSetting(parts: Map<String, XmlElement>) = WordSettingsMetadata(context).normalize(parts) { part, _ ->
+        throw NativeDocxReadException("An active compatibility setting requires qualification", part)
+    }
+
+    @Test fun `canonical footer frame retains text padding and layer without affecting body wrapping`() {
+        val source = parts()
+        assertThrows(NativeDocxReadException::class.java) { checkWrapSetting(source) }
+        val fresh = parts()
+        val decoded = WordSavedFooterFrames(context).normalize(fresh).entries.single()
+        assertEquals(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 251657216), decoded.value)
+        val frame = decoded.key.elements().single()
+        assertEquals("rect", frame.name.localPart)
+        val box = frame.elements().single()
+        assertEquals("7.2pt,0pt,7.2pt,0pt", box.attribute("", "inset"))
+        assertEquals("VISIBLE_FOOTER", (box.descendants().single { it.name.localPart == "t" }.children.single() as XmlText).text)
+        assertDoesNotThrow { checkWrapSetting(fresh) }
+    }
+
+    @Test fun `frames intruding into body or pointing to another frame are retained for diagnosis`() {
+        for (invalid in listOf(parts(top = "740pt"), parts(target = "Other"), parts(path = "word/header1.xml"),
+            parts(shapePath = "m,0,l,10000,10000,e"))) {
+            assertTrue(WordSavedFooterFrames(context).normalize(invalid).isEmpty())
+            assertThrows(NativeDocxReadException::class.java) { checkWrapSetting(invalid) }
+        }
+    }
+}
