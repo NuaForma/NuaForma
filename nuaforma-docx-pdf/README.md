@@ -237,6 +237,8 @@ Unrotated DrawingML text boxes can use Word shape autofit. Wrapped text adjusts 
 
 A narrow profile admits direction properties on ordinary nonprinting header tabs and paragraph marks when the ordinary and complex-script faces and sizes match. The check runs after template evaluation. Visible text still follows the native script and direction checks.
 
+Ordinary modern Word body and table-cell paragraphs use the visible runs to measure automatic or minimum line spacing. Empty paragraphs and soft line breaks retain their paragraph-mark metrics.
+
 A foreground frame measured from the physical page can use solid strokes or the two Word medium-gap compound styles with a common color and nominal width.
 
 A qualified page-relative text box can align to the left, center or right and to the top, center or bottom of the physical page. A fixed unrotated DrawingML text box can omit its horizontal text direction, zero text rotation, or top alignment. Alignment uses the finished frame size. A stroke on an expressly aligned page edge follows the physical page crop.

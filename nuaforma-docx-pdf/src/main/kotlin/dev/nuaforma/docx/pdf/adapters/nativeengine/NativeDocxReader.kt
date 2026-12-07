@@ -1367,13 +1367,19 @@ internal class NativeDocxReader(
             val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
                 runs.isEmpty() || alignedTabSpacer) }?.let(::textStyle)
             val firstText = runs.firstOrNull() as? PdfTextRun
-            // A same-size paragraph mark does not mix its font metrics into ordinary single-face body text.
-            val usesPrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
+            // Ordinary modern text measures the printed runs, including inside table cells.
+            val usesModernPrintedMetrics = modernTableAlignment && !complexText && !fields && currentNoteKind == null &&
+                geometry.direction == null && (geometry.automatic != null || geometry.minimum != null) && listEntry == null &&
+                (topLevelBody || bodyCell) && markStyle?.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
+                runs.all { it is PdfTextRun && it.navigation == null && it.style.baselineShift == 0f && it.style.runBorder == null } &&
+                runs.any { it is PdfTextRun && it.text.isNotBlank() }
+            // A same-size paragraph mark also leaves ordinary single-face legacy body text alone.
+            val usesSameSizePrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
                 geometry.direction == null && geometry.automatic != null && geometry.minimum == null && firstText != null &&
                 markStyle?.size == firstText.style.size && markStyle.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
                 runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
                     it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
-            val minimumMarkStyle = markStyle.takeUnless { usesPrintedMetrics }
+            val minimumMarkStyle = markStyle.takeUnless { usesModernPrintedMetrics || usesSameSizePrintedMetrics }
             val printedRuns = if (runs.isEmpty() || alignedTabSpacer) listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) else runs
             val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
                 geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&

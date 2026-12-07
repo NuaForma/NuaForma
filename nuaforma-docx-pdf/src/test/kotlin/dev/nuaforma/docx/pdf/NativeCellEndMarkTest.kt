@@ -50,6 +50,15 @@ class NativeCellEndMarkTest {
     }
 
     @Test
+    fun `modern table cells take line height from visible runs and retain large blank marks`() {
+        val ordinary = markers(mark = 22, populated = true, modern = true)
+        val large = markers(mark = 72, populated = true, modern = true)
+        assertEquals(ordinary, large)
+        val blank = markers(mark = 72, modern = true)
+        assertTrue(distance(blank) - distance(ordinary) > 20f)
+    }
+
+    @Test
     fun `invalid original cell mark toggles are diagnosed on the cell property`() {
         val support = NativeWordFeatureSupport(temporary)
         for (invalid in listOf("""<w:hideMark val="1"/>""", """<w:hideMark w:val="unknown"/>""",
@@ -147,10 +156,17 @@ class NativeCellEndMarkTest {
         markers.getValue("AFTER_CELL").y - markers.getValue("BEFORE_CELL").y
 
     private fun markers(mark: Int, toggle: String = "", populated: Boolean = false, rowFloor: Int? = null,
-        precedingText: Boolean = false, markerSpacing: Int = 0): Map<String, NativeWordFeatureSupport.Position> {
+        precedingText: Boolean = false, markerSpacing: Int = 0, modern: Boolean = false): Map<String, NativeWordFeatureSupport.Position> {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
         parts[part] = fixture(parts.getValue(part).decodeToString(), toggle, mark, populated, rowFloor, precedingText, markerSpacing).toByteArray()
+        if (modern) {
+            val settings = "word/settings.xml"
+            parts[settings] = parts.getValue(settings).decodeToString().replace(
+                "</w:settings>",
+                """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""",
+            ).toByteArray()
+        }
         return Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { pdf ->
             assertEquals(1, pdf.numberOfPages)
             support.positions(pdf, Regex("BEFORE_CELL|AFTER_CELL|CELL_TEXT|FIRST_TEXT"))
