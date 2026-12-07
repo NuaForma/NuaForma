@@ -48,3 +48,14 @@ half-transparent variants. The rendered ink dimensions differed by
 at most 0.47 pt. Measured edge positions differed by at most 3.77 pt
 along the text axis and 0.96 pt across it. Each renderer retained its
 own body positions with and without the watermark.
+
+The adapter also recognizes the straight text shape that NuaForma
+inserts into an existing DOCX header. It preserves the chosen color and
+rotation. A completely transparent watermark adds no image and needs no
+watermark font. The current import profile qualifies single-line
+printable Latin text.
+
+PDF/A-3b controls used a pink quarter turn, a teal diagonal and an
+invisible mark. Relative to Word, visible ink dimensions differed by
+at most 0.33 pt and edge positions by at most 5.75 pt. The invisible
+variant matched its plain control pixel for pixel in both renderers.

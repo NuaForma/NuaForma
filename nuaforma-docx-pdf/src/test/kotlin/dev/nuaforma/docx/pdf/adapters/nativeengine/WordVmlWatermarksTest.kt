@@ -1,6 +1,13 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
+import dev.nuaforma.contracts.DocumentFormat
+import dev.nuaforma.contracts.FormatRequest
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.contracts.GenerationOptions
+import dev.nuaforma.contracts.GenerationRequest
+import dev.nuaforma.contracts.GenerationRequirements
+import dev.nuaforma.contracts.TextWatermark
+import dev.nuaforma.docx.DocxProvider
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfDrawingLayer
@@ -17,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.Font
+import java.io.ByteArrayOutputStream
 
 class WordVmlWatermarksTest {
     private val parts = PdfFixture.unzip(resource("/floating-drawings/control/a4/source.docx"))
@@ -58,6 +66,41 @@ class WordVmlWatermarksTest {
             val error = assertThrows(NativeDocxReadException::class.java) { reader().read(source(markup), inspectImages = true) }
             assertEquals("word/header1.xml", error.part)
         }
+    }
+
+    @Test
+    fun `a generated Word watermark in an existing header keeps its tint and rotation`() {
+        val marked = generated(TextWatermark("REVIEW", "#C02040", .6, 90.0))
+        val mark = reader().read(marked, { _, _, _ -> Font.createFont(Font.TRUETYPE_FONT, font.inputStream()) })
+        val bytes = PdfEngine().render(mark, listOf(PdfFont("regular", font)))
+        Loader.loadPDF(bytes).use { pdf ->
+            assertEquals("VISIBLE_BODY", PDFTextStripper().getText(pdf).trim())
+            val image = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+            val color = 0xd9798c
+            val painted = (0 until image.width).flatMap { x ->
+                (0 until image.height).mapNotNull { y ->
+                    (x to y).takeIf { image.getRGB(x, y) and 0xffffff == color }
+                }
+            }
+            assertTrue(painted.isNotEmpty())
+            assertTrue(painted.maxOf { it.second } - painted.minOf { it.second } >
+                3 * (painted.maxOf { it.first } - painted.minOf { it.first }))
+        }
+    }
+
+    @Test
+    fun `a fully transparent generated Word watermark needs no font and adds no image`() {
+        val marked = generated(TextWatermark("REVIEW", "#C02040", 0.0, 90.0))
+        val model = reader().read(marked, { _, _, _ -> error("An invisible mark must not request its font") })
+        val header = requireNotNull(model.flow?.header)
+        assertTrue(header.blocks.filterIsInstance<PdfParagraph>().all { it.anchoredImages.isEmpty() })
+    }
+
+    private fun generated(watermark: TextWatermark): ByteArray = ByteArrayOutputStream().use { output ->
+        val format = FormatRequest(DocumentFormat.DOCX)
+        val requirements = GenerationRequirements(format, format, GenerationOptions(watermark))
+        DocxProvider().generate(GenerationRequest(source("").inputStream(), requirements), output, GenerationContext())
+        output.toByteArray()
     }
 
     private fun reader() = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }

@@ -3826,7 +3826,7 @@ internal class NativeDocxReader(
                                 paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture)
                         }
-                        val headerMarks = marks.map {
+                        val headerMarks = marks.mapNotNull {
                             source.current = it
                             watermarks.read(it, page) { node, message -> source.current = node; reject(message) }
                         }
