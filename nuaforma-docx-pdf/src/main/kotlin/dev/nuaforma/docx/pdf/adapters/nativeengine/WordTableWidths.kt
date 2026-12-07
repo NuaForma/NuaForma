@@ -331,6 +331,12 @@ internal object WordTableWidths {
                 allowVerticalContinuations = allowVerticalContinuations)
         }
 
+    fun centeredHeadingPhysicalWidths(rows: List<XmlElement>): List<Float>? {
+        val detail = rows.getOrNull(1) ?: return null
+        val widths = physicalRowWidths(detail, 2)?.map { it / 20f } ?: return null
+        return widths.takeIf { it.all { width -> width >= 1f } && matchesTwoColumnsWithFullHeading(rows, it) }
+    }
+
     fun matchesTwoColumnsWithFullHeading(rows: List<XmlElement>, widths: List<Float>): Boolean {
         if (widths.size != 2 || rows.size < 2) return false
         val firstCells = rows.first().elements().filter { it.name == QName(word, "tc") }

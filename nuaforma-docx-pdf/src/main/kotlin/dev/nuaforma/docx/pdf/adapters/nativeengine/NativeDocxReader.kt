@@ -1996,7 +1996,20 @@ internal class NativeDocxReader(
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)
             } else null
-            val widths = explicitRows ?: savedWidths
+            val directHorizontalRule = properties.one("tblBorders")?.elements()?.singleOrNull()
+            val centeredPhysicalWidths = if (savedWidths.size == 2 && automaticLayout && !naturalWidths &&
+                modernTableAlignment && depth == 0 && !fields && position == null && headerCount == 0 &&
+                alignment == PdfTableAlignment.CENTER && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                directHorizontalRule?.name == javax.xml.namespace.QName(word, "insideH") &&
+                directHorizontalRule.value("val") in setOf("none", "nil") && regions.supportsHorizontalSpans() &&
+                !WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, savedWidths))
+                WordTableWidths.centeredHeadingPhysicalWidths(rowNodes)
+            else null
+            val sectionWidth = page.width - page.margins.left - page.margins.right
+            // Word can save the already fitted grid of a centered table whose point preferences exceed the section.
+            val centeredSavedFit = centeredPhysicalWidths?.let { it.sum() > sectionWidth } == true &&
+                sectionWidth - savedWidths.sum() in 0f..1f
+            val widths = explicitRows ?: centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
 
             fun dimension(node: XmlElement): Float {
                 attributes(node, setOf("w", "type"))
@@ -2152,7 +2165,9 @@ internal class NativeDocxReader(
                     outline.width == .5f && marginSides.all { tableBorders[it] == outline } &&
                         tableBorders["insideV"] in setOf(null, outline)
                 } == true && regions.supportsHorizontalSpans() && rowNodes.none { it.one("tblPrEx") != null } &&
-                WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths)
+                (centeredSavedFit || WordTableWidths.matchesTwoColumnsWithFullHeading(rowNodes, widths))
+            check(centeredPhysicalWidths == null || centeredMergedEdges,
+                "Centered table column preferences require a qualified merged outline")
             val bottomOnly = sparseBorders && tableBorders["bottom"] != null &&
                 tableBorders.entries.none { (side, stroke) -> side != "bottom" && stroke != null }
             val bandCells = rowNodes.singleOrNull()?.elements()?.filter { it.name.localPart == "tc" }.orEmpty()
@@ -2402,6 +2417,10 @@ internal class NativeDocxReader(
                     tableBorders["insideH"] == null && tableBorders["insideV"] == null
             }
 
+            val repeatedSingleColumnOutline = uniformTableOutline != null && depth == 0 && !fields &&
+                !automaticLayout && modernTableAlignment && position == null && !regions.active &&
+                alignment == PdfTableAlignment.LEFT && widths.size == 1 && savedFixedWidths
+
             fun tableCellEdges(rowIndex: Int, column: Int, span: Int): PdfCellBorders = PdfCellBorders(
                 sparseStrokes[if (rowIndex == 0) "top" else "insideH"],
                 sparseStrokes[if (column + span == widths.size) "right" else "insideV"],
@@ -2614,6 +2633,18 @@ internal class NativeDocxReader(
                                     (edge.name.localPart == "top" && edge.value("val") == "single" ||
                                         edge.name.localPart == "bottom" && edge.value("val") == "nil")
                                 }
+                            val redundantOutline = repeatedSingleColumnOutline && direct != null &&
+                                edgePolicies.size == 1 && declaredCellBorders?.let { edges ->
+                                    direct.elements().all { edge ->
+                                        edge.value("val") == "single" && when (edge.name.localPart) {
+                                            "top" -> rowIndex == 0 && edges.top?.border == uniformTableOutline
+                                            "bottom" -> rowIndex == rowNodes.lastIndex && edges.bottom?.border == uniformTableOutline
+                                            "left" -> edges.left?.border == uniformTableOutline
+                                            "right" -> edges.right?.border == uniformTableOutline
+                                            else -> false
+                                        }
+                                    }
+                                } == true
                             val independentStroke = (directCellEdgeGrid || dashedTable) && direct != null &&
                                 edgePolicies.size == 1 && edgePolicies.single() === direct &&
                                 direct.elements().all { edge ->
@@ -2648,7 +2679,7 @@ internal class NativeDocxReader(
                                 } == true
                             check(uniformMergedCell || centeredCellEdges || legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
                                 cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
-                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke ||
+                                (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || redundantOutline ||
                                     (legacyOutlineGrid || cp.one("gridSpan") == null) && declaredCellBorders == null),
                                 "Independent table edges with merged, nested or custom-bordered cells are not qualified")
                             val inherited = tableCellEdges(rowIndex, column, span)
@@ -2688,6 +2719,7 @@ internal class NativeDocxReader(
                         } ?: PdfVerticalAlignment.TOP
                         val cellWidth = cp.one("tcW")
                         var preferredCellWidth = if (automaticLayout) preferredWidth(cellWidth) else null
+                        if (centeredSavedFit) preferredCellWidth = PdfPreferredWidth.points(widths.subList(column, column + span).sum())
                         var keepContentUnbroken = false
                         val protectPreferredWidth = cp.one("noWrap")?.let { node ->
                             val enabled = WordTableWidths.cellToggle(node) { origin, message -> source.current = origin; reject(message) }

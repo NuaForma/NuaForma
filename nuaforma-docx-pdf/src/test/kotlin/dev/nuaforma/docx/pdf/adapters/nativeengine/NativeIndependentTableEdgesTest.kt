@@ -13,8 +13,12 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NativeIndependentTableEdgesTest {
-    private fun readTable(table: String, mode: Int): PdfTable {
+    private fun readTable(table: String, mode: Int, tableStyle: String = ""): PdfTable {
         val parts = PdfFixture.parts()
+        if (tableStyle.isNotEmpty()) {
+            val styles = "word/styles.xml"
+            parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", "$tableStyle</w:styles>").toByteArray()
+        }
         val settings = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/>
             </w:compat></w:settings>"""
@@ -288,6 +292,64 @@ class NativeIndependentTableEdgesTest {
         assertThrows(NativeDocxReadException::class.java) {
             readTable(fixture.replace("""w:tcW w:w="1900"""", """w:tcW w:w="1902""""), mode = 15)
         }
+    }
+
+    @Test
+    fun `centered merged heading may use coherent physical preferences above a stale saved grid`() {
+        val margin = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right", "insideH").joinToString("", transform = ::simpleBorder)
+        val inherited = """<w:style w:type="table" w:styleId="Outline"><w:tblPr>
+            <w:tblBorders>$outline</w:tblBorders><w:tblCellMar>$margin</w:tblCellMar></w:tblPr></w:style>"""
+        val top = simpleBorder("top").replace("""sz="4"""", """sz="6"""")
+        fun cell(width: Int, shape: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$shape<w:tcBorders>$top</w:tcBorders></w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val heading = cell(3900, """<w:gridSpan w:val="2"/>""")
+        val detail = cell(2000) + cell(1900)
+        val fixture = """<w:tbl><w:tblPr><w:tblStyle w:val="Outline"/><w:tblW w:w="0" w:type="auto"/><w:jc w:val="center"/>
+            <w:tblBorders>${absentBorder("insideH")}</w:tblBorders></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1900"/><w:gridCol w:w="1800"/></w:tblGrid>
+            <w:tr>$heading</w:tr><w:tr>$detail</w:tr><w:tr>$detail</w:tr></w:tbl>"""
+        val table = readTable(fixture, mode = 15, tableStyle = inherited)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        assertEquals(listOf(100f, 95f), table.columnWidths)
+        assertEquals(.75f, table.rows.first().cells.single().borders?.top?.border?.width)
+        val fittedSource = fixture.replace(heading, cell(9800, """<w:gridSpan w:val="2"/>"""))
+            .replace(detail, cell(4000) + cell(5800))
+            .replace("""<w:gridCol w:w="1900"/><w:gridCol w:w="1800"/>""",
+                """<w:gridCol w:w="3620"/><w:gridCol w:w="5730"/>""")
+        val fitted = readTable(fittedSource, mode = 15, tableStyle = inherited)
+        assertEquals(listOf(181f, 286.5f), fitted.columnWidths)
+        assertEquals(467.5f, fitted.preferredWidth?.points)
+        assertEquals(listOf(181f, 286.5f), fitted.rows[1].cells.map { it.preferredWidth?.points })
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(fixture.replaceFirst(detail, cell(2000) + cell(1898)), mode = 15, tableStyle = inherited)
+        }
+    }
+
+    @Test
+    fun `a fixed single column accepts repeated matching outer edges without inner rules`() {
+        val margins = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right").joinToString("", transform = ::simpleBorder)
+        val sides = simpleBorder("left") + simpleBorder("right")
+        val top = simpleBorder("top")
+        fun row(edges: String) = """<w:tr><w:tc><w:tcPr><w:tcBorders>$edges</w:tcBorders></w:tcPr>
+            <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc></w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="3900" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblBorders>$outline${absentBorder("insideH")}${absentBorder("insideV")}</w:tblBorders>
+            <w:tblCellMar>$margins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3900"/></w:tblGrid>
+            ${row(top + sides)}${row(sides)}${row(sides)}</w:tbl>"""
+        val table = readTable(source, mode = 15)
+        assertEquals(listOf(195f), table.columnWidths)
+        assertEquals(.5f, table.rows.first().cells.single().borders?.top?.border?.width)
+        assertNull(table.rows[1].cells.single().borders?.top)
+        assertNull(table.rows[1].cells.single().borders?.bottom)
+        assertEquals(.5f, table.rows.last().cells.single().borders?.bottom?.border?.width)
+        for (invalid in listOf(
+            source.replace(row(sides), row(top + sides)),
+            source.replace(row(sides), row(sides.replace("000000", "0000FF"))),
+        )) assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
     }
 
     @Test
