@@ -289,7 +289,7 @@ Isolated fixed unrotated footer frames can continue visible text below the nomin
 
 Numbered paragraph marks can retain their highlight on the label and supported separator.
 
-Validated absent or nil text-run borders leave normal text drawing unchanged.
+Validated absent or nil text-run borders leave normal text drawing unchanged. A border around ordinary spaces before visible text retains its box and width. A trailing box made entirely of spaces can disappear at a manual line break or paragraph end, as it does in Word.
 
 Embedded pictures with an explicitly invisible outline can retain a validated miter and empty arrow ends.
 

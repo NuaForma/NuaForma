@@ -364,7 +364,8 @@ internal object PageLayouter {
                         val shrinkTabbedSpaces = remaining < 0f && -remaining <= tabbedSpaceCompression() + .001f
                         val stretch = if (shrinkTabbedSpaces || justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
                             line.mapIndexed { index, fragment -> if (index > firstContent && index < lastContent &&
-                                fragment.text.all { it == ' ' }) fragment.text.length else 0 } else List(line.size) { 0 }
+                                fragment.style?.runBorder == null && fragment.text.all { it == ' ' }) fragment.text.length else 0 }
+                            else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
                         val extraPerSpace = if (spaceCount == 0) 0f else remaining / spaceCount
                         if (line.all { it.lineBreak != null }) {
@@ -1125,7 +1126,8 @@ internal object PageLayouter {
             it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
         }
         val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped) else null
-        for (run in shaped) {
+        val terminalBorderSpaces by lazy(LazyThreadSafetyMode.NONE) { terminalBorderedSpaces(shaped) }
+        for ((runIndex, run) in shaped.withIndex()) {
             if (run is PdfPageField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields require page-band resolution")
             if (run is PdfReferenceField || run is PdfSequenceField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "References require document-wide resolution")
             if (run is PdfNoteCall || run is PdfNoteLabel) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Notes require document-wide resolution")
@@ -1165,17 +1167,21 @@ internal object PageLayouter {
                 bidi, horizontalEastAsian)
             val border = run.style.runBorder
             if (border != null && run.text.isNotEmpty()) {
+                val blank = run.text.all { it == ' ' }
                 if (bidi || horizontalEastAsian || run.navigation != null || run.semantics != null ||
-                    run.text.isBlank() || softHyphen in run.text || run.style.baselineShift != 0f)
+                    run.text.isBlank() && !blank || blank && (run.style.underline || run.style.strikethrough || run.style.fontFeatures.active) ||
+                    softHyphen in run.text || run.style.baselineShift != 0f)
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Run borders require ordinary inline text")
-                val padding = border.gap + border.stroke.width
-                val metrics = measurer.measure(run.text, run.style)
+                val trailing = blank && terminalBorderSpaces[runIndex]
+                val style = if (trailing) run.style.withRunBorder(null).withBackground(null) else run.style
+                val padding = if (trailing) 0f else border.gap + border.stroke.width
+                val metrics = measurer.measure(if (trailing) "" else run.text, style)
                 if (!metrics.naturalAscent.isFinite() || !metrics.naturalDescent.isFinite())
                     throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Run borders require natural font metrics")
-                if (previousSpace != false) groups += mutableListOf<Fragment>()
-                groups.last() += Fragment(run.text, run.style, metrics.copy(width = metrics.width + 2f * padding),
+                if (previousSpace != blank) groups += mutableListOf<Fragment>()
+                groups.last() += Fragment(run.text, style, metrics.copy(width = metrics.width + 2f * padding),
                     paintOffset = padding, sourceStart = sourceOffset)
-                previousSpace = false
+                previousSpace = blank
                 sourceOffset += run.text.length
                 continue
             }
@@ -1224,6 +1230,21 @@ internal object PageLayouter {
         val first = groups.first().first()
         val style = requireNotNull(first.style).copy(underline = false).withStrikethrough(false).withBackground(null)
         return listOf(listOf(Fragment(" ", style, measurer.measure("", style))))
+    }
+
+    private fun terminalBorderedSpaces(runs: List<PdfInline>): java.util.BitSet {
+        val terminal = java.util.BitSet()
+        var visibleAfter = false
+        for (index in runs.indices.reversed()) {
+            checkCancellation()
+            when (val run = runs[index]) {
+                is PdfLineBreak, is PdfPageBreak -> visibleAfter = false
+                is PdfTextRun -> if (run.text.any { it != ' ' }) visibleAfter = true
+                    else if (!visibleAfter && run.style.runBorder != null) terminal.set(index)
+                else -> visibleAfter = true
+            }
+        }
+        return terminal
     }
 
     private fun automaticBreaks(group: List<Fragment>, measurer: TextMeasurer): MutableList<Fragment>? {

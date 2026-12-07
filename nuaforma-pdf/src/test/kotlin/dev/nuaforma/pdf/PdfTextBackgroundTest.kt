@@ -107,6 +107,42 @@ class PdfTextBackgroundTest {
     }
 
     @Test
+    fun `a bordered blank field keeps its stroke and advance before more text`() {
+        val page = PdfPage(200f, 150f, PdfMargins(20f, 20f, 20f, 20f))
+        val stroke = PdfBorder(.5f, PdfColor(0, 0, 0))
+        val space = PdfTextRun("    ", style.withRunBorder(PdfRunBorder(stroke, 0f)))
+        val plain = style.withBackground(null)
+        val block = PdfParagraph(listOf(PdfTextRun("A", plain), space, PdfTextRun("B", plain)),
+            format = PdfParagraphFormat(exactLineHeight = 18f))
+        val metrics = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 10f, 2f) }
+        val texts = PageLayouter.layout(PdfDocument(page, listOf(block)), metrics).elements.filterIsInstance<PositionedText>()
+        val blank = texts.single { it.style.runBorder != null }
+        val edge = requireNotNull(TextBackgrounds.border(blank, page.width, page.height))
+        assertEquals(stroke, edge.border)
+        assertEquals(20.5f, edge.width, .001f)
+        assertEquals(46f, texts.single { it.text == "B" }.x, .001f)
+    }
+
+    @Test
+    fun `bordered trailing spaces carry no paint or advance before a manual break or a paragraph end`() {
+        val page = PdfPage(200f, 150f, PdfMargins(20f, 20f, 20f, 20f))
+        val box = style.withRunBorder(PdfRunBorder(PdfBorder(.5f, PdfColor(0, 0, 0)), 0f))
+        val plain = style.withBackground(null)
+        val first = PdfTextRun("Before", plain)
+        val second = PdfTextRun("After", plain)
+        val lineBreak = PdfLineBreak(plain)
+        val blank = PdfTextRun("    ", box)
+        val metrics = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 10f, 2f) }
+        val format = PdfParagraphFormat(exactLineHeight = 18f)
+        fun layout(runs: List<PdfInline>) = PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = format))), metrics)
+            .elements.filterIsInstance<PositionedText>()
+        val actual = layout(listOf(first, blank, lineBreak, second, blank))
+        assertTrue(actual.none { it.background != null || it.style.runBorder != null })
+        assertEquals(layout(listOf(first, lineBreak, second)).filter { it.text.isNotBlank() },
+            actual.filter { it.text.isNotBlank() })
+    }
+
+    @Test
     fun `translated rectangles retain their baseline offset and reject each physical edge`() {
         val text = PositionedText("X", style, 10f, 20f, background = TextBackground(10f, 8f, 12f))
         val moved = FlowLayouter.translate(text, 5f, 7f) as PositionedText
