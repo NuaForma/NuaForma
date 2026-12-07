@@ -64,6 +64,21 @@ class PdfAutoTableWidthsTest {
         val shaded = consecutive.map { if (it is PdfTab) PdfTab(style.withBackground(PdfColor(219, 229, 241))) else it }
         assertEquals(twoTabs, PageLayouter.intrinsicWidths(PdfParagraph(shaded, format = justified), measurer))
     }
+
+    @Test
+    fun `automatic widths measure fields after leading tabs and blank prefixes`() {
+        val style = PdfTextStyle("regular", 10f)
+        val shaded = PdfTab(style.withBackground(PdfColor(219, 229, 241)))
+        val field = listOf(shaded, shaded, PdfTextRun("AB CD", style))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        for ((prefix, start) in listOf("" to 48f, " " to 48f, "      " to 72f)) {
+            val runs = if (prefix.isEmpty()) field else listOf(PdfTextRun(prefix, style)) + field
+            val sizes = PageLayouter.intrinsicWidths(PdfParagraph(runs, format = format), measurer)
+            assertEquals(start + 10f, sizes.minimum)
+            assertEquals(start + 25f, sizes.maximum)
+        }
+    }
+
     @Test
     fun `blank default tabs contribute intrinsic width only through the last shaded advance`() {
         val normal = PdfTab(PdfTextStyle("regular", 10f))

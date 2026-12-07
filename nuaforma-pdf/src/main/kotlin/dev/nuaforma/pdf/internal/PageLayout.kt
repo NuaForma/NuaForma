@@ -643,6 +643,19 @@ internal object PageLayouter {
                                 }
                             }
                             lineContainsAnchoredTab = lineContainsAnchoredTab || anchored
+                            if (start > fieldEdge + .001f && explicit == null && settings.stops.isEmpty() &&
+                                defaultTabHyphenation && format.textDirection == null && !block.eastAsianCharacterWrapping &&
+                                !block.explicitLineBreaksOnly && control.style.runBorder == null &&
+                                line.none { it.tab != null } && line.any { it.text.isNotBlank() } && following.any { it.text.isNotBlank() } &&
+                                following.all { it.style != null && it.navigation == null }) {
+                                // An overflowing default tab moves with the following text to the continuation line.
+                                val next = nextDefaultTab(format.leftIndent, settings.defaultInterval)
+                                if (next <= fieldEdge + .001f) {
+                                    flush()
+                                    cursor = lineLeft()
+                                    start = next
+                                }
+                            }
                             val unpaintedTrailingTab = !anchored && cursor <= fieldEdge + .001f &&
                                 leader == PdfTabLeader.NONE && control.navigation == null &&
                                 !control.style.underline && !control.style.strikethrough && control.style.background == null
@@ -1012,7 +1025,7 @@ internal object PageLayouter {
 
     private fun simpleInteriorTabWidths(paragraph: PdfParagraph, index: Int, measurer: TextMeasurer): IntrinsicWidths? {
         val runs = paragraph.runs
-        if (index !in 1 until runs.lastIndex || paragraph.eastAsianCharacterWrapping) return null
+        if (index >= runs.lastIndex || paragraph.eastAsianCharacterWrapping) return null
         val format = paragraph.format
         val left = format.leftIndent + format.firstLineIndent
         val settings = format.tabs ?: PdfTabSettings()
@@ -1026,11 +1039,11 @@ internal object PageLayouter {
         val tabField = suffix.takeWhile { it !is PdfLineBreak }
         val remainingLines = suffix.drop(tabField.size)
 
-        fun isPlainField(runs: List<PdfInline>): Boolean = runs.all {
+        fun isPlainField(runs: List<PdfInline>, requireText: Boolean = true): Boolean = runs.all {
             it is PdfTextRun && it.navigation == null && it.semantics == null && softHyphen !in it.text
-        } && runs.any { (it as PdfTextRun).text.isNotBlank() }
+        } && (!requireText || runs.any { (it as PdfTextRun).text.isNotBlank() })
 
-        if (!isPlainField(prefix) || !isPlainField(tabField) || remainingLines.isNotEmpty() &&
+        if (!isPlainField(prefix, requireText = false) || !isPlainField(tabField) || remainingLines.isNotEmpty() &&
             (format.leftIndent < 0f || !isPlainField(remainingLines.filterNot { it is PdfLineBreak }))) return null
 
         fun groups(runs: List<PdfInline>): List<List<Fragment>> =

@@ -1,5 +1,9 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.PageLayouter
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.apache.pdfbox.text.TextPosition
@@ -56,6 +60,28 @@ class PdfTabsTest {
         val block=p(listOf(PdfTab(style),PdfTab(style),PdfTextRun("Body",style)))
         Loader.loadPDF(PdfEngine().render(PdfDocument(page,listOf(block)),fonts)).use {pdf ->assertEquals(92f,positions(pdf).single {it.unicode=="B"}.xDirAdj,.02f)}
         assertEquals(2,block.runs.count {it is PdfTab})
+    }
+
+    @Test
+    fun `a default tab beyond the right edge moves with its text and paint`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val prefix = "M".repeat(20)
+        val shade = PdfColor(219, 229, 241)
+        val runs = listOf(PdfTextRun(prefix, style), PdfTab(style.withBackground(shade)), PdfTextRun("Field", style))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        for (alignment in listOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY)) {
+            val format = PdfParagraphFormat(alignment = alignment, exactLineHeight = 14f,
+                tabs = PdfTabSettings(defaultInterval = 24f))
+            val elements = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>()
+            assertEquals(listOf(prefix, "Field"), elements.filter { it.text.isNotBlank() }.map { it.text })
+            val tab = elements.single { it.background != null }
+            val field = elements.single { it.text == "Field" }
+            assertEquals(20f, tab.x, .001f)
+            assertEquals(44f, field.x, .001f)
+            assertEquals(tab.baseline, field.baseline, .001f)
+            assertEquals(14f, field.baseline - elements.first().baseline, .001f)
+        }
     }
 
     @Test
