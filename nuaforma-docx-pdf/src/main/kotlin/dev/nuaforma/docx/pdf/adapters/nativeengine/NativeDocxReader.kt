@@ -300,6 +300,13 @@ internal class NativeDocxReader(
         }
         val visibleBookmarks = originalBookmarks.filterNot { it.lowercase(java.util.Locale.ROOT) in discardedSetBookmarks }.toSet()
         val bookmarksByCase = visibleBookmarks.groupBy { it.lowercase(java.util.Locale.ROOT) }
+
+        fun bookmarkTarget(requested: String): String? {
+            if (requested in visibleBookmarks) return requested
+            val compatible = bookmarksByCase[requested.lowercase(java.util.Locale.ROOT)].orEmpty()
+            check(compatible.size <= 1, "Ambiguous case-insensitive bookmark destination")
+            return compatible.singleOrNull()
+        }
         val blockBoundaryTextRanges = mutableSetOf<String>()
         parsed.forEach { (name, root) -> activePart = name; blockBoundaryTextRanges += NativeDocxBookmarks(context).normalize(root, { source.current = it }, ::reject) }
         staticFields.index(parsed.values)
@@ -820,13 +827,19 @@ internal class NativeDocxReader(
                 }
             }
 
-            fun readRun(run: XmlElement, link: PdfLink? = null, logicalLink: String? = null): List<PdfInline> {
+            fun readRun(run: XmlElement, link: PdfLink? = null, logicalLink: String? = null,
+                unresolvedBookmark: String? = null): List<PdfInline> {
                 source.current = run
                 if (run.name.localPart == "fldSimple") {
                     attributes(run, setOf("instr", "dirty", "fldLock"))
                     check(run.value("fldLock") in setOf(null, "0", "false", "off"), "Locked field results are not qualified")
                     run.value("dirty")?.let { check(it in setOf("0", "1", "true", "false", "on", "off"), "Invalid field state") }
                     val instruction = NativeDocxFields.instruction(run.value("instr") ?: reject("Missing field instruction"), ::reject)
+                    if (unresolvedBookmark != null) {
+                        check(!fields && instruction.kind == "PAGEREF" &&
+                            unresolvedBookmark.equals(instruction.argument, ignoreCase = true),
+                            "An unresolved hyperlink can only contain a page reference to the same bookmark")
+                    }
                     children(run, setOf("r"))
                     if (instruction.kind == "FORMCHECKBOX") {
                         val form = formFields[run] ?: reject("Checkbox field requires its own form metadata")
@@ -912,10 +925,18 @@ internal class NativeDocxReader(
                         else requireNotNull(cachedFace)
                     check(face.rtl != true, "Forced complex-script page fields are not qualified")
                     check(link == null || !fields && instruction.kind == "PAGEREF" &&
-                        link is PdfLink.Internal && link.destination == instruction.argument,
+                        link is PdfLink.Internal && link.destination == bookmarkTarget(requireNotNull(instruction.argument)),
                         "A page-reference field and its surrounding hyperlink must target the same bookmark")
                     source.current = run
                     activePart = provenance[run] ?: activePart
+                    if (unresolvedBookmark != null) {
+                        val navigation = pendingDestinations.takeIf { it.isNotEmpty() }?.let {
+                            PdfTextNavigation(destinations = it.toList())
+                        }
+                        pendingDestinations.clear()
+                        val errorFace = face.copy(bold = true)
+                        return textRuns(PdfTextRun("Error! Bookmark not defined.", textStyle(errorFace), navigation), errorFace)
+                    }
                     val staticValue = if (instruction.kind == "STYLEREF") {
                         check(fields && activePart.matches(Regex("word/(?:header|footer)[1-9][0-9]?\\.xml")),
                             "Style references require a page band")
@@ -946,7 +967,11 @@ internal class NativeDocxReader(
                         "REF" -> PdfReferenceKind.TEXT; "PAGEREF" -> PdfReferenceKind.PAGE; "PAGE" -> PdfReferenceKind.CURRENT_PAGE
                         "NUMPAGES" -> PdfReferenceKind.TOTAL_PAGES; else -> PdfReferenceKind.SEQUENCE_PAGES
                     }
-                    val target = if (kind == PdfReferenceKind.SEQUENCE_PAGES) "sequence$sequenceIndex" else instruction.argument
+                    val target = when {
+                        kind == PdfReferenceKind.SEQUENCE_PAGES -> "sequence$sequenceIndex"
+                        kind == PdfReferenceKind.PAGE && link is PdfLink.Internal -> link.destination
+                        else -> instruction.argument
+                    }
                     if (kind == PdfReferenceKind.TEXT) {
                         check(!mixedFonts(face), "Mixed font selection in dynamic text references is not qualified")
                         check(!face.capitals && !face.smallCaps, "Capitalization in dynamic text references is not qualified")
@@ -1159,21 +1184,15 @@ internal class NativeDocxReader(
                     val id = node.attribute(rel, "id")
                     val anchor = node.value("anchor")
                     check(id != null || anchor != null, "Hyperlinks require a target")
-                    val link = if (id == null) {
+                    val internalTarget = if (id == null) {
                         val requested = PdfLink.Internal(requireNotNull(anchor))
-                        val compatible = bookmarksByCase[anchor.lowercase(java.util.Locale.ROOT)].orEmpty()
-                        check(anchor in visibleBookmarks || compatible.size <= 1, "Ambiguous case-insensitive bookmark destination")
-                        val target = if (anchor in visibleBookmarks) anchor else compatible.singleOrNull()
-                        if (target == null) {
-                            // Word's PDF export retains ordinary text when its bookmark does not exist.
-                            check(node.elements().all { it.name.namespaceURI == word && it.name.localPart == "r" },
-                                "An unresolved bookmark cannot qualify a field inside its hyperlink")
-                            null
-                        } else if (target == requested.destination) requested else PdfLink.Internal(target)
-                    } else {
+                        bookmarkTarget(requested.destination)?.let { PdfLink.Internal(it) }
+                    } else null
+                    val link = if (id == null) internalTarget else {
                         val address = partRelations[id] ?: reject("Missing hyperlink relationship")
                         externalHyperlink(address, anchor)
                     }
+                    val unresolvedBookmark = anchor.takeIf { id == null && internalTarget == null }
                     if (frame != null) {
                         check(frame in setOf("_blank", "_self") && link is PdfLink.External &&
                             link.uri.substringBefore(':').lowercase(java.util.Locale.ROOT) in setOf("http", "https"),
@@ -1181,7 +1200,7 @@ internal class NativeDocxReader(
                     }
                     check(node.elements().isNotEmpty(), "Empty hyperlink")
                     val linkIdentity = "source-link${linkCounter++}"
-                    node.elements().flatMap { readRun(it, link, linkIdentity) }
+                    node.elements().flatMap { readRun(it, link, linkIdentity, unresolvedBookmark) }
                 }
                 else -> readRun(node)
             }.also { converted ->
