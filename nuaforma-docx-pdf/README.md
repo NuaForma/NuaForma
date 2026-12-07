@@ -631,4 +631,6 @@ A column break in an ordinary single-column body paragraph advances to the next 
 
 A centered top-and-bottom picture anchored to a body paragraph measures its vertical offset before the paragraph's leading space. Qualified margin-relative square pictures retain up to half a point of saved right and bottom wrap clearance.
 
+A fixed square-wrapped body picture can start within the space before its owning paragraph. Earlier body lines retain their layout. A long simple hyperlink whose displayed address matches its target can move to a fresh line after prose and continue across lines with the same link target.
+
 In ordinary center- or right-aligned body lists with text only, the first line and its number or bullet move together.

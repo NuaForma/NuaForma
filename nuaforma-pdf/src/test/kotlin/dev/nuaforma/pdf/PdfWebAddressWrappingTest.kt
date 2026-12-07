@@ -55,6 +55,24 @@ class PdfWebAddressWrappingTest {
     }
 
     @Test
+    fun `a displayed simple link wraps across fresh lines after preceding prose`() {
+        val address = "https://example.test/letters/0123456789.pdf"
+        val lead = PdfTextRun("Lead ", regular)
+        val nav = PdfTextNavigation(PdfLink.External(address), logicalId = "link-after-prose")
+        val linked = layout(150f, listOf(lead, PdfTextRun(address.take(30), linkStyle, nav),
+            PdfTextRun(address.drop(30), tailStyle, nav)))
+        assertEquals(listOf("Lead") + address.chunked(25), lines(linked))
+        val pieces = linked.filter { it.navigation != null }
+        assertTrue(pieces.all { it.navigation == nav })
+        assertEquals(listOf(5, 30, 35), pieces.map { it.logicalOffset })
+        assertEquals(listOf(linkStyle, linkStyle, tailStyle), pieces.map { it.style })
+        for (unrelated in listOf(null, target))
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+                layout(150f, listOf(lead, PdfTextRun(address, linkStyle, unrelated)))
+            }.code)
+    }
+
+    @Test
     fun percentEncodedPathRetainsTheCompleteVisibleTextAndTarget() {
         val address = "https://example.test/ab%20cd/longpath.pdf"
         val nav = PdfTextNavigation(PdfLink.External(address), logicalId = "escaped-link")

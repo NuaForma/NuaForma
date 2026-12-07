@@ -106,9 +106,12 @@ internal object ImageFlow {
                 anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
                 y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
             if (anchor.wrap != PdfImageWrap.NONE) {
-                if (exclusion.top < start - .001f)
+                // A fixed square-wrap picture can start in its owner's leading paragraph spacing.
+                // Earlier body lines have already been placed and their layout remains fixed.
+                val earliestTop = if (anchor.anchor == PdfBoxAnchor.PAGE && anchor.wrap == PdfImageWrap.BOTH) frameOrigin else start
+                if (exclusion.top < earliestTop - .001f)
                     fail(PdfFailureCode.CONTENT_OVERFLOW,
-                        "Wrapped image extends above its anchor paragraph; required=${start - exclusion.top} pt; available=0.0 pt")
+                        "Wrapped image extends above its anchor paragraph; required=${start - exclusion.top} pt; available=${start - earliestTop} pt")
                 if (exclusion.bottom > bottom + .001f)
                     fail(PdfFailureCode.CONTENT_OVERFLOW,
                         "Wrapped image exceeds the bottom of the body area; required=${exclusion.bottom - start} pt; available=${bottom - start} pt")

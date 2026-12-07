@@ -84,6 +84,27 @@ class PdfAnchoredImageTest {
         }
     }
 
+    @Test fun `fixed square pictures can start in the owning paragraph's leading space`() {
+        val preceding = paragraph("before")
+        val square = PdfAnchoredImage(image(), 20f, 40f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val owner = paragraph("owner", listOf(square)).copy(spaceBefore = 20f)
+        val saved = layout(listOf(preceding, owner)).single()
+        val control = layout(listOf(preceding, owner.copy(anchoredImages = emptyList()))).single()
+        val image = saved.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(40f, image.top)
+        val text = saved.elements.filterIsInstance<PositionedText>()
+        val controlText = control.elements.filterIsInstance<PositionedText>()
+        assertEquals(controlText.first(), text.first())
+        assertEquals(controlText.last().baseline, text.last().baseline)
+        assertEquals(70f, text.last().x)
+
+        val tooEarly = PdfAnchoredImage(square.image, 20f, 33f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            layout(listOf(preceding, owner.copy(anchoredImages = listOf(tooEarly))))
+        }
+        assertEquals("Wrapped image extends above its anchor paragraph; required=21.0 pt; available=20.0 pt", failure.message)
+    }
+
     @Test fun `an unwrapped image leaves visible tab stops and tab-only anchor spacing unchanged`() {
         val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(listOf(PdfTabStop(90f, PdfTabAlignment.RIGHT))))
         val runSets = listOf(listOf(PdfTextRun("Label", style), PdfTab(style), PdfTextRun("Tail", style)), listOf(PdfTab(style)))

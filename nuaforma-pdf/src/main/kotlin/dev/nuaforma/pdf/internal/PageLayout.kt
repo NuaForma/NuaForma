@@ -844,8 +844,9 @@ internal object PageLayouter {
                             if (wordWidth > pageWidth + .001f)
                                 overflow("Inline image exceeds physical page width", wordWidth, pageWidth)
                         }
-                        val simpleWebPath = oversizedWord && !movesToNextLine && !block.breakLongWords && line.isEmpty() && spaces.isEmpty() &&
-                            ordinaryWebAddress(word) && WebAddressBreaks.isSimplePath(word.map { it.text })
+                        val simpleWebPath = oversizedWord && !block.breakLongWords && line.isEmpty() && spaces.isEmpty() &&
+                            ordinaryWebAddress(word) && (!movesToNextLine || displaysWebLink(word)) &&
+                            WebAddressBreaks.isSimplePath(word.map { it.text })
                         val filler = if (oversizedWord) fillerRange(word, format.textDirection) else null
                         if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath || filler != null)) {
                             if (format.textDirection != null || word.any { it.style == null || it.text.isEmpty() })
