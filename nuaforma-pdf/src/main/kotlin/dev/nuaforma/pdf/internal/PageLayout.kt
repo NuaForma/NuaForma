@@ -121,7 +121,7 @@ internal object PageLayouter {
                     val markerText = label?.let { if (rtlList) rtlMarkerText(it) else it.value.text }
                     val marker = markerText?.let {
                         requireSupportedText(it, bidi = rtlList)
-                        measureListMarker(it, requireNotNull(label).style, measurer)
+                        measureListMarker(requireNotNull(label), it, measurer)
                     }
                     val markerAnchor = if (rtlList) width - format.rightIndent - format.firstLineIndent else format.leftIndent + format.firstLineIndent
                     val anchorFactor = when {
@@ -248,6 +248,14 @@ internal object PageLayouter {
                                     tab.navigation == null && !tab.style.underline && !tab.style.strikethrough && tab.style.background == null
                                 }
                         }
+                    val rightTrailingTabs = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
+                        label == null && lineArea == null && format.tabs?.stops.isNullOrEmpty() &&
+                        block.runs.lastOrNull() is PdfTab && run {
+                            val trailing = block.runs.takeLastWhile { it is PdfTab }.filterIsInstance<PdfTab>()
+                            trailing.size < block.runs.size && block.runs.dropLast(trailing.size).all { it is PdfTextRun } &&
+                                trailing.all { tab -> tab.navigation == null && !tab.style.underline &&
+                                    !tab.style.strikethrough && tab.style.background == null && tab.style.runBorder == null }
+                        }
                     var alignedFieldIndex = 0
                     val plainTrailingTabs = format.alignment == PdfAlignment.LEFT && block.runs.any { it is PdfTab } &&
                         format.tabs?.stops.orEmpty().all { stop ->
@@ -297,7 +305,7 @@ internal object PageLayouter {
                                 else "Text that must fit on one line requires wrapping"
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
                         }
-                        if (rightTabFields && !terminal)
+                        if ((rightTabFields || rightTrailingTabs) && !terminal)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Right-aligned tab fields require a single line")
                         if (centeredTabFields && !terminal)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Centered tab fields require a single line")
@@ -348,8 +356,16 @@ internal object PageLayouter {
                         if (!deferInkBounds && baseline + descent > bottom + 0.01f) overflow("Line descent exceeds space below baseline", descent, bottom - baseline)
                         val remaining = availableWidth() - lineWidth
                         val prefix = markerText.orEmpty().length + if (markerText.isNullOrEmpty() || label.suffix == PdfListSuffix.NOTHING) 0 else 1
-                        if (firstLine && label != null && !markerText.isNullOrEmpty() && !deferredListLabel) elements += PositionedText(markerText, label.style, page.margins.left + area().left + markerLeft, baseline, logicalOwner = block.semantics?.id, span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) }, logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds, background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
-                            physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
+                        if (firstLine && label != null && !markerText.isNullOrEmpty() && !deferredListLabel) {
+                            val markerX = page.margins.left + area().left + markerLeft
+                            val outline = label.markerOutline
+                            elements += if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
+                            else PositionedText(markerText, label.style, markerX, baseline, logicalOwner = block.semantics?.id,
+                                span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) },
+                                logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds,
+                                background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
+                                physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
+                        }
                         var x = page.margins.left + lineLeft() + when (format.alignment) {
                             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
                             PdfAlignment.CENTER -> remaining / 2
@@ -542,7 +558,7 @@ internal object PageLayouter {
                         }
                         val control = word.singleOrNull()?.tab
                         if (control != null) {
-                            if (!rightTabFields && !centeredTabFields && !alignedLeadingTab &&
+                            if (!rightTabFields && !centeredTabFields && !alignedLeadingTab && !rightTrailingTabs &&
                                 format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tab paragraphs require left alignment or qualified justification")
                             line += spaces; lineWidth += spaces.sumOf { it.metrics.width.toDouble() }.toFloat(); spaces.clear()
@@ -953,7 +969,7 @@ internal object PageLayouter {
             }
         } ?: 0f
         val indent = paragraph.format.leftIndent + paragraph.format.rightIndent + maxOf(0f, paragraph.format.firstLineIndent)
-        val label = paragraph.listLabel?.let { measureListMarker(it.value.text, it.style, measurer).width } ?: 0f
+        val label = paragraph.listLabel?.let { measureListMarker(it, it.value.text, measurer).width } ?: 0f
         return IntrinsicWidths(maxOf(0f, minimum + indent + label), maxOf(0f, maximumLineWidth(groups) + indent + label),
             if (widestDottedFiller == 0f) 0f else widestDottedFiller + indent + label)
     }
@@ -976,9 +992,15 @@ internal object PageLayouter {
             else address.widestSegment()
     }
 
-    private fun measureListMarker(text: String, style: PdfTextStyle, measurer: TextMeasurer): TextMetrics {
+    private fun measureListMarker(label: PdfListLabel, text: String, measurer: TextMeasurer): TextMetrics {
+        val outline = label.markerOutline
+        if (outline != null) {
+            val metrics = measurer.measure("", label.style)
+            return metrics.copy(width = outline.advanceWidth, inkLeft = outline.clearance.left,
+                inkRight = outline.clearance.left + outline.width)
+        }
         try {
-            return measurer.measure(text, style)
+            return measurer.measure(text, label.style)
         } catch (error: PdfRenderException) {
             val point = text.singleOrNull()?.code
             if (error.code != PdfFailureCode.MISSING_GLYPH || point == null || point !in 0xE000..0xF8FF) throw error

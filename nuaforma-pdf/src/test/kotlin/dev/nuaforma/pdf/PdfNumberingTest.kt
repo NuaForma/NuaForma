@@ -2,6 +2,7 @@ package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.FlowLayouter
 import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.PositionedVector
 import dev.nuaforma.pdf.internal.TableLayouter
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
@@ -56,6 +57,30 @@ class PdfNumberingTest {
         val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
         Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
             assertEquals(1, pdf.numberOfPages)
+            assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `an outline marker paints at the baseline and keeps its list advance`() {
+        val style = PdfTextStyle("regular", 12f)
+        val ink = PdfRectangleRun(5.8125f, 7.3125f, PdfBorder(.1875f, PdfColor(0, 0, 0)),
+            PdfMargins(0f, .6914f, .09375f, .6973f))
+        val label = PdfListLabel(PdfListValue("list", 0, null, "\uF0FF"), style,
+            suffix = PdfListSuffix.NOTHING, markerOutline = ink)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 16f), label)
+        val measurer = TextMeasurer { text, _ ->
+            assertFalse('\uF0FF' in text)
+            TextMetrics(text.length * 5f, 9f, 3f)
+        }
+        val line = FlowLayouter.paragraph(paragraph, 140f, measurer).lines.single()
+        val marker = line.filterIsInstance<PositionedVector>().single()
+        val body = line.filterIsInstance<PositionedText>().single()
+        assertEquals(ink.advanceWidth, body.x - marker.x, .001f)
+        assertEquals(body.baseline, marker.top + ink.advanceHeight, .001f)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
             assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
         }
     }

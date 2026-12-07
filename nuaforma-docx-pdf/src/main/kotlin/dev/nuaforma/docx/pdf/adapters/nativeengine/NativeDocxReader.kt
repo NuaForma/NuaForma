@@ -1420,7 +1420,8 @@ internal class NativeDocxReader(
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
                     it is PdfPageBreak || it is PdfTab || it is PdfNoteCall }, "This inline list content is outside the qualified profile")
-                val markerFace = resolveRun(entry.level.one("rPr"), base.copy(highlight = markerBaseHighlight))
+                val markerProperties = entry.level.one("rPr")
+                val markerFace = resolveRun(markerProperties, base.copy(highlight = markerBaseHighlight))
                 val markerSegments = if (mixedFonts(markerFace)) WordLatinFontSelection.segments(entry.value.text, context, ::reject, ::fontRunsBound) else emptyList()
                 check(markerSegments.size <= 1, "Mixed font selection within one list label is not qualified")
                 val selected = if (markerSegments.singleOrNull()?.highAnsi == true) markerFace.copy(family = markerFace.highAnsiFamily) else markerFace
@@ -1433,9 +1434,23 @@ internal class NativeDocxReader(
                 val implicitIndentTab = entry.value.text.isEmpty() || bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
-                PdfListLabel(entry.value, textStyle(selected), entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
+                // Word prints the Symbol .notdef outline for this saved list marker.
+                val symbolBox = entry.value.text == "\uF0FF" && entry.level.one("numFmt")?.value("val") == "bullet" &&
+                    selected.family.equals("Symbol", ignoreCase = true) && selected.highAnsiFamily.equals("Symbol", ignoreCase = true) &&
+                    geometry.direction == null && !selected.bold && !selected.italic
+                val resolvedMarkerStyle = textStyle(selected)
+                val markerStyle = if (symbolBox && markerProperties?.one("sz") == null && markStyle != null)
+                    resolvedMarkerStyle.copy(size = markStyle.size) else resolvedMarkerStyle
+                val outline = if (symbolBox && markerStyle.size >= 6.4f &&
+                    markerStyle.background == null && !markerStyle.underline && !markerStyle.strikethrough &&
+                    markerStyle.baselineShift == 0f && markerFace.highlight == null) {
+                    val unit = markerStyle.size / 2048f
+                    PdfRectangleRun(992 * unit, 1248 * unit, PdfBorder(32 * unit, markerStyle.color),
+                        PdfMargins(0f, 118 * unit, 16 * unit, 119 * unit))
+                } else null
+                PdfListLabel(entry.value, markerStyle, entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
                     highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab,
-                    ignoreIndentTab = ignoreIndentTab)
+                    ignoreIndentTab = ignoreIndentTab, markerOutline = outline)
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)

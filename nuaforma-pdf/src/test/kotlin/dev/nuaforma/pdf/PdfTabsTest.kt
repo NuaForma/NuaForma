@@ -162,6 +162,24 @@ class PdfTabsTest {
         }
     }
 
+    @Test
+    fun `plain trailing default tabs retain their advances in right-aligned text`() {
+        val text = PdfTextRun("Sign here", style)
+        val format = PdfParagraphFormat(alignment = PdfAlignment.RIGHT, exactLineHeight = 14f,
+            tabs = PdfTabSettings(defaultInterval = 35.4f))
+        val metrics = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        fun position(runs: List<PdfInline>): PositionedText =
+            PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>().first { it.text.isNotBlank() }
+        val oneTab = position(listOf(text, PdfTab(style)))
+        val twoTabs = position(listOf(text, PdfTab(style), PdfTab(style)))
+        assertEquals(35.4f, oneTab.x - twoTabs.x, .001f)
+        assertEquals(oneTab.baseline, twoTabs.baseline)
+        assertThrows(PdfRenderException::class.java) {
+            position(listOf(text, PdfTab(style.copy(underline = true))))
+        }
+    }
+
     @Test fun `left tab content wraps and paginates with ordinary continuation indentation`() {
         val text=(1..8).joinToString(" "){"Q%02dWWWW".format(java.util.Locale.ROOT,it)}
         val block=p(listOf(PdfTextRun("L",style),PdfTab(style),PdfTextRun(text,style)),PdfTabSettings(listOf(PdfTabStop(60f))))

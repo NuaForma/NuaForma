@@ -402,6 +402,8 @@ An in-bounds stop can move the field to a continuation line. A right-aligned out
 
 Ordinary header and footer paragraphs can keep a qualified right tab at the page-margin boundary.
 A leading default tab can contribute to the alignment of ordinary centered or right-aligned text, including in headers and footers.
+
+Plain trailing default tabs keep their advances on a single right-aligned text line. A saved Symbol bullet using the legacy U+F0FF marker prints as Word's hollow outline, with the size specified by the numbering level or the paragraph mark.
 Qualified one-row header and footer tables retain their top rule and empty spacer cells. A bare note label in a page band is rendered as a literal one, as Word displays it.
 
 A standalone inline picture in a header or footer paragraph can retain one terminal soft line break, including in supported page-band table cells. Adjacent text still requires a separate paragraph.

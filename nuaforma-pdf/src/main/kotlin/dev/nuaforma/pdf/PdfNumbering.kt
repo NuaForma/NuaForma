@@ -58,10 +58,14 @@ data class PdfListLabel @JvmOverloads constructor(
     val highlightSuffix: Boolean = false,
     val useIndentAsImplicitTab: Boolean = false,
     val ignoreIndentTab: Boolean = false,
+    /** Optional painted outline with its own advance, instead of a text glyph. */
+    val markerOutline: PdfRectangleRun? = null,
 ) {
     init {
         require(tabStop == null || tabStop.isFinite() && tabStop in 0f..14_400f) { "Invalid list tab stop" }
         require(defaultTabInterval.isFinite() && defaultTabInterval in 1f..14_400f) { "Invalid default list tab interval" }
+        require(markerOutline == null || markerOutline.border != null && value.text.isNotEmpty() &&
+            style.background == null && !highlightSuffix) { "An outline marker requires an unhighlighted list label" }
     }
 }
 

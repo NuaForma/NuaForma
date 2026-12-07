@@ -74,12 +74,19 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
-    fun `known unused none and legacy definitions stay inert but active unsupported geometry and malformed metadata fail`() {
-        for (definition in listOf(level(0, "none", ""), level(0, extra = "<w:legacy w:legacy=\"1\" w:legacySpace=\"0\" w:legacyIndent=\"283\"/>"))) {
+    fun `unnumbered levels are allowed while active legacy geometry and malformed metadata fail`() {
+        val noMarker = level(0, "none", "")
+        val legacyGeometry = level(0, extra = "<w:legacy w:legacy=\"1\" w:legacySpace=\"0\" w:legacyIndent=\"283\"/>")
+        for (definition in listOf(noMarker, legacyGeometry)) {
             val extra = "<w:abstractNum w:abstractNumId=\"9\">$definition</w:abstractNum><w:num w:numId=\"9\"><w:abstractNumId w:val=\"9\"/></w:num>"
             val p = body(paragraph())
             assertEquals("1.", NativeDocxNumbering(root(extra), p) { emptyList() }.entry(p.elements().single())!!.value.text)
-            assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra), body(paragraph(9))) { emptyList() } }
+            val active = body(paragraph(9))
+            if (definition == noMarker) {
+                assertEquals("", NativeDocxNumbering(root(extra), active) { emptyList() }.entry(active.elements().single())!!.value.text)
+            } else {
+                assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra), active) { emptyList() } }
+            }
             assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra.replace("<w:lvl ", "<w:lvl unexpected=\"1\" ")), p) { emptyList() } }
         }
         val bad = level(0, "unknown", "%1")
