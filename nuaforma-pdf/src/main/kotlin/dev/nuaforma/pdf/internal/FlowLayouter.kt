@@ -167,13 +167,13 @@ internal object FlowLayouter {
                     val format = block.format
                     val leadingPageBreak = block.hasHandledLeadingPageBreak()
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
-                    val sideFrame = frames.firstOrNull { it.wrap == PdfBoxWrap.BOTH }
-                    if (sideFrame != null && (frames.size != 1 || format.keepWithNext || format.keepLines ||
+                    val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
+                    if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size || sideFrames.size > 2 || format.keepWithNext || format.keepLines ||
                             format.textDirection != null || block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
-                            sideFrame == null && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
+                            sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
                     if (!leadingPageBreak && block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Bookmark destinations require an ordinary leading page break")
@@ -192,15 +192,15 @@ internal object FlowLayouter {
                         }
                         nextPage(explicitBreak = true)
                     } else if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage(explicitBreak = true)
-                    if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrame != null || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
+                    if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
-                    if (sideFrame != null || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
+                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (pages.lastIndex in floatingTables)
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
                         if (exclusions[pages.lastIndex].orEmpty().isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
                         val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer,
-                            minOf(policy.maxPages, pageBudget), sideFrame, pageGeometry)
+                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom

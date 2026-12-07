@@ -345,6 +345,8 @@ Existing hyperlink relationship diagnostics report their source part and relatio
 
 Dedicated fixed horizontal inline text frames can retain their visible rectangle and body-line metrics.
 
+Fixed square-wrapped body frames can reach the left or right text margin. Two such frames anchored to the same ordinary paragraph can share the page when their painted bounds are disjoint, with text flowing through the remaining column space.
+
 The saved `spcFirstLastPara` switch is accepted in qualified fixed unrotated Word text boxes. Word's inline and anchored textbox exports preserve the same paragraph spacing for both switch values.
 
 Lists in qualified body DrawingML textboxes share a sequence in source order, independent of list counters in the main story.

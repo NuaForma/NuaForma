@@ -113,6 +113,21 @@ class PdfAnchoredImageTest {
         assertEquals("A side-wrapped frame overlaps a floating object", error.message)
     }
 
+    @Test fun `two side frames reserve both edges of their owning paragraph`() {
+        fun frame(left: Float) = PdfTextBox(left, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 3f, 0f, 3f)).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val result = layout(listOf(frame(20f), frame(130f), owner)).single().elements
+        assertEquals(2, result.count { it is PositionedBox })
+        val text = result.filterIsInstance<PositionedText>().filter { it.logicalOwner == "owner" }
+        val firstLine = text.filter { it.baseline == text.first().baseline }
+        assertTrue(firstLine.all { it.x >= 73f && it.x + it.text.length * 5f <= 127f })
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(100f), frame(130f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+    }
+
     @Test fun `tight side flow uses a continuation region only for words that fit`() {
         fun positioned(text: String, rightClearance: Float): List<PositionedText> {
             val frame = PdfTextBox(128f, 0f, 45f, 32f, listOf(paragraph("Frame")),

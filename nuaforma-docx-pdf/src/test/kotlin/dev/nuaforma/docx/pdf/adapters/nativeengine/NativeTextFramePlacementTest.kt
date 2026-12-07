@@ -301,8 +301,12 @@ class NativeTextFramePlacementTest {
         assertEquals(8.6f, narrowRight.wrapPadding.right, .001f)
         assertEquals(PdfBoxWrap.BOTH, narrowRight.wrap)
         assertEquals(18f, read(payloadFor(drawing(4_325_620))).wrapPadding.right, .001f)
-        rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
-        rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
+        rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must reach a text-area margin")
+        rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must reach a text-area margin")
+        val left = read(payloadFor(drawing(635_000)))
+        assertEquals(50f, left.left, .001f)
+        assertEquals(PdfBoxWrap.BOTH, left.wrap)
+        assertNotNull(left.anchorParagraphId)
         val tightNearRight = read(payloadFor(cutout.replace("<wp:posOffset>4953000</wp:posOffset>", "<wp:posOffset>4445000</wp:posOffset>")))
         assertEquals(350f, tightNearRight.left, .001f)
         assertEquals(PdfBoxWrap.BOTH, tightNearRight.wrap)
@@ -610,7 +614,7 @@ class NativeTextFramePlacementTest {
             }
         }
         rejected(payload(frame.replace("347345", "38100")),
-            "Square-wrapped text frames must cover the entire text area or reach its right margin")
+            "Square-wrapped text frames must reach a text-area margin")
     }
 
     private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
