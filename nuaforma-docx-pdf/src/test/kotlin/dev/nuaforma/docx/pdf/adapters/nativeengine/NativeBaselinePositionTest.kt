@@ -63,6 +63,15 @@ class NativeBaselinePositionTest {
         assertEquals(1, paragraph.runs.filterIsInstance<PdfPageBreak>().size)
     }
 
+    @Test
+    fun `a column break advances the page in an ordinary single column paragraph`() {
+        val leading = read("""<w:r><w:br w:type="column"/><w:t>After</w:t></w:r>""")
+        val inline = read("""<w:r><w:t>Before</w:t><w:br w:type="column"/><w:t>After</w:t></w:r>""")
+        assertEquals(0, leading.runs.indexOfFirst { it is PdfPageBreak })
+        assertEquals(1, inline.runs.indexOfFirst { it is PdfPageBreak })
+        assertEquals(listOf("Before", "After"), inline.runs.filterIsInstance<PdfTextRun>().map { it.text })
+    }
+
     private fun read(runs: String, defaultPosition: Int = 0, paragraphProperties: String = "", defaultScript: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"

@@ -1239,9 +1239,11 @@ internal class NativeDocxReader(
                             // Word lays out the cell as though its saved in-run pagination marker were absent.
                             return@mapNotNull null
                         }
-                        check(type in setOf(null, "textWrapping", "page") && clear in setOf(null, "none"),
+                        // The source profile has one body column, so the next column is on the next page.
+                        val pageBreak = type == "page" || type == "column" && topLevelBody
+                        check((type in setOf(null, "textWrapping") || pageBreak) && clear in setOf(null, "none"),
                             "Only ordinary text-wrapping and page breaks are qualified")
-                        if (type == "page") {
+                        if (pageBreak) {
                             source.current = item
                             check(allowPageBreak && !fields && currentNoteKind == null && link == null && geometry.direction == null,
                                 "Inline page breaks require ordinary body text")
@@ -1922,7 +1924,7 @@ internal class NativeDocxReader(
                     policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
                     padding.bottom == 0f && padding.right in 0f..1f
                 val marginPictureEffects = marginBodySquare && padding.left == 0f && padding.top == 0f &&
-                    padding.right in 0f..0.25f && padding.bottom in 0f..0.05f
+                    padding.right in 0f..0.25f && padding.bottom in 0f..0.5f
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
@@ -2121,7 +2123,7 @@ internal class NativeDocxReader(
                     run.elements().filterNot { it.name.namespaceURI == word && it.name.localPart == "rPr" }
                 }.toList()
                 if (visible.isNotEmpty()) return visible.singleOrNull()?.let { it.name.namespaceURI == word &&
-                    it.name.localPart == "br" && it.value("type") == "page" } == true
+                    it.name.localPart == "br" && it.value("type") in setOf("page", "column") } == true
             }
             return false
         }

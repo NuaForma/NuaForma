@@ -193,6 +193,24 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(baseline.distances.bottom + .05f, picture.distances.bottom, .001f)
     }
 
+    @Test
+    fun `margin relative square pictures keep their saved lower wrapping clearance without resizing`() {
+        fun picture(effect: Int): PdfAnchoredImage {
+            val drawing = rewrite("both-sides") { xml ->
+                xml.replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="margin"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
+                    .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="2540" b="$effect"/><wp:wrapSquare """)
+            }
+            return OwnEngineDocxReader().read(drawing).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+        val baseline = picture(0)
+        val extended = picture(3_810)
+        assertEquals(.3f, extended.distances.bottom - baseline.distances.bottom, .001f)
+        assertEquals(baseline.image.height, extended.image.height)
+        assertEquals(baseline.top, extended.top)
+        assertThrows(IllegalArgumentException::class.java) { picture(6_351) }
+    }
+
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {
         for (kind in listOf("left", "right", "largest", "top-bottom", "page", "boundary", "letter", "crop", "both-sides", "multipage")) {
             val model = OwnEngineDocxReader().read(source(kind))
