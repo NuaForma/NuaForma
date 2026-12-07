@@ -19,7 +19,7 @@ class WordWhitespacePaddingTest {
     private fun reject(node: XmlElement, message: String): Nothing = throw NativeDocxReadException(message, "word/document.xml")
 
     @Test
-    fun `only explicit XML preservation retains edge spaces and malformed original policies reject`() {
+    fun `ordinary text obeys the XML whitespace policy and malformed policies reject`() {
         for ((attribute, expected) in listOf("" to "content", "xml:space=\"default\"" to "content", "xml:space=\"preserve\"" to " content ")) {
             val node = xml.read("""<w:t xmlns:w="$word" $attribute> content </w:t>""".toByteArray())
             WordTextWhitespace.validateSource(node, context, ::reject)
@@ -29,6 +29,32 @@ class WordWhitespacePaddingTest {
             val node = xml.read("""<w:t xmlns:w="$word" $attribute> content </w:t>""".toByteArray())
             assertThrows(NativeDocxReadException::class.java) { WordTextWhitespace.validateSource(node, context, ::reject) }
         }
+    }
+
+    @Test
+    fun `tracked saved spans retain word separators in the native paragraph`() {
+        fun run(text: String, units: Int, policy: String = "") = """
+            <w:r><w:rPr><w:spacing w:val="$units"/></w:rPr><w:t$policy>$text</w:t></w:r>"""
+        fun read(policy: String = "", tracked: Boolean = true, separateSpaces: Boolean = false): String {
+            val parts = PdfFixture.parts()
+            val document = "word/document.xml"
+            val original = parts.getValue(document).decodeToString()
+            val spacing = if (tracked) -6 else 0
+            val spans = if (separateSpaces) {
+                run(" Alpha", spacing) + run(" ", spacing) + run("beta", spacing, policy) + run(" ", spacing)
+            } else run(" Alpha ", spacing) + run("beta ", spacing, policy)
+            val body = "<w:p>" + spans + run("gamma", spacing) + run(" ", spacing) + run("delta ", spacing) + "</w:p>"
+            parts[document] = (original.substringBefore("<w:body>") + "<w:body>" + body +
+                "<w:sectPr>" + original.substringAfter("<w:sectPr>")).toByteArray()
+            val model = NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            return (model.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }
+        }
+
+        assertEquals("Alpha beta gamma delta", read())
+        assertEquals("Alpha beta gamma delta", read(separateSpaces = true))
+        assertEquals("Alpha betagamma delta", read(" xml:space=\"default\""))
+        assertEquals("Alpha beta gamma delta", read(" xml:space=\"preserve\""))
+        assertEquals("Alphabetagammadelta", read(tracked = false))
     }
 
     @Test

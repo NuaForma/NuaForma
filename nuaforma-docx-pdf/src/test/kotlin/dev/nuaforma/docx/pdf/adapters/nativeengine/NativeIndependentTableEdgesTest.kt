@@ -514,6 +514,35 @@ class NativeIndependentTableEdgesTest {
         assertThrows(NativeDocxReadException::class.java) { readTable(table(simpleBorder("top"), ""), 14) }
     }
 
+    @Test
+    fun `fixed legacy grids retain fine direct cell borders of a different color`() {
+        fun table(size: Int): String {
+            val sides = listOf("top", "left", "bottom", "right")
+            val outline = (sides + listOf("insideH", "insideV")).joinToString("") { side ->
+                """<w:$side w:val="single" w:sz="4" w:color="1A1A18"/>"""
+            }
+            val fineEdges = sides.joinToString("") { side -> """<w:$side w:val="single" w:sz="$size" w:color="000000"/>""" }
+            fun cells(edges: String) = """
+                <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>$edges</w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+            """.repeat(2)
+            return """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/>
+                <w:tblBorders>$outline</w:tblBorders>
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+                    <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+                <w:tr>${cells("")}</w:tr><w:tr>${cells("<w:tcBorders>$fineEdges</w:tcBorders>")}</w:tr></w:tbl>"""
+        }
+
+        val result = readTable(table(2), 14)
+        val thick = requireNotNull(result.rows.first().cells.first().borders?.left?.border)
+        val thin = requireNotNull(result.rows.last().cells.first().borders?.left?.border)
+        assertEquals(.5f, thick.width)
+        assertEquals(PdfColor(26, 26, 24), thick.color)
+        assertEquals(.25f, thin.width)
+        assertEquals(PdfColor(0, 0, 0), thin.color)
+        assertThrows(NativeDocxReadException::class.java) { readTable(table(3), 14) }
+    }
+
     private fun simpleBorder(side: String) = """<w:$side w:val="single" w:sz="4" w:color="000000"/>"""
     private fun partialDirectBorders(layout: String, firstWidth: Int = 2000, merging: String = ""): String = """
         <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4000"/><w:tblLayout w:type="$layout"/>

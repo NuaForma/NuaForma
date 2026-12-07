@@ -644,6 +644,8 @@ An unwrapped transparent VML text frame in the bottom page strip can retain its 
 The corresponding unwrapped VML text frame in a header can be drawn above a page-relative VML background group. Qualified groups preserve their solid background, filled polygons and small internal PNGs in their original order.
 The same profile retains a narrow saved edge stroke and supports interleaved polygons and pictures when a later polygon does not overlap an earlier picture.
 
+Tracked Word text saved across adjacent runs can retain its interword spaces where the text nodes omit an explicit whitespace policy. Fixed legacy tables with explicit matching cell widths can also retain solid quarter-point cell borders over a uniform half-point table grid.
+
 A centered body picture with top-and-bottom wrapping includes a small saved right effect when calculating its horizontal center. An isolated square-wrapped body picture can use the top margin as its vertical reference while retaining the saved wrap clearances.
 
 A column break in an ordinary single-column body paragraph advances to the next page. A qualified margin-relative square picture can retain a small lower wrap clearance without moving or resizing the painted image.

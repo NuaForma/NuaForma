@@ -854,6 +854,9 @@ internal class NativeDocxReader(
             }
 
             val pendingDestinations = mutableListOf<PdfDestination>()
+            val storedSpanEdges by lazy {
+                if (!fields && geometry.direction == null) WordTextWhitespace.storedSpanEdges(paragraph) else emptyMap()
+            }
             val inertLeftToRightMarks by lazy {
                 geometry.direction != PdfTextDirection.RIGHT_TO_LEFT && WordAuthoringMetadata.supportsInertLeftToRightMarks(paragraph, context)
             }
@@ -1203,7 +1206,8 @@ internal class NativeDocxReader(
                             "-"
                         } else {
                             check(item.elements().isEmpty(), "Invalid text node")
-                            val visible = WordTextWhitespace.visible(item, item.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                            val visible = storedSpanEdges[item] ?:
+                                WordTextWhitespace.visible(item, item.children.filterIsInstance<XmlText>().joinToString("") { it.text })
                             if ('\u200E' !in visible || face.rtl == true || !inertLeftToRightMarks) visible else {
                                 val stripped = visible.replace("\u200E", "")
                                 // A differently styled mark-only run can change Word's automatic line height.
@@ -3706,10 +3710,19 @@ internal class NativeDocxReader(
                                 }
                         } == true
                     } }
+                val legacyFineCellGrid = depth == 0 && !fields && !modernTableAlignment && layout == "fixed" &&
+                    position == null && !regions.active && !rowExceptionBorders && headerFlags.none { it } &&
+                    alignment == PdfTableAlignment.LEFT && border?.width == .5f && tableBorders.keys == borderNames.toSet() &&
+                    tableBorders.values.all { it == border } && declarations.values.all { it.value("val") == "single" } &&
+                    styles.size == 2 && border in styles && styles.single { it != border }.width == .25f &&
+                    cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } && exactPhysicalGrid &&
+                    rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                        cell.rowSpan == 1 && cell.columnSpan == 1 && cell.blocks.all { it is PdfParagraph }
+                    } }
                 check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor || floatingColorEdges ||
                     mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                     legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
-                    fixedPercentageCellRules ||
+                    fixedPercentageCellRules || legacyFineCellGrid ||
                     fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
                     completeBodyCellOutlines && !sparseBorders && border == null ||
                     automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
