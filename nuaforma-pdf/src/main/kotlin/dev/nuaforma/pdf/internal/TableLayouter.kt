@@ -72,7 +72,19 @@ internal object TableLayouter {
             AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)
         } else null
         val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
-        val horizontalBorders = horizontalEdgesOnly(table, depth, styles)
+        val horizontalRules = horizontalEdgesOnly(table, depth)
+        val horizontalBorders = horizontalRules && styles.map { it.width }.distinct().size == 1
+        val fittedMixedHorizontalRules = horizontalRules && !horizontalBorders && !band &&
+            table.anchoredTopOffset == null && table.repeatedHeaderRows == 0 &&
+            table.preferredWidth?.points?.let { kotlin.math.abs(it - table.columnWidths.sum()) <= .051f } == true &&
+            table.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                row.continuationParagraph == null && row.cells.all { cell ->
+                    cell.blocks.all { it is PdfParagraph } &&
+                        listOfNotNull(cell.borders?.top, cell.borders?.bottom).all {
+                            it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f
+                        }
+                }
+            }
         val savedFullWidthBorderGrid = !consistentBorders && complex && table.border?.let { outline ->
             source.widthPolicy == PdfTableWidthPolicy.FIXED && source.alignment == PdfTableAlignment.LEFT &&
                 source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
@@ -127,12 +139,12 @@ internal object TableLayouter {
             }
         val singleCellBorderFlow = customBorders && !consistentBorders && depth == 0 && !band &&
             supportsSingleCellBorderFlow(table)
-        if (customBorders && complex && !consistentBorders && !horizontalBorders &&
+        if (customBorders && complex && !consistentBorders && !horizontalBorders && !fittedMixedHorizontalRules &&
             !mergedMonoEdges && !separatedHorizontalRows && !equalWidthHorizontalMerges && !fixedMixedSpanningEdges &&
             !singleCellBorderFlow) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom borders with merged or nested cells are not qualified")
         }
-        val topInsets = if (separatedHorizontalRows) resolvedHorizontalInsets(table) else table.rows.map { row ->
+        val topInsets = if (separatedHorizontalRows || fittedMixedHorizontalRules) resolvedHorizontalInsets(table) else table.rows.map { row ->
             maxOf(table.border?.width ?: 0f, row.cells.maxOfOrNull { it.borders?.top?.border?.width ?: 0f } ?: 0f)
         }
         val heights = MutableList(table.rows.size) { table.rows[it].exactHeight ?: table.rows[it].minimumHeight ?: 0f }
@@ -417,9 +429,9 @@ internal object TableLayouter {
         }
     }
 
-    private fun horizontalEdgesOnly(table: PdfTable, depth: Int, styles: Set<PdfBorder>): Boolean =
+    private fun horizontalEdgesOnly(table: PdfTable, depth: Int): Boolean =
         depth == 0 && table.widthPolicy == PdfTableWidthPolicy.FIXED && table.border == null &&
-            styles.map { it.width }.distinct().size == 1 && table.rows.all { row ->
+            table.rows.all { row ->
                 row.cells.all { cell ->
                     val borders = cell.borders
                     cell.rowSpan == 1 && borders != null && borders.left == null && borders.right == null &&

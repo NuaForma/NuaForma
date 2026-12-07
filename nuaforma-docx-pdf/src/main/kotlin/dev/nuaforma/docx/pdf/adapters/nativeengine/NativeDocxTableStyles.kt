@@ -103,6 +103,19 @@ internal class NativeDocxTableStyles(
         }
     }
 
+    fun passiveSingleRowInnerEdges(borders: XmlElement): Set<String> {
+        val owned = conditional.any { (kind, region) ->
+            (kind == "lastRow" || kind == "firstRow" && headerRows <= 1 ||
+                rowBand == 1 && kind in setOf("band1Horz", "band2Horz")) &&
+                child(region, "tcPr")?.let { child(it, "tcBorders") } === borders
+        }
+        if (!owned) return emptySet()
+        return setOf("insideH", "insideV").filterTo(mutableSetOf()) { name ->
+            child(borders, name)?.let { edge -> value(edge, "val") == "nil" &&
+                edge.attributes.size == 1 && edge.children.isEmpty() } == true
+        }
+    }
+
     fun supportsOmittedColumns(leading: Int, trailing: Int): Boolean =
         supportsHorizontalSpans() &&
             (leading == 0 || !flag("firstColumn") || conditional.none { it.first in setOf("firstCol", "nwCell", "swCell") }) &&

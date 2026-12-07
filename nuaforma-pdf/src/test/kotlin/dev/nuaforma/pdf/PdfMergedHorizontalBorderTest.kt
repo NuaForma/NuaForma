@@ -14,12 +14,13 @@ class PdfMergedHorizontalBorderTest {
     private val black = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)), 2L)
     private val blue = PdfEdgeStroke(PdfBorder(.5f, PdfColor(32, 88, 170)), 1L)
 
-    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null): PdfTable {
+    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null, preferredWidth: Float? = null): PdfTable {
         val paragraph = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
             format = PdfParagraphFormat(exactLineHeight = 14f))
         val merged = PdfTableCell(listOf(paragraph), columnSpan = 2, borders = PdfCellBorders(bottom = black, left = side))
         val flat = PdfTableCell(listOf(paragraph), borders = PdfCellBorders(top = top))
-        return PdfTable(listOf(80f, 60f), listOf(PdfTableRow(listOf(merged)), PdfTableRow(listOf(flat, flat))), border = null)
+        return PdfTable(listOf(80f, 60f), listOf(PdfTableRow(listOf(merged)), PdfTableRow(listOf(flat, flat))),
+            border = null, preferredWidth = preferredWidth?.let(PdfPreferredWidth::points))
     }
 
     @Test
@@ -82,6 +83,16 @@ class PdfMergedHorizontalBorderTest {
         for (source in listOf(table(top = thick), table(side = black))) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT,
                 assertThrows(PdfRenderException::class.java) { TableLayouter.measure(source, measure, 200f) }.code)
+        }
+    }
+
+    @Test
+    fun `fixed matching widths reserve the winning border at a horizontal span`() {
+        val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f), measure, 200f)
+        assertEquals(listOf(0f, .5f), measured.topInsets)
+        assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(top = thick, preferredWidth = 135f), measure, 200f)
         }
     }
 }
