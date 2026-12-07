@@ -28,6 +28,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         "printPostScriptOverText")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
+    private val scriptsWithoutFarEastLayout = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK,
+        Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.ARABIC)
+    private val fieldsWithQualifiedFarEastInputs = Regex("(?i)^(PAGE|PAGEREF|TOC)(?:\\s|$)")
 
     fun normalizeGrid(node: XmlElement, reject: () -> Nothing): Boolean {
         leaf(node, setOf("type", "linePitch", "charSpace"), reject)
@@ -187,9 +190,22 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         fun containsText(node: XmlElement, predicate: (Char) -> Boolean): Boolean =
             node.children.filterIsInstance<XmlText>().any { text -> text.text.any(predicate) }
 
-        fun hasEastAsianPunctuation(node: XmlElement): Boolean = containsText(node) {
-            it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
+        fun eastAsianPunctuation(point: Int) = point in 0x3000..0x303F || point in 0xFE10..0xFE6F || point in 0xFF00..0xFFEF
+
+        fun hasEastAsianPunctuation(node: XmlElement) = containsText(node) { eastAsianPunctuation(it.code) }
+
+        fun hasFarEastLayoutRisk(text: String): Boolean = text.codePoints().anyMatch { point ->
+            eastAsianPunctuation(point) || Character.isLetter(point) && Character.UnicodeScript.of(point) !in scriptsWithoutFarEastLayout
         }
+
+        fun hasUnqualifiedFarEastField(instruction: String): Boolean =
+            !fieldsWithQualifiedFarEastInputs.containsMatchIn(instruction.trim()) || hasFarEastLayoutRisk(instruction)
+
+        fun hasArabicText(node: XmlElement): Boolean = node.name.localPart == "t" &&
+            node.children.filterIsInstance<XmlText>().any { text ->
+                text.text.codePoints().anyMatch { point -> Character.isLetter(point) &&
+                    Character.UnicodeScript.of(point) == Character.UnicodeScript.ARABIC }
+            }
 
         fun eastAsianLanguage(tag: String?): Boolean {
             val subtags = tag.orEmpty().lowercase().split('-', '_')
@@ -205,6 +221,16 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         }
 
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
+            "useFELayout" -> !complexText || containsWordNode(::hasArabicText) && !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "sym", "noLineBreaksAfter", "noLineBreaksBefore" -> true
+                    "t" -> node.children.filterIsInstance<XmlText>().any { hasFarEastLayoutRisk(it.text) }
+                    "instrText" -> hasUnqualifiedFarEastField(node.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                    "lvlText" -> node.attribute(word, "val")?.let(::hasFarEastLayoutRisk) == true
+                    "fldSimple" -> hasUnqualifiedFarEastField(node.attribute(word, "instr").orEmpty())
+                    else -> false
+                }
+            }
             "balanceSingleByteDoubleByteWidth" -> {
                 val previousLatinProfile = !complexText && !containsWordNode { node ->
                     node.name.localPart == "t" && hasEastAsianPunctuation(node)
@@ -383,7 +409,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     settings.children.remove(child)
                 }
                 "compat" -> {
-                    val resolved = compatibility(child, complexText, ::inactiveLegacyProperty) { failure(part, it) }
+                    val resolved = compatibility(child, ::inactiveLegacyProperty) { failure(part, it) }
                     formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation,
                         doNotHyphenateCapitals = formatting.doNotHyphenateCapitals)
                 }
@@ -478,7 +504,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return offset < 0
     }
 
-    private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
+    private fun compatibility(root: XmlElement, inactiveLegacyProperty: (String) -> Boolean,
                               failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
         val allowTrackBottomHyphenation = "allowHyphenationAtTrackBottom"
@@ -513,7 +539,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
-                if (setting.name.localPart == "useFELayout" && enabled && complexText) reject()
+                if (setting.name.localPart == "useFELayout" && enabled && !inactiveLegacyProperty(setting.name.localPart)) reject()
                 if (setting.name.localPart == "ulTrailSpace") trailingSpaces = enabled
                 if (setting.name.localPart == "suppressBottomSpacing") suppressBottomSpacing = enabled
                 if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled

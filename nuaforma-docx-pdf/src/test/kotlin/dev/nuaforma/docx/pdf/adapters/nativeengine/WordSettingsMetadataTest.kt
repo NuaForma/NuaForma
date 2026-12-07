@@ -135,6 +135,19 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `Far East layout is inert with Arabic text unless East Asian typography can participate`() {
+        val flag = "<w:compat><w:useFELayout/></w:compat>"
+        val arabic = """<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>العربية Latin 123</w:t></w:r></w:p>"""
+        assertTrue(normalize(flag, arabic).elements().single().elements().isEmpty())
+        for (extra in listOf("<w:t>漢字</w:t>", "<w:t>，</w:t>", "<w:t>\uD840\uDC00</w:t>",
+            """<w:sym w:font="Symbol" w:char="F0B7"/>""", """<w:fldSimple w:instr="DOCPROPERTY 漢字"/>""")) {
+            assertThrows(NativeDocxReadException::class.java) {
+                normalize(flag, arabic.replace("</w:r>", "$extra</w:r>"))
+            }
+        }
+    }
+
+    @Test
     fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
         val flag = "useAltKinsokuLineBreakRules"
         val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""

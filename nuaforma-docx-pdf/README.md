@@ -552,6 +552,8 @@ A full-width automatic margin anchor can reuse a saved two-column grid with a sp
 An ordinary modern automatic body table can protect a merged cell’s physical preference when the column minimums fit the preferred table width. Unresolved competing widths produce a measured layout rejection. A paragraph set to stay with the next block can stay with the first printable fragment of a single-cell body row.
 
 Explicit script theme roles in regular and high-ANSI run slots can select a script face according to the saved `themeFontLang` setting. This covers qualified Arabic, Hebrew and East Asian theme choices for otherwise ordinary text. Complex shaping and font permissions retain their existing rules.
+
+Word documents with direct font choices for rendered Arabic runs can carry otherwise unused complex-script and East Asian theme names in their document defaults. The adapter validates and omits those inactive settings while retaining the Latin theme fonts. Active theme font selection and fields remain subject to the source profile.
 Explicitly directed separators, dotted dates and single digits with or without a spaced en dash in a Hebrew paragraph use the saved complex-script font and size. Different ASCII and high-ANSI font choices do not replace the resolved complex-script face for this text.
 Ordinary right-to-left body paragraphs map Word's signed indents to the physical starting and ending sides of the page. A first-line or hanging indent applies only to the starting edge of the first line.
 Ordinary Hebrew body lines can measure mixed font sizes separately. Word's unprinted right-to-left paragraph mark leaves those printed line heights unchanged.

@@ -229,10 +229,12 @@ internal class NativeDocxReader(
         }
         if (complexText && settings != null && settings.elements().any { it.name.namespaceURI == word && it.name.localPart == "themeFontLang" }) {
             val defaults = parsed["word/styles.xml"]?.one("docDefaults")?.one("rPrDefault")?.one("rPr")?.one("rFonts")
-            if (defaults != null && listOf("ascii", "hAnsi", "eastAsia", "cs").all { !defaults.value(it).isNullOrBlank() } &&
-                parsed.values.none { WordThemeScriptFonts.usesThemeFonts(it, context) }) {
-                // All scripts have direct default fonts and no Word story can change them via a theme.
+            val directDefaults = defaults != null && listOf("ascii", "hAnsi", "eastAsia", "cs").all { !defaults.value(it).isNullOrBlank() } &&
+                parsed.values.none { WordThemeScriptFonts.usesThemeFonts(it, context) }
+            val dormantDefaults = if (directDefaults) emptyList() else WordThemeScriptFonts.dormantComplexDefaults(parsed, context)
+            if (directDefaults || dormantDefaults.isNotEmpty()) {
                 themeLanguages(validateBaseLocale = true)
+                WordThemeScriptFonts.removeDormantComplexSlots(dormantDefaults)
                 settings.children.removeIf { it is XmlElement && it.name.namespaceURI == word && it.name.localPart == "themeFontLang" }
             }
         }
