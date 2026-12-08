@@ -50,12 +50,60 @@ class PdfWholeCustomBorderRowsTest {
     }
 
     @Test
+    fun `a fitted outline row starts on the next page when its minimum cannot fit`() {
+        val thick = PdfEdgeStroke(PdfBorder(3f, outline.color))
+        val light = PdfEdgeStroke(PdfBorder(1f, outline.color))
+        val header = PdfCellBorders(thick, light, light, light)
+        val ordinary = PdfCellBorders(light, light, light, light)
+        fun row(value: String, borders: PdfCellBorders = ordinary) =
+            PdfTableRow(listOf(PdfTableCell(listOf(paragraph(value)), columnSpan = 2, borders = borders)))
+        val long = PdfTableRow(listOf(PdfTableCell((1..3).map { paragraph("Line$it") }, columnSpan = 2, borders = ordinary)),
+            allowSplit = true, minimumHeight = 32f)
+        val table = PdfTable(listOf(60f, 70f), listOf(row("Header", header), row("One"), row("Two"), long),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(130f))
+        val layout = dev.nuaforma.pdf.internal.TableLayouter.measure(table, measure, 220f)
+        fun render(room: Float): List<List<String>> {
+            val page = page.copy(height = page.margins.top + layout.offsets[3] + room + page.margins.bottom)
+            val pages = DocumentLayouter.plain(PdfDocument(page, listOf(table), PdfFlow()), measure, PdfRenderControl()).pages
+            return pages.map { sheet -> DocumentLayouter.texts(sheet.elements).map { it.text }.toList() }
+        }
+
+        assertEquals(listOf(listOf("Header", "One", "Two"), listOf("Header", "Line1", "Line2", "Line3")), render(26f))
+        assertEquals(listOf(listOf("Header", "One", "Two", "Line1", "Line2"), listOf("Header", "Line3")), render(35f))
+    }
+
+    @Test
+    fun `a fitted flat grid can split several cells beneath one repeating header`() {
+        val thick = PdfEdgeStroke(PdfBorder(3f, outline.color))
+        val light = PdfEdgeStroke(PdfBorder(1f, outline.color))
+        val heading = PdfCellBorders(light, light, thick, light)
+        val ordinary = PdfCellBorders(thick, light, thick, light)
+        fun cell(texts: List<String>, borders: PdfCellBorders = ordinary) =
+            PdfTableCell(texts.map { paragraph(it) }, borders = borders)
+        val header = PdfTableRow(listOf(cell(listOf("Name"), heading), cell(listOf("Value"), heading)))
+        val first = PdfTableRow(listOf(cell(listOf("X")), cell(listOf("Y"))))
+        val splitting = PdfTableRow(listOf(cell(listOf("L1", "L2", "L3")), cell(listOf("R1", "R2", "R3"))),
+            allowSplit = true, minimumHeight = 32f)
+        val table = PdfTable(listOf(60f, 70f), listOf(header, first, splitting), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(130f), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measured = dev.nuaforma.pdf.internal.TableLayouter.measure(table, measure, 220f)
+        val page = page.copy(height = page.margins.top + measured.offsets[2] + 39f + page.margins.bottom)
+        val pages = DocumentLayouter.plain(PdfDocument(page, listOf(table), PdfFlow()), measure, PdfRenderControl()).pages
+
+        assertEquals(listOf(listOf("Name", "Value", "X", "Y", "L1", "L2", "R1", "R2"),
+            listOf("Name", "Value", "L3", "R3")), pages.map { sheet ->
+            DocumentLayouter.texts(sheet.elements).map { it.text }.toList()
+        })
+    }
+
+    @Test
     fun `a differing continuation stroke or mixed row fragment retains the diagnostic`() {
         for (value in listOf(document(2, true), document(5, true, firstPieceFits = true, mixedFragment = true))) {
             val failure = assertThrows(PdfRenderException::class.java) {
                 DocumentLayouter.plain(value, measure, PdfRenderControl())
             }
-            assertEquals("Conflicting borders in fragmented rows are not qualified", failure.message)
+            assertEquals("Conflicting borders in fragmented rows are not qualified; table row 3 of 6; grid columns=1", failure.message)
         }
     }
 }

@@ -47,6 +47,29 @@ class PdfFinalLineTabsTest {
     }
 
     @Test
+    fun `only an unadorned final word with ink inside the edge may use its small trailing bearing`() {
+        fun lineCount(inkRight: Float, width: Float = 260.9f, finalStyle: PdfTextStyle = style): Int {
+            val measure = object : TextMeasurer {
+                override fun measure(text: String, style: PdfTextStyle) = TextMetrics(text.length * 5f, 8f, 2f)
+
+                override fun ink(text: String, style: PdfTextStyle) = measure(text, style).copy(inkRight = inkRight)
+            }
+            val block = PdfParagraph(listOf(PdfTextRun("A", style), PdfTab(style),
+                PdfTextRun("A".repeat(32) + " ", style), PdfTextRun("tail  ", finalStyle)), 0f, 0f,
+                PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f,
+                    tabs = PdfTabSettings(listOf(PdfTabStop(36f))), widowControl = false))
+            return FlowLayouter.layout(PdfDocument(PdfPage(width, 180f, page.margins), listOf(block), PdfFlow()), measure)
+                .flatMap { it.elements }.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() }
+                .map { it.baseline }.distinct().size
+        }
+
+        assertEquals(1, lineCount(19.8f))
+        assertEquals(2, lineCount(19.95f))
+        assertEquals(2, lineCount(19.6f, width = 260.6f))
+        assertEquals(2, lineCount(19.8f, finalStyle = style.copy(underline = true)))
+    }
+
+    @Test
     fun `wrapping after left tabs justifies the last field without moving preceding fields`() {
         val measure = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
         val settings = PdfTabSettings(listOf(PdfTabStop(50f), PdfTabStop(100f, leader = PdfTabLeader.DOT)))

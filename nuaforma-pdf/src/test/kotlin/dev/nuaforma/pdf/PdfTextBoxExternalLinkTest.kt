@@ -5,6 +5,7 @@ import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class PdfTextBoxExternalLinkTest {
@@ -33,6 +34,33 @@ class PdfTextBoxExternalLinkTest {
     @Test
     fun `rotation keeps the existing explicit navigation rejection`() {
         val failure = assertThrows(PdfRenderException::class.java) { render(frame(60f, 60f, 15f)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+    }
+
+    @Test
+    fun `a link in a foreground side frame follows the paragraph anchor`() {
+        val owner = PdfParagraph(listOf(PdfTextRun("Body text beside the frame", styledLink.style)),
+            format = PdfParagraphFormat(exactLineHeight = 16f), semantics = PdfBlockSemantics("owner"))
+        val prefix = owner.copy(spaceAfter = 0f, semantics = null)
+        fun side(layer: PdfDrawingLayer) =
+            PdfTextBox(20f, 4f, 150f, 40f, listOf(PdfParagraph(listOf(styledLink),
+                format = PdfParagraphFormat(exactLineHeight = 16f))), PdfBoxAnchor.PARAGRAPH, wrap = PdfBoxWrap.BOTH)
+                .withAnchorParagraph("owner").withDrawingOrder(PdfDrawingOrder(layer, 0))
+        fun renderSide(frame: PdfTextBox, prefixBlocks: List<PdfBlock>): ByteArray =
+            PdfEngine().render(PdfDocument(page, prefixBlocks + listOf(frame, owner), PdfFlow()), FoundationLetter.fonts())
+        val frame = side(PdfDrawingLayer.FOREGROUND)
+        fun lowerEdge(prefixBlocks: List<PdfBlock>): Float = Loader.loadPDF(renderSide(frame, prefixBlocks)).use { doc ->
+            val annotations = doc.getPage(0).annotations.filterIsInstance<PDAnnotationLink>()
+            annotations.forEach {
+                assertEquals(link.uri, (it.action as PDActionURI).uri)
+                assertTrue(it.rectangle.lowerLeftX >= 20f && it.rectangle.upperRightX <= 170f)
+            }
+            annotations.minOf { it.rectangle.lowerLeftY }
+        }
+        assertEquals(16f, lowerEdge(emptyList()) - lowerEdge(listOf(prefix)), .01f)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            renderSide(side(PdfDrawingLayer.BACKGROUND), emptyList())
+        }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
     }
 

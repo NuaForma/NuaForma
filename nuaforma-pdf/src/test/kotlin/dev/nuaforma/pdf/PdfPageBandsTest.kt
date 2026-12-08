@@ -1,9 +1,15 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PageLayout
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.concurrent.Executors
@@ -24,6 +30,113 @@ class PdfPageBandsTest {
         return PdfFlow(odd.header, odd.footer, firstPageBands = pair("FIRST"), evenPageBands = pair("EVEN"))
     }
     private fun sequence(policy: PdfFlow) = PdfPageSequence(page, List(24) { p("Body ${it + 1}") }, policy)
+
+    @Test
+    fun `a first-page header enlarges only the first page body margin`() {
+        val tall = PdfPageBand(24f, 35f, listOf(p("Header 1"), p("Header 2"))).withContentReservation()
+        val nextPage = PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = true)
+        val blocks = listOf(p("First"), p("Second").copy(format = nextPage), p("Third").copy(format = nextPage))
+        val flow = PdfFlow(firstPageBands = PdfPageBands(header = tall))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, flow), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(3, pdf.numberOfPages)
+            val baselines = mutableListOf<Float>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    if (text.unicode in setOf("F", "S", "T")) baselines += text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(3, baselines.size)
+            assertEquals(22f, baselines[0] - baselines[1], .001f)
+            assertEquals(baselines[1], baselines[2], .001f)
+        }
+    }
+
+    @Test
+    fun `an even-page footer reserves body space only on even pages`() {
+        val tall = PdfPageBand(20f, 50f, List(3) { p("Footer") }).withContentReservation()
+        val flow = PdfFlow(evenPageBands = PdfPageBands(footer = tall))
+        val blocks = List(21) { p("Body ${it + 1}") }
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, flow), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(3, pdf.numberOfPages)
+            for ((index, count) in listOf(8, 6, 7).withIndex()) {
+                val text = PDFTextStripper().apply { startPage = index + 1; endPage = index + 1 }.getText(pdf)
+                assertEquals(count, text.lineSequence().count { it.startsWith("Body ") })
+                assertEquals(index == 1, text.contains("Footer"))
+            }
+        }
+    }
+
+    @Test
+    fun `a paragraph wrapping a picture continues at the next page body margin`() {
+        val tall = PdfPageBand(24f, 35f, listOf(p("Header 1"), p("Header 2"))).withContentReservation()
+        val picture = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 24f, 24f)
+        val anchor = PdfAnchoredImage(picture, 20f, 0f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.BOTH)
+        val ending = p("Ending")
+        val paragraph = p("Repeated word ".repeat(34)).copy(anchoredImages = listOf(anchor))
+        val flow = PdfFlow(firstPageBands = PdfPageBands(header = tall))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph, ending), flow), FoundationLetter.fonts())).use { pdf ->
+            val positions = (1..2).map { number ->
+                var baseline: Float? = null
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        if (text.unicode in setOf("R", "w") && baseline == null) baseline = text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.apply { startPage = number; endPage = number }.getText(pdf)
+                requireNotNull(baseline)
+            }
+            assertEquals(22f, positions[0] - positions[1], .001f)
+            assertTrue(PDFTextStripper().getText(pdf).contains("Ending"))
+        }
+    }
+
+    @Test
+    fun `a single Roman-numbered page never measures an unused even-page footer`() {
+        val number = PdfParagraph(listOf(PdfPageNumber(style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val footer = PdfPageBand(25f, 24f, listOf(number)).withContentReservation()
+        val flow = PdfFlow(evenPageBands = PdfPageBands(footer = footer))
+        val sequence = PdfPageSequence(page, listOf(p("Body")), flow, PdfPageNumbering(3999, format = PdfNumberFormat.UPPER_ROMAN))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals("Body", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `a physical section page count does not replace the overall document count in a repeated band`() {
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val runs = listOf(PdfPageNumber(style), PdfTextRun("/", style), PdfPageCount(style),
+            PdfTextRun("/", style), PdfSequencePageCount(style))
+        val footer = PdfPageBand(8f, 20f, listOf(PdfParagraph(runs, 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))))
+        val flow = PdfFlow(footer = footer)
+        val pages = List(2) { PageLayout(page, emptyList()) }
+        val decorated = FlowLayouter.decorate(pages, flow, firstPageNumber = 3, totalPages = 8, measurer = metrics)
+        assertEquals(listOf("3/8/2", "4/8/2"), decorated.map { layout ->
+            layout.elements.filterIsInstance<PositionedText>().joinToString("") { it.text }
+        })
+        for ((start, total) in listOf(1 to 0, 1 to 33, -1 to 2, 9_999 to 2, 1 to 1)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                FlowLayouter.decorate(pages, flow, start, total, metrics)
+            }
+        }
+    }
+
+    @Test fun `an unpainted final table mark can fit within the nominal bottom margin`() {
+        val footer = PdfPageBand(24f, 20f, listOf(p("Footer"))).withContentReservation()
+        val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Table")))),
+            minimumHeight = 98.2f)), border = null)
+        val blank = p(" ")
+        val tall = blank.copy(format = PdfParagraphFormat(exactLineHeight = 15f))
+        val highlighted = blank.copy(runs = listOf(PdfTextRun(" ", style.withBackground(PdfColor(255, 255, 0)))))
+        for ((last, pages) in listOf(listOf(blank) to 1, listOf(tall) to 2, listOf(p("Visible")) to 2,
+            listOf(highlighted) to 2, listOf(blank, blank) to 2)) {
+            val document = PdfDocument(page, listOf(table) + last, PdfFlow(footer = footer))
+            Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+                assertEquals(pages, pdf.numberOfPages)
+            }
+        }
+    }
 
     @Test fun `first page overrides even selection and restarts at each range while parity stays global`() {
         val policy = variants("A", true)

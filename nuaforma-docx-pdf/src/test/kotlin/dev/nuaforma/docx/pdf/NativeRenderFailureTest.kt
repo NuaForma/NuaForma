@@ -53,6 +53,18 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `fragment diagnostics disclose only the table grid geometry in development`() {
+        val message = "Conflicting borders in fragmented rows are not qualified; table row 3 of 6; grid columns=18"
+        val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+        val development = NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.DEVELOPMENT)
+        assertEquals("UNSUPPORTED_TEXT: $message", development.sourceContext?.explanation)
+        assertNull(NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.PRODUCTION).sourceContext)
+        val invalid = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "$message private text")
+        assertEquals("UNSUPPORTED_TEXT: No recognized renderer explanation is available",
+            NativePdfFailureDiagnostics.diagnostic(invalid, LoggingMode.DEVELOPMENT).sourceContext?.explanation)
+    }
+
+    @Test
     fun `failure mapping preserves validation cancellation and limit semantics without exposing arbitrary messages`() {
         for (failure in PdfFailureCode.entries) for (mode in LoggingMode.entries) {
             val diagnostic = NativePdfFailureDiagnostics.diagnostic(PdfRenderException(failure, "password=private-value /private/file.docx"), mode)
@@ -73,6 +85,21 @@ class NativeRenderFailureTest {
             val diagnostic = NativePdfFailureDiagnostics.diagnostic(PdfRenderException(PdfFailureCode.INVALID_RESOURCE, message), LoggingMode.DEVELOPMENT)
             assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available", diagnostic.sourceContext?.explanation)
         }
+    }
+
+    @Test
+    fun `list glyph detail is limited to a private use code point in development`() {
+        val message = "The supplied font cannot encode list marker U+F0FF"
+        fun detail(code: PdfFailureCode, reason: String, mode: LoggingMode) =
+            NativePdfFailureDiagnostics.diagnostic(PdfRenderException(code, reason), mode).sourceContext?.explanation
+        assertEquals("MISSING_GLYPH: $message", detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.DEVELOPMENT))
+        assertNull(detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.PRODUCTION))
+        assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available",
+            detail(PdfFailureCode.INVALID_RESOURCE, message, LoggingMode.DEVELOPMENT))
+        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+            detail(PdfFailureCode.MISSING_GLYPH, "$message private text", LoggingMode.DEVELOPMENT))
+        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+            detail(PdfFailureCode.MISSING_GLYPH, message.replace("F0FF", "0041"), LoggingMode.DEVELOPMENT))
     }
 
     @Test

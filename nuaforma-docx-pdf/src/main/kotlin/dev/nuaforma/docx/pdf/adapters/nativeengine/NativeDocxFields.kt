@@ -9,16 +9,20 @@ import javax.xml.namespace.QName
 /** Parse a closed, inert field grammar. Cached results are formatting samples, never field values. */
 internal object NativeDocxFields {
     private const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    enum class ReferenceNumber { RELATIVE, FULL }
+
     data class Instruction(val kind: String, val argument: String? = null, val linked: Boolean = false,
         val restart: Int? = null, val repeat: Boolean = false, val headingReset: Int? = null,
         val firstLevel: Int = 0, val lastLevel: Int = 2, val directOutlineLevels: Boolean = false,
         val literal: String? = null, val mergeFormat: Boolean = false, val charFormat: Boolean = false,
-        val contentsStyles: Map<String, Int> = emptyMap(), val contentsOutline: Boolean = false)
+        val contentsStyles: Map<String, Int> = emptyMap(), val contentsOutline: Boolean = false,
+        val referenceNumber: ReferenceNumber? = null)
 
     data class Form(val data: XmlElement, val properties: XmlElement?)
 
     fun instruction(text: String, fail: (String) -> Nothing): Instruction {
         if (text.length !in 1..2_048 || text.any { it.isISOControl() && !it.isWhitespace() }) fail("Invalid field instruction")
+        if (WordTableFormulas.isFormula(text)) return Instruction("TABLE_FORMULA")
         val tokens = mutableListOf<String>()
         val quotations = mutableListOf<Boolean>()
         var index = 0
@@ -55,6 +59,7 @@ internal object NativeDocxFields {
         var linked = false; var restart: Int? = null; var repeat = false; var reset: Int? = null
         var first = 0; var last = 2
         var mergeFormat = false; var charFormat = false
+        var referenceNumber: ReferenceNumber? = null
         val seen = mutableSetOf<String>()
         var contentsStyles = emptyMap<String, Int>()
         while (cursor < tokens.size) {
@@ -78,6 +83,10 @@ internal object NativeDocxFields {
                 isPageCount(kind) && switch == "\\#" ->
                     if (next() != "0") fail("Only the ordinary decimal picture is qualified for page fields")
                 kind in setOf("REF", "PAGEREF", "TOC") && switch == "\\h" -> linked = true
+                kind == "REF" && switch in setOf("\\r", "\\w") -> {
+                    if (referenceNumber != null) fail("Conflicting paragraph-number reference switches")
+                    referenceNumber = if (switch == "\\r") ReferenceNumber.RELATIVE else ReferenceNumber.FULL
+                }
                 kind == "TOC" && switch == "\\o" -> {
                     val range = next().split('-').map { it.toIntOrNull() ?: fail("Invalid contents levels") }
                     if (range.size != 2 || range[0] !in 1..9 || range[1] !in range[0]..9) fail("Invalid contents levels")
@@ -99,7 +108,7 @@ internal object NativeDocxFields {
         if (kind == "SEQ" && (repeat && (restart != null || reset != null || "\\n" in seen) || restart != null && reset != null)) fail("Conflicting sequence switches")
         if (mergeFormat && charFormat) fail("Conflicting sequence formatting switches")
         return Instruction(kind, argument, linked, restart, repeat, reset, first, last, "\\u" in seen, literal,
-            mergeFormat, charFormat, contentsStyles, "\\o" in seen)
+            mergeFormat, charFormat, contentsStyles, "\\o" in seen, referenceNumber)
     }
 
     private fun contentsStyles(value: String, fail: (String) -> Nothing): Map<String, Int> {
@@ -307,7 +316,9 @@ internal object NativeDocxFields {
         forms: MutableMap<XmlElement, Form> = java.util.IdentityHashMap(),
         fieldOrigin: (XmlElement, XmlElement) -> Unit = { _, _ -> },
         formatting: (XmlElement, XmlElement?) -> Unit = { _, _ -> },
-        omitSetResultBookmark: (String) -> Unit = {}, focus: (XmlElement) -> Unit = {}) {
+        conditionalPages: MutableMap<XmlElement, WordConditionalPageNumbers.Condition> = java.util.IdentityHashMap(),
+        omitSetResultBookmark: (String) -> Unit = {}, useStoredContents: (XmlElement) -> Unit = {},
+        focus: (XmlElement) -> Unit = {}) {
 
         val pageBand = root.name.namespaceURI == W && root.name.localPart in setOf("hdr", "ftr")
 
@@ -363,10 +374,12 @@ internal object NativeDocxFields {
             } else if (content.elements().none { p -> p.descendants().any { local(it, "instrText") &&
                     it.children.filterIsInstance<XmlText>().joinToString("") { t -> t.text }.trimStart().startsWith("TOC", true) } })
                 fail("Contents control has no contents field")
+            if (!watermark && local(parent, "body")) useStoredContents(content)
             val at = parent.children.indexOf(node)
             parent.children.removeAt(at); parent.children.addAll(at, content.children)
         }
-        fun simple(code: String, cached: List<XmlElement>, form: Form?, origin: XmlElement, codeProperties: XmlElement?): List<XmlElement> {
+        fun simple(code: String, cached: List<XmlElement>, form: Form?, origin: XmlElement, codeProperties: XmlElement?,
+            conditional: WordConditionalPageNumbers.Condition? = null): List<XmlElement> {
             val parsed = instruction(code, fail)
             val kind = parsed.kind
             val contents = kind == "TOC"
@@ -386,6 +399,7 @@ internal object NativeDocxFields {
             fieldOrigin(field, origin)
             if (kind == "SEQ" || pageBand && isPageCount(kind)) formatting(field, codeProperties)
             if (form != null) forms[field] = form
+            if (conditional != null) conditionalPages[field] = conditional
             val start = cached.firstOrNull()
             val end = cached.lastOrNull()
             if (kind == "SET" && bookmarks.size == 2 && start != null && end != null && local(start, "bookmarkStart") &&
@@ -407,6 +421,9 @@ internal object NativeDocxFields {
             var codeProperties: XmlElement? = null
             var codeStyleSelected = false
             var openingHasCachedContent = false
+            var conditionalOperand: StringBuilder? = null
+            var operandSeparated = false
+            var conditionalOperands = 0
             for (paragraph in container.elements().toList()) {
                 if (!local(paragraph, "p")) { if (depth != 0) fail("Field crosses a structural boundary"); continue }
                 focus(paragraph)
@@ -422,6 +439,37 @@ internal object NativeDocxFields {
                         cacheOnClosingLine = true
                         if (beginning === paragraph) openingHasCachedContent = true
                     }
+                    val operandCode = conditionalOperand
+                    if (operandCode != null) {
+                        if (marker != null) {
+                            when (validateControl(node, marker)) {
+                                "separate" -> {
+                                    if (operandSeparated) fail("Duplicate conditional page operand separator")
+                                    operandSeparated = true
+                                }
+                                "end" -> {
+                                    if (!operandCode.toString().trim().equals("PAGE", ignoreCase = true))
+                                        fail("A conditional page number can reference only ordinary PAGE fields")
+                                    code.append(WordConditionalPageNumbers.operand)
+                                    conditionalOperand = null
+                                    conditionalOperands++
+                                }
+                                else -> fail("Nested fields inside a conditional page operand are unsupported")
+                            }
+                        } else {
+                            if (!local(node, "r") || node.elements().any {
+                                    !local(it, "rPr") && if (operandSeparated) !local(it, "t") && !local(it, "instrText") else !local(it, "instrText")
+                                }) fail("Unsupported conditional page operand content")
+                            for (text in node.elements().filter { local(it, "instrText") || local(it, "t") }) {
+                                if (text.elements().isNotEmpty()) fail("Invalid conditional page operand")
+                                if (!operandSeparated) {
+                                    operandCode.append(text.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                                    if (operandCode.length > 32) fail("Conditional page operand exceeds its limit")
+                                }
+                            }
+                        }
+                        continue
+                    }
                     if (marker != null) {
                         when (validateControl(node, marker)) {
                             "begin" -> {
@@ -429,25 +477,36 @@ internal object NativeDocxFields {
                                     beginning = paragraph; code.setLength(0); cached.clear(); separated = false; multi = false
                                     fieldStart = marker
                                     codeProperties = null; codeStyleSelected = false; openingHasCachedContent = false
+                                    conditionalOperands = 0
                                     form = marker.elements().singleOrNull()?.let { data -> Form(data, node.elements().singleOrNull { local(it, "rPr") }) }
                                 }
-                                else if (!separated || instruction(code.toString(), fail).kind != "TOC") fail("Nested fields are outside this profile")
+                                else if (pageBand && depth == 1 && !multi && !separated && marker.elements().isEmpty() &&
+                                    (WordConditionalPageNumbers.begins(code) || conditionalOperands == 1)) {
+                                    conditionalOperand = StringBuilder()
+                                    operandSeparated = false
+                                    continue
+                                } else if (!separated || instruction(code.toString(), fail).kind != "TOC") fail("Nested fields are outside this profile")
                                 else if (marker.elements().isNotEmpty()) fail("Nested form metadata is outside this profile")
                                 if (++depth > 16) fail("Excessively nested field cache")
                             }
                             "separate" -> { if (depth == 0 || depth == 1 && separated) fail("Unmatched field separator"); if (depth == 1) separated = true }
                             "end" -> {
                                 if (depth == 0) fail("Unmatched or uncached field end")
+                                val conditional = if (depth == 1 && conditionalOperands > 0)
+                                    WordConditionalPageNumbers.parse(code.toString(), fail) else null
+                                val fieldCode = if (conditional != null) "PAGE" else code.toString()
                                 if (depth == 1) {
-                                    val kind = instruction(code.toString(), fail).kind
+                                    val kind = instruction(fieldCode, fail).kind
                                     val pageCount = pageBand && !multi && isPageCount(kind)
-                                    if (!separated && kind != "SET" && !pageCount) fail("Unmatched or uncached field end")
-                                    if (separated && pageCount && cached.none { local(it, "r") })
+                                    if (!separated && kind != "SET" && !pageCount || conditional != null && !pageCount)
+                                        fail("Unmatched or uncached field end")
+                                    if (separated && pageCount && conditional == null && cached.none { local(it, "r") })
                                         fail("Page-field separator requires a result sample")
                                 }
                                 depth--
                                 if (depth == 0) {
-                                    val field = simple(code.toString(), cached, form, requireNotNull(fieldStart), codeProperties)
+                                    if (conditional != null && form != null) fail("Unexpected conditional page field form metadata")
+                                    val field = simple(fieldCode, cached, form, requireNotNull(fieldStart), codeProperties, conditional)
                                     if (multi) {
                                         if (instruction(code.toString(), fail).kind != "TOC") fail("Only contents fields may span paragraphs")
                                         val start = requireNotNull(beginning)
@@ -479,6 +538,7 @@ internal object NativeDocxFields {
                             for (text in node.elements().filter { local(it, "instrText") }) {
                                 if (text.elements().isNotEmpty()) fail("Invalid field instruction text")
                                 val fragment = text.children.filterIsInstance<XmlText>().joinToString("") { it.text }
+                                if (conditionalOperands > 0 && WordConditionalPageNumbers.operand in fragment) fail("Invalid field instruction marker")
                                 if (!codeStyleSelected && fragment.any { !it.isWhitespace() }) {
                                     val properties = node.elements().filter { local(it, "rPr") }
                                     if (properties.size > 1) fail("Duplicate field-code run properties")

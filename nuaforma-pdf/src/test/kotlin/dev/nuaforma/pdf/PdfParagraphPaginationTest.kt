@@ -69,6 +69,25 @@ class PdfParagraphPaginationTest {
         assertTrue(result[1].contains("Break wins"))
     }
 
+    @Test fun `a leading hard break does not lay out an empty line on a nearly full page`() {
+        val style = PdfTextStyle("regular", 10f)
+        val next = PdfParagraph(listOf(PdfPageBreak(style), PdfTextRun("After break", style)), 0f, 0f,
+            PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1f)))
+        val preceding = p("Before break").copy(format = PdfParagraphFormat(exactLineHeight = 79f))
+        val exact = next.copy(format = PdfParagraphFormat(exactLineHeight = 14f))
+        val minimum = next.copy(format = PdfParagraphFormat()).withMinimumLineHeight(14f)
+        for (paragraph in listOf(next, exact, minimum)) {
+            val result = pages(listOf(preceding, paragraph))
+            assertEquals(2, result.size)
+            assertTrue(result[0].contains("Before break"))
+            assertTrue(result[1].contains("After break"))
+            val visible = paragraph.copy(runs = listOf(PdfTextRun("Visible", style)) + paragraph.runs)
+            val split = pages(listOf(preceding, visible))
+            assertEquals(3, split.size)
+            assertTrue(split[1].contains("Visible"))
+        }
+    }
+
     @Test fun `heading stays with the first atomic table row and with an image`() {
         val table = PdfTable(listOf(90f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Table row")))))))
         val result = pages(fillers(5) + p("Heading", next = true) + table)
@@ -159,7 +178,7 @@ class PdfParagraphPaginationTest {
         assertTrue(listOf("Heading", "Merged", "FIRST", "SECOND", "THIRD").all { it in moved[1] })
     }
 
-    @Test fun `keep lines reserves all lines in the only visible merged final cell`() {
+    @Test fun `keep lines reserves a merged final cell with or without a visible neighbor`() {
         val style = PdfTextStyle("regular", 10f)
         val content = (1..5).flatMap { i -> listOf(PdfTextRun("CELL_$i", style), PdfLineBreak(style)) }.dropLast(1)
         fun table(keep: Boolean, fullWidth: Boolean, neighborText: String = "Side") = PdfTable(
@@ -178,14 +197,18 @@ class PdfParagraphPaginationTest {
         val split = pages(fillers(3) + table(keep = false, fullWidth = true))
         assertEquals(2, split.size)
         assertTrue("CELL_1" in split[0] && "CELL_5" in split[1])
-        for (source in listOf(table(keep = true, fullWidth = true), table(keep = true, fullWidth = false, neighborText = " "))) {
+        val keptTables = listOf(table(keep = true, fullWidth = true),
+            table(keep = true, fullWidth = false, neighborText = " "), table(keep = true, fullWidth = false))
+        for ((index, source) in keptTables.withIndex()) {
             val kept = pages(fillers(3) + source)
             assertEquals(2, kept.size)
             assertFalse("CELL_" in kept[0])
             assertTrue((1..5).all { "CELL_$it" in kept[1] })
+            if (index == keptTables.lastIndex) {
+                assertFalse("Side" in kept[0])
+                assertTrue("Side" in kept[1])
+            }
         }
-        val partialSpan = assertThrows(PdfRenderException::class.java) { pages(listOf(table(keep = true, fullWidth = false))) }
-        assertEquals("Paragraph pagination rules inside table cells are not qualified", partialSpan.message)
     }
 
     @Test fun `a fixed one-row nested table is kept whole only while it fits in place`() {

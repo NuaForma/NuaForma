@@ -50,6 +50,21 @@ class PdfAnchoredImageTest {
         assertTrue(explicit.first().elements.none { it is PositionedImage })
     }
 
+    @Test fun `a low top and bottom picture can stay when the anchor text fits above it`() {
+        val anchor = PdfAnchoredImage(image(), 20f, 100f)
+        val owner = paragraph("owner", listOf(anchor))
+        val result = layout(listOf(paragraph("before"), owner)).single()
+        val picture = result.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(134f, picture.top)
+        assertTrue(result.elements.filterIsInstance<PositionedText>().last().baseline < picture.top)
+
+        val offPage = PdfAnchoredImage(anchor.image, 20f, 108f)
+        val moved = layout(listOf(paragraph("before"), owner.copy(anchoredImages = listOf(offPage))))
+        assertEquals(2, moved.size)
+        assertTrue(moved.first().elements.none { it is PositionedImage })
+        assertEquals(128f, moved.last().elements.filterIsInstance<PositionedImage>().single().top)
+    }
+
     @Test fun `floating image flow reports the specific conflicting paragraph feature`() {
         val anchor = PdfAnchoredImage(image(), 20f, 0f)
         val text = PdfTextRun("anchor", style)
@@ -58,15 +73,85 @@ class PdfAnchoredImageTest {
             base.copy(format = PdfParagraphFormat(keepWithNext = true)) to "Keep with next beside a floating image is not qualified",
             base.copy(format = PdfParagraphFormat(keepLines = true)) to "Keep lines together beside a floating image is not qualified",
             base.copy(format = PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT)) to "Right-to-left text beside a floating image is not qualified",
-            base.copy(runs = listOf(PdfTab(style), text)) to "Tabs beside a floating image are not qualified",
             base.copy(runs = listOf(PdfLineBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
             base.copy(runs = listOf(PdfImageRun(image()), text)) to "Inline drawings beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfPageBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfHorizontalRuleRun(10f, PdfLineStroke()), text)) to "Inline drawings beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfNoteLabel(style), text)) to "Note calls or labels beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfNoteCall("call", "note", style), text)) to "Note calls or labels beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfPageNumber(style), text)) to "Page fields are supported only in page bands",
+            base.copy(runs = listOf(PdfSequenceField("id", "example", style), text)) to "Field results beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfReferenceField("id", PdfReferenceKind.CURRENT_PAGE, style), text)) to
+                "Field results beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfTab(style).withNavigation(PdfTextNavigation(link = PdfLink.Internal("target"))), text)) to
+                "Tabs beside a floating image are not qualified",
         )
         for ((paragraph, message) in cases) {
             val error = assertThrows(PdfRenderException::class.java) { layout(listOf(paragraph)) }
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
             assertEquals(message, error.message)
         }
+    }
+
+    @Test fun `floating exclusions report measured space above the anchor or below the body`() {
+        val above = PdfAnchoredImage(image(), 20f, 27f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val below = PdfAnchoredImage(image(), 20f, 150f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val cases = listOf(
+            above to "Wrapped image extends above its anchor paragraph; required=7.0 pt; available=0.0 pt",
+            below to "Wrapped image exceeds the bottom of the body area; required=156.0 pt; available=146.0 pt",
+        )
+        for ((anchor, message) in cases) {
+            val error = assertThrows(PdfRenderException::class.java) {
+                layout(listOf(paragraph("before"), paragraph("anchor", listOf(anchor))))
+            }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+            assertEquals(message, error.message)
+        }
+    }
+
+    @Test fun `fixed square pictures can start in the owning paragraph's leading space`() {
+        val preceding = paragraph("before")
+        val square = PdfAnchoredImage(image(), 20f, 40f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val owner = paragraph("owner", listOf(square)).copy(spaceBefore = 20f)
+        val saved = layout(listOf(preceding, owner)).single()
+        val control = layout(listOf(preceding, owner.copy(anchoredImages = emptyList()))).single()
+        val image = saved.elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(40f, image.top)
+        val text = saved.elements.filterIsInstance<PositionedText>()
+        val controlText = control.elements.filterIsInstance<PositionedText>()
+        assertEquals(controlText.first(), text.first())
+        assertEquals(controlText.last().baseline, text.last().baseline)
+        assertEquals(70f, text.last().x)
+
+        val tooEarly = PdfAnchoredImage(square.image, 20f, 33f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            layout(listOf(preceding, owner.copy(anchoredImages = listOf(tooEarly))))
+        }
+        assertEquals("Wrapped image extends above its anchor paragraph; required=21.0 pt; available=20.0 pt", failure.message)
+    }
+
+    @Test fun `an unwrapped image leaves visible tab stops and tab-only anchor spacing unchanged`() {
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(listOf(PdfTabStop(90f, PdfTabAlignment.RIGHT))))
+        val runSets = listOf(listOf(PdfTextRun("Label", style), PdfTab(style), PdfTextRun("Tail", style)), listOf(PdfTab(style)))
+        val image = PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.NONE)
+        for (runs in runSets) {
+            val host = paragraph("unused", format = format).copy(runs = runs)
+            val following = paragraph("Following line")
+            val control = layout(listOf(host, following)).single().elements.filterIsInstance<PositionedText>()
+            val actual = layout(listOf(host.copy(anchoredImages = listOf(image)), following)).single().elements
+            assertEquals(control, actual.filterIsInstance<PositionedText>())
+            val anchored = actual.filterIsInstance<PositionedImage>().single()
+            assertEquals(20f, anchored.x)
+            assertEquals(20f, anchored.top)
+        }
+    }
+
+    @Test fun `an active side exclusion still rejects a tab in a narrowed line`() {
+        val image = PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.RIGHT)
+        val host = paragraph("unused", listOf(image)).copy(runs = listOf(PdfTab(style), PdfTextRun("Label", style)))
+        val error = assertThrows(PdfRenderException::class.java) { layout(listOf(host)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        assertEquals("Tab stops in a narrowed line beside a floating image are not qualified", error.message)
     }
 
     @Test fun `a right-side image keeps an ordinary list marker and the suffix tab in the left region`() {
@@ -97,6 +182,21 @@ class PdfAnchoredImageTest {
         assertTrue(thirdLineEnd(frame.withWrapInsets(PdfRectangularWrapInsets(0f, 0f, .5f, 0f))) > 130f)
     }
 
+    @Test fun `nonoverlapping fixed artwork can share a leading empty paragraph`() {
+        val picture = PdfAnchoredImage(image(), 20f, 0f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+            .withWrapInsets(PdfMargins(20f, 0f, 8f, 0f)).withWrapLimitedToEmptyHost(true)
+        val owner = paragraph(" ", listOf(picture)).copy(semantics = PdfBlockSemantics("owner"))
+
+        fun frame(top: Float) = PdfTextBox(20f, top, 60f, 55f, listOf(paragraph("Caption")), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+
+        val placed = layout(listOf(frame(48f), owner, paragraph("Text below the image"))).single().elements
+        assertEquals(0f, placed.filterIsInstance<PositionedImage>().single().top)
+        assertEquals(48f, placed.filterIsInstance<PositionedBox>().single().top)
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(25f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+    }
+
     @Test fun `a separated caption and picture can both flow beside an ordinary numbered item`() {
         val host = paragraph("Owner", listOf(PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH)))
         val item = paragraph("List words", format = PdfParagraphFormat(leftIndent = 24f, firstLineIndent = -16f, exactLineHeight = 14f))
@@ -111,6 +211,139 @@ class PdfAnchoredImageTest {
         assertEquals(28f, accepted.filterIsInstance<PositionedText>().single { it.text == "1." }.x)
         val error = assertThrows(PdfRenderException::class.java) { layout(listOf(host, frame(0f), item)) }
         assertEquals("A side-wrapped frame overlaps a floating object", error.message)
+    }
+
+    @Test fun `two side frames reserve both edges of their owning paragraph`() {
+        fun frame(left: Float) = PdfTextBox(left, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 3f, 0f, 3f)).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val result = layout(listOf(frame(20f), frame(130f), owner)).single().elements
+        assertEquals(2, result.count { it is PositionedBox })
+        val text = result.filterIsInstance<PositionedText>().filter { it.logicalOwner == "owner" }
+        val firstLine = text.filter { it.baseline == text.first().baseline }
+        assertTrue(firstLine.all { it.x >= 73f && it.x + it.text.length * 5f <= 127f })
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(100f), frame(130f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+    }
+
+    @Test fun `transparent page frames retain overlapping contours when their printed text is separate`() {
+        fun frame(id: String, top: Float, color: PdfColor? = null) =
+            PdfTextBox(20f, top, 65f, 60f, listOf(paragraph("Caption")), PdfBoxAnchor.PAGE,
+                fill = color, wrap = PdfBoxWrap.BOTH).withAnchorParagraph(id)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, if (id == "first") 0 else 1))
+        fun document(top: Float, fill: PdfColor? = null) = listOf(
+            frame("first", 40f), paragraph("First owner").copy(semantics = PdfBlockSemantics("first")),
+            frame("second", top, fill), paragraph("Second owner").copy(semantics = PdfBlockSemantics("second")),
+            paragraph("Following text flows around the contours"),
+        )
+
+        val result = layout(document(62f)).single().elements
+        assertEquals(listOf(40f, 62f), result.filterIsInstance<PositionedBox>().map { it.top })
+        val text = result.filterIsInstance<PositionedText>().filter { it.baseline > 45f }
+        assertTrue(text.isNotEmpty())
+        assertTrue(text.filter { it.baseline <= 102f }.all { it.x >= 85f })
+        for (invalid in listOf(document(44f), document(62f, PdfColor(255, 255, 255)))) {
+            val overlap = assertThrows(PdfRenderException::class.java) { layout(invalid) }
+            assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+        }
+    }
+
+    @Test fun `decorated captions do not qualify for overlapping transparent frame contours`() {
+        fun frame(id: String, top: Float, text: PdfParagraph) =
+            PdfTextBox(20f, top, 65f, 60f, listOf(text), PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.BOTH)
+                .withAnchorParagraph(id).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, if (id == "first") 0 else 1))
+        val ordinary = paragraph("Caption")
+        for (paint in listOf(
+            style.copy(underline = true),
+            style.withStrikethrough(true),
+            style.withSyntheticBold(true),
+            style.withBackground(PdfColor(240, 240, 240)),
+        )) {
+            val painted = ordinary.copy(runs = listOf(PdfTextRun("Caption", paint)))
+            for ((first, second) in listOf(ordinary to painted, painted to ordinary)) {
+                val blocks = listOf(
+                    frame("first", 40f, first), paragraph("First").copy(semantics = PdfBlockSemantics("first")),
+                    frame("second", 62f, second), paragraph("Second").copy(semantics = PdfBlockSemantics("second")),
+                )
+                val overlap = assertThrows(PdfRenderException::class.java) { layout(blocks) }
+                assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+            }
+        }
+    }
+
+    @Test fun `a keep group starts together when a full width picture closes the preceding page`() {
+        fun host(width: Float) = paragraph("Cover", listOf(
+            PdfAnchoredImage(PdfImage(image().bytes(), width, 134f), 20f, 46f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH),
+        ))
+        val group = listOf(
+            paragraph("Title", format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true)).copy(spaceBefore = 8f),
+            paragraph("First detail", format = PdfParagraphFormat(exactLineHeight = 14f, keepLines = true)),
+        )
+        val result = layout(listOf(host(160f)) + group)
+        assertEquals(2, result.size)
+        assertEquals(listOf("Cover"), result.first().elements.filterIsInstance<PositionedText>().map { it.text })
+        val text = result.last().elements.filterIsInstance<PositionedText>()
+        assertEquals("TitleFirst detail", text.joinToString("") { it.text })
+        val ordinaryBaseline = layout(listOf(paragraph("Title"))).single().elements.filterIsInstance<PositionedText>().single().baseline
+        assertEquals(ordinaryBaseline, text.first().baseline)
+        val unsupported = assertThrows(PdfRenderException::class.java) { layout(listOf(host(140f)) + group) }
+        assertEquals("Keep with next beside a floating image is not qualified", unsupported.message)
+    }
+
+    @Test fun `body text wraps between a fixed side table and a separate anchored frame`() {
+        val table = PdfTable(listOf(60f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Table")))),
+            minimumHeight = 38f)), border = null, leftIndent = 100f)
+            .withTextRelativeTopOffset(12f).withSideAnchorClearance(5f)
+        fun frame(left: Float) = PdfTextBox(left, 0f, 50f, 40f, listOf(paragraph("Frame")),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+            .withWrapPadding(PdfMargins(0f, 3f, 0f, 3f)).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten eleven twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        val result = layout(listOf(table, frame(20f), owner)).single().elements.filterIsInstance<PositionedText>()
+        val corridor = result.filter { it.logicalOwner == "owner" && it.baseline in 41f..60f }
+        assertTrue(corridor.isNotEmpty())
+        assertTrue(corridor.all { it.x >= 73f && it.x + it.text.length * 5f <= 115f })
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(table, frame(90f), owner)) }
+        assertEquals("A side-wrapped frame overlaps a floating table", overlap.message)
+    }
+
+    @Test fun `paired side frames retain page and paragraph coordinates independently`() {
+        val fixed = PdfTextBox(20f, 50f, 50f, 38f, listOf(paragraph("Fixed")), anchor = PdfBoxAnchor.PAGE,
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val relative = PdfTextBox(130f, 14f, 50f, 38f, listOf(paragraph("Right")),
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val owner = paragraph("one two three four five six seven eight nine ten twelve")
+            .copy(semantics = PdfBlockSemantics("owner"))
+        for (prefix in listOf(emptyList(), listOf(paragraph("Earlier")))) {
+            val boxes = layout(prefix + listOf(fixed, relative, owner)).single().elements.filterIsInstance<PositionedBox>()
+            assertEquals(50f, boxes.single { it.box.anchor == PdfBoxAnchor.PAGE }.top, .001f)
+            assertEquals(34f + 14f * prefix.size, boxes.single { it.box.anchor == PdfBoxAnchor.PARAGRAPH }.top, .001f)
+        }
+    }
+
+    @Test fun `a single inline picture retains its full line above a side frame`() {
+        val owner = PdfParagraph(listOf(PdfImageRun(image())), 0f, 0f,
+            PdfParagraphFormat(PdfAlignment.CENTER, exactLineHeight = 52f), semantics = PdfBlockSemantics("owner"))
+        fun frame(left: Float, top: Float) = PdfTextBox(left, top, 50f, 38f, listOf(paragraph("Frame")),
+            wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        val standard = layout(listOf(owner)).single().elements.filterIsInstance<PositionedImage>().single()
+        val wrapped = layout(listOf(frame(20f, 15f), frame(90f, 49f), owner)).single().elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(standard, wrapped)
+        val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(frame(90f, 15f), owner)) }
+        assertEquals("An inline picture must clear its owning paragraph's side frames", overlap.message)
+    }
+
+    @Test fun `standalone picture spacing adds text leading without stretching the image line`() {
+        val picture = PdfParagraph(listOf(PdfImageRun(image())), 0f, 0f,
+            PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1.5f)))
+        val following = paragraph("Following")
+        val original = layout(listOf(picture, following)).single().elements
+        val styled = layout(listOf(picture.withPictureSpacingStyle(style), following)).single().elements
+        assertEquals(original.filterIsInstance<PositionedImage>(), styled.filterIsInstance<PositionedImage>())
+        assertEquals(15f, original.filterIsInstance<PositionedText>().single().baseline -
+            styled.filterIsInstance<PositionedText>().single().baseline, .001f)
     }
 
     @Test fun `tight side flow uses a continuation region only for words that fit`() {

@@ -1,8 +1,15 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.FlowLayouter
 import dev.nuaforma.pdf.internal.PositionedRectangle
+import dev.nuaforma.pdf.internal.PositionedElement
+import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.PositionedTableBorder
+import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TableBorderLayouter
+import dev.nuaforma.pdf.internal.TableLayouter
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -16,6 +23,157 @@ class PdfTableLayoutOptionsTest {
 
     private fun rejected(message: String, operation: () -> Unit) {
         assertEquals(message, assertThrows(IllegalArgumentException::class.java) { operation() }.message)
+    }
+
+    @Test
+    fun `fixed tables can use wider grids within the existing grid budget`() {
+        val widths = List(20) { 13f }
+        val spanning = PdfTableRow(listOf(PdfTableCell(listOf(text.copy(format = PdfParagraphFormat(exactLineHeight = 14f))), columnSpan = widths.size)))
+        assertEquals(400, PdfTable(widths, List(400) { spanning }).rows.size)
+        assertEquals(20, PdfTable(widths, listOf(PdfTableRow(List(20) { cell }))).rows.single().cells.size)
+        rejected("Table grid budget exceeded") { PdfTable(widths, List(401) { spanning }) }
+        rejected("Invalid table widths") {
+            PdfTable(widths, listOf(spanning), widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+        }
+        rejected("Invalid table widths") { PdfTable(widths + 12f, listOf(spanning)) }
+        val wide = PdfTable(widths, listOf(spanning))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        assertEquals(20, TableLayouter.measure(wide, measurer, 300f).table.columnWidths.size)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(wide, measurer, 300f, depth = 1)
+        }.code)
+    }
+
+    @Test
+    fun `a small upward offset uses only the space of the preceding blank paragraph`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val line = PdfParagraphFormat(exactLineHeight = 14f)
+        val bodyTable = PdfTable(listOf(100f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(text.copy(format = line)))))))
+        fun position(previous: PdfParagraph, offset: Float): PositionedText {
+            val blocks = listOf(previous.copy(format = line), bodyTable.withTextRelativeTopOffset(offset))
+            return FlowLayouter.layout(PdfDocument(page, blocks, PdfFlow()), measurer).single().elements
+                .filterIsInstance<PositionedText>().single { it.text == "Cell" }
+        }
+
+        val normal = position(blank, 0f)
+        val raised = position(blank, -2.05f)
+        assertEquals(normal.x, raised.x, .001f)
+        assertEquals(2.05f, normal.baseline - raised.baseline, .001f)
+        assertEquals(10f, position(blank, 10f).baseline - normal.baseline, .001f)
+        val collision = assertThrows(PdfRenderException::class.java) { position(text.copy(runs = listOf(PdfTextRun("Printed", style))), -2.05f) }
+        assertEquals("An upward floating table offset requires clear space in its blank anchor paragraph", collision.message)
+    }
+
+    @Test
+    fun `a square cell picture snaps to the print margin while an unwrapped picture crops at the page edge`() {
+        val wrapped = placeCellPicture(-26f, PdfImageWrap.BOTH)
+        assertEquals(20f, wrapped.x, .001f)
+        assertEquals(20f, wrapped.image.width, .001f)
+        val unwrapped = placeCellPicture(-26f, PdfImageWrap.NONE)
+        assertEquals(0f, unwrapped.x, .001f)
+        assertEquals(14f, unwrapped.image.width, .001f)
+        assertEquals(wrapped.top, unwrapped.top, .001f)
+    }
+
+    @Test
+    fun `a cell picture retains its in-cell offset and rejects active square wrapping`() {
+        assertEquals(60f, placeCellPicture(40f, PdfImageWrap.BOTH).x, .001f)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            placeCellPicture(40f, PdfImageWrap.BOTH, text)
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertEquals("A square-wrapped cell picture intersects printable cell lines", failure.message)
+    }
+
+    @Test
+    fun `overwide leading spaces advance one line only for an undecorated left-aligned cell prefix`() {
+        val measured = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val format = PdfParagraphFormat(exactLineHeight = 14f)
+        val words = " ".repeat(13) + "Text"
+        val plain = PdfParagraph(listOf(PdfTextRun(words, style)), format = format)
+        val enabled = plain.withOverwideLeadingSpaceWrapping(true)
+        fun layout(paragraph: PdfParagraph): TableLayouter.Measured {
+            val row = PdfTableRow(listOf(PdfTableCell(listOf(paragraph))))
+            val table = PdfTable(listOf(60f), listOf(row), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+            return TableLayouter.measure(table, measured, 100f)
+        }
+
+        val short = enabled.copy(runs = listOf(PdfTextRun("    Text", style)))
+        val normalHeight = layout(short).rowCells(0).single().contentHeight
+        assertEquals(normalHeight + 14f, layout(enabled).rowCells(0).single().contentHeight, .001f)
+        val split = enabled.copy(runs = listOf(PdfTextRun(" ".repeat(13), style), PdfTextRun("Text", style)))
+        assertEquals(normalHeight + 14f, layout(split).rowCells(0).single().contentHeight, .001f)
+        for (invalid in listOf(
+            plain,
+            enabled.copy(format = format.copy(alignment = PdfAlignment.RIGHT)),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.copy(underline = true)))),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.withStrikethrough(true)))),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.withBackground(PdfColor(200, 200, 200))))),
+            enabled.copy(runs = listOf(PdfTextRun(" ".repeat(13), style), PdfTextRun("Text", style.copy(size = 11f)))),
+            enabled.copy(runs = listOf(PdfTextRun(" ".repeat(25) + "Text", style))),
+        )) {
+            val error = assertThrows(PdfRenderException::class.java) { layout(invalid) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
+    private fun placeCellPicture(offset: Float, wrap: PdfImageWrap, host: PdfParagraph = blank): PositionedImage {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)
+        val anchor = PdfAnchoredImage.inTableCell(image, offset, 2f).copy(wrap = wrap)
+        val pictured = host.copy(format = host.format.copy(exactLineHeight = 14f), anchoredImages = listOf(anchor))
+        val cell = PdfTableCell(listOf(pictured))
+        val row = PdfTableRow(listOf(cell), minimumHeight = 40f)
+        val table = PdfTable(listOf(100f), listOf(row), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+        return output.filterIsInstance<PositionedImage>().single()
+    }
+
+    @Test
+    fun `a narrow omitted first slot retains its own border coordinates`() {
+        val layout = narrowMixedBorderLayout()
+        val target = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 35f, target)
+        val sides = target.filterIsInstance<PositionedTableBorder>().filterNot { it.horizontal }
+        assertTrue(sides.any { it.stroke.lineStyle == PdfLineStyle.SOLID && it.x == 20.5f })
+        assertTrue(sides.any { it.stroke.lineStyle == PdfLineStyle.DASHED && it.x == 20f })
+        assertTrue(TableLayouter.canContinueBetweenRows(layout, 1))
+    }
+
+    @Test
+    fun `a split with one spanning cell keeps its independently styled top bottom and side strokes`() {
+        val layout = narrowMixedBorderLayout()
+        val end = layout.rowCells(1).single().contentHeight
+        val firstCut = TableLayouter.cut(layout, 1, 0f, end / 2f)
+        assertEquals(.5f, layout.fragmentClosing(1), .001f)
+        assertEquals(0f, narrowMixedBorderLayout(bottomBorder = false).fragmentClosing(1), .001f)
+        assertTrue(firstCut in .001f..<end)
+        for ((from, until) in listOf(0f to firstCut, firstCut to end)) {
+            val target = mutableListOf<PositionedElement>()
+            TableLayouter.fragment(layout, 1, from, until, 20f, 35f, target)
+            val edges = target.filterIsInstance<PositionedTableBorder>()
+            assertEquals(listOf(PdfColor(255, 0, 0), PdfColor(0, 0, 255)),
+                edges.filter { it.horizontal }.sortedBy { it.top }.map { it.stroke.border.color })
+            assertEquals(2, edges.count { !it.horizontal && it.stroke.lineStyle == PdfLineStyle.DASHED })
+        }
+    }
+
+    private fun narrowMixedBorderLayout(bottomBorder: Boolean = true): TableLayouter.Measured {
+        val black = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val top = PdfEdgeStroke(PdfBorder(.5f, PdfColor(255, 0, 0)))
+        val bottom = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 255)))
+        val side = PdfEdgeStroke(PdfBorder(.48f, PdfColor(0, 0, 0))).withLineStyle(PdfLineStyle.DASHED)
+        val host = text.copy(format = PdfParagraphFormat(exactLineHeight = 14f, widowControl = false))
+        val narrow = PdfTableCell(listOf(host), borders = PdfCellBorders(black, black, black, black))
+        val full = PdfTableCell(List(8) { host }, columnSpan = 2, borders = PdfCellBorders(top, side, bottom.takeIf { bottomBorder }, side))
+        val rows = listOf(PdfTableRow(listOf(narrow)).withOmittedColumns(1, 0), PdfTableRow(listOf(full), allowSplit = true))
+        val table = PdfTable(listOf(.5f, 119.5f), rows, border = null)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        return TableLayouter.measure(table, measurer, 160f)
     }
 
     @Test
@@ -145,9 +303,10 @@ class PdfTableLayoutOptionsTest {
         val positioned = table.withTextRelativeTopOffset(12f)
         assertEquals(12f, positioned.textRelativeTopOffset)
         assertSame(positioned, positioned.withTextRelativeTopOffset(12f))
-        for (height in listOf(Float.NaN, -1f, 14_401f)) {
+        for (height in listOf(Float.NaN, -4.05f, 14_401f)) {
             rejected("Invalid text-relative table position") { table.withTextRelativeTopOffset(height) }
         }
+        rejected("Invalid text-relative table position") { table.withTextRelativeTopOffset(-1f, reserveFlowSpace = true) }
         rejected("Invalid text-relative table position") { positioned.withAlignment(PdfTableAlignment.CENTER) }
         rejected("Invalid text-relative table position") {
             PdfTable(listOf(100f), listOf(row), widthPolicy = PdfTableWidthPolicy.AUTO_FIT).withTextRelativeTopOffset(0f)

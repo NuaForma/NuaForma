@@ -1,9 +1,15 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.pdf.PdfPageNumber
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -39,6 +45,49 @@ class NativeEmptySectionEndTest {
             val visible = pages("", """<w:r><w:t>VISIBLE_SECTION_END</w:t></w:r>""")
             assertEquals(listOf(ordinary.first(), "VISIBLE_SECTION_END", ordinary.last()), visible, "$format $profile")
         }
+    }
+
+    @Test
+    fun `an inherited ordinary page number does not create a page for a landscape section end mark`() {
+        val relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val margins = """<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"
+            w:header="708" w:footer="708"/>"""
+        val portrait = """<w:pgSz w:w="11906" w:h="16838"/>"""
+        val landscape = """<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>"""
+        val reference = """<w:footerReference w:type="default" r:id="footer"/>"""
+        val prior = """<w:p><w:pPr><w:sectPr>$reference$portrait$margins</w:sectPr></w:pPr><w:r><w:t>Prior</w:t></w:r></w:p>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="9600"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="9600" w:type="dxa"/></w:tcPr>
+            ${line("TABLE_END")}</w:tc></w:tr></w:tbl>"""
+        val later = line("NEXT_SECTION") + "<w:sectPr>$portrait$margins</w:sectPr>"
+        fun model(visible: Boolean, footerText: String = "", after: Int = 0, spacing: Int = 240) = PdfFixture.parts().let { parts ->
+            val result = if (visible) "<w:r><w:t>Visible mark</w:t></w:r>" else ""
+            val boundary = """<w:p><w:pPr><w:spacing w:before="0" w:after="$after" w:line="$spacing" w:lineRule="auto"/>
+                <w:sectPr>$landscape$margins</w:sectPr></w:pPr>$result</w:p>"""
+            parts["word/document.xml"] = """<w:document xmlns:w="${PdfFixture.W}" xmlns:r="$relations">
+                <w:body>$prior$table$boundary$later</w:body></w:document>""".toByteArray()
+            parts["word/footer1.xml"] = """<w:ftr xmlns:w="${PdfFixture.W}"><w:p>$footerText<w:fldSimple w:instr="PAGE">
+                <w:r><w:t>1</w:t></w:r></w:fldSimple></w:p><w:p/></w:ftr>""".toByteArray()
+            val rels = "word/_rels/document.xml.rels"
+            val link = """<Relationship Id="footer" Type="$relations/footer" Target="footer1.xml"/>"""
+            parts[rels] = parts.getValue(rels).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray()
+            val manifest = "[Content_Types].xml"
+            val type = """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"""
+            parts[manifest] = parts.getValue(manifest).decodeToString().replace("</Types>", "$type</Types>").toByteArray()
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+        }
+
+        val document = model(false)
+        assertEquals(3, document.pageSequences.size)
+        val middle = document.pageSequences[1]
+        assertTrue(middle.blocks.single() is PdfTable)
+        assertTrue(middle.flow?.footer?.blocks.orEmpty().filterIsInstance<PdfParagraph>().any { paragraph ->
+            paragraph.runs.any { it is PdfPageNumber }
+        })
+        assertTrue(model(false, after = 200, spacing = 276).pageSequences[1].blocks.single() is PdfTable)
+        assertTrue(model(false, after = 480).pageSequences[1].blocks.last() is PdfParagraph)
+        assertTrue(model(true).pageSequences[1].blocks.last() is PdfParagraph)
+        assertTrue(model(false, "<w:r><w:t>Footer label</w:t></w:r>").pageSequences[1].blocks.last() is PdfParagraph)
     }
 
     private fun source(width: Int, height: Int, fillerCount: Int, firstLine: Int, properties: String, contents: String): ByteArray {

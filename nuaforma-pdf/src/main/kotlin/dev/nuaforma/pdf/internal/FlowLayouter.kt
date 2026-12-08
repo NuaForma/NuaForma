@@ -13,20 +13,26 @@ internal object FlowLayouter {
     }
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, pageBudget: Int = document.maxPages,
-        suppressExactBottomLeading: Boolean = false): List<PageLayout> {
+        suppressExactBottomLeading: Boolean = false,
+        nominalBottom: Float = document.page.height - document.page.margins.bottom,
+        pageGeometry: ((Int) -> PdfPage)? = null): List<PageLayout> {
         val policy = requireNotNull(document.flow)
-        val page = document.page
+        var page = document.page
         val width = page.width - page.margins.left - page.margins.right
-        val bottom = page.height - page.margins.bottom
+        var bottom = page.height - page.margins.bottom
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         var top = page.margins.top
         var after = 0f
         var explicitlyStartedPage: Int? = null
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val paragraphFrameExclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val paragraphCache = mutableMapOf<Int, MeasuredParagraph>()
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
-        val floatingTables = mutableMapOf<Int, ClosedFloatingPointRange<Float>>()
-        val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>().filter { it.anchorParagraphId != null }
+        val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
+        val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
+            .filter { it.anchorParagraphId != null && it.wrap != PdfBoxWrap.TOP_BOTTOM }
             .groupBy { requireNotNull(it.anchorParagraphId) }
         if (attachedFrames.isNotEmpty()) {
             val anchors = document.blocks.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }
@@ -36,8 +42,7 @@ internal object FlowLayouter {
         }
 
         fun checkFloatingTableOverlap(y: Float, height: Float) {
-            val active = floatingTables[pages.lastIndex] ?: return
-            if (y < active.endInclusive - .001f && y + height > active.start + .001f)
+            if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Body content beside a floating table requires text wrapping")
         }
 
@@ -56,13 +61,13 @@ internal object FlowLayouter {
             val block = document.blocks[index] as PdfParagraph
             ParagraphBounds.check(block, page, allowFlowRightOverhang = true)
             val content = when {
-                block.hasHandledLeadingPageBreak() -> block.copy(runs = block.runs.drop(1))
+                block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
                 else -> block
             }
             val measured = paragraph(content, width, measurer, previous = document.blocks.getOrNull(index - 1) as? PdfParagraph,
                 next = document.blocks.getOrNull(index + 1) as? PdfParagraph, permitMarginOverflow = true,
-                rightMarginAllowance = page.margins.right)
+                rightMarginAllowance = page.margins.right, ordinaryBody = true)
             if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
@@ -72,6 +77,7 @@ internal object FlowLayouter {
 
         fun nextPage(explicitBreak: Boolean = false) {
             if (pages.size >= minOf(policy.maxPages, pageBudget)) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded")
+            pageGeometry?.let { page = it(pages.size); bottom = page.height - page.margins.bottom }
             pages += mutableListOf<PositionedElement>()
             top = page.margins.top
             after = 0f
@@ -80,7 +86,23 @@ internal object FlowLayouter {
 
         fun fits(height: Float) = top + height <= bottom + 0.001f
 
-        fun freshHeight() = bottom - page.margins.top
+        fun freshHeight(required: Float = 0f): Float {
+            val current = bottom - page.margins.top
+            if (required <= current || pageGeometry == null || pages.size >= minOf(policy.maxPages, pageBudget)) return current
+            val next = pageGeometry(pages.size)
+            return maxOf(current, next.height - next.margins.top - next.margins.bottom)
+        }
+
+        fun keepBefore(index: Int, before: Float): Float {
+            if (index < protectedThrough) return before
+            val group = ParagraphKeeps.measure(document.blocks, index, ::measuredAt, measurer, width,
+                allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page, ordinaryBody = true) ?: return before
+            if (group.minimum > freshHeight(group.minimum) + .001f) overflow()
+            protectedThrough = group.lastIndex
+            if (fits(before + group.minimum)) return before
+            nextPage()
+            return 0f
+        }
 
         fun avoid(height: Float) {
             while (true) {
@@ -94,7 +116,11 @@ internal object FlowLayouter {
             PageLayouter.checkCancellation()
             when (block) {
                 is PdfTextBox -> {
-                    if (block.anchorParagraphId != null) continue
+                    block.anchorParagraphId?.let { owner ->
+                        if (block.wrap == PdfBoxWrap.TOP_BOTTOM && document.blocks.getOrNull(blockIndex + 1)?.semantics?.id != owner)
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width text frame must precede its owning paragraph")
+                    }
+                    if (block.anchorParagraphId != null && block.wrap != PdfBoxWrap.TOP_BOTTOM) continue
                     if (block.wrap == PdfBoxWrap.BOTH)
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require a body paragraph anchor")
                     val inline = block.inlineParagraph
@@ -104,8 +130,9 @@ internal object FlowLayouter {
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline frames combined with other wrapping objects are not qualified")
                         if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage()
                         val line = InlineTextFrameLayout.measure(block, inline, page, measurer)
-                        if (line.height > freshHeight() + .001f) overflow()
+                        if (line.height > freshHeight(line.height) + .001f) overflow()
                         var before = ParagraphSpacing.before(inline, after, top <= page.margins.top + .001f, format.pageBreakBefore)
+                        if (format.keepWithNext) before = keepBefore(blockIndex, before)
                         if (!fits(before + line.height)) {
                             nextPage()
                             before = ParagraphSpacing.before(inline, 0f, true, true)
@@ -113,42 +140,56 @@ internal object FlowLayouter {
                         }
                         top += before
                         val atLine = block.positionedInline(line.left, top + line.top)
-                        val placed = BoxLayouter.layout(atLine, page, top, measurer)
+                        val placed = BoxLayouter.layout(atLine, page, top, measurer, inlineBodyNavigation = true)
                         checkFloatingTableOverlap(top, maxOf(line.height, placed.top - top + placed.contentHeight))
                         pages.last() += placed
                         after = inline.spaceAfter
                         top += line.height + after
                         continue
                     }
+                    val fitted = if (block.wrap == PdfBoxWrap.TOP_BOTTOM && block.autoFit == PdfTextBoxAutoFit.HEIGHT) {
+                        val minimumTop = maxOf(0f, (block.border?.width ?: 0f) / 2f - block.top)
+                        BoxLayouter.layout(block, page, minimumTop, measurer)
+                    } else null
                     if (block.wrap == PdfBoxWrap.TOP_BOTTOM) {
-                        val trailingEdge = block.top + block.height + block.wrapPadding.bottom
+                        val height = fitted?.box?.height ?: block.height
+                        val trailingEdge = block.top + height + block.wrapPadding.bottom
                         if (block.anchor == PdfBoxAnchor.PARAGRAPH) {
-                            if (trailingEdge > freshHeight()) overflow()
+                            if (trailingEdge > freshHeight(trailingEdge)) overflow()
                             if (!fits(trailingEdge)) nextPage()
                         } else if (block.top - block.wrapPadding.top < top - .001f || trailingEdge > bottom) overflow()
                     }
-                    val placed = BoxLayouter.layout(block, page, top, measurer)
+                    val placed = fitted?.let { BoxLayouter.placeAtParagraph(it, page, top) }
+                        ?: BoxLayouter.layout(block, page, top, measurer)
                     if (block.rotation != 0f && pages.lastIndex in floatingTables)
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Rotated frames beside floating tables are not qualified")
-                    checkFloatingTableOverlap(placed.top, maxOf(block.height, placed.contentHeight))
+                    checkFloatingTableOverlap(placed.top, maxOf(fitted?.box?.height ?: block.height, placed.contentHeight))
                     pages.last() += placed
                     if (block.wrap == PdfBoxWrap.TOP_BOTTOM) {
-                        exclusions.getOrPut(pages.lastIndex) { mutableListOf() } +=
-                            (placed.top - block.wrapPadding.top) to (placed.top + block.height + block.wrapPadding.bottom)
+                        val interval = (placed.top - block.wrapPadding.top) to
+                            (placed.top + placed.box.height + block.wrapPadding.bottom)
+                        exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += interval
+                        if (block.anchor == PdfBoxAnchor.PARAGRAPH)
+                            paragraphFrameExclusions.getOrPut(pages.lastIndex) { mutableListOf() } += interval
                     }
                 }
                 is PdfParagraph -> {
                     if (block.runs.any { it is PdfPageField }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields are supported only in page bands")
                     val format = block.format
-                    val leadingPageBreak = block.hasHandledLeadingPageBreak()
+                    val leadingPageBreak = block.hasHandledLeadingPageBreak(ordinaryBody = true)
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
-                    val sideFrame = frames.firstOrNull { it.wrap == PdfBoxWrap.BOTH }
-                    if (sideFrame != null && (frames.size != 1 || format.keepWithNext || format.keepLines ||
-                            format.textDirection != null || block.runs.any { it !is PdfTextRun }))
+                    val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
+                    val pictureOwner = ImageFlow.singlePictureOwner(block)
+                    val marginPictureWithFrame = sideFrames.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
+                        block.anchoredImages.singleOrNull()?.wrapLimitedToEmptyHost == true &&
+                        top <= page.margins.top + .001f
+                    if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size || sideFrames.size > 2 || format.keepWithNext || format.keepLines ||
+                            format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
-                    if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } || block.anchoredImages.isNotEmpty() ||
+                    if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
+                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
-                            sideFrame == null && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
+                            sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
                     if (!leadingPageBreak && block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Bookmark destinations require an ordinary leading page break")
@@ -167,15 +208,36 @@ internal object FlowLayouter {
                         }
                         nextPage(explicitBreak = true)
                     } else if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage(explicitBreak = true)
-                    if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrame != null || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
+                    if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
-                    if (sideFrame != null || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
-                        if (pages.lastIndex in floatingTables)
+                    val movedPastFloatingTail = if ((format.keepWithNext || format.keepLines) && frames.isEmpty() && sideFrames.isEmpty() &&
+                        block.anchoredImages.isEmpty() && sideTables[pages.lastIndex].isNullOrEmpty() &&
+                        exclusions[pages.lastIndex].isNullOrEmpty()) {
+                        val obstruction = floating[pages.lastIndex].orEmpty().filter { area ->
+                            area.bottom >= bottom - .001f && area.top < bottom &&
+                                (area.wrap == PdfImageWrap.TOP_BOTTOM || area.wrap == PdfImageWrap.BOTH &&
+                                    area.left <= page.margins.left + .001f && area.right >= page.width - page.margins.right - .001f)
+                        }.minOfOrNull { it.top }
+                        obstruction != null && run {
+                            val firstLineTop = top + ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                            val firstLineBottom = firstLineTop + measuredAt(blockIndex).heights.first()
+                            obstruction < firstLineBottom - .001f
+                        }
+                    } else false
+                    // Measure the keep group on the next page when its first line has no usable area here.
+                    if (movedPastFloatingTail) nextPage()
+                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
+                        if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
+                            pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
                         if (exclusions[pages.lastIndex].orEmpty().isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
                         val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer,
-                            minOf(policy.maxPages, pageBudget), sideFrame)
+                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables)
+                        if (pageGeometry != null) {
+                            page = pageGeometry(pages.lastIndex)
+                            bottom = page.height - page.margins.bottom
+                        }
                         top = result
                         after = block.spaceAfter
                         continue
@@ -184,6 +246,18 @@ internal object FlowLayouter {
                     val reserved = exclusions[pages.lastIndex].orEmpty()
                     val activeFrame = reserved.any { top < it.second - .001f }
                     val widowControl = format.widowControl && !activeFrame
+                    val precedingFrame = document.blocks.getOrNull(blockIndex - 1) as? PdfTextBox
+                    if (precedingFrame?.wrap == PdfBoxWrap.TOP_BOTTOM && precedingFrame.anchorParagraphId != null) {
+                        val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                        val firstHeight = if (format.keepLines) measured.height() else measured.heights.first()
+                        val clear = WrappedFrameParagraphs.firstClearPosition(reserved, top + spacing, firstHeight)
+                        // Word reapplies the owner's leading space when the anchor pushes its first line down.
+                        if (clear > top + spacing + .001f) {
+                            if (clear + spacing + firstHeight > bottom + .001f)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Spacing below a full-width text frame must fit on its anchor page")
+                            top = clear
+                        }
+                    }
                     if (activeFrame && (format.keepWithNext || format.keepLines || format.widowControl && measured.lines.size > 1)) {
                         val last = WrappedFrameParagraphs.lastIfFits(document.blocks, blockIndex, top, after,
                             page.margins.top, bottom, reserved, ::measuredAt)
@@ -191,7 +265,10 @@ internal object FlowLayouter {
                         protectedThrough = maxOf(protectedThrough, last)
                     }
                     val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
-                    var before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
+                    var before = if (movedPastFloatingTail) 0f
+                        else ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
+                    if (frames.isEmpty() && !activeFrame && ParagraphSpacing.finalTableMarkFits(document.blocks, blockIndex,
+                            top + before + measured.height(), bottom, nominalBottom)) continue
                     if (measured.breakAfter.isNotEmpty()) {
                         if (activeFrame)
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks with wrapped frames are not qualified")
@@ -226,20 +303,10 @@ internal object FlowLayouter {
                         top += after
                         continue
                     }
-                    if (format.keepWithNext && blockIndex >= protectedThrough) {
-                        val group = ParagraphKeeps.measure(document.blocks, blockIndex, ::measuredAt, measurer, width,
-                            allowSplitTableStart = true, availableOnCurrentPage = bottom - top - before, bodyPage = page)
-                        if (group != null) {
-                            if (group.minimum > freshHeight() + .001f) overflow()
-                            if (!fits(before + group.minimum)) {
-                                nextPage(); before = 0f
-                            }
-                            protectedThrough = group.lastIndex
-                        }
-                    }
+                    if (format.keepWithNext) before = keepBefore(blockIndex, before)
                     if (format.keepLines) {
                         val contentHeight = measured.height()
-                        if (contentHeight > freshHeight() + .001f) overflow()
+                        if (contentHeight > freshHeight(contentHeight) + .001f) overflow()
                         if (activeFrame) {
                             top = WrappedFrameParagraphs.firstClearPosition(reserved, top + before, contentHeight) - before
                         } else if (!fits(before + contentHeight)) {
@@ -275,12 +342,12 @@ internal object FlowLayouter {
                         blockIndex > protectedThrough && !format.keepLines && !format.keepWithNext && !activeFrame && frames.isEmpty() &&
                         block.borders == null && block.background == null && block.lines.isEmpty() && block.listLabel == null
                     fun inkFits(index: Int, available: Float): Boolean = compactExact &&
-                        exactInkHeight(measured.lines[index], measurer)?.let { it <= available + .001f } == true
+                        textInkBottom(measured.lines[index], measurer)?.let { it <= available + .001f } == true
                     if (!fits(before + measured.heights.first()) && !inkFits(0, bottom - top - before)) nextPage() else top += before
                     if (!widowControl || format.keepLines) {
                         for ((lineIndex, line) in measured.lines.withIndex()) {
                             val lineHeight = measured.heights[lineIndex]
-                            if (lineHeight > freshHeight()) overflow()
+                            if (lineHeight > freshHeight(lineHeight)) overflow()
                             if (!fits(lineHeight) && inkFits(lineIndex, bottom - top)) {
                                 placeOwnedLine(line, top, bottom - top)
                                 top = bottom
@@ -319,7 +386,7 @@ internal object FlowLayouter {
                 }
                 is PdfImage -> {
                     if (floating[pages.lastIndex].orEmpty().any { top < it.bottom }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline block images beside floating images are not qualified")
-                    if (block.width > width || block.height > freshHeight()) overflow()
+                    if (block.width > width || block.height > freshHeight(block.height)) overflow()
                     avoid(block.height)
                     if (!fits(block.height)) nextPage()
                     checkFloatingTableOverlap(top, block.height)
@@ -329,29 +396,88 @@ internal object FlowLayouter {
                 }
                 is PdfTable -> {
                     if (floating[pages.lastIndex].orEmpty().any { top < it.bottom }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables beside floating images are not qualified")
-                    if (exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f })
+                    val wrapping = wrappingTables[pages.lastIndex].orEmpty()
+                    val frameExclusions = exclusions[pages.lastIndex].orEmpty().filter { it !in wrapping && top < it.second - .001f }
+                    if (frameExclusions.isNotEmpty() && (block.anchoredTopOffset != null ||
+                            !paragraphFrameExclusions[pages.lastIndex].orEmpty().containsAll(frameExclusions)))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "A table next to an active wrapped frame is not qualified")
-                    val measured = TableLayouter.measure(block, measurer, width)
+                    val measured = TableLayouter.measure(block, measurer, width, bodyPage = page)
                     TableLayouter.checkWidth(measured.table, width, page.margins.left, page.width - page.margins.left)
+                    if (block.anchoredTopOffset == null) {
+                        for ((start, end) in (wrapping + frameExclusions).sortedBy { it.first }) {
+                            if (top >= end - .001f || top + measured.height <= start + .001f) continue
+                            if (measured.heights.size > 1 && top + measured.heights.first() + measured.closing <= start + .001f) {
+                                val objectType = if ((start to end) in frameExclusions) "a wrapped frame" else "an anchored table"
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Tables split around $objectType are not qualified")
+                            }
+                            top = end
+                            after = 0f
+                        }
+                    }
                     val wholeNestedRow = block.requiresWholeNestedRow()
                     if (wholeNestedRow && !fits(measured.height))
                         fail(PdfFailureCode.CONTENT_OVERFLOW,
                             "Nested table row needs whole placement; required=${measured.height} pt; available=${bottom - top} pt")
-                    val offset = block.textRelativeTopOffset
+                    val offset = block.anchoredTopOffset
                     var initialAnchorOffset = 0f
                     if (offset != null) {
-                        val start = top + offset
                         val height = measured.contentEnd + measured.closing
+                        val existing = floatingTables[pages.lastIndex].orEmpty()
+                        val start = if (block.pageRelativeTopOffset != null) {
+                            val clearPageStart = offset >= 1f && offset < top - .001f && policy.bands.isEmpty() &&
+                                pages.last().all { item ->
+                                    item is PositionedText && item.text.isBlank() && !item.decoration &&
+                                        item.navigation == null && item.background == null && item.style.background == null &&
+                                        item.style.runBorder == null && !item.style.underline && !item.style.strikethrough
+                                }
+                            if (offset < top - .001f && !clearPageStart)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
+                            offset
+                        } else if (block.fullWidthAnchorWrap && existing.size == wrapping.size) {
+                            WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
+                        } else top + offset
+                        if (offset < 0f) {
+                            val previous = document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph
+                            val emptyAnchor = previous != null && previous.listLabel == null && previous.anchoredImages.isEmpty() &&
+                                previous.lines.isEmpty() && previous.borders == null && previous.background == null &&
+                                previous.pageOffset == null && previous.endDestinations.isEmpty() && previous.runs.all { run ->
+                                    run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                                        !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
+                                }
+                            if (!emptyAnchor || start < page.margins.top - .001f ||
+                                -offset > measuredAt(blockIndex - 1).height() + .001f ||
+                                exclusions[pages.lastIndex].orEmpty().any { (left, right) -> start < right - .001f && start + height > left + .001f })
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward floating table offset requires clear space in its blank anchor paragraph")
+                        }
                         val available = bottom - start
                         if (height > available + .001f && !block.reserveAnchoredTableSpace) {
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Floating table exceeds its anchor page; required=$height pt; available=$available pt")
                         }
-                        if (pages.lastIndex in floatingTables || pages.last().filterIsInstance<PositionedBox>().any {
+                        if (existing.isNotEmpty() && (!block.fullWidthAnchorWrap || existing.size != wrapping.size ||
+                                existing.any { (left, right) -> start < right - .001f && start + height > left + .001f }) ||
+                            pages.last().filterIsInstance<PositionedBox>().any {
                                 it.top < start + height && it.top + maxOf(it.box.height, it.contentHeight) > start
                             }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
                         if (height <= available + .001f) {
-                            TableLayouter.slice(measured, 0f, measured.contentEnd, page.margins.left + measured.table.leftIndent, start, pages.last())
-                            floatingTables[pages.lastIndex] = start..start + height
+                            val left = page.margins.left + measured.table.leftIndent
+                            TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pages.last())
+                            val exclusion = start to start + height
+                            floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                            block.sideAnchorClearance?.let { clearance ->
+                                val right = left + measured.table.columnWidths.sum()
+                                if (left - clearance <= page.margins.left + .001f || right + clearance < page.width - page.margins.right - .001f)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped table must reach the right text margin")
+                                val bounds = RectangleClip(left, start, right, start + height)
+                                sideTables.getOrPut(pages.lastIndex) { mutableListOf() } += ImageFlow.SideTable(bounds, clearance)
+                            }
+                            if (block.fullWidthAnchorWrap) {
+                                val right = measured.table.leftIndent + measured.table.columnWidths.sum()
+                                // The qualified Word anchors reserve at least one point of side clearance.
+                                if (measured.table.leftIndent > .001f || right < width - 1.001f)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width wrapping table must cover the text column")
+                                wrappingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                                exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                            }
                             if (block.reserveAnchoredTableSpace) {
                                 top = start + height
                                 after = 0f
@@ -364,9 +490,13 @@ internal object FlowLayouter {
 
                     checkFloatingTableOverlap(top, measured.contentEnd + measured.closing)
                     val headerHeight = measured.offsets[block.repeatedHeaderRows]
-                    val freshData = freshHeight() - headerHeight
-                    if (freshData <= measured.frame + measured.closing) overflow()
-                    if (block.rows.drop(block.repeatedHeaderRows).any { (it.minimumHeight ?: 0f) + measured.closing > freshData + .001f }) overflow()
+                    fun freshData(required: Float = 0f) = freshHeight(headerHeight + required) - headerHeight
+                    val frame = measured.frame + measured.closing
+                    if (freshData(frame + .001f) <= frame) overflow()
+                    if (block.rows.drop(block.repeatedHeaderRows).any {
+                            val minimum = (it.minimumHeight ?: 0f) + measured.closing
+                            minimum > freshData(minimum) + .001f
+                        }) overflow()
                     val left = page.margins.left + measured.table.leftIndent
 
                     fun headers() {
@@ -384,11 +514,11 @@ internal object FlowLayouter {
                     val firstFits = if (firstSplittable) {
                         val capacity = bottom - top - headerHeight - measured.frameAt(index) - measured.closing
                         TableLayouter.cut(measured, index, 0f, maxOf(0f, capacity)) > .001f
-                    } else fits(headerHeight + minOf(first, freshData - measured.closing) + measured.closing)
+                    } else fits(headerHeight + minOf(first, freshData() - measured.closing) + measured.closing)
                     val firstKeepEnd = measured.keepGroupEnds[index]
                     val initialFits = if (firstKeepEnd == index) firstFits else
                         fits(headerHeight + measured.rowsHeight(index, firstKeepEnd) + measured.closing)
-                    if (!initialFits || !firstRow.allowSplit && first > freshData && top > page.margins.top + 0.001f) {
+                    if (!initialFits || !firstRow.allowSplit && first > freshData(first) && top > page.margins.top + 0.001f) {
                         if (firstKeepEnd == index || top > page.margins.top + .001f) {
                             nextPage()
                             top += initialAnchorOffset
@@ -412,7 +542,11 @@ internal object FlowLayouter {
                                 continue
                             }
                             // An oversized group starts on a fresh page and then follows normal row pagination.
-                            if (groupHeight > freshData + .001f) unprotectedThrough = keepEnd
+                            if (groupHeight > freshData(groupHeight) + .001f) {
+                                if (measured.hasMergedRowGroups)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Merged row group exceeds a fresh page with conflicting borders")
+                                unprotectedThrough = keepEnd
+                            }
                         }
                         val row = block.rows[index]
                         val height = measured.heights[index]
@@ -432,19 +566,22 @@ internal object FlowLayouter {
                             continue
                         }
                         val minimumOwnsHeight = row.minimumHeight?.let { it >= height - .001f } == true
-                        if (conflictingBorders && height + measured.closing <= freshData && TableLayouter.canContinueBetweenRows(measured, index)) {
-                            val capacity = bottom - top - measured.frameAt(index) - measured.closing
+                        val wholeRow = height + measured.closing
+                        if (conflictingBorders && wholeRow <= freshData(wholeRow) && TableLayouter.canContinueBetweenRows(measured, index)) {
+                            val capacity = bottom - top - measured.frameAt(index) - measured.fragmentClosing(index)
                             val noPieceFits = measured.rowCells(index).all { cell ->
                                 cell.pieces.none { piece -> piece.top + piece.height <= capacity + .001f }
                             }
-                            if (!row.allowSplit || minimumOwnsHeight || noPieceFits) {
+                            val belowFirstFragmentMinimum = measured.fittedCellOutlineFlow &&
+                                row.minimumHeight?.let { bottom - top - measured.fragmentClosing(index) < it - .001f } == true
+                            if (!row.allowSplit || minimumOwnsHeight || noPieceFits || belowFirstFragmentMinimum) {
                                 nextPage()
                                 headers()
                                 matchedBorderBreaks++
                                 continue
                             }
                         }
-                        if ((!row.allowSplit || minimumOwnsHeight) && height + measured.closing <= freshData) { nextPage(); headers(); continue }
+                        if ((!row.allowSplit || minimumOwnsHeight) && wholeRow <= freshData(wholeRow)) { nextPage(); headers(); continue }
                         if (measured.customBorders && !row.allowSplit) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Oversized non-splitting custom-border rows are not qualified")
                         if (!row.allowSplit && !row.splitOversized) overflow()
                         if (measured.cells.any { it.placement.cell.rowSpan > 1 }) overflow()
@@ -452,7 +589,7 @@ internal object FlowLayouter {
                         val end = measured.rowCells(index).maxOf { it.contentHeight }
                         var consumed = 0f
                         while (consumed < end - 0.001f) {
-                            val capacity = bottom - top - measured.frameAt(index) - measured.closing
+                            val capacity = bottom - top - measured.frameAt(index) - measured.fragmentClosing(index)
                             val cut = TableLayouter.cut(measured, index, consumed, consumed + maxOf(0f, capacity))
                             if (cut <= consumed + 0.001f) {
                                 if (top <= page.margins.top + headerHeight + 0.001f) overflow()
@@ -478,7 +615,9 @@ internal object FlowLayouter {
                 }
             }
         }
-        return pages.map { PageLayout(page, ParagraphLines.connect(it)) }
+        return pages.mapIndexed { index, elements ->
+            PageLayout(pageGeometry?.invoke(index) ?: page, ParagraphLines.connect(elements))
+        }
     }
 
     fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer,
@@ -489,11 +628,7 @@ internal object FlowLayouter {
             val page = layout.page
             val decorated = mutableListOf<PositionedElement>()
             val number = firstPageNumber + index
-            val selected = when {
-                index == 0 && policy.firstPageBands != null -> policy.firstPageBands
-                number % 2 == 0 && policy.evenPageBands != null -> policy.evenPageBands
-                else -> PdfPageBands(policy.header, policy.footer)
-            }
+            val selected = PageBandReservation.selected(policy, index, number)
             selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             decorated += layout.elements
@@ -511,7 +646,7 @@ internal object FlowLayouter {
             runs.all { it is PdfTextRun }
     }
 
-    private fun exactInkHeight(elements: List<PositionedElement>, measurer: TextMeasurer): Float? {
+    internal fun textInkBottom(elements: List<PositionedElement>, measurer: TextMeasurer): Float? {
         val runs = elements.filterIsInstance<PositionedText>()
         if (runs.size != elements.size || runs.any { it.decoration || it.background != null || it.style.underline || it.style.strikethrough }) return null
         return runs.asSequence().filter { it.text.isNotBlank() }
@@ -530,14 +665,16 @@ internal object FlowLayouter {
 
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
-        leftMarkerAllowance: Float = 0f, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
+        leftMarkerAllowance: Float = 0f, fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false,
+        lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
         val normalized = p.copy(spaceBefore = 0f, spaceAfter = 0f, borders = null, lines = emptyList()).withBackground(null)
         val local = PageLayouter.layout(PdfDocument(PdfPage(width, 14_400f, PdfMargins(0f, 0f, 0f, 0f)), listOf(normalized)),
             measurer, lineArea, measurement = true, permitMarginOverflow = permitMarginOverflow,
-            rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance)
+            rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = fixedBodyCell,
+            ordinaryBody = ordinaryBody)
         val heights = local.lineBoxes.map { it.height }
         val height = heights.firstOrNull() ?: p.format.exactLineHeight ?: PageLayouter.automaticBox(p, measurer)?.first
             ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph line metrics are unavailable")
@@ -570,8 +707,15 @@ internal object FlowLayouter {
         var top = 0f
         var after = 0f
 
-        fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.map { when (it) {
+        fun resolve(p: PdfParagraph) = p.copy(runs = p.runs.mapNotNull { when (it) {
             is PdfPageNumber -> PdfTextRun(numbering.label(number), it.style)
+            is PdfConditionalPageNumber -> {
+                if (numbering.format != PdfNumberFormat.DECIMAL)
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Conditional page fields require decimal page numbering")
+                val value = if ((number == it.page) == it.showNumberOnMatch)
+                    it.prefix + numbering.label(number) + it.suffix else it.otherText
+                value.takeIf(String::isNotEmpty)?.let { text -> PdfTextRun(text, it.style) }
+            }
             is PdfPageCount -> PdfTextRun(totalPages.toString(), it.style)
             is PdfSequencePageCount -> PdfTextRun(sequencePages.toString(), it.style)
             else -> it
@@ -603,6 +747,28 @@ internal object FlowLayouter {
         val floatingImages = mutableListOf<Pair<PdfAnchoredImage, Float>>()
         val cellPictures = mutableListOf<PageBandObjects.CellPicture>()
         val floatingBoxes = mutableListOf<Pair<PdfTextBox, Float>>()
+        val wrappedFooterPicture = if (footer && band.reserveContentSpace && band.blocks.size == 2) {
+            val owner = band.blocks.first() as? PdfParagraph
+            val following = band.blocks.last() as? PdfParagraph
+            owner?.anchoredImages?.singleOrNull()?.takeIf { image ->
+                image.anchor == PdfBoxAnchor.PARAGRAPH && image.wrap == PdfImageWrap.BOTH && image.top >= 0f &&
+                    image.wrapInsets == null && image.distances.top == 0f && image.link == null &&
+                    image.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND &&
+                    image.left - image.distances.left <= page.margins.left + .001f &&
+                    image.left + image.image.width + image.distances.right >= page.width - page.margins.right - .001f &&
+                    unprintedBandAnchor(owner, allowNilBorders = true) &&
+                    following?.let { unprintedBandAnchor(it, allowNilBorders = true) && it.anchoredImages.isEmpty() } == true
+            }
+        } else null
+        val wrappedHeaderFrame = (band.blocks.firstOrNull() as? PdfTextBox)?.takeIf { box ->
+            !footer && band.reserveContentSpace && band.blocks.size == 2 &&
+                box.anchor == PdfBoxAnchor.PAGE && box.wrap == PdfBoxWrap.BOTH &&
+                box.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
+                box.autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && box.pageAlignment == null &&
+                box.left <= page.margins.left + .001f && box.left + box.width >= page.width - page.margins.right - .001f &&
+                (band.blocks.last() as? PdfParagraph)?.let { unprintedBandAnchor(it) } == true
+        }
+        var headerFrameReservation = 0f
         val startsWithBackdrop = !footer && band.blocks.takeWhile { it is PdfTextBox }.filterIsInstance<PdfTextBox>()
             .any { PageBandObjects.isHeaderBackdrop(it, band.offset, page) }
         var measuredHeaderText = false
@@ -613,8 +779,21 @@ internal object FlowLayouter {
                     if (block.anchorParagraphId != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame owner requires body flow")
                     if (block.inlineParagraph != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require ordinary body flow")
                     val resolved = PdfTextBox(block.left, block.top, block.width, block.height, block.paragraphs.map(::resolve),
-                        block.anchor, block.rotation, block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, block.semantics).withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment).withVisibleTextOverflow(block.visibleTextOverflow)
-                    floatingBoxes += resolved to top
+                        block.anchor, block.rotation, block.padding, block.fill, block.border, block.verticalAlignment,
+                        if (block === wrappedHeaderFrame) PdfBoxWrap.NONE else block.wrap, block.semantics)
+                        .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
+                        .withVisibleTextOverflow(block.visibleTextOverflow)
+                        .withCornerRadius(block.cornerRadius)
+                        .withBackgroundPath(block.backgroundPath)
+                    if (block === wrappedHeaderFrame) {
+                        val fitted = if (resolved.autoFit == null) resolved else
+                            BoxLayouter.layout(resolved, page, band.offset, measurer).box
+                        val bottom = fitted.top + fitted.height + block.wrapPadding.bottom
+                        if (bottom > page.margins.top + .001f)
+                            fail(PdfFailureCode.CONTENT_OVERFLOW, "The square-wrapped header frame exceeds the top margin")
+                        headerFrameReservation = maxOf(0f, bottom - band.offset)
+                        floatingBoxes += fitted to top
+                    } else floatingBoxes += resolved to top
                 }
                 is PdfParagraph -> {
                     if (block.format.pageBreakBefore) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside page bands are unsupported")
@@ -627,6 +806,11 @@ internal object FlowLayouter {
                         rightMarginAllowance = marginAllowance)
                     val beforeSpacing = top
                     top += ParagraphSpacing.before(block, after, blockIndex == 0)
+                    if (blockIndex == 1 && wrappedFooterPicture != null) {
+                        val imageBottom = floatingImages.single().second + wrappedFooterPicture.top +
+                            wrappedFooterPicture.image.height + wrappedFooterPicture.distances.bottom
+                        top = maxOf(top, imageBottom)
+                    }
                     val anchorTop = if (startsWithBackdrop && !measuredHeaderText) beforeSpacing else top
                     floatingImages += block.anchoredImages.map { it to anchorTop }
                     measuredHeaderText = true
@@ -663,12 +847,41 @@ internal object FlowLayouter {
                 }
             }
         }
+        val headerOwner = band.blocks.singleOrNull() as? PdfParagraph
+        val wrappedHeader = floatingImages.singleOrNull()?.takeIf { (image, _) ->
+            !footer && band.reserveContentSpace && image.wrap == PdfImageWrap.TOP_BOTTOM &&
+                image.anchor == PdfBoxAnchor.PARAGRAPH && image.link == null &&
+                image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND &&
+                headerOwner?.let { unprintedBandAnchor(it) } == true
+        }
+        wrappedHeader?.first?.let { image ->
+            // The empty anchor paragraph occupies its usual line below a top-and-bottom picture.
+            top += maxOf(0f, image.top + image.image.height + image.distances.bottom)
+        }
+        top += headerFrameReservation
         if (top > band.maxHeight + 0.001f) overflow()
         val origin = if (footer) page.height - band.offset - top else band.offset
-        elements += PageBandObjects.place(floatingImages, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
+        // A fixed picture's exclusion below both the text area and footer cannot change either flow.
+        val footerTextEnd = maxOf(origin + top, page.height - page.margins.bottom)
+        val pictures = if (wrappedHeader != null) {
+            listOf(wrappedHeader.first.copy(wrap = PdfImageWrap.NONE) to wrappedHeader.second)
+        } else if (footer) floatingImages.map { (image, ownerTop) ->
+            if (image === wrappedFooterPicture || image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.BOTH &&
+                image.wrapInsets == null && image.top - image.distances.top >= footerTextEnd)
+                image.copy(wrap = PdfImageWrap.NONE) to ownerTop
+            else image to ownerTop
+        } else floatingImages
+        elements += PageBandObjects.place(pictures, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
         if (!band.reserveContentSpace && PageBandObjects.occupied(band, footer, page, elements to top) > band.offset + band.maxHeight + .001f) overflow()
         return elements to top
     }
+
+    private fun unprintedBandAnchor(paragraph: PdfParagraph, allowNilBorders: Boolean = false): Boolean =
+        paragraph.background == null && (paragraph.borders == null || allowNilBorders && paragraph.borders == PdfParagraphBorders()) &&
+            paragraph.lines.isEmpty() &&
+            paragraph.listLabel == null && paragraph.contents == null && paragraph.endDestinations.isEmpty() &&
+            paragraph.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
+                run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }
 
     internal fun placeLine(line: List<PositionedElement>, x: Float, top: Float, target: MutableList<PositionedElement>) {
         target += line.map { translate(it, x, top) }

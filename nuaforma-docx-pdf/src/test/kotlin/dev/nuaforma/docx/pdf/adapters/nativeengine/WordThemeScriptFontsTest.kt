@@ -61,6 +61,32 @@ class WordThemeScriptFontsTest {
     }
 
     @Test
+    fun `script theme defaults are dormant only when Arabic runs use direct fonts`() {
+        val saved = """<w:styles xmlns:w="$word"><w:docDefaults><w:rPrDefault><w:rPr>
+            <w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" w:eastAsiaTheme="minorHAnsi" w:cstheme="minorBidi"/>
+            </w:rPr></w:rPrDefault></w:docDefaults></w:styles>"""
+        val explicit = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>"""
+        val run = """<w:r><w:rPr>$explicit<w:rtl/></w:rPr><w:t>العربية</w:t></w:r>"""
+        fun defaults(contents: String, styles: XmlElement = parse(saved)): List<XmlElement> {
+            val document = parse("""<w:document xmlns:w="$word"><w:body><w:p>$contents</w:p></w:body></w:document>""")
+            return WordThemeScriptFonts.dormantComplexDefaults(mapOf("word/styles.xml" to styles, "word/document.xml" to document),
+                GenerationContext())
+        }
+        val slots = defaults(run + "<w:r><w:t>Latin</w:t></w:r>")
+        val fonts = slots.single()
+        WordThemeScriptFonts.removeDormantComplexSlots(slots)
+        assertEquals(setOf("asciiTheme", "hAnsiTheme"), fonts.attributes.keys.map { it.localPart }.toSet())
+        for (contents in listOf(
+            run.replace(explicit, ""),
+            run.replace("العربية", "العربية 中文"),
+            run + """<w:r><w:rPr><w:rFonts w:hAnsiTheme="minorEastAsia"/></w:rPr><w:t>Example</w:t></w:r>""",
+            run + """<w:fldSimple w:instr="DOCPROPERTY Example"/>""",
+        )) assertTrue(defaults(contents).isEmpty())
+        val activeDefault = saved.replace("w:asciiTheme=\"minorHAnsi\"", "w:asciiTheme=\"minorBidi\"")
+        assertTrue(defaults(run, parse(activeDefault)).isEmpty())
+    }
+
+    @Test
     fun `missing and mismatched locales do not select a script or override explicit defaults`() {
         val family = parse("""<a:minorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface="Explicit"/>
             <a:ea typeface=""/><a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/>

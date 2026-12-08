@@ -2,6 +2,7 @@ package dev.nuaforma.pdf
 
 import java.util.Collections
 import dev.nuaforma.pdf.internal.placements
+import dev.nuaforma.pdf.internal.OpaqueJfif
 
 /** Bounded document model. Parsers and source-format semantics belong to format adapters. */
 class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>, val maxPages: Int = 32, referenceTargets: List<PdfReferenceTarget> = emptyList(), notes: List<PdfNote> = emptyList()) {
@@ -23,7 +24,7 @@ class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>
     init {
         require(maxPages in 1..32 && this.pageSequences.size <= maxPages) { "Invalid document page budget" }
         require(this.pageSequences.sumOf { it.blocks.size } <= 1_000) { "Document block budget exceeded" }
-        require(allParagraphs().sumOf { it.runs.sumOf { run -> when (run) { is PdfTextRun -> run.text.length.toLong(); is PdfLineBreak, is PdfPageBreak -> 1L; is PdfPageNumber -> 4L; is PdfPageField -> 2L; else -> 0L } } + (it.listLabel?.value?.text?.length ?: 0) } <= 100_000) {
+        require(allParagraphs().sumOf { it.runs.sumOf { run -> when (run) { is PdfTextRun -> run.text.length.toLong(); is PdfLineBreak, is PdfPageBreak -> 1L; is PdfConditionalPageNumber -> run.maximumTextLength.toLong(); is PdfPageNumber -> 4L; is PdfPageField -> 2L; else -> 0L } } + (it.listLabel?.value?.text?.length ?: 0) } <= 100_000) {
             "Document text exceeds the foundation limit"
         }
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfTab } } <= 2_000) { "Tab control budget exceeded" }
@@ -277,7 +278,7 @@ class PdfTableCell private constructor(
         this.blocks.subList(0, this.blocks.lastIndex) else this.blocks
     init {
         require(this.blocks.size in 1..128 && this.blocks.all { it is PdfParagraph || it is PdfTable }) { "Invalid cell blocks" }
-        require(columnSpan in 1..16 && rowSpan in 1..500) { "Invalid cell span" }
+        require(columnSpan in 1..PdfTable.MAX_FIXED_COLUMNS && rowSpan in 1..500) { "Invalid cell span" }
         require(!protectPreferredWidth || rowSpan == 1 && (preferredWidth?.points ?: 0f) > 0f) {
             "Protected cell width requires a positive physical preference within one row"
         }
@@ -324,7 +325,7 @@ class PdfTableRow private constructor(cells: List<PdfTableCell>, val allowSplit:
 
     val cells: List<PdfTableCell> = Collections.unmodifiableList(ArrayList(cells))
     init {
-        require(this.cells.size in 0..16) { "Invalid column count" }
+        require(this.cells.size in 0..PdfTable.MAX_FIXED_COLUMNS) { "Invalid column count" }
         require(omittedLeadingColumns in 0..15 && omittedTrailingColumns in 0..15 &&
             omittedLeadingColumns + omittedTrailingColumns <= 15) { "Invalid omitted table-column count" }
         require(continuationTopBorder.isFinite() && continuationTopBorder in 0f..6f &&
@@ -352,10 +353,12 @@ class PdfTable private constructor(
     val cellMargins: PdfMargins, val border: PdfBorder?,
     val repeatedHeaderRows: Int, val leftIndent: Float,
     val widthPolicy: PdfTableWidthPolicy, override val semantics: PdfBlockSemantics?,
-    val preferredWidth: PdfPreferredWidth?, overflow: TableOptions,
+    val preferredWidth: PdfPreferredWidth?, private val overflow: TableOptions,
 ) : PdfBlock {
-    private class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
-        val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false)
+    private data class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
+        val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
+        val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null,
+        val sideAnchorClearance: Float? = null)
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -370,34 +373,73 @@ class PdfTable private constructor(
     /** Additional right-margin space in points; physical page and parent-cell bounds still apply. */
     val rightOverflow: Float = overflow.right
     val alignment: PdfTableAlignment = overflow.alignment
-    /** Physical top offset in points for a fixed table positioned independently of ordinary body flow. */
+    /** Top offset in points from body flow. An upward offset requires an empty preceding paragraph. */
     val textRelativeTopOffset: Float? = overflow.textRelativeTopOffset
+
+    /** Top of a full-width floating table, measured from the physical page edge in points. */
+    val pageRelativeTopOffset: Float? = overflow.pageRelativeTopOffset
+
+    internal val anchoredTopOffset: Float? = pageRelativeTopOffset ?: textRelativeTopOffset
 
     /** Keep following body content below the anchored table rather than flowing independently of its height. */
     val reserveAnchoredTableSpace: Boolean = overflow.reserveAnchoredTableSpace
 
+    /** A positioned table covering the body column may admit flow above and below it. */
+    val fullWidthAnchorWrap: Boolean = overflow.fullWidthAnchorWrap
+
+    /** Symmetric side clearance in points for text flowing beside a positioned table. */
+    val sideAnchorClearance: Float? = overflow.sideAnchorClearance
+
     /** Alignment is resolved after width negotiation; leftIndent remains an offset from that origin. */
     fun withAlignment(value: PdfTableAlignment): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(rightOverflow, value, textRelativeTopOffset, reserveAnchoredTableSpace))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow.copy(alignment = value))
 
     fun withRightOverflow(points: Float): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
-        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, TableOptions(points, alignment, textRelativeTopOffset, reserveAnchoredTableSpace))
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow.copy(right = points))
 
     fun withTextRelativeTopOffset(points: Float?): PdfTable =
         withTextRelativeTopOffset(points, reserveAnchoredTableSpace && points != null)
 
     fun withTextRelativeTopOffset(points: Float?, reserveFlowSpace: Boolean): PdfTable {
         require(points != null || !reserveFlowSpace) { "Flow space requires a positioned table" }
-        if (points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
+        if (pageRelativeTopOffset == null && points == textRelativeTopOffset && reserveFlowSpace == reserveAnchoredTableSpace) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
-            semantics, preferredWidth, TableOptions(rightOverflow, alignment, points, reserveFlowSpace))
+            semantics, preferredWidth, overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = reserveFlowSpace,
+                fullWidthAnchorWrap = fullWidthAnchorWrap && points != null && !reserveFlowSpace, pageRelativeTopOffset = null,
+                sideAnchorClearance = sideAnchorClearance.takeIf { points != null && !reserveFlowSpace }))
+    }
+
+    fun withPageRelativeTopOffset(points: Float?): PdfTable {
+        if (points == pageRelativeTopOffset && textRelativeTopOffset == null) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(textRelativeTopOffset = null, reserveAnchoredTableSpace = false,
+                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points, sideAnchorClearance = null))
+    }
+
+    fun withFullWidthAnchorWrap(enabled: Boolean): PdfTable {
+        if (enabled == fullWidthAnchorWrap) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled))
+    }
+
+    fun withSideAnchorClearance(points: Float?): PdfTable {
+        if (points == sideAnchorClearance) return this
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(sideAnchorClearance = points))
     }
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
     val rows: List<PdfTableRow> = Collections.unmodifiableList(ArrayList(rows))
+
+    companion object {
+        const val MAX_FIXED_COLUMNS = 20
+        const val MAX_GRID_SLOTS = 8_000
+    }
+
     init {
         val variedMargins = this.rows.any { row -> row.cells.any { it.margins != null && it.margins != cellMargins } }
-        require(this.columnWidths.size in 1..16 && this.columnWidths.all {
+        val maximumColumns = if (widthPolicy == PdfTableWidthPolicy.FIXED) MAX_FIXED_COLUMNS else 16
+        require(this.columnWidths.size in 1..maximumColumns && this.columnWidths.all {
             it.isFinite() && when {
                 widthPolicy == PdfTableWidthPolicy.AUTO_FIT -> it in 0f..14_400f
                 variedMargins || widthPolicy == PdfTableWidthPolicy.FIXED -> it > 0f
@@ -405,11 +447,21 @@ class PdfTable private constructor(
             }
         }) { "Invalid table widths" }
         require(this.rows.size in 1..500) { "Invalid table rows" }
+        require(this.rows.size <= MAX_GRID_SLOTS / this.columnWidths.size) { "Table grid budget exceeded" }
         require(repeatedHeaderRows in 0..minOf(4, this.rows.size - 1)) { "Invalid repeated table headers" }
         require(leftIndent.isFinite() && leftIndent in -14_400f..14_400f) { "Invalid table indentation" }
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }
-        require(textRelativeTopOffset == null || textRelativeTopOffset.isFinite() && textRelativeTopOffset in 0f..14_400f &&
-            widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) { "Invalid text-relative table position" }
+        val minimumAnchorOffset = if (pageRelativeTopOffset == null && !reserveAnchoredTableSpace && !fullWidthAnchorWrap && sideAnchorClearance == null) -4f else 0f
+        require(anchoredTopOffset == null || anchoredTopOffset.isFinite() && anchoredTopOffset in minimumAnchorOffset..14_400f &&
+            widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) {
+            if (pageRelativeTopOffset != null) "Invalid page-relative table position" else "Invalid text-relative table position"
+        }
+        require(pageRelativeTopOffset == null || fullWidthAnchorWrap) { "A page-relative table requires full-width wrapping" }
+        require(!fullWidthAnchorWrap || anchoredTopOffset != null && !reserveAnchoredTableSpace) {
+            "Full-width anchor wrap requires positioned flow without reserved height"
+        }
+        require(sideAnchorClearance == null || sideAnchorClearance in 0f..72f && textRelativeTopOffset != null &&
+            !reserveAnchoredTableSpace && !fullWidthAnchorWrap) { "Side wrapping requires a text-relative table and bounded clearance" }
         if (this.rows.any { it.continuationParagraph != null }) {
             val origin = this.rows.first().cells.singleOrNull()
             require(this.columnWidths.size == 1 && this.rows.size == 2 && this.rows.last().continuationParagraph != null &&
@@ -491,6 +543,8 @@ class PdfTextBox private constructor(
     /** Semantic ID of the body paragraph that determines the anchor page and vertical origin. */
     val anchorParagraphId: String?,
     val wrapInsets: PdfRectangularWrapInsets? = null,
+    val cornerRadius: Float = 0f,
+    val backgroundPath: PdfFillPath? = null,
 ) : PdfBlock {
 
     @JvmOverloads constructor(left: Float, top: Float, width: Float, height: Float,
@@ -502,34 +556,46 @@ class PdfTextBox private constructor(
     ) : this(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, null, null, null, false, null, noInlinePadding, noInlinePadding, null)
 
     fun withDrawingOrder(order: PdfDrawingOrder?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     fun withAutoFit(mode: PdfTextBoxAutoFit?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     fun withPageAlignment(alignment: PdfTextBoxPageAlignment?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     /** Permit text beyond the frame's inner padding when its placement can safely retain the overflow. */
     fun withVisibleTextOverflow(enabled: Boolean): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     /** Additional clearance around the frame's text exclusion, in points. */
     fun withWrapPadding(padding: PdfMargins): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
         anchor, rotation, this.padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit,
-        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId, wrapInsets)
+        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     fun withWrapInsets(insets: PdfRectangularWrapInsets?): PdfTextBox = if (insets == wrapInsets) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, insets)
+            wrapPadding, anchorParagraphId, insets, cornerRadius, backgroundPath)
 
     fun withAnchorParagraph(id: String?): PdfTextBox = if (id == anchorParagraphId) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id, wrapInsets)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id, wrapInsets, cornerRadius, backgroundPath)
+
+    /** The radius of the outer frame corners in points. */
+    fun withCornerRadius(radius: Float): PdfTextBox = if (radius == cornerRadius) this else
+        PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
+            wrapPadding, anchorParagraphId, wrapInsets, radius, backgroundPath)
+
+    /** Paint an opaque outline instead of a rectangular background, clipped to the fixed frame. */
+    fun withBackgroundPath(path: PdfFillPath?): PdfTextBox = if (path == backgroundPath) this else
+        PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
+            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, path)
 
     internal fun resolvedSize(width: Float, height: Float): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     private companion object {
         val noInlinePadding = PdfMargins(0f, 0f, 0f, 0f)
@@ -539,11 +605,12 @@ class PdfTextBox private constructor(
     @JvmOverloads
     fun withInlineParagraph(paragraph: PdfParagraph?, padding: PdfMargins = noInlinePadding): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, this.padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId, wrapInsets)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath)
 
     internal fun positionedInline(left: Float, top: Float): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, PdfBoxAnchor.PAGE, rotation, padding, fill, border,
-            verticalAlignment, wrap, semantics, drawingOrder, autoFit, null, visibleTextOverflow, null, noInlinePadding, noInlinePadding, null)
+            verticalAlignment, wrap, semantics, drawingOrder, autoFit, null, visibleTextOverflow, null, noInlinePadding, noInlinePadding, null,
+            cornerRadius = cornerRadius, backgroundPath = backgroundPath)
 
     val paragraphs: List<PdfParagraph> = Collections.unmodifiableList(ArrayList(paragraphs))
     init {
@@ -553,7 +620,8 @@ class PdfTextBox private constructor(
         require(this.paragraphs.size in 1..128) { "Invalid frame paragraph count" }
         require(wrap == PdfBoxWrap.NONE || rotation == 0f && top >= 0) { "Unsupported frame wrapping policy" }
         require(autoFit == null || rotation == 0f &&
-            (wrap == PdfBoxWrap.NONE || wrap == PdfBoxWrap.BOTH && autoFit == PdfTextBoxAutoFit.HEIGHT)) {
+            (wrap == PdfBoxWrap.NONE || autoFit == PdfTextBoxAutoFit.HEIGHT &&
+                (wrap == PdfBoxWrap.BOTH || wrap == PdfBoxWrap.TOP_BOTTOM && anchor == PdfBoxAnchor.PARAGRAPH))) {
             "Unsupported frame autofit geometry"
         }
         require((wrap == PdfBoxWrap.BOTH || wrapPadding.left == 0f && wrapPadding.right == 0f) &&
@@ -561,6 +629,14 @@ class PdfTextBox private constructor(
             wrapPadding.top + height + wrapPadding.bottom <= 14_400f &&
             wrapPadding.left + width + wrapPadding.right <= 14_400f) { "Invalid frame wrap clearance" }
         require(wrapInsets == null || wrap == PdfBoxWrap.BOTH) { "Frame wrap insets require side wrapping" }
+        require(cornerRadius.isFinite() && cornerRadius in 0f..minOf(width, height) / 2f &&
+            (cornerRadius == 0f || wrap == PdfBoxWrap.NONE && autoFit == null && rotation == 0f)) {
+            "Rounded frames require fixed unrotated geometry with no text wrapping around the frame"
+        }
+        require(backgroundPath == null || fill != null && border == null && wrap == PdfBoxWrap.NONE &&
+            autoFit == null && rotation == 0f && cornerRadius == 0f) {
+            "A filled path requires a fixed unrotated frame with no border, corner radius or wrapping"
+        }
         require(inlineParagraph == null || anchor == PdfBoxAnchor.PARAGRAPH && left == 0f && top == 0f &&
             wrap == PdfBoxWrap.NONE && rotation == 0f && autoFit == null && pageAlignment == null &&
             (!visibleTextOverflow || verticalAlignment == PdfVerticalAlignment.TOP)) {
@@ -579,7 +655,7 @@ class PdfTextBox private constructor(
         }
         anchorParagraphId?.let {
             requireSemanticId(it)
-            require(anchor == PdfBoxAnchor.PARAGRAPH && wrap != PdfBoxWrap.TOP_BOTTOM && rotation == 0f &&
+            require((anchor == PdfBoxAnchor.PARAGRAPH || wrap == PdfBoxWrap.BOTH && autoFit == null) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && inlineParagraph == null) {
                 "A body paragraph anchor requires an unrotated text frame with a fixed width"
             }
@@ -656,6 +732,23 @@ data class PdfPageNumber(override val style: PdfTextStyle) : PdfPageField
 data class PdfPageCount(override val style: PdfTextStyle) : PdfPageField
 data class PdfSequencePageCount(override val style: PdfTextStyle) : PdfPageField
 
+/** In a page band, choose between a decorated decimal page number and literal text. */
+data class PdfConditionalPageNumber(
+    override val style: PdfTextStyle,
+    val page: Int,
+    val showNumberOnMatch: Boolean,
+    val prefix: String,
+    val suffix: String,
+    val otherText: String,
+) : PdfPageField {
+    init {
+        require(page in 0..9_999 && prefix.length + suffix.length <= 80 && otherText.length <= 80 &&
+            listOf(prefix, suffix, otherText).none { it.any(Char::isISOControl) }) { "Invalid conditional page field" }
+    }
+
+    internal val maximumTextLength: Int get() = maxOf(prefix.length + 5 + suffix.length, otherText.length)
+}
+
 class PdfParagraph private constructor(
     runs: List<PdfInline>,
     val spaceBefore: Float,
@@ -674,7 +767,9 @@ class PdfParagraph private constructor(
         val breakLongWords: Boolean = false, val background: PdfColor? = null,
         val endDestinations: List<PdfDestination> = emptyList(), val lineGridPitch: Float? = null,
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
-        val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null)
+        val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
+        val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
+        val wrapOverwideLeadingSpaces: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -696,6 +791,7 @@ class PdfParagraph private constructor(
     val spacing: PdfParagraphSpacing = decoration.spacing
     val pageOffset: PdfParagraphPageOffset? = decoration.pageOffset
     val minimumLineStyle: PdfTextStyle? = decoration.minimumLineStyle
+    val pictureSpacingStyle: PdfTextStyle? = decoration.pictureSpacingStyle
     val minimumLineHeight: Float? = decoration.minimumLineHeight
     val underlineTrailingSpaces: Boolean? = decoration.underlineTrailingSpaces
     val paragraphMarkStyle: PdfTextStyle? = decoration.paragraphMarkStyle
@@ -712,6 +808,18 @@ class PdfParagraph private constructor(
 
     fun withSoftLineBreakJustification(enabled: Boolean): PdfParagraph =
         if (enabled == justifySoftLineBreaks) this else withDecoration(decoration.copy(justifySoftLineBreaks = enabled))
+
+    /** Maximum fraction of an ordinary interword space that a justified line may remove to fit. */
+    val justifiedSpaceCompression: Float = decoration.justifiedSpaceCompression
+
+    fun withJustifiedSpaceCompression(fraction: Float): PdfParagraph =
+        if (fraction == justifiedSpaceCompression) this else withDecoration(decoration.copy(justifiedSpaceCompression = fraction))
+
+    /** Let an overwide undecorated space prefix occupy one empty line in an ordinary body table cell. */
+    val wrapOverwideLeadingSpaces: Boolean = decoration.wrapOverwideLeadingSpaces
+
+    fun withOverwideLeadingSpaceWrapping(enabled: Boolean): PdfParagraph =
+        if (enabled == wrapOverwideLeadingSpaces) this else withDecoration(decoration.copy(wrapOverwideLeadingSpaces = enabled))
 
     /** Allow horizontal line breaks between full-width East Asian characters. */
     val eastAsianCharacterWrapping: Boolean = decoration.eastAsianCharacterWrapping
@@ -759,6 +867,9 @@ class PdfParagraph private constructor(
     /** Nonprinting font metrics can establish a minimum automatic line box without styling the text. */
     fun withMinimumLineStyle(style: PdfTextStyle?): PdfParagraph = withDecoration(decoration.copy(minimumLineStyle = style))
 
+    /** Use these text metrics to measure extra spacing after a standalone inline picture. */
+    fun withPictureSpacingStyle(style: PdfTextStyle?): PdfParagraph = withDecoration(decoration.copy(pictureSpacingStyle = style))
+
     fun copy(runs: List<PdfInline> = this.runs, spaceBefore: Float = this.spaceBefore, spaceAfter: Float = this.spaceAfter,
         format: PdfParagraphFormat = this.format, listLabel: PdfListLabel? = this.listLabel,
         anchoredImages: List<PdfAnchoredImage> = this.anchoredImages, semantics: PdfBlockSemantics? = this.semantics,
@@ -785,6 +896,7 @@ class PdfParagraph private constructor(
         }
         require(minimumLineHeight == null || minimumLineHeight.isFinite() && minimumLineHeight in 0f..14_400f) { "Invalid minimum line height" }
         require(minimumLineHeight == null || format.exactLineHeight == null && format.automaticLineSpacing == null) { "Conflicting minimum line policy" }
+        require(justifiedSpaceCompression in 0f..0.5f) { "Invalid justified space compression" }
         require(lineGridPitch == null || lineGridPitch.isFinite() && lineGridPitch in 1f..14_400f &&
             format.exactLineHeight == null && (format.automaticLineSpacing?.multiple ?: 1f) == 1f && contents == null &&
             format.textDirection == null && this.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }) {
@@ -811,6 +923,16 @@ data class PdfColor(val red: Int, val green: Int, val blue: Int) {
 /** Immutable value style. Explicit copy/components preserve the original six-property JVM API. */
 enum class PdfUnderlinePattern { SOLID, DOTTED }
 
+/** An inline border around a group of text with a gap in PDF points. */
+data class PdfRunBorder(val stroke: PdfBorder, val gap: Float = 0f) {
+    init { require(gap.isFinite() && gap in 0f..31f) { "Invalid run border spacing" } }
+}
+
+enum class PdfHyphenationLanguage { GERMAN_1996 }
+
+/** Optional word-break dictionary and uppercase policy for ordinary text. */
+data class PdfAutomaticHyphenation(val language: PdfHyphenationLanguage, val allowCapitals: Boolean = true)
+
 class PdfTextStyle private constructor(
     val fontId: String,
     val size: Float,
@@ -833,6 +955,8 @@ class PdfTextStyle private constructor(
         val underlineColor: PdfColor? = null,
         val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID,
+        val runBorder: PdfRunBorder? = null,
+        val automaticHyphenation: PdfAutomaticHyphenation? = null,
     )
     val strikethrough: Boolean get() = decoration.strike
     val fontFeatures: PdfFontFeatures get() = decoration.features
@@ -870,6 +994,18 @@ class PdfTextStyle private constructor(
     fun withUnderlinePattern(pattern: PdfUnderlinePattern): PdfTextStyle =
         if (pattern == underlinePattern) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
             decoration.copy(underlinePattern = pattern))
+
+    val automaticHyphenation: PdfAutomaticHyphenation? get() = decoration.automaticHyphenation
+
+    fun withAutomaticHyphenation(policy: PdfAutomaticHyphenation?): PdfTextStyle =
+        if (policy == automaticHyphenation) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(automaticHyphenation = policy))
+
+    val runBorder: PdfRunBorder? get() = decoration.runBorder
+
+    fun withRunBorder(border: PdfRunBorder?): PdfTextStyle =
+        if (border == runBorder) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(runBorder = border))
 
     fun withUnderlineColor(color: PdfColor?): PdfTextStyle =
         if (color == underlineColor) this else PdfTextStyle(fontId, size, this.color, languageTag, underline, baselineShift,
@@ -933,7 +1069,8 @@ class PdfTextStyle private constructor(
         java.lang.Float.compare(size, other.size) == 0 && color == other.color && languageTag == other.languageTag &&
         underline == other.underline && java.lang.Float.compare(baselineShift, other.baselineShift) == 0 && strikethrough == other.strikethrough && fontFeatures == other.fontFeatures && syntheticBold == other.syntheticBold && java.lang.Float.compare(characterSpacing, other.characterSpacing) == 0 && background == other.background && horizontalScale == other.horizontalScale && lineMetricSize == other.lineMetricSize &&
         additionalLineLeading == other.additionalLineLeading && underlineColor == other.underlineColor &&
-        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern
+        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern && runBorder == other.runBorder &&
+        automaticHyphenation == other.automaticHyphenation
 
     override fun hashCode(): Int {
         var result = fontId.hashCode()
@@ -950,12 +1087,15 @@ class PdfTextStyle private constructor(
         if (underlineColor != null) result = 31 * result + underlineColor.hashCode()
         if (thickUnderline) result = 31 * result + true.hashCode()
         if (underlinePattern != PdfUnderlinePattern.SOLID) result = 31 * result + underlinePattern.hashCode()
+        if (runBorder != null) result = 31 * result + runBorder.hashCode()
+        if (automaticHyphenation != null) result = 31 * result + automaticHyphenation.hashCode()
         return if (syntheticBold) 31 * result + true.hashCode() else result
     }
 
     override fun toString(): String = "PdfTextStyle(fontId=$fontId, size=$size, color=$color, languageTag=$languageTag, underline=$underline, baselineShift=$baselineShift" +
         (if (strikethrough) ", strikethrough=true" else "") + (if (fontFeatures.active) ", fontFeatures=$fontFeatures" else "") + (if (syntheticBold) ", syntheticBold=true" else "") + (if (characterSpacing != 0f) ", characterSpacing=$characterSpacing" else "") + (background?.let { ", background=$it" } ?: "") + (if (horizontalScale != 1f) ", horizontalScale=$horizontalScale" else "") + (lineMetricSize?.let { ", lineMetricSize=$it" } ?: "") +
-        (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") + ")"
+        (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") +
+        (runBorder?.let { ", runBorder=$it" } ?: "") + (automaticHyphenation?.let { ", automaticHyphenation=$it" } ?: "") + ")"
 
     init {
         require(languageTag == null || languageTag.length <= 64 && languageTag.matches(Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*"))) { "Invalid text language tag" }
@@ -992,33 +1132,42 @@ class PdfFont @JvmOverloads constructor(val id: String, bytes: ByteArray, val em
     internal val byteSize: Int get() = content.size
 }
 
-/** PNG bytes and explicit physical dimensions; no external resource lookup. */
+/** Embedded raster bytes and explicit physical dimensions; no external resource lookup. */
 class PdfImage private constructor(
-    private val raster: Raster, val width: Float, val height: Float, val crop: PdfImageCrop,
-    override val semantics: PdfBlockSemantics?,
+    private val content: ByteArray, val width: Float, val height: Float, val crop: PdfImageCrop,
+    override val semantics: PdfBlockSemantics?, private val pixelDimensions: Pair<Int, Int>?,
+    private val imageIdentity: Any,
 ) : PdfBlock {
-    private class Raster(bytes: ByteArray) {
-        private val content: ByteArray
-        init {
-            require(bytes.size in 24..4_194_304) { "PNG exceeds the foundation limit" }
-            content = bytes.copyOf()
-        }
-        fun bytes(): ByteArray = content.copyOf()
-        val byteSize: Int get() = content.size
-    }
+    @get:JvmSynthetic
+    internal val rasterIdentity: Any get() = imageIdentity
 
     @get:JvmSynthetic
-    internal val rasterIdentity: Any get() = raster
+    internal val jpegDimensions: Pair<Int, Int>? get() = pixelDimensions
 
     @JvmOverloads
     constructor(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop(), semantics: PdfBlockSemantics? = null) :
-        this(Raster(bytes), width, height, crop, semantics)
+        this(copyPng(bytes), width, height, crop, semantics, null, Any())
+
+    companion object {
+        private fun copyPng(bytes: ByteArray): ByteArray {
+            require(bytes.size in 24..4_194_304) { "PNG exceeds the foundation limit" }
+            return bytes.copyOf()
+        }
+
+        /** Preserve a bounded, opaque baseline JFIF raster while stripping non-image metadata. */
+        @JvmStatic
+        @JvmOverloads
+        fun fromBaselineJfif(bytes: ByteArray, width: Float, height: Float, crop: PdfImageCrop = PdfImageCrop()): PdfImage {
+            val jpeg = OpaqueJfif.read(bytes)
+            return PdfImage(jpeg.bytes, width, height, crop, null, jpeg.dimensions.width to jpeg.dimensions.height, Any())
+        }
+    }
 
     init {
         require(width.isFinite() && height.isFinite() && width in 1f..14_400f && height in 1f..14_400f) { "Invalid image dimensions" }
     }
 
-    fun bytes(): ByteArray = raster.bytes()
+    fun bytes(): ByteArray = content.copyOf()
 
     /** Crop amounts are measured in physical points of the current image. */
     fun withPhysicalCrop(left: Float, top: Float, right: Float, bottom: Float): PdfImage {
@@ -1026,13 +1175,15 @@ class PdfImage private constructor(
         if (left == 0f && top == 0f && right == 0f && bottom == 0f) return this
         val horizontal = (1.0 - crop.left - crop.right) / width
         val vertical = (1.0 - crop.top - crop.bottom) / height
-        return PdfImage(raster, width - left - right, height - top - bottom,
+        return PdfImage(content, width - left - right, height - top - bottom,
             PdfImageCrop((crop.top + top * vertical).toFloat(), (crop.right + right * horizontal).toFloat(),
-                (crop.bottom + bottom * vertical).toFloat(), (crop.left + left * horizontal).toFloat()), semantics)
+                (crop.bottom + bottom * vertical).toFloat(), (crop.left + left * horizontal).toFloat()),
+            semantics, pixelDimensions, imageIdentity)
     }
 
-    internal fun withSemantics(value: PdfBlockSemantics): PdfImage = PdfImage(raster, width, height, crop, value)
+    internal fun withSemantics(value: PdfBlockSemantics): PdfImage =
+        PdfImage(content, width, height, crop, value, pixelDimensions, imageIdentity)
 
-    internal val byteSize: Int get() = raster.byteSize
+    internal val byteSize: Int get() = content.size
 
 }

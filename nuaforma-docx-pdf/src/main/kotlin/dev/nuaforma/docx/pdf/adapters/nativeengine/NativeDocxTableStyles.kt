@@ -103,6 +103,38 @@ internal class NativeDocxTableStyles(
         }
     }
 
+    fun redundantHorizontalBandEdges(borders: XmlElement): Set<String> {
+        if (!hasInactiveInsideHorizontalBorder(borders) ||
+            listOf("top", "left", "bottom", "right").any { name -> !isEmptyNilEdge(child(borders, name)) }) {
+            return emptySet()
+        }
+        val candidates = setOf("insideV", "tl2br", "tr2bl")
+        val cellBorderLayers = (styles + conditional.map { it.second }).mapNotNull { layer ->
+            child(layer, "tcPr")?.let { child(it, "tcBorders") }
+        }
+        return candidates.filterTo(mutableSetOf()) { name ->
+            isEmptyNilEdge(child(borders, name)) && cellBorderLayers.none { layer ->
+                child(layer, name)?.let { !isEmptyNilEdge(it) } == true
+            }
+        }
+    }
+
+    private fun isEmptyNilEdge(edge: XmlElement?): Boolean =
+        edge != null && value(edge, "val") == "nil" && edge.attributes.size == 1 && edge.children.isEmpty()
+
+    fun passiveSingleRowInnerEdges(borders: XmlElement): Set<String> {
+        val owned = conditional.any { (kind, region) ->
+            (kind == "lastRow" || kind == "firstRow" && headerRows <= 1 ||
+                rowBand == 1 && kind in setOf("band1Horz", "band2Horz")) &&
+                child(region, "tcPr")?.let { child(it, "tcBorders") } === borders
+        }
+        if (!owned) return emptySet()
+        return setOf("insideH", "insideV").filterTo(mutableSetOf()) { name ->
+            child(borders, name)?.let { edge -> value(edge, "val") == "nil" &&
+                edge.attributes.size == 1 && edge.children.isEmpty() } == true
+        }
+    }
+
     fun supportsOmittedColumns(leading: Int, trailing: Int): Boolean =
         supportsHorizontalSpans() &&
             (leading == 0 || !flag("firstColumn") || conditional.none { it.first in setOf("firstCol", "nwCell", "swCell") }) &&

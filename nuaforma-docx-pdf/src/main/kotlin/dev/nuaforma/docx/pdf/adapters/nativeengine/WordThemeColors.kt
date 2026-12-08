@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Resolve qualified Word and DrawingML colors; palette state belongs to one source read. */
@@ -62,6 +63,20 @@ internal class WordThemeColors(
         return adjustLuminance(original, { ((it * modulation + offset) / 100_000).coerceAtMost(1.0) }, Double::roundToInt)
     }
 
+    fun pictureEffectColor(color: PdfColor, tint: Int, saturationModulation: Int): PdfColor {
+        fun tintChannel(channel: Int): Double {
+            val srgb = channel / 255.0
+            if (tint == 100_000) return srgb
+            val linear = if (srgb <= .04045) srgb / 12.92 else ((srgb + .055) / 1.055).pow(2.4)
+            val lightened = 1 - (1 - linear) * tint / 100_000
+            return if (lightened <= .0031308) 12.92 * lightened else 1.055 * lightened.pow(1.0 / 2.4) - .055
+        }
+        val channels = listOf(color.red, color.green, color.blue).map(::tintChannel)
+        if (saturationModulation == 100_000)
+            return PdfColor((255 * channels[0]).roundToInt(), (255 * channels[1]).roundToInt(), (255 * channels[2]).roundToInt())
+        return adjustHsl(channels[0], channels[1], channels[2], { it }, saturationModulation / 100_000.0, Double::roundToInt)
+    }
+
     private fun themed(node: XmlElement, role: String, tintValue: String?, shadeValue: String?,
         allowBuiltInPalette: Boolean = false): PdfColor {
         val slot = roles.getValue(role)
@@ -114,16 +129,18 @@ internal class WordThemeColors(
         }, { floor(it + 1e-9).toInt() })
     }
 
-    private fun adjustLuminance(color: PdfColor, adjust: (Double) -> Double, quantize: (Double) -> Int): PdfColor {
-        val red = color.red / 255.0
-        val green = color.green / 255.0
-        val blue = color.blue / 255.0
+    private fun adjustLuminance(color: PdfColor, adjust: (Double) -> Double, quantize: (Double) -> Int): PdfColor =
+        adjustHsl(color.red / 255.0, color.green / 255.0, color.blue / 255.0, adjust, 1.0, quantize)
+
+    private fun adjustHsl(red: Double, green: Double, blue: Double, adjust: (Double) -> Double,
+                          saturationFactor: Double, quantize: (Double) -> Int): PdfColor {
         val high = max(red, max(green, blue))
         val low = min(red, min(green, blue))
         val luminance = (high + low) / 2
         val adjusted = adjust(luminance)
         val difference = high - low
-        val saturation = if (difference == 0.0) 0.0 else difference / (1 - abs(2 * luminance - 1))
+        val sourceSaturation = if (difference == 0.0) 0.0 else difference / (1 - abs(2 * luminance - 1))
+        val saturation = if (saturationFactor == 1.0) sourceSaturation else (sourceSaturation * saturationFactor).coerceAtMost(1.0)
         val hue = if (difference == 0.0) 0.0 else when (high) {
             red -> ((green - blue) / difference + if (green < blue) 6 else 0) / 6
             green -> ((blue - red) / difference + 2) / 6
@@ -156,7 +173,7 @@ internal class WordThemeColors(
             "accent5" to "A02B93", "accent6" to "4EA72E", "hlink" to "467886", "folHlink" to "96607D",
         )
         private val drawingAliases = mapOf("bg1" to "lt1", "bg2" to "lt2", "tx1" to "dk1", "tx2" to "dk2")
-        private val cellPercentages = listOf(5, 10, 20, 25, 50, 75).associateBy { "pct$it" }
+        private val cellPercentages = listOf(5, 10, 15, 20, 25, 50, 75).associateBy { "pct$it" }
 
         fun drawingSlot(value: String): String? = drawingAliases[value] ?: value.takeIf { it in roles.values }
 

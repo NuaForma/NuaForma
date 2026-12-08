@@ -214,4 +214,31 @@ class PdfTabCollisionTest {
         }
     }
 
+    @Test
+    fun `a narrow glyph leader is bounded and an early explicit break retains the next line`() {
+        val widePage = PdfPage(700f, 250f, PdfMargins(20f, 20f, 20f, 20f))
+        fun place(leader: PdfTabLeader, glyphWidth: Float): List<PositionedText> {
+            val settings = PdfTabSettings(listOf(PdfTabStop(500f, PdfTabAlignment.LEFT, leader)))
+            val runs = listOf(PdfTextRun("Prefix", style), PdfTab(style), PdfTextRun("Field", style),
+                PdfLineBreak(style), PdfTextRun("Next", style))
+            val content = PdfParagraph(runs, 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f, tabs = settings))
+            val measure = TextMeasurer { text, _ ->
+                TextMetrics(if (text == " " || text == "." || text == "_" || text == "-") glyphWidth else text.length * 5f, 8f, 2f)
+            }
+            return PageLayouter.layout(PdfDocument(widePage, listOf(content)), measure).elements.filterIsInstance<PositionedText>()
+        }
+        val placed = place(PdfTabLeader.DOT, 2f)
+        val prefix = placed.single { it.text == "Prefix" }
+        val next = placed.single { it.text == "Next" }
+        assertEquals(520f, placed.single { it.text == "Field" }.x, .001f)
+        assertEquals(prefix.x, next.x, .001f)
+        assertEquals(14f, next.baseline - prefix.baseline, .001f)
+        for (leader in listOf(PdfTabLeader.DOT, PdfTabLeader.UNDERSCORE, PdfTabLeader.HYPHEN)) {
+            val failure = assertThrows(PdfRenderException::class.java) { place(leader, .1f) }
+            assertEquals(PdfFailureCode.RESOURCE_LIMIT, failure.code)
+            assertEquals("Tab leader budget exceeded", failure.message)
+        }
+        assertEquals(520f, place(PdfTabLeader.NONE, .1f).single { it.text == "Field" }.x, .001f)
+    }
+
 }

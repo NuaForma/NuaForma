@@ -60,7 +60,9 @@ class OwnEngineCellBordersTest {
     fun `unqualified conflicting corner profiles reject rather than claiming Word fidelity`(profile:String) {
         val source=resource("/own-engine-border-conflicts/$profile/source.docx")
         val failure=assertThrows(IllegalArgumentException::class.java) {OwnEngineDocxReader().read(source)}
-        assertEquals("Mixed cell-border widths require a fixed flat body table with one solid color", failure.message)
+        val message = if (profile == "colors") "Independent cell-border colors require a qualified table grid"
+            else "Mixed cell-border widths require a fixed flat body table with one solid color"
+        assertEquals(message, failure.message)
     }
 
     @Test

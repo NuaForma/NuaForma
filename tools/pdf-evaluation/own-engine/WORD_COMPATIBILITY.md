@@ -77,3 +77,104 @@ of the retained controls displays a placeholder. The adapter validates the
 boolean setting and guards displayed placeholders separately. A four-page
 Word control was pixel-identical with that setting removed.
 [OOXML placeholder resave setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.formsdesign?view=openxml-3.0.1)
+
+
+## Hyphenation at a page boundary
+
+When Word explicitly allows a hyphenated word on the last line of a page,
+the adapter preserves the renderer's supported discretionary breaks. The
+secondary Word 2013 setting is overridden by this permission. When both
+settings are present and the permission is disabled, the adapter requires
+proof that hyphenation cannot affect pagination.
+[Word's permission setting](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/e0c0663e-a5e7-4a44-8360-b0b5df1f43e6)
+[Word's secondary setting](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/e6cd53b7-89ac-4c64-a6b2-cd1df8b08228)
+
+The two-page Word export and native PDF/A-3b place the two fragments of a
+soft-hyphenated word on the same pages. Sample glyph positions differ by
+at most 0.12 pt. Changing the overridden setting preserves all pixels
+within each renderer.
+
+
+## Legacy table AutoFit settings
+
+The adapter accepts the option that keeps tables from shrinking beside
+floating content when all tables are fixed or when no object can cause
+side wrapping. The option that lets content override preferred column
+widths is accepted when every cell in an AutoFit table supplies a positive
+preferred width. Nested tables are checked independently.
+[Word's constrained AutoFit behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/4e337d41-9bc9-44af-84ba-ee65ff75f4ac)
+[Word's preferred cell width option](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.autofittofirstfixedwidthcell?view=openxml-3.0.1)
+
+Toggling both settings preserved all pixels in the 30-page Word control.
+A synthetic AutoFit table with explicit cell widths also preserves all
+pixels between native PDF/A-3b outputs.
+
+
+## Terminal page breaks and legacy paragraph marks
+
+In the qualified legacy Word modes, an enabled split setting preserves an
+empty line for the paragraph mark after a terminal page break. Its
+formatting determines how far the following paragraph moves. Breaks with
+text after them within the same paragraph retain their existing layout.
+Word compatibility mode 15 ignores this switch in the comparison.
+[Word's paragraph-mark setting](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.splitpagebreakandparagraphmark?view=openxml-3.0.1)
+
+For a 16-point mark, the two legacy Word controls moved the following line
+by 21.38 pt and the native PDF/A-3b by 21.31 pt. Word and native positions
+with the split enabled differ by at most 0.10 pt. The break with continuing
+text was pixel-identical before and after toggling the setting within each
+renderer. The separate Hangul width option is accepted for documents
+without Hangul text, Hangul field instructions or symbol substitutions.
+[Word's fixed Hangul width option](https://learn.microsoft.com/en-us/dotnet/api/microsoft.office.interop.word.wdcompatibility?view=word-pia)
+
+
+## Floating table and cell placement switches
+
+The legacy cell alignment switch is inactive when no cell contains a
+potentially floating drawing or text frame. Floating objects anchored
+outside cells remain subject to their own placement rules. The
+row-splitting switch is inactive when no table can float.
+[Word's cell alignment switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotverticallyaligncellwithshape?view=openxml-3.0.1)
+[Word's row-splitting switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotbreakconstrainedforcedtable?view=openxml-3.0.1)
+
+The separate and combined switches left all 30 pages of the Word control
+pixel-identical. The synthetic table with explicit cell margins was also
+pixel-identical within Word and within native PDF/A-3b with both switches
+on or off.
+
+
+## Legacy text frame alignment and column cache
+
+The legacy text box alignment switch puts text at the top of supported
+horizontal VML rectangles, including saved footer rectangles. Word
+compatibility mode 15 retains the stored alignment. Non-top DrawingML
+frames with the effective switch remain outside this qualification.
+Cached column balancing is inactive in sections with a single column.
+[Word's text box alignment switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotverticallyalignintextbox?view=openxml-3.0.1)
+
+The saved frame with the switch enabled and an explicitly top-aligned
+frame were pixel-identical within Word and within native PDF/A-3b. The
+footer glyph positions agree within 0.18 pt. The modern mode retained
+its bottom alignment with and without the switch in both renderers.
+
+
+## Word 2003 compatibility and ANSI kerning
+
+Mode 11 uses the qualified legacy layout. Existing rules still validate
+the individual Word settings and visible content. The legacy ANSI
+kerning switch is qualified for classic pair kerning on Windows-1252
+text and for runs where kerning is inactive. Unresolved text references
+and active OpenType kerning require separate qualification.
+[Word's ANSI kerning switch](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.useansikerningpairs?view=openxml-3.0.1)
+
+The 30-page Word export was pixel-identical in modes 11 and 12. Six
+synthetic comparison PDFs cover the ANSI switch in modes 11, 12 and 15.
+Each pair is pixel-identical within its renderer, and the Word and native
+glyph positions differ by at most 0.18 pt.
+
+Ordinary body and table-cell paragraphs can keep the document's automatic
+hyphenation setting when their text fits on each explicit line. The final
+renderer checks the line widths after template substitution. If the bound
+words require additional wrapping, the render reports the unsupported layout.
+Word and PDF/A-3b pairs with fitting lines were pixel-identical within each
+renderer with the setting enabled and disabled.

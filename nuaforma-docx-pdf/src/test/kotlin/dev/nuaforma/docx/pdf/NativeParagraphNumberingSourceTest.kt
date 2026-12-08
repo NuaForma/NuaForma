@@ -16,6 +16,47 @@ class NativeParagraphNumberingSourceTest {
     private val disabledHeading = "/word-numbering-style/heading-direct-zero/a4/source.docx"
 
     @Test
+    fun `hidden empty marks consume numbers and keep outlines without printing a line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(disabledHeading))
+        val part = "word/document.xml"
+        val original = parts.getValue(part).decodeToString()
+        val numbering = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"""
+        fun paragraph(text: String = "", mark: String = "", numbered: Boolean = true): String {
+            val listProperties = if (numbered) numbering + """<w:outlineLvl w:val="0"/>""" else ""
+            val content = if (text.isEmpty()) "" else """<w:r><w:t>$text</w:t></w:r>"""
+            return """<w:p><w:pPr>$listProperties<w:spacing w:line="320" w:lineRule="exact"/>$mark</w:pPr>$content</w:p>"""
+        }
+        fun render(middle: String) = Loader.loadPDF(support.generate(PdfFixture.zip(parts + (part to (
+            original.substringBefore("<w:body>") + "<w:body>" + paragraph("First heading") + middle +
+                paragraph("Following heading") + "<w:sectPr>" + original.substringAfter("<w:sectPr>")).toByteArray())), "pdfa-3b"))
+        val hidden = "<w:rPr><w:vanish/></w:rPr>"
+        val shown = """<w:rPr><w:vanish w:val="0"/></w:rPr>"""
+        val pattern = Regex("Following *heading")
+        val stripper = PDFTextStripper()
+        for (nextBlank in listOf("", paragraph(numbered = false))) {
+            render(nextBlank).use { control ->
+                render(paragraph(mark = hidden, numbered = false) + nextBlank).use { hiddenBlank ->
+                    assertEquals(stripper.getText(control), stripper.getText(hiddenBlank))
+                    assertEquals(support.positions(control, pattern), support.positions(hiddenBlank, pattern))
+                }
+                render(paragraph(mark = hidden) + paragraph(mark = hidden) + nextBlank).use { hiddenHeadings ->
+                    val text = stripper.getText(hiddenHeadings)
+                    assertTrue(Regex("4\\.\\s+Following").containsMatchIn(text), text)
+                    assertFalse(text.contains("2.") || text.contains("3."), text)
+                    assertEquals(support.positions(control, pattern), support.positions(hiddenHeadings, pattern))
+                    assertEquals(listOf("1. First heading", "2.", "3.", "4. Following heading"),
+                        hiddenHeadings.documentCatalog.documentOutline.children().map { it.title })
+                }
+            }
+        }
+        render(paragraph(mark = shown) + paragraph("Visible text", hidden)).use { visible ->
+            val text = stripper.getText(visible)
+            assertTrue(text.contains("2.") && text.contains("Visible text"), text)
+        }
+    }
+
+    @Test
     fun disabledDirectNumberingIgnoresAnInactiveListLevel() {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes(disabledHeading)).toMutableMap()

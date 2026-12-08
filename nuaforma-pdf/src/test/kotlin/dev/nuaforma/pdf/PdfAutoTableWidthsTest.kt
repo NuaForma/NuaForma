@@ -48,14 +48,54 @@ class PdfAutoTableWidthsTest {
         val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f)
         val tabbed = listOf(PdfTextRun("A", style), PdfTab(style), PdfTextRun("one two three", style))
         val singleField = PageLayouter.intrinsicWidths(PdfParagraph(tabbed, format = format), measurer)
-        assertEquals(51f, singleField.minimum)
-        assertEquals(101f, singleField.maximum)
+        assertEquals(45f, singleField.minimum)
+        assertEquals(85f, singleField.maximum)
 
         val continued = tabbed + listOf(PdfLineBreak(style), PdfTextRun("continuation continued tail", style))
         val twoLines = PageLayouter.intrinsicWidths(PdfParagraph(continued, format = format), measurer)
         assertEquals(80f, twoLines.minimum)
         assertEquals(155f, twoLines.maximum)
+
+        val consecutive = tabbed.take(2) + PdfTab(style) + tabbed.last()
+        val justified = format.copy(alignment = PdfAlignment.JUSTIFY)
+        val twoTabs = PageLayouter.intrinsicWidths(PdfParagraph(consecutive, format = justified), measurer)
+        assertEquals(51f, twoTabs.minimum)
+        assertEquals(101f, twoTabs.maximum)
+        val shaded = consecutive.map { if (it is PdfTab) PdfTab(style.withBackground(PdfColor(219, 229, 241))) else it }
+        assertEquals(twoTabs, PageLayouter.intrinsicWidths(PdfParagraph(shaded, format = justified), measurer))
     }
+
+    @Test
+    fun `automatic widths measure fields after leading tabs and blank prefixes`() {
+        val style = PdfTextStyle("regular", 10f)
+        val shaded = PdfTab(style.withBackground(PdfColor(219, 229, 241)))
+        val field = listOf(shaded, shaded, PdfTextRun("AB CD", style))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        for ((prefix, start) in listOf("" to 48f, " " to 48f, "      " to 72f)) {
+            val runs = if (prefix.isEmpty()) field else listOf(PdfTextRun(prefix, style)) + field
+            val sizes = PageLayouter.intrinsicWidths(PdfParagraph(runs, format = format), measurer)
+            assertEquals(start + 10f, sizes.minimum)
+            assertEquals(start + 25f, sizes.maximum)
+        }
+    }
+
+    @Test
+    fun `blank default tabs contribute intrinsic width only through the last shaded advance`() {
+        val normal = PdfTab(PdfTextStyle("regular", 10f))
+        val shaded = PdfTab(normal.style.withBackground(PdfColor(219, 229, 241)))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, alignment = PdfAlignment.JUSTIFY,
+            tabs = PdfTabSettings(defaultInterval = 24f))
+        for ((tabs, width) in listOf(listOf(normal, normal) to 0f, listOf(shaded, normal) to 24f,
+            listOf(normal, shaded, normal) to 48f, listOf(shaded, shaded, shaded) to 72f)) {
+            val result = PageLayouter.intrinsicWidths(PdfParagraph(tabs, format = format), measurer)
+            assertEquals(width, result.minimum)
+            assertEquals(width, result.maximum)
+        }
+        val hanging = format.copy(leftIndent = 20f, firstLineIndent = -20f)
+        assertEquals(20f, PageLayouter.intrinsicWidths(PdfParagraph(listOf(shaded), format = hanging), measurer).maximum)
+        assertEquals(24f, PageLayouter.intrinsicWidths(PdfParagraph(listOf(normal, shaded), format = hanging), measurer).maximum)
+    }
+
     @Test
     fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
         val source = table(listOf(cell("\u00ADsection\u00ADbreak\u00ADworks\u00AD", PdfPreferredWidth.points(54f)),

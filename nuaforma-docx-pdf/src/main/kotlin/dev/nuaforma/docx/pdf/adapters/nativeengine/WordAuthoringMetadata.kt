@@ -1,5 +1,6 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
+import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 
@@ -10,7 +11,8 @@ internal object WordAuthoringMetadata {
     private const val WP14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 
-    fun normalize(root: XmlElement, part: String, complexText: Boolean, failure: ((XmlElement) -> NativeDocxReadException)? = null) {
+    fun normalize(root: XmlElement, part: String, complexText: Boolean, proofing: MutableMap<XmlElement, Boolean>? = null,
+        failure: ((XmlElement) -> NativeDocxReadException)? = null) {
         var current = root
 
         fun reject(): Nothing = throw (failure?.invoke(current) ?: NativeDocxReadException("Unsupported Word authoring or compatibility settings", part))
@@ -109,7 +111,7 @@ internal object WordAuthoringMetadata {
                 "rPr" -> {
                     val ordinaryStyle = node in styleRunProperties
                     if (ordinaryStyle) removeRedundantEastAsianHint(node)
-                    runMetadata(node, complexText, ordinaryStyle) { child -> current = child; reject() }
+                    runMetadata(node, complexText, ordinaryStyle, proofing) { child -> current = child; reject() }
                 }
                 "rFonts" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("cs", "eastAsia", "cstheme", "eastAsiaTheme") }
                 "lang" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
@@ -236,7 +238,7 @@ internal object WordAuthoringMetadata {
             val name = setting.attribute(W, "name") ?: reject(setting)
             if (!names.add(name)) reject(setting)
             val accepted = when (name) {
-                "compatibilityMode" -> setting.attribute(W, "val") in setOf("12", "14", "15")
+                "compatibilityMode" -> setting.attribute(W, "val") in setOf("11", "12", "14", "15")
                 "useWord2013TrackBottomHyphenation" -> setting.attribute(W, "val") in setOf("0", "1")
                 else -> false
             }
@@ -244,8 +246,19 @@ internal object WordAuthoringMetadata {
         }
     }
 
-    private fun runMetadata(node: XmlElement, complexText: Boolean, styleRunProperties: Boolean, reject: (XmlElement) -> Nothing) {
-        node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "noProof" }
+    private fun runMetadata(node: XmlElement, complexText: Boolean, styleRunProperties: Boolean,
+        proofing: MutableMap<XmlElement, Boolean>?, reject: (XmlElement) -> Nothing) {
+        val noProof = node.elements().filter { it.name.namespaceURI == W && it.name.localPart == "noProof" }
+        if (proofing != null && noProof.isNotEmpty()) {
+            if (noProof.size != 1) reject(noProof[1])
+            val setting = noProof.single()
+            val value = setting.attribute(W, "val")
+            if (setting.attributes.keys.any { it.namespaceURI != W || it.localPart != "val" } ||
+                setting.children.any { it !is XmlText || it.text.isNotBlank() } ||
+                value !in setOf(null, "0", "1", "false", "true", "off", "on")) reject(setting)
+            proofing[node] = value !in setOf("0", "false", "off")
+        }
+        node.children.removeAll(noProof.toSet())
         if (complexText) return
         for (child in node.elements().filter { it.name.namespaceURI == W && it.name.localPart in setOf("szCs", "bCs", "iCs") }) {
             if (child.elements().isNotEmpty() || child.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
@@ -270,4 +283,18 @@ internal object WordAuthoringMetadata {
                 setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC) }
         }
     } }
+
+    fun supportsInertLeftToRightMarks(paragraph: XmlElement, context: GenerationContext): Boolean =
+        paragraph.descendants().none { node ->
+            context.checkActive()
+            node.name.namespaceURI == W && node.name.localPart == "t" && node.children.filterIsInstance<XmlText>().any { text ->
+                text.text.codePoints().anyMatch { point ->
+                    point != 0x200E && (Character.getType(point) == Character.FORMAT.toInt() || when (Character.getDirectionality(point)) {
+                        Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+                        Character.DIRECTIONALITY_ARABIC_NUMBER -> true
+                        else -> false
+                    })
+                }
+            }
+        }
 }

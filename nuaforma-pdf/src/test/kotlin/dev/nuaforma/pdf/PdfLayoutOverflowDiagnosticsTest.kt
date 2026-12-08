@@ -215,6 +215,27 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `borderless omitted columns retain fitting cells and reject oversize content`() {
+        fun measure(text: String): TableLayouter.Measured {
+            fun cell(text: String, width: Float, span: Int = 1) = PdfTableCell(listOf(paragraph(text)),
+                columnSpan = span, preferredWidth = PdfPreferredWidth.points(width))
+            val full = PdfTableRow(listOf(cell("AB", 30f), cell("CD", 45f, span = 2)))
+            val omitted = PdfTableRow(listOf(cell("EF", 30f), cell(text, 40f))).withOmittedColumns(0, 1)
+            val table = PdfTable(listOf(30f, 40f, 5f), listOf(full, omitted, full, omitted),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null, widthPolicy = PdfTableWidthPolicy.AUTO_FIT)
+            return TableLayouter.measure(table, measurer, 80f)
+        }
+        val measured = measure("ABC DEF")
+        assertEquals(listOf(30f, 40f, 5f), measured.table.columnWidths)
+        assertEquals(listOf(0, 1, 0, 1), measured.table.rows.map { it.omittedTrailingColumns })
+        val failure = assertThrows(PdfRenderException::class.java) { measure("ABCDE") }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        val widths = Regex("required=([0-9.]+) pt; available=([0-9.]+) pt").find(failure.message.orEmpty())
+        assertNotNull(widths, failure.message)
+        assertTrue(widths!!.groupValues[1].toFloat() > widths.groupValues[2].toFloat(), failure.message)
+    }
+
+    @Test
     fun `a narrow cell keeps its blank line without suppressing decorated spaces or printed text`() {
         fun table(text: String, face: PdfTextStyle = style, trim: Boolean? = null): TableLayouter.Measured =
             TableLayouter.measure(PdfTable(listOf(30f, 1.2f, 30f), listOf(PdfTableRow(listOf(
@@ -278,6 +299,61 @@ class PdfLayoutOverflowDiagnosticsTest {
         failure("Inline image exceeds line width", 81f, 80f) { layoutImage(picture(81f, clipped = false)) }
         failure("Inline image exceeds line width", 81f, 80f) { layoutImage(picture(81f), PdfAlignment.CENTER) }
         failure("Inline image exceeds line width", 81f, 80f) { layoutImage(picture(81f), margin = 0f) }
+    }
+
+    @Test
+    fun `a justified standalone picture keeps its size when only trailing effect space exceeds the line`() {
+        val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY)
+        val padding = PdfMargins(0f, .125f, .25f, 0f)
+        val picture = PdfImageRun(PdfImage(ByteArray(24), 80f, 8f)).withPadding(padding)
+        fun layout(vararg runs: PdfInline): PageLayout =
+            PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs.toList(), format = format))), measurer)
+
+        val saved = layout(picture).elements.filterIsInstance<PositionedImage>().single()
+        val control = layout(picture.withPadding(PdfMargins(0f, 0f, .25f, 0f))).elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(control, saved)
+        failure("Inline image exceeds line width", 80.25f, 80f) {
+            layout(picture.copy(image = PdfImage(ByteArray(24), 80.125f, 8f)))
+        }
+        failure("Inline image exceeds line width", 80.125f, 80f) {
+            layout(picture, PdfTextRun("X", style))
+        }
+    }
+
+    @Test
+    fun `a trailing underscore tab may reach a rounded stop inside the physical page`() {
+        fun layoutLeader(stop: Float, margin: Float, vararg following: PdfTextRun): PageLayout {
+            val format = PdfParagraphFormat(exactLineHeight = 14f,
+                tabs = PdfTabSettings(listOf(PdfTabStop(stop, PdfTabAlignment.LEFT, PdfTabLeader.UNDERSCORE))))
+            val block = PdfParagraph(listOf(PdfTab(style)) + following, format = format)
+            return PageLayouter.layout(PdfDocument(page, listOf(block)), measurer,
+                permitMarginOverflow = margin > 0f, rightMarginAllowance = margin)
+        }
+
+        val saved = layoutLeader(80.1f, 10f).elements.filterIsInstance<PositionedText>().single()
+        assertEquals("________", saved.text)
+        assertEquals(10.05f, saved.x, .001f)
+        assertTrue(saved.requiresPhysicalBounds)
+        failure("Tab start exceeds line boundary", 80.2f, 80f) { layoutLeader(80.2f, 10f) }
+        failure("Tab start exceeds line boundary", 80.1f, 80f) { layoutLeader(80.1f, 0f) }
+        failure("Tab start exceeds line boundary", 80.1f, 80f) {
+            layoutLeader(80.1f, 10f, PdfTextRun("X", style))
+        }
+    }
+
+    @Test
+    fun `an out of area trailing underscore leader does not print after visible text`() {
+        fun printedText(stop: Float): List<String> {
+            val settings = PdfTabSettings(listOf(PdfTabStop(stop, PdfTabAlignment.LEFT, PdfTabLeader.UNDERSCORE)))
+            val block = PdfParagraph(listOf(PdfTextRun("X", style), PdfTab(style)),
+                format = PdfParagraphFormat(exactLineHeight = 14f, tabs = settings))
+            return PageLayouter.layout(PdfDocument(page, listOf(block)), measurer,
+                permitMarginOverflow = true, rightMarginAllowance = 10f)
+                .elements.filterIsInstance<PositionedText>().map { it.text }.filter { it.isNotBlank() }
+        }
+
+        assertEquals(listOf("X"), printedText(80.1f))
+        assertEquals(listOf("X", "_______"), printedText(80f))
     }
 
     @Test

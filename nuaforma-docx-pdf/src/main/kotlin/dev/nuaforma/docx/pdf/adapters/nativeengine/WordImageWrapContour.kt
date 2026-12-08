@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfRectangularWrapInsets
 
 /** Validate the stored polygon and project it onto the supported rectangular exclusions. */
 internal object WordImageWrapContour {
@@ -10,28 +11,70 @@ internal object WordImageWrapContour {
 
     private const val scale = 21_600
 
+    data class FrameContour(val insets: PdfRectangularWrapInsets, val extraRight: Float, val extraBottom: Float) {
+        val extendsBeyondFrame: Boolean get() = extraRight > 0f || extraBottom > 0f
+    }
+
+    private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
     fun bottom(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): Float =
         vertices(wrap, reject).maxOf { it.second } / scale.toFloat()
 
     fun rectangle(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): PdfMargins {
-        val vertices = vertices(wrap, reject)
-        val left = vertices.minOf { it.first }
-        val right = vertices.maxOf { it.first }
-        val top = vertices.minOf { it.second }
-        val bottom = vertices.maxOf { it.second }
+        val (left, top, right, bottom) = rectangleBounds(wrap, vertices(wrap, reject), reject)
+        return PdfMargins(height * top / scale, width * (scale - right) / scale,
+            height * (scale - bottom) / scale, width * left / scale)
+    }
+
+    data class PictureEnvelope(val insets: PdfMargins, val rectangular: Boolean)
+
+    fun firstPictureEnvelope(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): PictureEnvelope {
+        val points = vertices(wrap, reject)
+        val bounds = bounds(points)
+        if (bounds.left == bounds.right || bounds.top == bounds.bottom)
+            reject(wrap, "A floating picture contour must enclose an area")
+        val rectangle = isRectangle(points, bounds)
+        if (!rectangle && wrap.elements().single().attribute("", "edited") !in setOf(null, "0", "false"))
+            reject(wrap, "An edited picture contour requires a rectangular body exclusion")
+        return PictureEnvelope(PdfMargins(height * bounds.top / scale, width * (scale - bounds.right) / scale,
+            height * (scale - bounds.bottom) / scale, width * bounds.left / scale), rectangle)
+    }
+
+    fun frameRectangle(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): FrameContour {
+        val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
+        val vertices = vertices(wrap, reject, if (saved) scale + scale / 100 else scale)
+        val (left, top, right, bottom) = rectangleBounds(wrap, vertices, reject)
+        val extraRight = (right - scale).coerceAtLeast(0) / scale.toFloat()
+        val extraBottom = (bottom - scale).coerceAtLeast(0) / scale.toFloat()
+        if ((extraRight > 0f || extraBottom > 0f) && (left != 0 || top != 0))
+            reject(wrap, "A saved contour extending beyond its frame must start at its top-left corner")
+        val insets = PdfRectangularWrapInsets(top / scale.toFloat(), (scale - right).coerceAtLeast(0) / scale.toFloat(),
+            (scale - bottom).coerceAtLeast(0) / scale.toFloat(), left / scale.toFloat())
+        return FrameContour(insets, extraRight, extraBottom)
+    }
+
+    private fun bounds(points: List<Pair<Int, Int>>) =
+        Bounds(points.minOf { it.first }, points.minOf { it.second }, points.maxOf { it.first }, points.maxOf { it.second })
+
+    private fun isRectangle(vertices: List<Pair<Int, Int>>, bounds: Bounds): Boolean {
+        val (left, top, right, bottom) = bounds
         val spans = vertices.zipWithNext()
         val onPerimeter = spans.all { (a, b) ->
             (a.first == b.first && a.first in setOf(left, right)) ||
                 (a.second == b.second && a.second in setOf(top, bottom))
         }
         val twiceArea = spans.sumOf { (a, b) -> a.first.toLong() * b.second - a.second.toLong() * b.first }
-        if (!onPerimeter || kotlin.math.abs(twiceArea) != 2L * (right - left) * (bottom - top) || left == right || top == bottom)
-            reject(wrap, "Body image contour wrapping requires a rectangular outline")
-        return PdfMargins(height * top / scale, width * (scale - right) / scale,
-            height * (scale - bottom) / scale, width * left / scale)
+        return onPerimeter && kotlin.math.abs(twiceArea) == 2L * (right - left) * (bottom - top) && left != right && top != bottom
     }
 
-    private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): List<Pair<Int, Int>> {
+    private fun rectangleBounds(wrap: XmlElement, vertices: List<Pair<Int, Int>>, reject: (XmlElement, String) -> Nothing): Bounds {
+        val bounds = bounds(vertices)
+        if (!isRectangle(vertices, bounds))
+            reject(wrap, "Body image contour wrapping requires a rectangular outline")
+        return bounds
+    }
+
+    private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = scale): List<Pair<Int, Int>> {
         if (wrap.attributes.size != 1 || wrap.attribute("", "wrapText") != "bothSides" || hasText(wrap))
             reject(wrap, "Unsupported image contour wrapping properties")
         val contour = wrap.elements().singleOrNull()
@@ -46,7 +89,7 @@ internal object WordImageWrapContour {
                 node.attributes.size != 2 || node.elements().isNotEmpty() || hasText(node))
                 reject(node, "Invalid image wrapping contour vertex")
             fun coordinate(axis: String): Int =
-                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in 0..scale }
+                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in 0..limit }
                     ?: reject(node, "Image wrapping contour vertex exceeds the image extent")
             coordinate("x") to coordinate("y")
         }

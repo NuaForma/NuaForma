@@ -59,6 +59,16 @@ class PdfLongWordBreaksTest {
     }
 
     @Test
+    fun `a bookmarked dot leader wraps without duplicating its destination`() {
+        val destination = PdfDestination("DottedSection")
+        val run = PdfTextRun("\u2026".repeat(8), style, PdfTextNavigation(destinations = listOf(destination)))
+        val parts = layout(paragraph(run)).elements.filterIsInstance<PositionedText>()
+        assertEquals(listOf(3, 3, 2), parts.map { it.text.length })
+        assertEquals(listOf(destination), parts.flatMap { it.navigation?.destinations.orEmpty() })
+        assertEquals(listOf(destination), parts.first().navigation?.destinations)
+    }
+
+    @Test
     fun `a single auto fit column grows for dotted fillers while honoring unbroken cells`() {
         val p = paragraph(PdfTextRun("…".repeat(11), style))
         val cell = PdfTableCell(listOf(p))

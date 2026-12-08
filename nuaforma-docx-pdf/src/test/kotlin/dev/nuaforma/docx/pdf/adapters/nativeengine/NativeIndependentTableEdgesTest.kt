@@ -3,18 +3,30 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfEngine
+import dev.nuaforma.pdf.PdfFont
 import dev.nuaforma.pdf.PdfLineStyle
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableAlignment
 import dev.nuaforma.pdf.PdfTableWidthPolicy
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NativeIndependentTableEdgesTest {
-    private fun readTable(table: String, mode: Int): PdfTable {
+    private fun readTable(table: String, mode: Int, tableStyle: String = ""): PdfTable =
+        readDocument(table, mode, tableStyle).blocks.single() as PdfTable
+
+    private fun readDocument(table: String, mode: Int, tableStyle: String = "") = run {
         val parts = PdfFixture.parts()
+        if (tableStyle.isNotEmpty()) {
+            val styles = "word/styles.xml"
+            parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", "$tableStyle</w:styles>").toByteArray()
+        }
         val settings = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/>
             </w:compat></w:settings>"""
@@ -29,7 +41,7 @@ class NativeIndependentTableEdgesTest {
         val path = "word/document.xml"
         val paragraph = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r></w:p>"
         parts[path] = parts.getValue(path).decodeToString().replace(paragraph, table).toByteArray()
-        return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks.single() as PdfTable
+        NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
     }
 
     private fun read(width: Int? = null, mode: Int = 15, horizontalRules: Boolean = false): PdfTable {
@@ -70,6 +82,48 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `fixed mixed edges keep their colors across spans and a saved trailing omission`() {
+        val grid = """<w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="1200"/><w:gridCol w:w="25"/></w:tblGrid>"""
+        val inherited = listOf("top", "left", "bottom", "right", "insideH", "insideV")
+            .joinToString("") { name -> """<w:$name w:val="single" w:sz="4" w:color="8DB3E1"/>""" }
+        val margins = listOf("top", "left", "bottom", "right").joinToString("") { name ->
+            """<w:$name w:type="dxa" w:w="0"/>"""
+        }
+        fun cell(width: Int, extra: String = "", text: String = "Cell"): String {
+            val content = if (text.isEmpty()) "<w:p/>" else "<w:p><w:r><w:t>$text</w:t></w:r></w:p>"
+            return """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="$width"/>$extra</w:tcPr>$content</w:tc>"""
+        }
+        val span = cell(2000, """<w:gridSpan w:val="2"/>""")
+        val firstTail = cell(25, """<w:vMerge w:val="restart"/>""", text = "")
+        val secondTail = cell(25, "<w:vMerge/>", text = "")
+        val mixed = """<w:tcBorders><w:top w:val="single" w:sz="8" w:color="ACB8C9"/></w:tcBorders>"""
+        val trailing = """<w:trPr><w:gridAfter w:val="1"/><w:wAfter w:type="dxa" w:w="25"/></w:trPr>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="2025" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblBorders>$inherited</w:tblBorders><w:tblCellMar>$margins</w:tblCellMar></w:tblPr>$grid
+            <w:tr>$span$firstTail</w:tr><w:tr>$span$secondTail</w:tr>
+            <w:tr>$trailing${cell(800, mixed)}${cell(1200)}</w:tr></w:tbl>"""
+        val source = readDocument(table, 15)
+        val decoded = source.blocks.single() as PdfTable
+        assertEquals(listOf(40f, 60f, 1.25f), decoded.columnWidths)
+        assertEquals(2, decoded.rows.first().cells.last().rowSpan)
+        assertEquals(1, decoded.rows.last().omittedTrailingColumns)
+        assertEquals(PdfColor(141, 179, 225), decoded.rows.first().cells.first().borders?.top?.border?.color)
+        val direct = requireNotNull(decoded.rows.last().cells.first().borders?.top?.border)
+        assertEquals(1f, direct.width)
+        assertEquals(PdfColor(172, 184, 201), direct.color)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf"))
+            .use { PdfFont("regular", it.readBytes()) }
+        Loader.loadPDF(PdfEngine().render(source, listOf(font))).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val page = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            val pixels = page.getRGB(142, 142, 210, 115, null, 0, 210)
+            for (color in listOf(0x8db3e1, 0xacb8c9)) {
+                assertTrue(pixels.count { it and 0xffffff == color } > 15, "Missing table rule color $color")
+            }
+        }
+    }
+
+    @Test
     fun `legacy edges and explicit fixed grid disagreements retain their diagnostics`() {
         val legacy = assertThrows(NativeDocxReadException::class.java) { read(mode = 12) }
         assertEquals("Table edges with independent visibility require a flat modern body table or a single qualified page-band rule", legacy.message)
@@ -87,6 +141,22 @@ class NativeIndependentTableEdgesTest {
             assertEquals(.5f, second.borders?.top?.border?.width)
             assertEquals(PdfColor(34, 85, 136), first.borders?.bottom?.border?.color)
             assertEquals(first.borders?.bottom, second.borders?.bottom)
+        }
+    }
+
+    @Test
+    fun `ordinary single edges with a zero or omitted width keep the thinnest visible rule`() {
+        val source = partialDirectBorders("fixed")
+        val declared = """<w:top w:val="single" w:sz="4""""
+        for (size in listOf(""" w:sz="0"""", "")) {
+            val table = readTable(source.replace(declared, """<w:top w:val="single"$size"""), 15)
+            val (suppressed, visible) = table.rows.single().cells
+            assertNull(suppressed.borders?.top)
+            assertEquals(.125f, visible.borders?.top?.border?.width)
+            assertEquals(PdfColor(0, 0, 0), visible.borders?.top?.border?.color)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(source.replace(declared, """<w:top w:val="inset" w:sz="0""""), 15)
         }
     }
 
@@ -214,6 +284,154 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `bordered automatic table retains an interior row with no trailing cell`() {
+        val edge = simpleBorder("right")
+        fun cell(width: Int, border: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$border</w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val left = cell(1700)
+        val middle = cell(1800, "<w:tcBorders>$edge</w:tcBorders>")
+        val full = "<w:tr>$left$middle${cell(2400)}</w:tr>"
+        val partial = """<w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="2400" w:type="dxa"/>
+            </w:trPr>$left$middle</w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="5900" w:type="dxa"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>
+            <w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>
+            <w:gridCol w:w="1700"/><w:gridCol w:w="1800"/><w:gridCol w:w="2400"/></w:tblGrid>
+            $full$partial$full</w:tbl>"""
+        val table = readTable(source, mode = 15)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(listOf(85f, 90f, 120f), table.columnWidths)
+        assertEquals(listOf(3, 2, 3), table.rows.map { it.cells.size })
+        assertEquals(listOf(0, 1, 0), table.rows.map { it.omittedTrailingColumns })
+        assertEquals(.5f, table.rows[1].cells[1].borders?.right?.border?.width)
+        for (invalid in listOf(
+            source.replace("$full$partial$full", "$full$partial$partial$full"),
+            source.replace("$full$partial$full", "$partial$full$full"),
+            source.replace("""w:wAfter w:w="2400"""", """w:wAfter w:w="2399""""),
+            source.replace("""w:tcW w:w="1800"""", """w:tcW w:w="1799""""),
+            source.replace("""w:tblW w:w="5900"""", """w:tblW w:w="5899""""),
+        )) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
+        }
+    }
+
+    @Test
+    fun `centered automatic grids retain a full heading and preserve independently painted cell rules`() {
+        val inset = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right", "insideV").joinToString("", transform = ::simpleBorder)
+        val top = simpleBorder("top").replace("sz=\"4\"", "sz=\"6\"")
+        fun cell(width: Int, extra: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$extra</w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val heading = cell(3900, """<w:gridSpan w:val="2"/><w:tcBorders>$top</w:tcBorders>""")
+        val body = cell(2000, "<w:tcBorders>$top</w:tcBorders>") + cell(1900)
+        val fixture = """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:jc w:val="center"/>
+            <w:tblBorders>$outline${absentBorder("insideH")}</w:tblBorders><w:tblCellMar>$inset</w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="1900"/></w:tblGrid><w:tr>$heading</w:tr>
+            <w:tr>$body</w:tr><w:tr>$body</w:tr></w:tbl>"""
+        val table = readTable(fixture, mode = 15)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        assertEquals(PdfTableWidthPolicy.AUTO_FIT, table.widthPolicy)
+        assertEquals(195f, table.preferredWidth?.points)
+        assertEquals(2, table.rows.first().cells.single().columnSpan)
+        assertEquals(.75f, table.rows.first().cells.single().borders?.top?.border?.width)
+        assertEquals(.5f, table.rows[1].cells[0].borders?.right?.border?.width)
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(fixture.replace("""w:tcW w:w="1900"""", """w:tcW w:w="1902""""), mode = 15)
+        }
+    }
+
+    @Test
+    fun `centered merged heading may use coherent physical preferences above a stale saved grid`() {
+        val margin = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right", "insideH").joinToString("", transform = ::simpleBorder)
+        val inherited = """<w:style w:type="table" w:styleId="Outline"><w:tblPr>
+            <w:tblBorders>$outline</w:tblBorders><w:tblCellMar>$margin</w:tblCellMar></w:tblPr></w:style>"""
+        val top = simpleBorder("top").replace("""sz="4"""", """sz="6"""")
+        fun cell(width: Int, shape: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$shape<w:tcBorders>$top</w:tcBorders></w:tcPr>
+                <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val heading = cell(3900, """<w:gridSpan w:val="2"/>""")
+        val detail = cell(2000) + cell(1900)
+        val fixture = """<w:tbl><w:tblPr><w:tblStyle w:val="Outline"/><w:tblW w:w="0" w:type="auto"/><w:jc w:val="center"/>
+            <w:tblBorders>${absentBorder("insideH")}</w:tblBorders></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1900"/><w:gridCol w:w="1800"/></w:tblGrid>
+            <w:tr>$heading</w:tr><w:tr>$detail</w:tr><w:tr>$detail</w:tr></w:tbl>"""
+        val table = readTable(fixture, mode = 15, tableStyle = inherited)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        assertEquals(listOf(100f, 95f), table.columnWidths)
+        assertEquals(.75f, table.rows.first().cells.single().borders?.top?.border?.width)
+        val fittedSource = fixture.replace(heading, cell(9800, """<w:gridSpan w:val="2"/>"""))
+            .replace(detail, cell(4000) + cell(5800))
+            .replace("""<w:gridCol w:w="1900"/><w:gridCol w:w="1800"/>""",
+                """<w:gridCol w:w="3620"/><w:gridCol w:w="5730"/>""")
+        val fitted = readTable(fittedSource, mode = 15, tableStyle = inherited)
+        assertEquals(listOf(181f, 286.5f), fitted.columnWidths)
+        assertEquals(467.5f, fitted.preferredWidth?.points)
+        assertEquals(listOf(181f, 286.5f), fitted.rows[1].cells.map { it.preferredWidth?.points })
+        assertThrows(NativeDocxReadException::class.java) {
+            readTable(fixture.replaceFirst(detail, cell(2000) + cell(1898)), mode = 15, tableStyle = inherited)
+        }
+    }
+
+    @Test
+    fun `a fixed single column accepts repeated matching outer edges without inner rules`() {
+        val margins = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "right").joinToString("", transform = ::simpleBorder)
+        val sides = simpleBorder("left") + simpleBorder("right")
+        val top = simpleBorder("top")
+        fun row(edges: String) = """<w:tr><w:tc><w:tcPr><w:tcBorders>$edges</w:tcBorders></w:tcPr>
+            <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc></w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="3900" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblBorders>$outline${absentBorder("insideH")}${absentBorder("insideV")}</w:tblBorders>
+            <w:tblCellMar>$margins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3900"/></w:tblGrid>
+            ${row(top + sides)}${row(sides)}${row(sides)}</w:tbl>"""
+        val table = readTable(source, mode = 15)
+        assertEquals(listOf(195f), table.columnWidths)
+        assertEquals(.5f, table.rows.first().cells.single().borders?.top?.border?.width)
+        assertNull(table.rows[1].cells.single().borders?.top)
+        assertNull(table.rows[1].cells.single().borders?.bottom)
+        assertEquals(.5f, table.rows.last().cells.single().borders?.bottom?.border?.width)
+        for (invalid in listOf(
+            source.replace(row(sides), row(top + sides)),
+            source.replace(row(sides), row(sides.replace("000000", "0000FF"))),
+        )) assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
+    }
+
+    @Test
+    fun `legacy borderless automatic columns retain intermittent trailing omissions`() {
+        fun cell(width: Int, span: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$span</w:tcPr>
+            <w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val full = "<w:tr>${cell(2300)}${cell(2608, """<w:gridSpan w:val="2"/>""")}</w:tr>"
+        val partial = """<w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="108" w:type="dxa"/>
+            </w:trPr>${cell(2300)}${cell(2500)}</w:tr>"""
+        val source = """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>
+            <w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2300"/><w:gridCol w:w="2500"/><w:gridCol w:w="108"/></w:tblGrid>
+            $full$partial$full$partial</w:tbl>"""
+        for (mode in listOf(11, 12)) {
+            val table = readTable(source, mode)
+            assertEquals(PdfTableWidthPolicy.AUTO_FIT, table.widthPolicy)
+            assertEquals(listOf(115f, 125f, 5.4f), table.columnWidths)
+            assertEquals(listOf(0, 1, 0, 1), table.rows.map { it.omittedTrailingColumns })
+            assertEquals(listOf(2, 1, 2, 1), table.rows.map { it.cells.last().columnSpan })
+        }
+        for (invalid in listOf(source.replace("$full$partial", partial),
+            source.replace("""w:tcW w:w="2500"""", """w:tcW w:w="2400""""),
+            source.replace("""w:wAfter w:w="108"""", """w:wAfter w:w="106""""))) {
+            assertThrows(NativeDocxReadException::class.java) { readTable(invalid, 11) }
+        }
+        assertThrows(NativeDocxReadException::class.java) { readTable(source, 15) }
+    }
+
+    @Test
     fun `automatic grids retain a narrow leading omission when all following cells span the exact grid`() {
         fun fixture(omitted: Int = 10, firstWidth: Int = 3990, followingWidth: Int = 4000, resumedOmission: Boolean = false): String {
             val margin = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="90" w:type="dxa"/>""" }
@@ -268,6 +486,62 @@ class NativeIndependentTableEdgesTest {
     }
 
     private fun absentBorder(side: String) = """<w:$side w:val="nil"/>"""
+
+    @Test
+    fun `fixed legacy tables accept an explicitly hidden interior merge edge in a uniform grid`() {
+        fun table(top: String, tableBorders: String): String {
+            val first = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
+            val origin = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr>
+                <w:p><w:r><w:t>Origin</w:t></w:r></w:p></w:tc>"""
+            val continuation = """<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/>
+                <w:tcBorders>$top</w:tcBorders></w:tcPr><w:p/></w:tc>"""
+            return """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/>$tableBorders
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                    <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+                <w:tr>$first$origin</w:tr><w:tr>$first$continuation</w:tr></w:tbl>"""
+        }
+
+        val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV")
+        val uniform = "<w:tblBorders>${sides.joinToString("", transform = ::simpleBorder)}</w:tblBorders>"
+        for (grid in listOf("", uniform)) {
+            val document = readTable(table(absentBorder("top"), grid), 14)
+            val merged = document.rows.first().cells.last()
+            assertEquals(2, merged.rowSpan)
+            assertNull(merged.borders)
+            assertEquals(if (grid.isEmpty()) null else .5f, document.border?.width)
+        }
+        assertThrows(NativeDocxReadException::class.java) { readTable(table(simpleBorder("top"), ""), 14) }
+    }
+
+    @Test
+    fun `fixed legacy grids retain fine direct cell borders of a different color`() {
+        fun table(size: Int): String {
+            val sides = listOf("top", "left", "bottom", "right")
+            val outline = (sides + listOf("insideH", "insideV")).joinToString("") { side ->
+                """<w:$side w:val="single" w:sz="4" w:color="1A1A18"/>"""
+            }
+            val fineEdges = sides.joinToString("") { side -> """<w:$side w:val="single" w:sz="$size" w:color="000000"/>""" }
+            fun cells(edges: String) = """
+                <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>$edges</w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>
+            """.repeat(2)
+            return """<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/>
+                <w:tblBorders>$outline</w:tblBorders>
+                <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+                    <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+                <w:tr>${cells("")}</w:tr><w:tr>${cells("<w:tcBorders>$fineEdges</w:tcBorders>")}</w:tr></w:tbl>"""
+        }
+
+        val result = readTable(table(2), 14)
+        val thick = requireNotNull(result.rows.first().cells.first().borders?.left?.border)
+        val thin = requireNotNull(result.rows.last().cells.first().borders?.left?.border)
+        assertEquals(.5f, thick.width)
+        assertEquals(PdfColor(26, 26, 24), thick.color)
+        assertEquals(.25f, thin.width)
+        assertEquals(PdfColor(0, 0, 0), thin.color)
+        assertThrows(NativeDocxReadException::class.java) { readTable(table(3), 14) }
+    }
 
     private fun simpleBorder(side: String) = """<w:$side w:val="single" w:sz="4" w:color="000000"/>"""
     private fun partialDirectBorders(layout: String, firstWidth: Int = 2000, merging: String = ""): String = """

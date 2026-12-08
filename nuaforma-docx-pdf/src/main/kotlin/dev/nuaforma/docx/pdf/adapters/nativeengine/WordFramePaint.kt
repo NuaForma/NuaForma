@@ -29,17 +29,20 @@ internal object WordFramePaint {
             for (shape in anchor.descendants().filter { it.name.namespaceURI == wps && it.name.localPart == "wsp" }) {
                 if (shape.elements().none { it.name.namespaceURI == wps && it.name.localPart == "txbx" }) continue
                 val styles = shape.elements().filter { it.name.namespaceURI == wps && it.name.localPart == "style" }
-                if (styles.isNotEmpty() && (styles.size != 1 || !hasInactiveShapeStyle(styles.single(), shape)))
+                if (styles.isNotEmpty() && (styles.size != 1 || !hasQualifiedShapeStyle(styles.single(), shape)))
                     reject(styles.getOrNull(1) ?: styles.first(), "Unsupported text frame style references")
                 val properties = shape.elements().singleOrNull { it.name.namespaceURI == wps && it.name.localPart == "spPr" } ?: continue
                 fillColor(properties, reject, allowAbsent = true)
                 passivePaintMetadata(properties, reject)
-                properties.elements().filter { it.name.namespaceURI == drawing && it.name.localPart == "ln" }.forEach { strokePaint(it, reject) }
+                properties.childrenNamed("ln").forEach { line ->
+                    if (!hasFrameHeightPolicy(shape, allowAutoFit = false) || hiddenCompoundInset(line) == null)
+                        strokePaint(line, reject)
+                }
             }
         }
     }
 
-    fun hasInactiveShapeStyle(style: XmlElement, shape: XmlElement? = null): Boolean {
+    fun hasQualifiedShapeStyle(style: XmlElement, shape: XmlElement? = null): Boolean {
         val references = style.elements()
         if (style.name.namespaceURI != wps || style.name.localPart != "style" || style.attributes.isNotEmpty() ||
             hasText(style) || references.size != 4 || references.map { it.name.localPart }.toSet() !=
@@ -50,12 +53,19 @@ internal object WordFramePaint {
                 reference.attribute("", "idx") == "minor" && (reference.elements().isEmpty() ||
                     reference.elements().singleOrNull()?.let { color ->
                         color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
-                            color.attributes.size == 1 && color.attribute("", "val") == "dk1" &&
+                            color.attributes.size == 1 && color.attribute("", "val") in setOf("dk1", "lt1") &&
                             color.elements().isEmpty() && !hasText(color)
-                    } == true && shape != null && hasDirectTextPaint(shape))
+                    } == true && shape != null && hasQualifiedLatinText(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
             } else {
                 val color = reference.elements().singleOrNull()
-                reference.attribute("", "idx") == "0" && color?.name?.namespaceURI == drawing &&
+                val index = reference.attribute("", "idx")
+                if (reference.name.localPart == "lnRef" && index in setOf("1", "2", "3")) {
+                    return@all shape != null && (hasHiddenTextOutline(shape, allowAutoFit = true) || hasInheritedTextOutline(shape)) &&
+                        color?.let(::qualifiedOutlineReference) == true
+                }
+                val inactive = index == "0" || reference.name.localPart == "fillRef" &&
+                    index in setOf("1", "2", "3") && shape?.child(wps, "spPr")?.let(::hasDirectSolidFill) == true
+                inactive && color?.name?.namespaceURI == drawing &&
                     color.elements().isEmpty() && !hasText(color) && when (color.name.localPart) {
                         "scrgbClr" -> color.attributes.size == 3 && setOf("r", "g", "b").all { color.attribute("", it) == "0" }
                         "schemeClr" -> color.attributes.size == 1 && color.attribute("", "val")?.let(WordThemeColors::drawingSlot) != null
@@ -65,36 +75,122 @@ internal object WordFramePaint {
         }
     }
 
-    private fun hasDirectTextPaint(shape: XmlElement): Boolean {
-        fun XmlElement.child(namespace: String, local: String) =
-            elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
+    private fun XmlElement.child(namespace: String, local: String) =
+        elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
 
-        val paint = shape.child(wps, "spPr") ?: return false
-        val outline = paint.child(drawing, "ln") ?: return false
+    private fun hasDirectSolidFill(properties: XmlElement): Boolean {
+        val fill = properties.child(drawing, "solidFill") ?: return false
+        val color = fill.elements().singleOrNull() ?: return false
+        return fill.attributes.isEmpty() && !hasText(fill) && color.name.namespaceURI == drawing &&
+            color.name.localPart in setOf("srgbClr", "schemeClr") && properties.child(drawing, "noFill") == null
+    }
+
+    private fun qualifiedOutlineReference(color: XmlElement): Boolean {
+        if (color.name.namespaceURI != drawing || color.name.localPart != "schemeClr" || color.attributes.size != 1 ||
+            hasText(color) || color.attribute("", "val")?.let(WordThemeColors::drawingSlot) == null) return false
+        if (color.elements().isEmpty()) return true
+        val shade = color.child(drawing, "shade") ?: return false
+        return color.elements().size == 1 && shade.attributes.size == 1 && shade.elements().isEmpty() && !hasText(shade) &&
+            shade.attribute("", "val")?.takeIf { it.matches(Regex("[0-9]{1,6}")) }?.toIntOrNull() in 0..100_000
+    }
+
+    private fun hasHiddenTextOutline(shape: XmlElement, allowAutoFit: Boolean): Boolean {
+        val outline = shape.child(wps, "spPr")?.child(drawing, "ln") ?: return false
+        if (hiddenCompoundInset(outline) != null) return hasFrameHeightPolicy(shape, allowAutoFit = false)
+        val width = outline.attribute("", "w")
+        return outline.attributes.size == (if (width == null) 0 else 1) &&
+            (width == null || width.toIntOrNull() in 0..50_800) && outline.elements().size == 1 && !hasText(outline) &&
+            outline.child(drawing, "noFill")?.let(::empty) == true &&
+            hasFrameHeightPolicy(shape, allowAutoFit)
+    }
+
+    private fun hasInheritedTextOutline(shape: XmlElement): Boolean =
+        shape.child(wps, "spPr")?.elements()?.none { it.name == QName(drawing, "ln") } == true &&
+            hasFrameHeightPolicy(shape, allowAutoFit = false)
+
+    private fun hasFrameHeightPolicy(shape: XmlElement, allowAutoFit: Boolean): Boolean {
         val body = shape.child(wps, "bodyPr") ?: return false
-        if (paint.child(drawing, "noFill")?.let(::empty) != true || outline.attributes.isNotEmpty() ||
-            outline.elements().size != 1 || outline.child(drawing, "noFill")?.let(::empty) != true || hasText(outline) ||
-            body.child(drawing, "noAutofit")?.let(::empty) != true) return false
+        return body.child(drawing, "noAutofit")?.let(::empty) == true ||
+            allowAutoFit && body.attribute("", "wrap") in setOf(null, "square") &&
+            body.child(drawing, "spAutoFit")?.let(::empty) == true
+    }
+
+    fun roundedCornerScale(geometry: XmlElement, reject: (XmlElement, String) -> Nothing): Float {
+        if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != "roundRect" || hasText(geometry))
+            reject(geometry, "Invalid preset rounded rectangle")
+        val adjustments = geometry.child(drawing, "avLst")
+        if (geometry.elements().isEmpty()) return 0.16667f
+        if (adjustments == null || geometry.elements().size != 1 || adjustments.attributes.isNotEmpty() || hasText(adjustments))
+            reject(geometry, "Invalid rounded rectangle adjustment list")
+        if (adjustments.elements().isEmpty()) return 0.16667f
+        val guide = adjustments.child(drawing, "gd")
+        if (guide == null || adjustments.elements().size != 1 || guide.elements().isNotEmpty() || hasText(guide) ||
+            guide.attributes.size != 2 || guide.attribute("", "name") != "adj")
+            reject(adjustments, "Rounded rectangles support one corner adjustment")
+        val value = guide.attribute("", "fmla")?.let { Regex("val ([0-9]{1,5})").matchEntire(it) }
+        val raw = value?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..50_000 }
+            ?: reject(guide, "Invalid rounded rectangle corner value")
+        return raw / 100_000f
+    }
+
+    fun hiddenCompoundInset(line: XmlElement): Float? {
+        val width = line.attribute("", "w")?.takeIf { it.matches(Regex("[0-9]{1,5}")) }?.toIntOrNull() ?: return null
+        if (width !in 0..76_200 || line.attributes.size != 2 || line.attribute("", "cmpd") != "dbl" || hasText(line)) return null
+        val children = line.elements()
+        if (children.size != 4 || line.child(drawing, "noFill")?.let(::empty) != true ||
+            line.child(drawing, "headEnd")?.let(::empty) != true ||
+            line.child(drawing, "tailEnd")?.let(::empty) != true) return null
+        val miter = line.child(drawing, "miter") ?: return null
+        if (miter.attributes.size != 1 || miter.attribute("", "lim") != "800000" ||
+            miter.elements().isNotEmpty() || hasText(miter)) return null
+        return width / 25_400f
+    }
+
+    data class TextOutline(val border: PdfBorder?, val inset: Float = 0f)
+
+    /** Word reserves half the inherited stroke width on each side of the text area. */
+    fun textOutline(style: XmlElement?, line: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): TextOutline? {
+        val reference = style?.child(drawing, "lnRef") ?: return null
+        if (reference.attribute("", "idx") == "0") return null
+        val directWidth = line?.attribute("", "w")?.toIntOrNull()
+        if (directWidth != null) return TextOutline(null, directWidth / 25_400f)
+        val inherited = outline(reference, null, theme, colors, reject)
+            ?: reject(reference, "Missing inherited text-frame outline width")
+        return TextOutline(inherited.takeIf { line == null }, inherited.width / 2f)
+    }
+
+    /** Word uses the shape palette when WordprocessingML has no explicit foreground. */
+    fun textThemeColor(style: XmlElement?, colors: WordThemeColors): PdfColor? {
+        val color = style?.child(drawing, "fontRef")?.child(drawing, "schemeClr") ?: return null
+        val slot = WordThemeColors.drawingSlot(color.attribute("", "val").orEmpty()) ?: return null
+        return colors.drawingColor(color, slot, 100_000, 0)
+    }
+
+    private fun hasQualifiedLatinText(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
+        val paint = shape.child(wps, "spPr") ?: return false
+        val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
+        if (!directFill || !(hasHiddenTextOutline(shape, allowAutoFit = allowOutlineWidth) || allowOutlineWidth && hasInheritedTextOutline(shape))) return false
+        val line = paint.child(drawing, "ln")
+        if (!allowOutlineWidth && line?.attributes?.isNotEmpty() == true && hiddenCompoundInset(line) == null) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
         val paragraphs = content.elements()
         if (paragraphs.isEmpty() || paragraphs.any { it.name.namespaceURI != word || it.name.localPart != "p" }) return false
         return paragraphs.all { paragraph ->
             val nodes = paragraph.elements()
             val runs = nodes.filter { it.name.localPart == "r" }
-            runs.isNotEmpty() && nodes.all {
+            nodes.all {
                 it.name.namespaceURI == word && it.name.localPart in setOf("pPr", "r", "bookmarkStart", "bookmarkEnd", "proofErr")
-            } && runs.all { run ->
+            } && runs.all runCheck@{ run ->
                 val properties = run.child(word, "rPr")
                 val fonts = properties?.child(word, "rFonts")
-                val color = properties?.child(word, "color")
-                val textNode = run.child(word, "t")
-                val text = textNode?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }.orEmpty()
-                run.elements().size == 2 && text.isNotEmpty() && textNode?.elements().isNullOrEmpty() &&
-                    text.all { it in ' '..'~' || it in ' '..'ÿ' } &&
+                val text = run.child(word, "t") ?: return@runCheck false
+                val value = text.children.filterIsInstance<XmlText>().joinToString("") { it.text }
+                run.elements().size == (if (properties == null) 1 else 2) &&
+                    text.elements().isEmpty() && value.isNotEmpty() &&
+                    value.all { it in ' '..'~' || it in '\u00A0'..'\u00FF' || it in '\u2018'..'\u201D' } &&
                     properties?.child(word, "rtl") == null && properties?.child(word, "cs") == null &&
-                    fonts != null && listOf("ascii", "hAnsi").all { !fonts.attribute(word, it).isNullOrBlank() } &&
-                    fonts.attributes.keys.none { it.namespaceURI == word && it.localPart in setOf("asciiTheme", "hAnsiTheme") } &&
-                    color?.attribute(word, "val")?.matches(Regex("[0-9A-Fa-f]{6}")) == true
+                    listOf("ascii", "hAnsi").none { fonts?.attribute(word, it)?.isBlank() == true }
             }
         }
     }

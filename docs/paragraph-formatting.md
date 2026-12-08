@@ -21,3 +21,12 @@ Local qualification on 2026-11-18 passed the full build with 1,891 tests, includ
 The actual Playground accepted 64 PDF requests across standard PDF and PDF/A-1b, 2b and 3b, with 74 pages retaining full Word-reference content and matching the provider's native reference pixels at 96 dpi without masks. Unsupported patterned shading and automatic line heights below one physical point returned precise failures without PDF output. The local 250-document corpus progressed from 17 to 18 complete conversions; all previous 29 successful pages retained identical text and pixels. Six tight-spacing and seven solid-shading first blockers were removed, with twelve of those documents exposing another existing limitation. Two patterned-shading failures are now detected earlier with a more specific source location. The newly successful four-page document was visually reviewed; this corpus check does not claim Word fidelity for its source.
 
 The Playground uses the same provider and needs no separate control. Previously published artifacts remain unchanged. Qualification results belong to the source delivery; no release is authorized by this work.
+
+## Blank paragraphs with default tabs
+
+A centered or right-aligned Word paragraph containing only plain default
+tabs uses its paragraph mark to set the height of the blank line. Four
+Word and native PDF/A-3b controls matched their respective empty paragraph
+controls pixel for pixel. The gap between surrounding text differed by
+0.04 pt between Word and NuaForma. Linked tabs and tabs with visible
+decoration or an explicit stop retain their usual handling.

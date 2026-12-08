@@ -47,7 +47,7 @@ internal object WordInlineContentControls {
         val checkbox = props.elements().singleOrNull { it.name == checkboxName } ?: return null
         val id = props.one("id") ?: return null
         if (!leaf(id, setOf("val")) || id.attribute(word, "val")?.toIntOrNull() == null) return null
-        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckboxCell = true)) return null }
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = true)) return null }
         control.one("sdtEndPr")?.let { if (!leaf(it, emptySet())) return null }
         val content = control.one("sdtContent") ?: return null
         if (!container(content, setOf("tc"))) return null
@@ -79,7 +79,7 @@ internal object WordInlineContentControls {
         props.one("showingPlcHdr")?.let {
             if (!leaf(it, setOf("val")) || it.attribute(word, "val") !in flags) return null
         }
-        props.one("rPr")?.let { if (!insertionStyle(it)) return null }
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = checkbox != null)) return null }
         control.one("sdtEndPr")?.let { if (!leaf(it, emptySet())) return null }
         val body = control.one("sdtContent") ?: return null
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
@@ -107,10 +107,10 @@ internal object WordInlineContentControls {
     }
 
     fun insertionStyle(node: XmlElement, savedBodyMetadata: Boolean = false): Boolean =
-        validInsertionStyle(node, savedBodyMetadata, savedCheckboxCell = false)
+        validInsertionStyle(node, savedBodyMetadata, savedCheckbox = false)
 
-    private fun validInsertionStyle(node: XmlElement, savedBodyMetadata: Boolean, savedCheckboxCell: Boolean): Boolean =
-        container(node, setOf("rFonts", "sz", "szCs", "color", "lang") + if (savedCheckboxCell) setOf("bCs") else emptySet()) &&
+    private fun validInsertionStyle(node: XmlElement, savedBodyMetadata: Boolean, savedCheckbox: Boolean): Boolean =
+        container(node, setOf("rFonts", "sz", "szCs", "color", "lang") + if (savedCheckbox) setOf("b", "bCs") else emptySet()) &&
         node.elements().all { child ->
             if (child.word("rFonts")) leaf(child, setOf("ascii", "hAnsi", "eastAsia", "cs", "cstheme")) &&
                 child.attributes.isNotEmpty() && child.attributes.values.all { it.isNotBlank() && bounded(it) } &&
@@ -122,7 +122,7 @@ internal object WordInlineContentControls {
                 "lang" -> leaf(child, setOf("val", "eastAsia", "bidi")) && child.attributes.values.all { value ->
                     value.matches(Regex("[A-Za-z0-9-]{1,35}")) || savedBodyMetadata && value == "es-ES_tradnl"
                 }
-                "bCs" -> leaf(child, setOf("val")) && child.attribute(word, "val") in flags
+                "b", "bCs" -> leaf(child, setOf("val")) && child.attribute(word, "val") in flags
                 else -> leaf(child, setOf("val")) && child.attribute(word, "val")?.toIntOrNull() in 1..1638
             }
         }

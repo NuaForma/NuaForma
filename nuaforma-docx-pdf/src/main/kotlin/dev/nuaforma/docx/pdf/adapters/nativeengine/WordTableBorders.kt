@@ -106,21 +106,30 @@ internal object WordTableBorders {
         rows: List<XmlElement>,
         grid: List<XmlElement>,
         context: GenerationContext,
+        requireSavedCellWidths: Boolean = true,
+        allowFullHeading: Boolean = false,
+        verifiedSpanningGrid: Boolean = false,
         matchesStroke: (XmlElement) -> Boolean = { it.attribute(word, "val") in solid },
     ): Boolean {
         val sides = setOf("top", "right", "bottom", "left")
-        return rows.isNotEmpty() && rows.all { row ->
+        return rows.isNotEmpty() && rows.withIndex().all { (index, row) ->
             context.checkActive()
             val rowProperties = row.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "trPr" }
             val cells = row.elements().filter { it.name.namespaceURI == word && it.name.localPart == "tc" }
             val omissions = rowProperties?.elements().orEmpty().any { it.name.localPart in setOf("gridBefore", "gridAfter") }
-            !omissions && cells.size == grid.size && cells.zip(grid).all { (cell, column) ->
+            val heading = allowFullHeading && index == 0 && cells.size == 1
+            !omissions && (verifiedSpanningGrid || heading || cells.size == grid.size) && cells.withIndex().all { (column, cell) ->
                 val properties = cell.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == "tcPr" }
                 val declarations = properties?.elements().orEmpty().filter { it.name.namespaceURI == word }
                 val width = declarations.singleOrNull { it.name.localPart == "tcW" }
                 val borders = declarations.singleOrNull { it.name.localPart == "tcBorders" }?.elements().orEmpty()
-                width?.attribute(word, "type") == "dxa" && width.attribute(word, "w") == column.attribute(word, "w") &&
-                    declarations.none { it.name.localPart in setOf("gridSpan", "vMerge") } &&
+                val preferred = width?.attribute(word, "w")
+                val matchesWidth = if (requireSavedCellWidths) preferred == grid.getOrNull(column)?.attribute(word, "w")
+                    else preferred?.toIntOrNull() in 1..288_000
+                val span = declarations.singleOrNull { it.name.localPart == "gridSpan" }
+                val matchingSpan = if (heading) span?.attribute(word, "val")?.toIntOrNull() == grid.size else span == null
+                (verifiedSpanningGrid || width?.attribute(word, "type") == "dxa" && matchesWidth && matchingSpan) &&
+                    (verifiedSpanningGrid || declarations.none { it.name.localPart == "vMerge" }) &&
                     cell.elements().all { it.name.namespaceURI == word && it.name.localPart in setOf("tcPr", "p") } &&
                     borders.size == sides.size && borders.map { it.name.localPart }.toSet() == sides &&
                     borders.all { it.name.namespaceURI == word && matchesStroke(it) }
@@ -277,12 +286,17 @@ internal object WordTableBorders {
             if (role != null) reject(node, "A themed border requires a solid line")
             return null
         }
-        if (size == null || size !in 1..48) reject(node, "Invalid solid table border width")
+        val width = when {
+            size != null && size > 0 -> size / 8f
+            // Word exports both a missing single-rule size and a stored zero as its thinnest rule.
+            kind == "single" -> 1f / 8f
+            else -> reject(node, "Invalid solid table border width")
+        }
         val themed = role?.let { theme.borderColor(node, it) }
-        if (themed != null) return PdfBorder(size / 8f, themed)
+        if (themed != null) return PdfBorder(width, themed)
         if (color == null) reject(node, "Missing solid table border color")
         val rgb = if (color == "auto") 0 else color.toInt(16)
-        return PdfBorder(size / 8f, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
+        return PdfBorder(width, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255))
     }
 
 }

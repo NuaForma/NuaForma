@@ -1,7 +1,10 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
@@ -47,6 +50,92 @@ class NativeCellEndMarkTest {
         assertEquals(ordinary.keys, hidden.keys)
         assertTrue(hidden.containsKey("CELL_TEXT"))
         assertEquals(distance(ordinary), distance(hidden), .15f)
+    }
+
+    @Test
+    fun `modern table cells take line height from visible runs and retain large blank marks`() {
+        val ordinary = markers(mark = 22, populated = true, modern = true)
+        val large = markers(mark = 72, populated = true, modern = true)
+        assertEquals(ordinary, large)
+        val blank = markers(mark = 72, modern = true)
+        assertTrue(distance(blank) - distance(ordinary) > 20f)
+    }
+
+    @Test
+    fun `hiding the end mark in a merged origin retains all of its printed paragraphs`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        fun render(toggle: String) = Loader.loadPDF(support.generate(PdfFixture.zip(parts.apply {
+            val base = fixture(original, "", 22, true, null, true)
+            val ordinary = row(paragraph("FIRST_TEXT", 22) + paragraph("CELL_TEXT", 22), "", null)
+            val merge = row(paragraph("FIRST_TEXT", 22) + paragraph("CELL_TEXT", 22),
+                """<w:vMerge w:val="restart"/>$toggle""", null) + row(paragraph("", 22), "<w:vMerge/>", 280)
+            put(part, base.replace(ordinary, merge).toByteArray())
+        }), "standard"))
+        render("").use { expected -> render("<w:hideMark/>").use { actual ->
+            assertEquals(1, actual.numberOfPages)
+            val text = PDFTextStripper().getText(actual)
+            assertEquals(PDFTextStripper().getText(expected), text)
+            for (marker in listOf("FIRST_TEXT", "CELL_TEXT", "AFTER_CELL")) assertTrue(text.contains(marker))
+            assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        } }
+    }
+
+    @Test
+    fun `an empty merged origin can omit its mark while retaining the row floor`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        fun render(mark: Int, hide: Boolean) = Loader.loadPDF(support.generate(PdfFixture.zip(parts.apply {
+            val base = fixture(original, "", mark, false, 900, false)
+            val ordinary = row(paragraph("", mark), "", 900)
+            val toggle = if (hide) "<w:hideMark/>" else ""
+            val merge = row(paragraph("", mark), """<w:vMerge w:val="restart"/>$toggle""", 900) +
+                row(paragraph("", 22), "<w:vMerge/>", 400)
+            put(part, base.replace(ordinary, merge).toByteArray())
+        }), "standard"))
+        render(22, false).use { expected -> render(120, true).use { actual ->
+            assertEquals(1, actual.numberOfPages)
+            fun visibleText(pdf: org.apache.pdfbox.pdmodel.PDDocument) = PDFTextStripper().getText(pdf).lines().filter(String::isNotBlank)
+            assertEquals(visibleText(expected), visibleText(actual))
+            assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        } }
+    }
+
+    @Test
+    fun `an empty merged cell keeps the origin top and the continuation bottom`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val original = parts.getValue(part).decodeToString()
+        val settings = "word/settings.xml"
+        parts[settings] = parts.getValue(settings).decodeToString().replace("</w:settings>",
+            """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""").toByteArray()
+        fun edge(side: String, width: Int) = """<w:$side w:val="single" w:sz="$width" w:color="000000"/>"""
+        val sides = edge("left", 8) + edge("right", 8)
+        val hideMark = "<w:hideMark/>"
+        val originEdges = "<w:tcBorders>${edge("top", 4)}$sides${edge("bottom", 8)}</w:tcBorders>"
+        val lastEdges = """<w:tcBorders><w:top w:val="nil"/>$sides${edge("bottom", 4)}</w:tcBorders>"""
+        val merged = row(paragraph("\u00a0", 22), """<w:vMerge w:val="restart"/>$hideMark$originEdges""", 500) +
+            row(paragraph("", 22), "<w:vMerge/>$hideMark$lastEdges", 500)
+        val source = fixture(original, "", 22, false, 500, false)
+            .replace(row(paragraph("", 22), "", 500), merged)
+        parts[part] = source.toByteArray()
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfTable>().single()
+        val cell = table.rows[1].cells.single()
+        assertEquals(2, cell.rowSpan)
+        assertEquals(.5f, cell.borders?.top?.border?.width)
+        assertEquals(.5f, cell.borders?.bottom?.border?.width)
+        assertEquals(1f, cell.borders?.left?.border?.width)
     }
 
     @Test
@@ -147,10 +236,17 @@ class NativeCellEndMarkTest {
         markers.getValue("AFTER_CELL").y - markers.getValue("BEFORE_CELL").y
 
     private fun markers(mark: Int, toggle: String = "", populated: Boolean = false, rowFloor: Int? = null,
-        precedingText: Boolean = false, markerSpacing: Int = 0): Map<String, NativeWordFeatureSupport.Position> {
+        precedingText: Boolean = false, markerSpacing: Int = 0, modern: Boolean = false): Map<String, NativeWordFeatureSupport.Position> {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
         parts[part] = fixture(parts.getValue(part).decodeToString(), toggle, mark, populated, rowFloor, precedingText, markerSpacing).toByteArray()
+        if (modern) {
+            val settings = "word/settings.xml"
+            parts[settings] = parts.getValue(settings).decodeToString().replace(
+                "</w:settings>",
+                """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""",
+            ).toByteArray()
+        }
         return Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { pdf ->
             assertEquals(1, pdf.numberOfPages)
             support.positions(pdf, Regex("BEFORE_CELL|AFTER_CELL|CELL_TEXT|FIRST_TEXT"))

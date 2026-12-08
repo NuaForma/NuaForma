@@ -16,6 +16,7 @@ import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.common.PDStream
 import org.apache.pdfbox.pdmodel.font.PDType0Font
+import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -128,6 +129,9 @@ internal object PdfBoxWriter {
             fun lineSize(elements: List<PositionedElement>): Int = elements.sumOf { when (it) {
                 is PositionedStroke -> 1
                 is PositionedVector -> it.run.controlPoints()
+                is PositionedRectangle -> it.fillPath?.let { path -> 1 + path.segments.sumOf { segment ->
+                    when (segment) { is PdfFillPathSegment.LineTo -> 1; is PdfFillPathSegment.CubicTo -> 3 }
+                } } ?: 0
                 is PositionedBox -> lineSize(it.elements)
                 else -> 0
             } }
@@ -205,9 +209,11 @@ internal object PdfBoxWriter {
                                 }
                                 for (text in group.filterIsInstance<PositionedText>()) {
                                     control.checkActive()
-                                    val background = TextBackgrounds.rectangle(text, canvasWidth, canvasHeight) ?: continue
+                                    val background = TextBackgrounds.rectangle(text, canvasWidth, canvasHeight)
+                                    val border = TextBackgrounds.border(text, canvasWidth, canvasHeight)
+                                    if (background == null && border == null) continue
                                     command("BMC", COSName.ARTIFACT)
-                                    paint(listOf(background), canvasHeight, canvasWidth, originX, originTop)
+                                    paint(listOfNotNull(background, border), canvasHeight, canvasWidth, originX, originTop)
                                     command("EMC")
                                 }
                             }
@@ -215,15 +221,16 @@ internal object PdfBoxWriter {
                                 is PositionedVector -> {
                                     val run = element.run
                                     if (run is PdfRectangleRun) {
-                                        val stroke = run.border ?: continue
+                                        val stroke = run.border
+                                        if (stroke == null && run.fill == null) continue
                                         val x = element.x + run.clearance.left
                                         val top = element.top + run.clearance.top
-                                        val bleed = stroke.width / 2f
+                                        val bleed = (stroke?.width ?: 0f) / 2f
                                         if (x < bleed - .001f || top < bleed - .001f || x + run.width + bleed > canvasWidth + .001f ||
                                             top + run.height + bleed > canvasHeight + .001f)
                                             fail(PdfFailureCode.CONTENT_OVERFLOW, "An inline rectangle exceeds its physical page or frame")
                                         command("BMC", COSName.ARTIFACT)
-                                        paint(listOf(PositionedRectangle(x, top, run.width, run.height, null, stroke)),
+                                        paint(listOf(PositionedRectangle(x, top, run.width, run.height, run.fill, stroke)),
                                             canvasHeight, canvasWidth, originX, originTop)
                                         command("EMC")
                                         continue
@@ -313,19 +320,64 @@ internal object PdfBoxWriter {
                                 }
                                 is PositionedRectangle -> {
                                     if (element.paragraph != null) continue
+                                    val x = element.x
+                                    val y = canvasHeight - element.top - element.height
+                                    fun outline() {
+                                        val path = element.fillPath
+                                        if (path != null) {
+                                            val top = canvasHeight - element.top
+                                            fun px(point: PdfPathPoint) = number(x + point.x)
+                                            fun py(point: PdfPathPoint) = number(top - point.y)
+                                            command("re", number(x), number(y), number(element.width), number(element.height))
+                                            command("W")
+                                            command("n")
+                                            command("m", px(path.start), py(path.start))
+                                            for (segment in path.segments) when (segment) {
+                                                is PdfFillPathSegment.LineTo -> command("l", px(segment.end), py(segment.end))
+                                                is PdfFillPathSegment.CubicTo -> command("c", px(segment.firstControl), py(segment.firstControl),
+                                                    px(segment.secondControl), py(segment.secondControl), px(segment.end), py(segment.end))
+                                            }
+                                            command("h")
+                                            return
+                                        }
+                                        val radius = element.cornerRadius
+                                        if (radius == 0f) {
+                                            command("re", number(x), number(y), number(element.width), number(element.height))
+                                            return
+                                        }
+                                        val right = x + element.width
+                                        val top = y + element.height
+                                        val joining = radius * 0.5522848f
+                                        fun line(px: Float, py: Float) = command("l", number(px), number(py))
+                                        fun arc(x1: Float, y1: Float, x2: Float, y2: Float, px: Float, py: Float) =
+                                            command("c", number(x1), number(y1), number(x2), number(y2), number(px), number(py))
+
+                                        command("m", number(x + radius), number(y))
+                                        line(right - radius, y)
+                                        arc(right - radius + joining, y, right, y + radius - joining, right, y + radius)
+                                        line(right, top - radius)
+                                        arc(right, top - radius + joining, right - radius + joining, top, right - radius, top)
+                                        line(x + radius, top)
+                                        arc(x + radius - joining, top, x, top - radius + joining, x, top - radius)
+                                        line(x, y + radius)
+                                        arc(x, y + radius - joining, x + radius - joining, y, x + radius, y)
+                                        command("h")
+                                    }
+                                    if (element.fillPath != null) command("BMC", COSName.ARTIFACT)
                                     command("q")
                                     element.fill?.let { color ->
                                         command("rg", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
-                                        command("re", number(element.x), number(canvasHeight - element.top - element.height), number(element.width), number(element.height))
+                                        outline()
                                         command("f")
                                     }
                                     element.border?.let { border ->
                                         command("RG", number(border.color.red / 255f), number(border.color.green / 255f), number(border.color.blue / 255f))
                                         command("w", number(border.width))
-                                        command("re", number(element.x), number(canvasHeight - element.top - element.height), number(element.width), number(element.height))
+                                        outline()
                                         command("S")
                                     }
                                     command("Q")
+                                    if (element.fillPath != null) command("EMC")
                                 }
                                 is PositionedTableBorder -> Unit
                                 is PositionedDestination -> element.targets.forEach { target ->
@@ -450,15 +502,35 @@ internal object PdfBoxWriter {
                                     }
                                     val image = images.getOrPut(element.image.rasterIdentity) {
                                         val bytes = element.image.bytes()
-                                        validatePng(bytes)
-                                        val dimensions = ByteBuffer.wrap(bytes, 16, 8).order(ByteOrder.BIG_ENDIAN)
-                                        val bytesPerPixel = if ((bytes[24].toInt() and 255) > 8) 8 else 4
-                                        val decoded = dimensions.int.toLong() * dimensions.int.toLong() * bytesPerPixel
+                                        val jpeg = element.image.jpegDimensions
+                                        val decoded = if (jpeg == null) {
+                                            validatePng(bytes)
+                                            val dimensions = ByteBuffer.wrap(bytes, 16, 8).order(ByteOrder.BIG_ENDIAN)
+                                            val bytesPerPixel = if ((bytes[24].toInt() and 255) > 8) 8 else 4
+                                            dimensions.int.toLong() * dimensions.int.toLong() * bytesPerPixel
+                                        } else {
+                                            val (width, height) = jpeg
+                                            width.toLong() * height * 4
+                                        }
                                         if (decoded > control.maxDecodedImageBytes - decodedImageBytes) fail(PdfFailureCode.RESOURCE_LIMIT, "Decoded image budget exceeded")
                                         decodedImageBytes += decoded
-                                        if (options.profile == PdfOutputProfile.PDFA_1B && pngHasTransparency(bytes)) fail(PdfFailureCode.UNSUPPORTED_OUTPUT, "PDF/A-1b does not support transparent PNG resources")
-                                        try { PDImageXObject.createFromByteArray(pdf, bytes, "image") }
-                                        catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied PNG") }
+                                        if (jpeg == null) {
+                                            if (options.profile == PdfOutputProfile.PDFA_1B && pngHasTransparency(bytes))
+                                                fail(PdfFailureCode.UNSUPPORTED_OUTPUT, "PDF/A-1b does not support transparent PNG resources")
+                                            try { PDImageXObject.createFromByteArray(pdf, bytes, "image") }
+                                            catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied PNG") }
+                                        } else try {
+                                            val (width, height) = jpeg
+                                            PDImageXObject(pdf, ByteArrayInputStream(bytes), COSName.DCT_DECODE,
+                                                width, height, 8, PDDeviceRGB.INSTANCE).also { xobject ->
+                                                val decodedImage = xobject.image
+                                                    ?: fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied JPEG")
+                                                try {
+                                                    if (decodedImage.width != width || decodedImage.height != height)
+                                                        fail(PdfFailureCode.INVALID_RESOURCE, "JPEG dimensions differ from their declaration")
+                                                } finally { decodedImage.flush() }
+                                            }
+                                        } catch (_: IOException) { fail(PdfFailureCode.INVALID_RESOURCE, "Cannot decode the supplied JPEG") }
                                     }
                                     command("q")
                                     element.clip?.let { clip ->

@@ -69,12 +69,14 @@ class PdfVectorsTest {
         assertEquals(10f, placed.top)
         assertEquals(rectangle, placed.run)
         fun render(run: PdfRectangleRun) = PdfEngine().render(PdfDocument(page, listOf(paragraph.copy(runs = listOf(run)))), emptyList())
-        for (box in listOf(rectangle, rectangle.copy(border = null))) {
+        val redFill = PdfColor(255, 0, 0)
+        for (box in listOf(rectangle, rectangle.copy(border = null), rectangle.copy(fill = redFill),
+            rectangle.copy(border = null, fill = redFill))) {
             Loader.loadPDF(render(box)).use { pdf ->
                 assertFalse(pdf.getPage(0).resources.xObjectNames.iterator().hasNext())
                 val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
                 assertEquals(if (box.border == null) 0xFFFFFF else 0x1C334E, image.getRGB(19, 50) and 0xFFFFFF)
-                assertEquals(0xFFFFFF, image.getRGB(30, 50) and 0xFFFFFF)
+                assertEquals(if (box.fill == null) 0xFFFFFF else 0xFF0000, image.getRGB(30, 50) and 0xFFFFFF)
             }
         }
     }

@@ -13,6 +13,9 @@ import javax.xml.namespace.QName
 internal class WordMarkupCompatibility(private val context: GenerationContext) {
     private val compatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006"
     private val settings = QName("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "settings")
+    private val document = QName(settings.namespaceURI, "document")
+    private val header = QName(settings.namespaceURI, "hdr")
+    private val footer = QName(settings.namespaceURI, "ftr")
     // The WPS namespace is matched as a literal QName. No connection is opened.
     @Suppress("kotlin:S5332")
     private val wpsLayoutVersion = QName("http://www.wps.cn/officeDocument/2013/wpsCustomData", "typoFeatureVersion")
@@ -37,7 +40,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (child.name.namespaceURI == compatibility) {
                     if (child.name.localPart != "AlternateContent") throw failure(child, "Misplaced compatibility branch")
                     val wrapperScope = scope + child.namespaces
-                    val selected = select(child, wrapperScope, parent === root && root.name == settings, failure)
+                    val selected = select(child, wrapperScope, parent === root && root.name == settings, root.name, failure)
                     changed = true
                     if (selected == null) continue
                     val selectedScope = wrapperScope + selected.namespaces
@@ -60,7 +63,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
         return changed
     }
 
-    private fun select(wrapper: XmlElement, scope: Map<String, String>, documentSettings: Boolean,
+    private fun select(wrapper: XmlElement, scope: Map<String, String>, documentSettings: Boolean, story: QName,
         failure: (XmlElement, String) -> NativeDocxReadException): XmlElement? {
         if (wrapper.attributes.isNotEmpty() || wrapper.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
             throw failure(wrapper, "Unsupported compatibility container policy")
@@ -83,7 +86,14 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                         context.checkActive()
                         bindings[prefix]?.takeIf { it.isNotEmpty() } ?: throw failure(branch, "Unbound compatibility namespace prefix")
                     }
-                    if (chosen == null && namespaces.all { it in understood }) chosen = branch
+                    val group = branch.elements().singleOrNull()
+                    val printGroup = when (story) {
+                        document -> namespaces == listOf(WordBodyRectangleGroup.namespace) && group?.let(WordBodyRectangleGroup::matches) == true
+                        header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let(WordHeaderDrawingGroup::matches) == true
+                        footer -> namespaces == listOf(WordFooterShapeGroup.namespace) && group?.let(WordFooterShapeGroup::matches) == true
+                        else -> false
+                    }
+                    if (chosen == null && (namespaces.all { it in understood } || printGroup)) chosen = branch
                 }
                 "Fallback" -> {
                     if (choices == 0 || fallback != null || branch.attributes.isNotEmpty())
@@ -125,6 +135,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 throw error
             }
             if (WordGlossaryPlaceholders.normalize(archive, context)) changed = true
+            if (WordInactiveTaskPane.normalize(archive, context)) changed = true
             if (WordCachedPictureLinks.normalize(archive.root(WordCachedPictureLinks.documentPart),
                     archive.root(WordCachedPictureLinks.relationshipsPart), archive.parts.keys, context)) {
                 archive.touch(WordCachedPictureLinks.documentPart)
@@ -210,6 +221,13 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 WordFrameTextMetadata.validateSource(root, context) { node, message ->
                     source.current = node
                     throw source.failure(message, part)
+                }
+                if (WordSavedTitleBinding.normalize(root, { archive.root("docProps/core.xml") }, { archive.root("_rels/.rels") }, context) { node, message ->
+                        source.current = node
+                        throw source.failure(message, part)
+                    }) {
+                    archive.touch(part)
+                    changed = true
                 }
                 WordFramePaint.validateSource(root, context) { node, message ->
                     source.current = node

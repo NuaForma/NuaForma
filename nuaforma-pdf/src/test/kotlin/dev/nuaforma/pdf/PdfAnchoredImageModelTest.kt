@@ -68,4 +68,43 @@ class PdfAnchoredImageModelTest {
             }.message)
         }
     }
+
+    @Test
+    fun `contour and paragraph offset options preserve their anchor invariants through copies`() {
+        val paragraph = PdfAnchoredImage(image, 0f, 0f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.TOP_BOTTOM)
+        val before = paragraph.withAnchorBeforeParagraphSpacing(true)
+        assertTrue(before.anchorBeforeParagraphSpacing)
+        assertNotEquals(paragraph, before)
+        assertEquals(before, before.copy())
+        assertSame(before, before.withAnchorBeforeParagraphSpacing(true))
+        assertTrue("anchorBeforeParagraphSpacing=true" in before.toString())
+        assertFalse(before.withAnchorBeforeParagraphSpacing(false).anchorBeforeParagraphSpacing)
+
+        val page = PdfAnchoredImage(image, 0f, 0f, PdfBoxAnchor.PAGE, PdfImageWrap.BOTH)
+        val inset = PdfMargins(3f, 5f, 7f, 11f)
+        val contour = page.withWrapInsets(inset).withWrapLimitedToEmptyHost(true)
+        assertEquals(inset, contour.wrapInsets)
+        assertTrue(contour.wrapLimitedToEmptyHost)
+        assertNotEquals(page.withWrapInsets(inset), contour)
+        assertSame(contour, contour.withWrapLimitedToEmptyHost(true))
+        assertTrue("wrapLimitedToEmptyHost=true" in contour.toString())
+        val ordered = contour.withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 2L))
+        assertNotEquals(contour, ordered)
+        assertTrue("drawingOrder=" in ordered.toString())
+
+        for (invalid in listOf<() -> Unit>(
+            { page.withAnchorBeforeParagraphSpacing(true) },
+            { paragraph.copy(wrap = PdfImageWrap.BOTH).withAnchorBeforeParagraphSpacing(true) },
+            { PdfAnchoredImage.inTableCell(image, 0f, 0f).withAnchorBeforeParagraphSpacing(true) },
+            { page.withWrapLimitedToEmptyHost(true) },
+            { page.copy(wrap = PdfImageWrap.TOP_BOTTOM).withWrapInsets(inset).withWrapLimitedToEmptyHost(true) },
+            { page.copy(anchor = PdfBoxAnchor.PARAGRAPH).withWrapInsets(inset).withWrapLimitedToEmptyHost(true) },
+            { page.copy(wrap = PdfImageWrap.NONE).withWrapInsets(inset) },
+            { page.withWrapInsets(PdfMargins(0f, 50f, 0f, 50f)) },
+            { page.withWrapInsets(PdfMargins(40f, 0f, 40f, 0f)) },
+            { page.copy(distances = PdfMargins(0f, 0f, 14_401f, 0f)) },
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { invalid() }
+        }
+    }
 }

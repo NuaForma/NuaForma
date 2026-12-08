@@ -40,17 +40,27 @@ internal fun PdfTable.placements(): List<TablePlacement> {
 
 internal fun PdfTable.requiresWholeNestedRow(): Boolean {
     if (rows.singleOrNull()?.allowSplit != true || widthPolicy != PdfTableWidthPolicy.FIXED ||
-        repeatedHeaderRows != 0 || textRelativeTopOffset != null) return false
+        repeatedHeaderRows != 0 || anchoredTopOffset != null) return false
     val child = rows.single().cells.flatMap { it.blocks.filterIsInstance<PdfTable>() }.singleOrNull()
     return child?.widthPolicy == PdfTableWidthPolicy.FIXED
 }
 
 
 internal fun PdfTable.hasSavedAutomaticOmittedGrid(): Boolean =
-    widthPolicy == PdfTableWidthPolicy.AUTO_FIT && preferredWidth == null && border != null && repeatedHeaderRows == 0 &&
-        alignment == PdfTableAlignment.LEFT && rows.size >= 2 && columnWidths.size >= 2 && rows.withIndex().all { (index, row) ->
+    widthPolicy == PdfTableWidthPolicy.AUTO_FIT && preferredWidth == null && repeatedHeaderRows == 0 &&
+        alignment == PdfTableAlignment.LEFT && rows.size >= 2 && columnWidths.size >= 2 &&
+        (if (border == null) hasBorderlessTrailingOmissions() else rows.withIndex().all { (index, row) ->
             row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == if (index == 0) 1 else 0
-        } && rows.all { row -> row.continuationParagraph == null &&
+        }) && rows.all { row -> row.continuationParagraph == null &&
             row.cells.all { it.rowSpan == 1 && !it.protectPreferredWidth && !it.keepContentUnbroken &&
                 it.preferredWidth?.points != null && it.blocks.all { block -> block is PdfParagraph } }
+        }
+
+private fun PdfTable.hasBorderlessTrailingOmissions(): Boolean =
+    columnWidths.size == 3 && columnWidths.last() in .05f..6f &&
+        rows.any { it.omittedTrailingColumns == 0 } && rows.any { it.omittedTrailingColumns == 1 } &&
+        rows.all { row ->
+            row.omittedLeadingColumns == 0 && row.omittedTrailingColumns in 0..1 && row.cells.size == 2 &&
+                row.cells[0].columnSpan == 1 && row.cells[1].columnSpan == 2 - row.omittedTrailingColumns &&
+                row.cells.all { it.borders == null }
         }

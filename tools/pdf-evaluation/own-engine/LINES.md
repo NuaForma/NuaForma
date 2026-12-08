@@ -45,3 +45,12 @@ The cell variant also includes a pale-yellow fill. Its paragraph border remains 
 The protected initial native raster references and source/Word hashes are documented under [own-engine-lines](../../../nuaforma-docx-pdf/src/test/resources/own-engine-lines/README.md). They assert exact native pixels at 96 DPI, separately from the approximate Word comparison. Tests never update references automatically. No pre-existing golden was changed.
 
 Local verification: the complete `build coverageReport -Pcoverage=true --warning-mode=fail` and production coverage-inventory check pass, with 1,031 tests and no failures/errors. The aggregate report covers 10,045 of 10,518 executable JVM lines. Java API/default-constructor compatibility, concurrent shared-engine rendering, vector limits, physical stroke bounds and the real HTTP diagnostic/success paths are included. CI/native-platform/Sonar qualification belongs to the separately authorized PR delivery; these results are local source evidence, not a published release.
+
+Paragraph edges can resolve colors from the embedded Word palette.
+Direct and inherited edges use the same palette role. A single valid
+tint or shade transforms the theme color before painting.
+
+Five Word and native PDF/A-3b controls cover direct and inherited theme
+colors, tint, shade and explicit RGB. Their line colors agreed within one
+RGB channel value. The line's vertical position differed by up to
+2 pt, including in the explicit RGB control.

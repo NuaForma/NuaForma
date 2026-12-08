@@ -163,3 +163,16 @@ Build sources with `build_proofing_display_fixture.py`, `build_paper_source_fixt
 ## Default table margins and ordinary borders (source #260)
 
 The [source guide](../../../docs/word-table-style-defaults.md) describes default-table-style selection, per-edge inheritance and bounded absent/solid border metadata. Reproduce the A4/Letter explicit/inherited variants with `build_table_style_defaults_fixture.py`; retain both real Word exports and their font/source hashes. The Word variants are pixel-identical at 96 dpi. The parameterized real-provider checks retain the initially reviewed explicit-control goldens, without replacing earlier reference files. Final combined source qualification is recorded after the complete build.
+
+## Left-to-right marks in Word text
+
+In a left-to-right paragraph without competing direction controls, the DOCX
+adapter omits a left-to-right mark embedded in a text run. A separate unstyled
+mark can also be omitted when ordinary visible text supplies the same run
+metrics. Text, links and bookmark destinations are preserved. A mark-only run
+with its own style can affect line height and retains the existing rejection.
+
+Two Word controls with ordinary marks render identically with and without the
+mark. The corresponding PDF/A-3b controls are also identical within the native
+renderer. In a separate justified document, the mark changed some horizontal
+spacing by up to 2.28 points in Word while keeping the same text and baselines.

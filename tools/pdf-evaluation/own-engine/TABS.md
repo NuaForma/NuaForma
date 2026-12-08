@@ -40,3 +40,9 @@ python3 tools/pdf-evaluation/own-engine/audit_tabs.py build/own-engine-tabs/sour
 Normal tests reopen actual PDF bytes and check text, physical anchors, mixed fonts, artifact operators, page continuation, inherited stops, invalid input, resource bounds, concurrency and Java 17 calls. Word remains an external QA oracle, not a conversion dependency. The maintainer's preferred automated visual comparison library is still awaiting identification; no new comparison dependency is introduced here.
 
 Delivery verification: full repository build and local publication checks passed, with 597 JVM tests and zero failures/errors/skips. Five independent Java/Kotlin consumers passed. Eleven Word-reference documents cover 38 page pairs; all 190 reviewed comparison PNGs retain their hashes, alongside strict content/geometry/barcode audits.
+
+A centered or right-aligned body paragraph containing only plain tabs keeps
+its paragraph-mark height when its explicit stops have no leaders. In Word
+and PDF/A-3b controls, the spacer matches an empty paragraph even when the
+saved stop lies beyond the page. Tab leaders remain visible and follow the
+normal tab rules.
