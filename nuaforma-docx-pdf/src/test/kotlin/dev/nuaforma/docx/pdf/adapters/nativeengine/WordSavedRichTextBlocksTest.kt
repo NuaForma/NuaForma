@@ -86,14 +86,68 @@ class WordSavedRichTextBlocksTest {
     private val core = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
     private val dc = "http://purl.org/dc/elements/1.1/"
 
-    private fun titleControl(value: String, xpath: String = "/meta:coreProperties[1]/data:title[1]") =
-        ConversionXml(GenerationContext()).read("""<w:hdr xmlns:w="$word"
+    @Test
+    fun `a recognised title binding rejects controls with contradictory saved formatting`() {
+        val source = "Styled title"
+        val invalid = listOf(
+            "<w:sdtPr>" to """<w:sdtPr w:foo="1">""",
+            "</w:sdtPr>" to "<w:lock/></w:sdtPr>",
+            "<w:text/>" to "<w:richText/>",
+            """w:val="52"""" to """w:val="not an id"""",
+            "<w:sdtEndPr/>" to "<w:sdtEndPr><w:rPr/></w:sdtEndPr>",
+            "<w:sdtPr>" to """<w:sdtPr><w:alias w:type="invalid"/>""",
+            "<w:sdtPr>" to """<w:sdtPr><w:tag w:type="invalid"/>""",
+            "<w:rPr>" to "<w:rPr><w:b/>",
+            "<w:caps/>" to """<w:caps w:unknown="1"/>""",
+            "<w:sdtContent>" to """<w:sdtContent w:mode="1">""",
+            "<w:p><w:r w:rsidR" to "<w:p>text<w:r w:rsidR",
+            "<w:p><w:r w:rsidR" to "<w:p><w:pPr/><w:pPr/><w:r w:rsidR",
+            "<w:p><w:r w:rsidR" to "<w:p><w:drawing/><w:r w:rsidR",
+            """w:rsidR="1234ABCD"""" to """w:rsidR="invalid"""",
+            """w:rsidR="1234ABCD"""" to """w:active="1234ABCD"""",
+            "<w:t>Styled title" to "<w:t><w:drawing/>Styled title",
+            "<w:t>Styled title" to """<w:t w:mode="1">Styled title""",
+            "<w:t>Styled title" to "<w:t/><w:t>Styled title",
+            "<w:rPr><w:caps/></w:rPr><w:t>" to "<w:rPr><w:i/></w:rPr><w:t>",
+            "<w:rPr><w:caps/></w:rPr><w:t>" to """<w:rPr><w:caps w:val="0"/></w:rPr><w:t>""",
+            "<w:rPr><w:caps/></w:rPr><w:t>" to "<w:rPr><w:caps>text</w:caps></w:rPr><w:t>",
+        )
+        for ((original, replacement) in invalid) {
+            val control = titleControl(source) { it.replaceFirst(original, replacement) }
+            val failure = assertThrows(IllegalArgumentException::class.java, { normalizeTitle(control, source) }, replacement)
+            assertEquals("dataBinding: Unsupported saved document title control", failure.message)
+            assertTrue(control.descendants().any { it.name.localPart == "sdt" })
+        }
+        val valid = titleControl(source) { it.replace("<w:sdtPr>", """<w:sdtPr><w:alias w:val="Title"/><w:tag w:val="Document title"/>""") }
+        assertTrue(normalizeTitle(valid, source))
+    }
+
+    @Test
+    fun `unknown bindings are preserved without looking up package content`() {
+        for ((original, replacement) in listOf(
+            "6C3C8BC8" to "6C3C8BC0",
+            "xmlns:meta=" to "prefix:meta=",
+            "xmlns:meta=" to "xmlns:data=",
+            "xmlns:meta=" to "xmlns:misnamed=",
+            core to "urn:other-metadata",
+            dc to "urn:other-title",
+            "w:storeItemID=" to "w:unknown=",
+        )) {
+            val xml = titleControl("Styled title") { it.replaceFirst(original, replacement) }
+            assertFalse(WordSavedTitleBinding.normalize(xml, { error("Unknown binding read metadata") },
+                { error("Unknown binding read relationships") }, GenerationContext()) { _, reason -> error(reason) })
+        }
+    }
+
+    private fun titleControl(value: String, xpath: String = "/meta:coreProperties[1]/data:title[1]",
+        edit: (String) -> String = { it }) =
+        ConversionXml(GenerationContext()).read(edit("""<w:hdr xmlns:w="$word"
             xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
             <w:p><w:r><wps:txbx><w:txbxContent><w:sdt><w:sdtPr><w:rPr><w:caps/></w:rPr><w:id w:val="52"/>
             <w:dataBinding w:prefixMappings="xmlns:meta='$core' xmlns:data='$dc' "
                 w:storeItemID="{6C3C8BC8-F283-45AE-878A-BAB7291924A1}" w:xpath="$xpath"/><w:text/></w:sdtPr>
             <w:sdtEndPr/><w:sdtContent><w:p><w:r w:rsidR="1234ABCD"><w:rPr><w:caps/></w:rPr><w:t>$value</w:t></w:r></w:p></w:sdtContent>
-            </w:sdt></w:txbxContent></wps:txbx></w:r></w:p></w:hdr>""".toByteArray())
+            </w:sdt></w:txbxContent></wps:txbx></w:r></w:p></w:hdr>""").toByteArray())
 
     private fun normalizeTitle(root: XmlElement, value: String,
         withRelationship: Boolean = true): Boolean {

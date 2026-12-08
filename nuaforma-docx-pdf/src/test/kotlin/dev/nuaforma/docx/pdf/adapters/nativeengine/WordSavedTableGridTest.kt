@@ -21,21 +21,55 @@ class WordSavedTableGridTest {
         val blank = """<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:rFonts/><w:sz w:val="22"/></w:rPr></w:pPr></w:p>"""
         val tail = """<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:tcBorders>$nil</w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:tcPr>$blank</w:tc>"""
         val regular = cell(1600) + cell(2400).replace("<w:p/>", blank)
-        fun table(tailCell: String): XmlElement = xml.read("""<w:tbl xmlns:w="$word"><w:tblPr><w:tblW w:w="5000" w:type="dxa"/><w:tblBorders>$border</w:tblBorders></w:tblPr>
+        val source = """<w:tbl xmlns:w="$word"><w:tblPr><w:tblW w:w="5000" w:type="dxa"/><w:tblBorders>$border</w:tblBorders></w:tblPr>
             <w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="2400"/><w:gridCol w:w="1000"/></w:tblGrid>
             <w:tr><w:trPr><w:gridAfter w:val="1"/><w:wAfter w:w="1000" w:type="dxa"/></w:trPr>$regular</w:tr>
-            <w:tr>$regular$tailCell</w:tr></w:tbl>""".toByteArray())
+            <w:tr>$regular$tail</w:tr></w:tbl>"""
         fun columns(table: XmlElement) = table.elements().single { it.name.localPart == "tblGrid" }.elements().size
 
-        val valid = table(tail)
+        val valid = xml.read(source.toByteArray())
         WordTableOmittedGrid.trimUnpaintedOverwideTail(valid, 230f, 200f)
         assertEquals(2, columns(valid))
         assertEquals(listOf(2, 2), valid.elements().filter { it.name.localPart == "tr" }.map { it.elements().size })
-        for (invalid in listOf(tail.replace("w:fill=\"auto\"", "w:fill=\"FF0000\""),
-            tail.replace("</w:p>", "<w:r><w:t>Visible</w:t></w:r></w:p>"), tail.replace("w:val=\"22\"", "w:val=\"24\""))) {
-            val source = table(invalid)
-            WordTableOmittedGrid.trimUnpaintedOverwideTail(source, 230f, 200f)
-            assertEquals(3, columns(source))
+        val differentTail = listOf(
+            """w:fill="auto"""" to """w:fill="FF0000"""",
+            """w:color="auto"""" to """w:color="FF0000"""",
+            """w:val="clear"""" to """w:val="solid"""",
+            "<w:tc>" to """<w:tc w:active="1">""",
+            "<w:tc>" to "<w:tc>unexpected",
+            "</w:tcPr>" to "<w:vMerge/></w:tcPr>",
+            "</w:tcPr>" to "<w:gridSpan w:val=\"2\"/></w:tcPr>",
+            "</w:tcPr>" to "<w:extra/></w:tcPr>",
+            """w:w="1000"""" to """w:w="1001"""",
+            "<w:tcBorders>" to """<w:tcBorders extra="1">""",
+            """<w:top w:val="nil"/>""" to """<w:top w:val="single"/>""",
+            """<w:top w:val="nil"/>""" to """<w:left w:val="nil"/>""",
+            """<w:top w:val="nil"/>""" to "",
+            "</w:p>" to "<w:r><w:t>Visible</w:t></w:r></w:p>",
+            """w:val="22"""" to """w:val="24"""",
+            "<w:rFonts/>" to """<w:rFonts w:ascii="New"/>""",
+            "</w:rPr>" to "<w:rtl/></w:rPr>",
+            "</w:rPr>" to """<w:sz w:val="22"/></w:rPr>""",
+        ).map { (before, after) -> source.replace(tail, tail.replaceFirst(before, after)) }
+        val differentGrid = listOf(
+            "<w:tblPr>" to "<w:tblPr><w:tblLayout w:type=\"fixed\"/>",
+            """<w:tblW w:w="5000" w:type="dxa"/>""" to """<w:tblW w:w="5000" w:type="pct"/>""",
+            """<w:tblW w:w="5000" w:type="dxa"/>""" to """<w:tblW w:w="5001" w:type="dxa"/>""",
+            """<w:gridCol w:w="1600"/>""" to """<w:gridCol w:w="0"/>""",
+            """<w:gridCol w:w="1600"/>""" to """<w:gridCol w:w="1600" w:extra="1"/>""",
+            """<w:left w:val="single" w:sz="4"/>""" to """<w:left w:val="single" w:sz="8"/>""",
+            """<w:left w:val="single" w:sz="4"/>""" to """<w:other w:val="single" w:sz="4"/>""",
+            """<w:left w:val="single" w:sz="4"/>""" to """<w:left w:val="double" w:sz="4"/>""",
+            "<w:trPr>" to """<w:trPr w:foo="1">""",
+            "<w:trPr>" to "<w:trPr><w:cantSplit/>",
+            """<w:gridAfter w:val="1"/>""" to """<w:gridAfter w:val="2"/>""",
+            """<w:wAfter w:w="1000" w:type="dxa"/>""" to """<w:wAfter w:w="900" w:type="dxa"/>""",
+        ).map { (before, after) -> source.replaceFirst(before, after) }
+        for ((index, invalid) in (differentTail + differentGrid).withIndex()) {
+            assertTrue(source != invalid, "changed saved grid case $index")
+            val unchanged = xml.read(invalid.toByteArray())
+            WordTableOmittedGrid.trimUnpaintedOverwideTail(unchanged, 230f, 200f)
+            assertEquals(3, columns(unchanged), "invalid saved grid case $index")
         }
     }
 
