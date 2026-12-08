@@ -139,6 +139,33 @@ class WordSavedRichTextBlocksTest {
         }
     }
 
+    @Test
+    fun `title bindings only trust one internal core-properties relationship and one genuine title element`() {
+        val value = "Styled title"
+        val invalidSources = listOf(
+            Triple(false, "docProps/core.xml", "docProps/other.xml"),
+            Triple(false, """Id="title"""", """Id="title" TargetMode="External""""),
+            Triple(false, "<Relationship ", "<Unexpected "),
+            Triple(false, """Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"""",
+                """Type="urn:other""""),
+            Triple(true, "cp:coreProperties", "cp:metadata"),
+            Triple(true, "<dc:title>", """<dc:title active="1">"""),
+            Triple(true, "<dc:title>", "<dc:title><dc:child/>"),
+            Triple(true, "<dc:title>", "<dc:title/><dc:title>"),
+            Triple(true, value, " "),
+            Triple(true, value, "T".repeat(4097)),
+        )
+        for ((editTitle, before, after) in invalidSources) {
+            val saved = titleControl(value)
+            val update: (String) -> String = { it.replace(before, after) }
+            val failure = assertThrows(IllegalArgumentException::class.java, {
+                if (editTitle) normalizeTitle(saved, value, editCore = update)
+                else normalizeTitle(saved, value, editRelations = update)
+            }, after.take(100))
+            assertEquals("dataBinding: The bound document title is missing or invalid", failure.message)
+        }
+    }
+
     private fun titleControl(value: String, xpath: String = "/meta:coreProperties[1]/data:title[1]",
         edit: (String) -> String = { it }) =
         ConversionXml(GenerationContext()).read(edit("""<w:hdr xmlns:w="$word"
@@ -149,15 +176,15 @@ class WordSavedRichTextBlocksTest {
             <w:sdtEndPr/><w:sdtContent><w:p><w:r w:rsidR="1234ABCD"><w:rPr><w:caps/></w:rPr><w:t>$value</w:t></w:r></w:p></w:sdtContent>
             </w:sdt></w:txbxContent></wps:txbx></w:r></w:p></w:hdr>""").toByteArray())
 
-    private fun normalizeTitle(root: XmlElement, value: String,
-        withRelationship: Boolean = true): Boolean {
+    private fun normalizeTitle(root: XmlElement, value: String, withRelationship: Boolean = true,
+        editCore: (String) -> String = { it }, editRelations: (String) -> String = { it }): Boolean {
         val context = GenerationContext()
         val xml = ConversionXml(context)
-        val corePart = xml.read("""<cp:coreProperties xmlns:cp="$core" xmlns:dc="$dc"><dc:title>$value</dc:title></cp:coreProperties>""".toByteArray())
-        val relations = xml.read("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        val corePart = xml.read(editCore("""<cp:coreProperties xmlns:cp="$core" xmlns:dc="$dc"><dc:title>$value</dc:title></cp:coreProperties>""").toByteArray())
+        val relations = xml.read(editRelations("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
             <Relationship Id="title" Target="docProps/core.xml"
                Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"/>
-            </Relationships>""".toByteArray())
+            </Relationships>""").toByteArray())
         return WordSavedTitleBinding.normalize(root, { corePart }, { relations.takeIf { withRelationship } }, context) { node, reason ->
             throw IllegalArgumentException("${node.name.localPart}: $reason")
         }

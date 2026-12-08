@@ -53,6 +53,37 @@ class NativePictureDuotoneTest {
         )) assertThrows(IllegalArgumentException::class.java) { read(invalid) }
     }
 
+    @Test
+    fun `a duotone only accepts known color models and the supported transform order`() {
+        fun duo(first: String, second: String) = "<a:duotone>$first$second</a:duotone>"
+        val white = """<a:prstClr val="white"/>"""
+        assertEquals(PdfColor(255, 255, 255), requireNotNull(read(duo(white, white))).shadow)
+        val second = """<a:srgbClr val="FFFFFF"/>"""
+        val invalid = listOf(
+            """<a:duotone active="1">$white$second</a:duotone>""",
+            "<a:duotone>text$white$second</a:duotone>",
+            duo(white, second).repeat(2),
+            duo("""<x:prstClr xmlns:x="urn:other" val="white"/>""", second),
+            duo("<a:prstClr/>", second),
+            duo("""<a:prstClr val="white" extra="1"/>""", second),
+            duo("""<a:prstClr val="white">text</a:prstClr>""", second),
+            duo("""<a:prstClr val="red"/>""", second),
+            duo("""<a:schemeClr val="unknown"/>""", second),
+            duo("""<a:sysClr val="window"/>""", second),
+            duo("""<a:srgbClr val="invalid"/>""", second),
+            duo("""<a:prstClr val="white"><a:satMod val="0"/><a:tint val="0"/></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><x:tint xmlns:x="urn:other" val="0"/></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><a:tint val="0" extra="1"/></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><a:tint val="0"><a:effect/></a:tint></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><a:tint val="0">text</a:tint></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><a:tint val="unknown"/></a:prstClr>""", second),
+            duo("""<a:prstClr val="white"><a:tint val="-1"/></a:prstClr>""", second),
+        )
+        for (markup in invalid) {
+            assertThrows(IllegalArgumentException::class.java, { read(markup) }, markup)
+        }
+    }
+
     private fun read(effect: String) = WordPictureDuotone.read(xml("""<a:blip xmlns:a="$ns">$effect</a:blip>"""), theme, ::reject)
 
     private fun reject(node: XmlElement, message: String): Nothing =

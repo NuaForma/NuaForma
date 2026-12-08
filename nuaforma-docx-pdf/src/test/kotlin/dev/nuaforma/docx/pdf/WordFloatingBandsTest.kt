@@ -670,12 +670,14 @@ class WordFloatingBandsTest {
                 .replace(Regex("""w:bottom="[0-9]+""""), """w:bottom="1600"""")
         }.toByteArray()
         val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>""")
-        fun input(top: Float, wrapped: Boolean, distance: Int = 0): ByteArray {
+        fun input(top: Float, wrapped: Boolean, distance: Int = 0, effect: String = ""): ByteArray {
             val relative = kotlin.math.round((top - source.page.margins.top) * 12700).toLong()
             var xml = footer.replace(position,
                 """<wp:positionV relativeFrom="margin"><wp:posOffset>$relative</wp:posOffset></wp:positionV>""")
             if (wrapped) xml = xml.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
                 .replace("<wp:anchor distT=\"0\"", "<wp:anchor distT=\"${distance * 12700}\"")
+            if (effect.isNotEmpty()) xml = xml.replace(Regex("""<wp:effectExtent\b[^>]*/>"""), "")
+                .replaceFirst("<wp:docPr", "<wp:effectExtent $effect/><wp:docPr")
             return zip(entries + (part to xml.toByteArray()))
         }
 
@@ -686,6 +688,25 @@ class WordFloatingBandsTest {
         for (invalid in listOf(input(source.page.height - 66f, true), input(below, true, distance = 50))) {
             val failure = assertThrows(GenerationException::class.java) { standardPdf(invalid, provider) }
             assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains("Wrapped floating images"))
+        }
+        fun footerEffect(value: String): PdfAnchoredImage {
+            val footer = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(input(below, true, effect = value), inspectImages = true)
+                .pageSequences.first().flow?.footer
+            return requireNotNull(footer).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+        val noEffect = footerEffect("""l="0" t="0" r="0" b="0"""")
+        val bottomRounding = footerEffect("""l="0" t="0" r="0" b="6350"""")
+        assertEquals(noEffect.top, bottomRounding.top)
+        assertEquals(noEffect.left, bottomRounding.left)
+        assertEquals(.5f, bottomRounding.distances.bottom - noEffect.distances.bottom, .001f)
+        for ((side, value) in listOf(
+            "l" to """l="1" t="0" r="0" b="0"""",
+            "t" to """l="0" t="1" r="0" b="0"""",
+            "r" to """l="0" t="0" r="1" b="0"""",
+            "b" to """l="0" t="0" r="0" b="6351"""",
+        )) {
+            val error = assertThrows(NativeDocxReadException::class.java) { footerEffect(value) }
+            assertEquals("Unsupported anchored image effectExtent/@$side", error.message)
         }
     }
 

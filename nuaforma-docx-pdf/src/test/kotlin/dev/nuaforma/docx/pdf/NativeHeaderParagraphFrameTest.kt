@@ -141,6 +141,47 @@ class NativeHeaderParagraphFrameTest {
     }
 
     @Test
+    fun `grouped header frames accept editing defaults without altering the stored geometry`() {
+        val source = groupXml(762_000)
+        fun read(xml: String): WordHeaderDrawingGroup.Group =
+            WordHeaderDrawingGroup.read(groupDrawing(xml), WordThemeColors(null, ::rejectGroup), null, ::rejectGroup)
+        val edited = source.replace("<wp:inline>", """<wp:inline distL="0"
+            xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" wp14:anchorId="AB012345">""")
+            .replace("<wp:docPr ", "<wp:cNvGraphicFramePr/><wp:docPr ")
+            .replace("<wpg:wgp>", "<wpg:wgp><wpg:cNvGrpSpPr/>")
+            .replace("""<wsp:cNvSpPr txBox="1"/>""", """<wsp:cNvPr name="Box"/><wsp:cNvSpPr txBox="true"/>""")
+            .replace("""<a:prstGeom prst="rect"/>""", """<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""")
+            .replace("""<a:srgbClr val="FFFFFF"/></a:solidFill>""", """<a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:noFill/></a:ln>""")
+            .replace("""<wsp:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>""", """
+                <wsp:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" compatLnSpc="true" forceAA="false" vertOverflow="overflow">
+                  <a:noAutofit/><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp>
+                </wsp:bodyPr>""".trimIndent())
+        val baseline = read(source)
+        val qualified = read(edited)
+        assertEquals(baseline.width, qualified.width)
+        assertEquals(baseline.height, qualified.height)
+        assertEquals(baseline.effect, qualified.effect)
+        assertEquals(baseline.rule, qualified.rule)
+        assertEquals(baseline.frame?.padding, qualified.frame?.padding)
+        assertTrue(requireNotNull(qualified.frame).visibleTextOverflow)
+        for ((original, replacement) in listOf(
+            """wp14:anchorId="AB012345"""" to """wp14:anchorId="INVALID"""",
+            "wp14:anchorId=" to "wp14:unknown=",
+            """<wsp:cNvPr name="Box"/>""" to """<wsp:cNvPr unexpected="Box"/>""",
+            "<wpg:cNvGrpSpPr/>" to "<wpg:cNvGrpSpPr><a:extra/></wpg:cNvGrpSpPr>",
+            """<a:noAutofit/>""" to """<a:noAutofit mode="1"/>""",
+            """prst="textNoShape"""" to """prst="textArchUp"""",
+            """<a:prstTxWarp prst="textNoShape"><a:avLst/>""" to """<a:prstTxWarp prst="textNoShape"><a:avLst><a:gd/></a:avLst>""",
+            """<a:ln w="12700"><a:noFill/></a:ln>""" to """<a:ln w="12700" cmpd="dbl"><a:noFill/></a:ln>""",
+            """<a:ln w="12700"><a:noFill/></a:ln>""" to """<a:ln w="12700"><a:noFill><a:extra/></a:noFill></a:ln>""",
+        )) {
+            val malformed = edited.replaceFirst(original, replacement)
+            assertTrue(malformed != edited, replacement)
+            assertThrows(IllegalStateException::class.java, { read(malformed) }, replacement)
+        }
+    }
+
+    @Test
     fun `the first header frame uses the header origin before paragraph spacing`() {
         val support = NativeWordFeatureSupport(temporary)
         val relative = support.bytes(fixture)

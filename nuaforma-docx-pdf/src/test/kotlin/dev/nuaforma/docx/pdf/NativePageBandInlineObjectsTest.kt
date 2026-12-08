@@ -4,6 +4,10 @@ import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordFooterShapeGroup
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordThemeColors
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -129,6 +133,52 @@ class NativePageBandInlineObjectsTest {
         for (invalid in invalidParagraphs) {
             val failure = assertThrows(NativeDocxReadException::class.java) { inspect(invalid) }
             assertEquals("word/footer1.xml", failure.part)
+        }
+    }
+
+    @Test
+    fun `grouped footer artwork preserves optional editing metadata and inset-only text layout`() {
+        fun drawing(source: String) = ConversionXml(GenerationContext()).read("<w:root $namespaces>$source</w:root>".toByteArray())
+            .descendants().single { it.name.localPart == "drawing" }
+        fun reject(node: XmlElement, detail: String): Nothing = error("${node.name.localPart}: $detail")
+        fun read(source: String) = WordFooterShapeGroup.read(drawing(source), WordThemeColors(null, ::reject), ::reject)
+
+        assertTrue(WordFooterShapeGroup.matches(drawing(group)))
+        val optional = group.replace("<wp:wrapNone/>", """
+            <wp:effectExtent l="0" t="0" r="12700" b="0"/><wp:wrapNone/><wp:cNvGraphicFramePr/>
+        """.trimIndent()).replace("<wpg:wgp>", "<wpg:wgp><wpg:cNvGrpSpPr/>")
+            .replace("<wps:cNvSpPr/>", """<wps:cNvPr name="Background"/><wps:cNvSpPr/>""")
+            .replace("""<wps:cNvSpPr txBox="1"/>""", """<wps:cNvPr name="Label"/><wps:cNvSpPr txBox="true"/>""")
+            .replace("""<a:prstGeom prst="rect"/>""", """<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""")
+            .replace("""</a:lnRef></wps:style>""", """
+                </a:lnRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+                <a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>
+            """.trimIndent())
+        val base = read(group)
+        val qualified = read(optional)
+        assertEquals(base.width, qualified.width)
+        assertEquals(base.height, qualified.height)
+        assertEquals(base.left, qualified.left)
+        assertEquals(base.top, qualified.top)
+
+        for ((original, replacement) in listOf(
+            """relativeFrom="column"""" to """relativeFrom="margin"""",
+            "<wp:posOffset>" to """<wp:posOffset active="1">""",
+            """layoutInCell="1"""" to """layoutInCell="0"""",
+            """<wp:simplePos x="0" y="0"/>""" to """<wp:simplePos x="1" y="0"/>""",
+            """r="12700" b="0"""" to """r="12701" b="0"""",
+            "<wp:cNvGraphicFramePr/>" to """<wp:cNvGraphicFramePr id="1"/>""",
+            "<wpg:cNvGrpSpPr/>" to """<wpg:cNvGrpSpPr id="1"/>""",
+            """<wps:cNvPr name="Label"/>""" to """<wps:cNvPr active="1"/>""",
+            """<wps:cNvSpPr txBox="true"/>""" to """<wps:cNvSpPr txBox="false"/>""",
+            """idx="minor"""" to """idx="major"""",
+            """val="lt1"""" to """val="dk1"""",
+            """<a:shade val="50000"/>""" to """<a:shade val="60000"/>""",
+            """<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""" to """<a:prstGeom prst="rect"><a:gd/></a:prstGeom>""",
+        )) {
+            val modified = optional.replaceFirst(original, replacement)
+            assertTrue(modified != optional, replacement)
+            assertThrows(IllegalStateException::class.java, { read(modified) }, replacement)
         }
     }
 
