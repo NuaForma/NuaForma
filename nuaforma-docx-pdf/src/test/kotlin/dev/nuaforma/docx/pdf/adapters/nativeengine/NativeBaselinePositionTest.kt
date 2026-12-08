@@ -3,7 +3,9 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfPageBreak
+import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTab
 import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -61,6 +63,31 @@ class NativeBaselinePositionTest {
         """.trimIndent()
         val paragraph = read("""<w:r><w:br w:type="page"/></w:r>""", paragraphProperties = settings)
         assertEquals(1, paragraph.runs.filterIsInstance<PdfPageBreak>().size)
+    }
+
+    @Test
+    fun `overflow punctuation accepts ordinary Latin line controls and refuses unsupported script rules`() {
+        val overflow = "<w:overflowPunct/>"
+        val properties = "<w:pPr>$overflow</w:pPr>"
+        val runs = """<w:r><w:t>Latin, punctuation.</w:t><w:tab/><w:t>Next</w:t><w:br/>
+            <w:t>After line</w:t><w:br w:type="page"/><w:t>After page</w:t></w:r>"""
+        val paragraph = read(runs, paragraphProperties = properties)
+        assertEquals(1, paragraph.runs.filterIsInstance<PdfTab>().size)
+        assertEquals(1, paragraph.runs.filterIsInstance<PdfLineBreak>().size)
+        assertEquals(1, paragraph.runs.filterIsInstance<PdfPageBreak>().size)
+        assertEquals(listOf("Latin, punctuation.", "Next", "After line", "After page"),
+            paragraph.runs.filterIsInstance<PdfTextRun>().map { it.text })
+        val invalid = listOf(
+            """<w:r><w:rPr><w:lang w:val="ja-JP"/></w:rPr><w:t>Latin</w:t></w:r>""" to properties,
+            """<w:r><w:rPr><w:lang w:val="zh-Hans"/></w:rPr><w:t>Latin</w:t></w:r>""" to properties,
+            "<w:r><w:t>Latin</w:t></w:r>" to "<w:pPr>$overflow<w:bidi/></w:pPr>",
+        )
+        for ((content, settings) in invalid) {
+            val error = assertThrows(NativeDocxReadException::class.java) {
+                read(content, paragraphProperties = settings)
+            }
+            assertEquals("Active punctuation overflow is not yet qualified for this text", error.message)
+        }
     }
 
     @Test

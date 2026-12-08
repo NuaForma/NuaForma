@@ -174,6 +174,48 @@ class WordSavedTableGridTest {
         }
     }
 
+    @Test
+    fun `legacy omitted cells remain at the saved edge and never resume an earlier grid after omission`() {
+        val leading = """<w:gridBefore w:val="1"/><w:wBefore w:w="40" w:type="dxa"/>"""
+        val trailing = """<w:gridAfter w:val="1"/><w:wAfter w:w="40" w:type="dxa"/>"""
+        val full = row(cell(1840, span = 2))
+        val omitted = row(cell(1800), leading)
+        val grid = listOf(2f, 90f)
+        assertTrue(WordTableWidths.matchesLegacyAnchorLeadingOmissions(listOf(full, omitted, omitted), grid))
+        for (invalid in listOf(
+            listOf(full),
+            listOf(full, full),
+            listOf(omitted, full),
+            listOf(full, omitted, full),
+            listOf(full, row(cell(1800), trailing)),
+            listOf(full, row(cell(1800), trailing.substringAfter("/>"))),
+            listOf(full, row(cell(1800), leading.replace("dxa", "pct"))),
+            listOf(full, row(cell(1800), leading.replace("40", "39"))),
+            listOf(full, row(cell(1799), leading)),
+        )) {
+            assertFalse(WordTableWidths.matchesLegacyAnchorLeadingOmissions(invalid, grid))
+        }
+        assertFalse(WordTableWidths.matchesLegacyAnchorLeadingOmissions(listOf(full, omitted), listOf(92f)))
+
+        val original = row(cell(800) + cell(1040, span = 2))
+        val short = row(cell(800) + cell(1000), trailing)
+        val three = listOf(40f, 50f, 2f)
+        assertTrue(WordTableWidths.matchesLegacyBorderlessOmissions(listOf(original, short), three))
+        for (invalid in listOf(
+            listOf(original, original),
+            listOf(short, short),
+            listOf(original, row(cell(800) + cell(1000), leading)),
+            listOf(original, row(cell(800) + cell(1000), trailing.replace("40", "39"))),
+            listOf(original, row(cell(800) + cell(1000), trailing.replace("dxa", "pct"))),
+            listOf(original, row(cell(800, span = 2) + cell(1000), trailing)),
+            listOf(original, row(cell(1800, span = 2), trailing)),
+            listOf(original, row(cell(800) + cell(1000, properties = "<w:tcBorders/>"), trailing)),
+        )) {
+            assertFalse(WordTableWidths.matchesLegacyBorderlessOmissions(invalid, three))
+        }
+        assertFalse(WordTableWidths.matchesLegacyBorderlessOmissions(listOf(original, short), listOf(40f, 50f, 7f)))
+    }
+
     private fun row(cells: String, properties: String = ""): XmlElement =
         xml.read("""<w:tr xmlns:w="$word"><w:trPr>$properties</w:trPr>$cells</w:tr>""".toByteArray())
 

@@ -104,10 +104,28 @@ class WordEditingBookmarkTest {
         assertArrayEquals(xml.write(frame(selection)), xml.write(linked))
 
         for (different in listOf(selection.replace("colLast=\"0\"", "colLast=\"1\""), selection + run,
-            selection.replace("/><w:bookmarkEnd", "/>$run<w:bookmarkEnd"))) {
+            selection.replace("/><w:bookmarkEnd", "/>$run<w:bookmarkEnd"),
+            selection.replace("""w:id="701"""", """w:id="invalid""""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="702"/>"""),
+            selection.replace("_FramePoint", "VisiblePoint"),
+            selection.replace("""w:colFirst="0"""", """w:colFirst="0" w:alias="1""""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701" w:alias="1"/>"""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701"><w:foo/></w:bookmarkEnd>"""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701">text</w:bookmarkEnd>"""),
+        )) {
             val retained = frame(different)
             omit(retained)
             assertArrayEquals(xml.write(frame(different)), xml.write(retained))
+        }
+
+        for (reference in listOf(
+            """<w:p><w:fldSimple w:instr="REF _FramePoint"/></w:p>""",
+            """<w:p><w:r><w:instrText>PAGE REF _Frame</w:instrText></w:r><w:r><w:instrText>Point</w:instrText></w:r></w:p>""",
+            """<w:p><w:bookmarkStart w:id="702" w:name="_framepoint"/><w:bookmarkEnd w:id="702"/></w:p>""",
+        )) {
+            val retained = frame(selection)
+            omit(retained, document(reference))
+            assertArrayEquals(xml.write(frame(selection)), xml.write(retained))
         }
     }
 }

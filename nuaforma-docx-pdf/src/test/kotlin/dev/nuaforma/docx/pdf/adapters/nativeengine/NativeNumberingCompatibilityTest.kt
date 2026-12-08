@@ -96,6 +96,31 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `number references use their list scope and never fabricate missing or unnumbered targets`() {
+        val levels = level(0) + level(1, pattern = "%2.")
+        val body = body(paragraph() + paragraph(depth = 1) + paragraph(depth = 1) + "<w:p/>" + paragraph(id = 2))
+        val (heading, first, second, plain, otherList) = body.elements()
+        val secondList = """<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>"""
+        val numbering = NativeDocxNumbering(root(extra = secondList, first = levels), body, capturePositions = true) { emptyList() }
+        val full = NativeDocxFields.ReferenceNumber.FULL
+        val relative = NativeDocxFields.ReferenceNumber.RELATIVE
+        assertEquals("1.2", numbering.referenceNumber(first, second, full))
+        assertEquals("2", numbering.referenceNumber(first, second, relative))
+        assertEquals("1.2", numbering.referenceNumber(plain, second, relative))
+        assertEquals("1.2", numbering.referenceNumber(otherList, second, relative))
+        assertEquals("1", numbering.referenceNumber(second, heading, relative))
+        assertEquals("0", numbering.referenceNumber(second, plain, full))
+
+        val none = body(paragraph())
+        val owned = NativeDocxNumbering(root(first = level(0, "none", "")), none, capturePositions = true) { emptyList() }
+        assertEquals("0", numbering.referenceNumber(plain, none.elements().single(), full))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            owned.referenceNumber(plain, none.elements().single(), full)
+        }
+        assertEquals("Paragraph-number reference to an unnumbered list level is not qualified", failure.message)
+    }
+
+    @Test
     fun `legacy Times New Roman bullet uses the printable marker Word displays`() {
         fun label(family: String, extra: String = "", pattern: String = "&#127;"): String {
             val document = body(paragraph())
