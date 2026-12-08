@@ -135,6 +135,19 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `Far East layout is inert with Arabic text unless East Asian typography can participate`() {
+        val flag = "<w:compat><w:useFELayout/></w:compat>"
+        val arabic = """<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>العربية Latin 123</w:t></w:r></w:p>"""
+        assertTrue(normalize(flag, arabic).elements().single().elements().isEmpty())
+        for (extra in listOf("<w:t>漢字</w:t>", "<w:t>，</w:t>", "<w:t>\uD840\uDC00</w:t>",
+            """<w:sym w:font="Symbol" w:char="F0B7"/>""", """<w:fldSimple w:instr="DOCPROPERTY 漢字"/>""")) {
+            assertThrows(NativeDocxReadException::class.java) {
+                normalize(flag, arabic.replace("</w:r>", "$extra</w:r>"))
+            }
+        }
+    }
+
+    @Test
     fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
         val flag = "useAltKinsokuLineBreakRules"
         val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""
@@ -373,6 +386,136 @@ class WordSettingsMetadataTest {
             type.replace("/>", "><w:p/></w:smartTagType>"))) {
             assertThrows(NativeDocxReadException::class.java) { normalize(bad) }
         }
+    }
+
+    @Test
+    fun `indent suppression is inert without an object that can wrap text at its sides`() {
+        val flag = "doNotSuppressIndentation"
+        val enabled = "<w:compat><w:$flag/></w:compat>"
+        val disabled = """<w:compat><w:$flag w:val="false"/></w:compat>"""
+        val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+
+        fun drawing(wrap: String) = """<w:drawing xmlns:wp="$wp"><wp:anchor>$wrap</wp:anchor></w:drawing>"""
+
+        val inactive = listOf("<w:p/>", drawing("<wp:wrapNone/>"), drawing("<wp:wrapTopAndBottom/>"),
+            """<w:pict><v:wrap xmlns:v="urn:schemas-microsoft-com:office:word" type="none"/></w:pict>""")
+        inactive.forEach { assertTrue(normalize(enabled, it).elements().single().elements().isEmpty()) }
+
+        val active = listOf(drawing("<wp:wrapSquare/>"), drawing("<wp:wrapThrough/>"), drawing(""),
+            drawing("<wp:wrapNone/><wp:wrapTight/>"), "<w:tblpPr/>", "<w:framePr/>",
+            """<w:pict><v:wrap xmlns:v="urn:schemas-microsoft-com:office:word" type="tight"/></w:pict>""")
+        for (body in active) {
+            assertThrows(NativeDocxReadException::class.java, { normalize(enabled, body) }, body)
+            assertTrue(normalize(disabled, body).elements().single().elements().isEmpty())
+        }
+        for (invalid in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="unknown"/>""", "<w:$flag><w:p/></w:$flag>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>") }
+        }
+    }
+
+    @Test
+    fun `explicit permission overrides the secondary track-bottom preference regardless of property order`() {
+        val flag = "allowHyphenationAtTrackBottom"
+        val secondary = "useWord2013TrackBottomHyphenation"
+        val enabled = "<w:compat>${compat(flag)}</w:compat>"
+        val disabled = "<w:compat>${compat(flag, "0")}</w:compat>"
+        val plain = "<w:p><w:r><w:t>Simple text</w:t></w:r></w:p>"
+        assertTrue(normalize(enabled, plain).elements().single().elements().isEmpty())
+        assertTrue(normalize(disabled, plain).elements().single().elements().isEmpty())
+        val candidates = listOf(plain.replace("Simple text", "long-term"),
+            plain.replace("Simple text", "dis\u00ADcretionary"), "<w:r><w:softHyphen/></w:r>",
+            "<w:r><w:instrText>PAGE</w:instrText></w:r>", "<w:fldSimple/>", "<w:sym/>")
+        for (content in candidates) {
+            for (alternate in listOf(compat(secondary), compat(secondary, "0"))) {
+                for (settings in listOf(compat(flag) + alternate, alternate + compat(flag))) {
+                    assertTrue(normalize("<w:compat>$settings</w:compat>", content).elements().single().elements().isEmpty())
+                }
+                assertThrows(NativeDocxReadException::class.java) {
+                    normalize("<w:compat>${compat(flag, "0")}$alternate</w:compat>", content)
+                }
+                assertEquals(secondary, normalize("<w:compat>$alternate</w:compat>", content).elements().single().elements().single()
+                    .attribute(word, "name"))
+            }
+            assertTrue(normalize(disabled, content).elements().single().elements().isEmpty())
+        }
+        val invalidSettings = listOf(compat(flag) + compat(flag), compat(flag, "unknown"),
+            compat(flag, extra = """w:extra="1""""),
+            compat(flag) + compat(secondary) + compat(secondary), compat(flag) + compat(secondary, "invalid"),
+            compat(flag) + compat(secondary).replace("http://schemas.microsoft.com/office/word", "urn:invalid"))
+        for (invalid in invalidSettings) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$invalid</w:compat>", plain) }
+        }
+    }
+
+    @Test
+    fun `table layout preferences are inert with complete widths and no side wrapping floats`() {
+        val constrained = "doNotAutofitConstrainedTables"
+        val widthOverride = "autofitToFirstFixedWidthCell"
+        val cell = """<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="1440"/></w:tcPr><w:p/></w:tc>"""
+        val auto = "<w:tbl><w:tr>$cell</w:tr></w:tbl>"
+        val unspecified = auto.replace(Regex("<w:tcPr>.*?</w:tcPr>"), "")
+        val fixed = unspecified.replace("<w:tbl>", """<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>""")
+        val float = "<w:p><w:pPr><w:framePr/></w:pPr></w:p>"
+
+        assertTrue(normalize("<w:compat><w:$constrained/><w:$widthOverride/></w:compat>", auto).elements().single().elements().isEmpty())
+        assertTrue(normalize("<w:compat><w:$constrained/><w:$widthOverride/></w:compat>", fixed + float).elements().single().elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$constrained/></w:compat>", auto + float) }
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$widthOverride/></w:compat>", unspecified) }
+        assertTrue(normalize("""<w:compat><w:$constrained w:val="0"/><w:$widthOverride w:val="0"/></w:compat>""",
+            unspecified + float).elements().single().elements().isEmpty())
+        for (flag in listOf(constrained, widthOverride)) {
+            for (bad in listOf("<w:$flag/><w:$flag/>", """<w:$flag w:val="invalid"/>""")) {
+                assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat>$bad</w:compat>", auto) }
+            }
+        }
+    }
+
+    @Test
+    fun `fixed Hangul widths require absence of Korean text and symbol substitutions`() {
+        val flag = "displayHangulFixedWidth"
+        val ordinary = "<w:p><w:r><w:t>Latin text</w:t></w:r></w:p>"
+        assertTrue(normalize("<w:compat><w:$flag/></w:compat>", ordinary).elements().single().elements().isEmpty())
+        val influenced = listOf("<w:t>한글</w:t>", "<w:instrText> han 한 </w:instrText>",
+            """<w:fldSimple w:instr="FIELD 가"/>""", "<w:sym/>")
+        for (content in influenced) {
+            assertThrows(NativeDocxReadException::class.java) {
+                normalize("<w:compat><w:$flag/></w:compat>", content)
+            }
+        }
+    }
+
+    @Test
+    fun `placement flags retain their restrictions for floating shapes in cells and floating tables`() {
+        val align = "doNotVertAlignCellWithSp"
+        val split = "doNotBreakConstrainedForcedTable"
+        val inline = """<w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:inline/></w:drawing>"""
+        val anchored = inline.replace("wp:inline", "wp:anchor")
+        val ordinary = "<w:tbl><w:tr><w:tc><w:p><w:r>$inline</w:r></w:p></w:tc></w:tr></w:tbl>"
+        val outside = "<w:p><w:r>$anchored</w:r></w:p>$ordinary"
+        for (story in listOf(ordinary, outside)) {
+            assertTrue(normalize("<w:compat><w:$align/><w:$split/></w:compat>", story).elements().single().elements().isEmpty())
+        }
+        val inside = ordinary.replace(inline, anchored)
+        val legacy = ordinary.replace(inline, "<w:pict/>")
+        for (story in listOf(inside, legacy)) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$align/></w:compat>", story) }
+        }
+        val floating = ordinary.replace("<w:tbl>", "<w:tbl><w:tblPr><w:tblpPr/></w:tblPr>")
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$split/></w:compat>", floating) }
+        for (flag in listOf(align, split)) {
+            assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", ordinary) }
+        }
+    }
+
+    @Test
+    fun `cached column balance needs a single column and a valid toggle`() {
+        val flag = "cachedColBalance"
+        val one = """<w:sectPr><w:cols w:num="1"/></w:sectPr>"""
+        val two = one.replace("w:num=\"1\"", "w:num=\"2\"")
+        assertTrue(normalize("<w:compat><w:$flag/></w:compat>", one).elements().single().elements().isEmpty())
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/></w:compat>", two) }
+        assertThrows(NativeDocxReadException::class.java) { normalize("<w:compat><w:$flag/><w:$flag/></w:compat>", one) }
+        assertTrue(normalize("""<w:compat><w:$flag w:val="0"/></w:compat>""", two).elements().single().elements().isEmpty())
     }
 
 }

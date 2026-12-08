@@ -83,4 +83,49 @@ class WordEditingBookmarkTest {
         val second = document("<w:p>${pair.replace("701", "702")}</w:p>")
         assertThrows(IllegalStateException::class.java) { normalize(listOf(first, second)) }
     }
+
+    @Test
+    fun `only an unused hidden zero-column selection at the end of a frame is omitted`() {
+        val selection = pair.replace("w:name=\"_GoBack\"", """w:name="_FramePoint" w:colFirst="0" w:colLast="0"""")
+        val run = "<w:r><w:t>Cover title</w:t></w:r>"
+        fun frame(range: String) = document("<w:p><w:r><w:txbxContent><w:p>$run$range</w:p></w:txbxContent></w:r></w:p>")
+        fun omit(root: XmlElement, vararg other: XmlElement) {
+            val content = root.descendants().single { it.name.localPart == "txbxContent" }
+            NativeDocxBookmarks(context).omitTerminalFrameSelection(content, listOf(root) + other)
+        }
+
+        val unlinked = frame(selection)
+        omit(unlinked)
+        assertArrayEquals(xml.write(frame("")), xml.write(unlinked))
+
+        val link = document("<w:p><w:hyperlink w:anchor=\"_framepoint\">$run</w:hyperlink></w:p>")
+        val linked = frame(selection)
+        omit(linked, link)
+        assertArrayEquals(xml.write(frame(selection)), xml.write(linked))
+
+        for (different in listOf(selection.replace("colLast=\"0\"", "colLast=\"1\""), selection + run,
+            selection.replace("/><w:bookmarkEnd", "/>$run<w:bookmarkEnd"),
+            selection.replace("""w:id="701"""", """w:id="invalid""""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="702"/>"""),
+            selection.replace("_FramePoint", "VisiblePoint"),
+            selection.replace("""w:colFirst="0"""", """w:colFirst="0" w:alias="1""""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701" w:alias="1"/>"""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701"><w:foo/></w:bookmarkEnd>"""),
+            selection.replace("""<w:bookmarkEnd w:id="701"/>""", """<w:bookmarkEnd w:id="701">text</w:bookmarkEnd>"""),
+        )) {
+            val retained = frame(different)
+            omit(retained)
+            assertArrayEquals(xml.write(frame(different)), xml.write(retained))
+        }
+
+        for (reference in listOf(
+            """<w:p><w:fldSimple w:instr="REF _FramePoint"/></w:p>""",
+            """<w:p><w:r><w:instrText>PAGE REF _Frame</w:instrText></w:r><w:r><w:instrText>Point</w:instrText></w:r></w:p>""",
+            """<w:p><w:bookmarkStart w:id="702" w:name="_framepoint"/><w:bookmarkEnd w:id="702"/></w:p>""",
+        )) {
+            val retained = frame(selection)
+            omit(retained, document(reference))
+            assertArrayEquals(xml.write(frame(selection)), xml.write(retained))
+        }
+    }
 }

@@ -1,5 +1,9 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.PageLayouter
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.apache.pdfbox.text.TextPosition
@@ -59,6 +63,79 @@ class PdfTabsTest {
     }
 
     @Test
+    fun `the first default tab before a hanging indent lands at that indent`() {
+        val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f,
+            tabs = PdfTabSettings(defaultInterval = 24f))
+        val tab = PdfTab(style.withBackground(PdfColor(219, 229, 241)))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun fieldStart(prefix: String, tabs: Int, paragraphFormat: PdfParagraphFormat = format): Float {
+            val runs = listOf(PdfTextRun(prefix, style)) + List(tabs) { tab } + PdfTextRun("Field", style)
+            return PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = paragraphFormat))), metrics)
+                .elements.filterIsInstance<PositionedText>().single { it.text == "Field" }.x
+        }
+        assertEquals(40f, fieldStart("A", 1), .001f)
+        assertEquals(44f, fieldStart("A", 2), .001f)
+        assertEquals(44f, fieldStart("MMMM", 1), .001f)
+        assertEquals(35f, fieldStart("A", 1, format.copy(tabs = PdfTabSettings(listOf(PdfTabStop(15f))))), .001f)
+    }
+
+    @Test
+    fun `a default tab beyond the right edge moves with its text and paint`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val prefix = "M".repeat(20)
+        val shade = PdfColor(219, 229, 241)
+        val runs = listOf(PdfTextRun(prefix, style), PdfTab(style.withBackground(shade)), PdfTextRun("Field", style))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        for (alignment in listOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY)) {
+            val format = PdfParagraphFormat(alignment = alignment, exactLineHeight = 14f,
+                tabs = PdfTabSettings(defaultInterval = 24f))
+            val elements = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>()
+            assertEquals(listOf(prefix, "Field"), elements.filter { it.text.isNotBlank() }.map { it.text })
+            val tab = elements.single { it.background != null }
+            val field = elements.single { it.text == "Field" }
+            assertEquals(20f, tab.x, .001f)
+            assertEquals(44f, field.x, .001f)
+            assertEquals(tab.baseline, field.baseline, .001f)
+            assertEquals(14f, field.baseline - elements.first().baseline, .001f)
+        }
+    }
+
+    @Test
+    fun `a shaded terminal default tab beyond the right edge keeps its continuation line`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val first = PdfTextRun("M".repeat(20), style)
+        val shade = PdfColor(219, 229, 241)
+        val tab = PdfTab(style.withBackground(shade))
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val elements = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(listOf(first, tab), format = format))), metrics)
+            .elements.filterIsInstance<PositionedText>()
+        val paint = elements.single { it.background != null }
+        assertEquals(20f, paint.x, .001f)
+        assertEquals(24f, paint.background!!.width, .001f)
+        assertEquals(14f, paint.baseline - elements.first().baseline, .001f)
+    }
+
+    @Test
+    fun `a default tab that wraps before a manual break keeps the following text on its own line`() {
+        val narrow = PdfPage(150f, 160f, page.margins)
+        val first = PdfTextRun("M".repeat(20), style)
+        val format = PdfParagraphFormat(exactLineHeight = 14f, tabs = PdfTabSettings(defaultInterval = 24f))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        for (shade in listOf(null, PdfColor(219, 229, 241))) {
+            val tab = PdfTab(style.withBackground(shade))
+            val runs = listOf(first, tab, PdfTextRun("  ", style), PdfLineBreak(style), PdfTextRun("Next", style))
+            val texts = PageLayouter.layout(PdfDocument(narrow, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>()
+            val last = texts.single { it.text == "Next" }
+            assertEquals(20f, last.x, .001f)
+            assertEquals(28f, last.baseline - texts.first().baseline, .001f)
+            assertEquals(if (shade == null) 0 else 1, texts.count { it.background != null })
+        }
+    }
+
+    @Test
     fun `default leading tabs participate in centered and right aligned line width`() {
         val engine = PdfEngine()
         val mark = PdfTextRun("Body", style)
@@ -82,6 +159,24 @@ class PdfTabsTest {
                     assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `plain trailing default tabs retain their advances in right-aligned text`() {
+        val text = PdfTextRun("Sign here", style)
+        val format = PdfParagraphFormat(alignment = PdfAlignment.RIGHT, exactLineHeight = 14f,
+            tabs = PdfTabSettings(defaultInterval = 35.4f))
+        val metrics = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        fun position(runs: List<PdfInline>): PositionedText =
+            PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(runs, format = format))), metrics)
+                .elements.filterIsInstance<PositionedText>().first { it.text.isNotBlank() }
+        val oneTab = position(listOf(text, PdfTab(style)))
+        val twoTabs = position(listOf(text, PdfTab(style), PdfTab(style)))
+        assertEquals(35.4f, oneTab.x - twoTabs.x, .001f)
+        assertEquals(oneTab.baseline, twoTabs.baseline)
+        assertThrows(PdfRenderException::class.java) {
+            position(listOf(text, PdfTab(style.copy(underline = true))))
         }
     }
 

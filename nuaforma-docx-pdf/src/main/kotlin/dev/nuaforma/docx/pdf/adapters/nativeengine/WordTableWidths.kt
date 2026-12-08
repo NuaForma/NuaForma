@@ -93,12 +93,12 @@ internal object WordTableWidths {
             ?.let { measurement(it, reject) }?.takeIf { it > 5_000 }?.div(50f)
 
     /** Each saved cell or span must also agree with its percentage of the stored grid. */
-    fun matchesSavedPercentageGrid(rows: List<XmlElement>, widths: List<Float>): Boolean {
+    fun matchesSavedPercentageGrid(rows: List<XmlElement>, widths: List<Float>, allowTrailingGap: Boolean = false): Boolean {
         val tableWidth = widths.sum()
         return rows.isNotEmpty() && rows.all { row ->
-            if (row.child("tblPrEx") != null || row.child("trPr")?.elements()?.any {
-                    it.name.localPart in setOf("gridAfter", "gridBefore", "wAfter", "wBefore")
-                } == true) return@all false
+            if (row.child("tblPrEx") != null) return@all false
+            val trailing = WordTableOmittedGrid.savedPercentageTail(row.child("trPr"), widths, allowTrailingGap)
+                ?: return@all false
             var column = 0
             for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
                 val properties = cell.child("tcPr") ?: return@all false
@@ -113,7 +113,7 @@ internal object WordTableWidths {
                     return@all false
                 column += span
             }
-            column == widths.size
+            column == widths.size - trailing
         }
     }
 
@@ -207,7 +207,8 @@ internal object WordTableWidths {
         }
     }
 
-    fun matchesSavedTrailingOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+    fun matchesSavedTrailingOmissions(rows: List<XmlElement>, widths: List<Float>, allowCellBorders: Boolean = false,
+                                      allowVerticalContinuations: Boolean = false): Boolean {
         if (rows.size < 2 || widths.size < 2 || widths.last() !in .05f..6f) return false
         var omitted = false
         for ((index, row) in rows.withIndex()) {
@@ -224,9 +225,61 @@ internal object WordTableWidths {
                 omitted = true
                 1
             }
-            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = false)) return false
+            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = allowCellBorders,
+                    allowVerticalContinuations = allowVerticalContinuations)) return false
         }
         return omitted
+    }
+
+    fun matchesBorderedInteriorOmission(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 3 || widths.size < 2) return false
+        var omitted = false
+        var hasCellBorders = false
+        for ((index, row) in rows.withIndex()) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridBefore") != null || properties?.child("wBefore") != null || row.child("tblPrEx") != null)
+                return false
+            val count = properties?.child("gridAfter")
+            val width = properties?.child("wAfter")
+            val trailing = if (count == null && width == null) 0 else {
+                if (omitted || index == 0 || index == rows.lastIndex || count?.attribute(word, "val") != "1" ||
+                    width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.last()) return false
+                omitted = true
+                1
+            }
+            if (!matchesSpanningRow(row, widths, trailing, shorterFullSpan = false)) return false
+            hasCellBorders = hasCellBorders || row.elements().any { cell ->
+                cell.child("tcPr")?.child("tcBorders")?.elements()?.any { edge ->
+                    edge.attribute(word, "val") == "single"
+                } == true
+            }
+        }
+        return omitted && hasCellBorders
+    }
+
+    fun matchesLegacyBorderlessOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (widths.size != 3 || widths.last() !in .05f..6f) return false
+        var fullRows = 0
+        for (row in rows) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridBefore") != null || properties?.child("wBefore") != null || row.child("tblPrEx") != null)
+                return false
+            val count = properties?.child("gridAfter")
+            val width = properties?.child("wAfter")
+            val trailing = if (count == null && width == null) {
+                fullRows++
+                0
+            } else {
+                if (count?.attribute(word, "val") != "1" || width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.last()) return false
+                1
+            }
+            val cells = row.elements().filter { it.name == QName(word, "tc") }
+            if (cells.size != 2 || cells.first().child("tcPr")?.child("gridSpan") != null ||
+                !matchesSpanningRow(row, widths, trailing, shorterFullSpan = false, allowCellBorders = false)) return false
+        }
+        return fullRows in 1 until rows.size
     }
 
     fun matchesSavedLeadingOmission(rows: List<XmlElement>, widths: List<Float>): Boolean {
@@ -249,6 +302,28 @@ internal object WordTableWidths {
         }
     }
 
+    fun matchesLegacyAnchorLeadingOmissions(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (rows.size < 2 || widths.size < 2) return false
+        var omitted = false
+        for ((index, row) in rows.withIndex()) {
+            val properties = row.child("trPr")
+            if (properties?.child("gridAfter") != null || properties?.child("wAfter") != null) return false
+            val count = properties?.child("gridBefore")
+            val width = properties?.child("wBefore")
+            val leading = if (count == null && width == null) {
+                if (omitted) return false
+                0
+            } else {
+                if (index == 0 || count?.attribute(word, "val") != "1" || width?.attribute(word, "type") != "dxa" ||
+                    width.attribute(word, "w")?.toIntOrNull()?.div(20f) != widths.first()) return false
+                omitted = true
+                1
+            }
+            if (!matchesSpanningRow(row, widths, trailing = 0, shorterFullSpan = false, leading = leading)) return false
+        }
+        return omitted
+    }
+
     fun matchesExactSpanningGrid(rows: List<XmlElement>, widths: List<Float>, allowCellBorders: Boolean = false,
                                  allowVerticalContinuations: Boolean = false): Boolean =
         rows.isNotEmpty() && rows.all { row ->
@@ -258,6 +333,37 @@ internal object WordTableWidths {
                 allowVerticalContinuations = allowVerticalContinuations)
         }
 
+    fun centeredHeadingPhysicalWidths(rows: List<XmlElement>): List<Float>? {
+        val detail = rows.getOrNull(1) ?: return null
+        val widths = physicalRowWidths(detail, 2)?.map { it / 20f } ?: return null
+        return widths.takeIf { it.all { width -> width >= 1f } && matchesTwoColumnsWithFullHeading(rows, it) }
+    }
+
+    fun matchesTwoColumnsWithFullHeading(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (widths.size != 2 || rows.size < 2) return false
+        val firstCells = rows.first().elements().filter { it.name == QName(word, "tc") }
+        if (firstCells.singleOrNull()?.child("tcPr")?.child("gridSpan")?.attribute(word, "val") != "2") return false
+        return rows.drop(1).all { row -> row.elements().count { it.name == QName(word, "tc") } == 2 } &&
+            matchesExactSpanningGrid(rows, widths, allowCellBorders = true)
+    }
+
+    fun centeredSpanningPhysicalWidths(rows: List<XmlElement>, columns: Int): List<Float>? {
+        val firstCells = rows.firstOrNull()?.elements().orEmpty().filter { it.name == QName(word, "tc") }
+        val heading = firstCells.singleOrNull()?.child("tcPr")?.child("gridSpan")
+        if (heading?.attribute(word, "val")?.toIntOrNull() != columns) return null
+        // A complete physical row confirms each column independently of any merged or automatic cell.
+        val widths = rows.firstNotNullOfOrNull { row -> physicalRowWidths(row, columns)?.map { it / 20f } } ?: return null
+        return widths.takeIf { rows.all { row ->
+            row.child("tblPrEx") == null && row.child("trPr")?.elements().orEmpty().none {
+                it.name.localPart in setOf("gridBefore", "gridAfter", "wBefore", "wAfter")
+            } && row.elements().filter { it.name == QName(word, "tc") }.none { cell ->
+                val properties = cell.child("tcPr")
+                properties?.child("vMerge") != null && properties.child("gridSpan") != null
+            } && matchesSpanningRow(row, widths, 0, shorterFullSpan = false,
+                allowVerticalContinuations = true, allowAutomaticCells = true)
+        } }
+    }
+
     private fun matchesSpanningRow(
         row: XmlElement,
         widths: List<Float>,
@@ -266,6 +372,7 @@ internal object WordTableWidths {
         allowCellBorders: Boolean = true,
         leading: Int = 0,
         allowVerticalContinuations: Boolean = false,
+        allowAutomaticCells: Boolean = false,
     ): Boolean {
         var start = leading
         for (cell in row.elements().filter { it.name == QName(word, "tc") }) {
@@ -280,8 +387,12 @@ internal object WordTableWidths {
             if (end > widths.size - trailing) return false
             val preference = properties.child("tcW") ?: return false
             val points = preference.attribute(word, "w")?.toIntOrNull()?.div(20f) ?: return false
-            if (preference.attribute(word, "type") != "dxa") return false
             val gridWidth = widths.subList(start, end).sum()
+            if (allowAutomaticCells && span == 1 && preference.attribute(word, "type") == "auto" && points == 0f) {
+                start = end
+                continue
+            }
+            if (preference.attribute(word, "type") != "dxa") return false
             if (shorterFullSpan) {
                 if (span != widths.size || points >= gridWidth - .001f) return false
             } else if (kotlin.math.abs(points - gridWidth) >= .01f) return false

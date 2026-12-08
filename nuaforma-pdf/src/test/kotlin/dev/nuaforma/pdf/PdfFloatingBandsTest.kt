@@ -1,5 +1,10 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.BoxLayouter
+import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PositionedImage
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -55,6 +60,17 @@ class PdfFloatingBandsTest {
     }
 
     @Test
+    fun `fixed side frames fit painted text independently of their final leading and spacing`() {
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun frame(height: Float) = PdfTextBox(20f, 0f, 70f, height, listOf(p("Frame").copy(spaceAfter = 8f)),
+            padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")
+        assertEquals(18f, BoxLayouter.layout(frame(18f), page, 40f, measurer).contentHeight, .001f)
+        assertEquals(17.5f, BoxLayouter.layout(frame(17.5f), page, 40f, measurer).contentHeight, .001f)
+        val overflow = assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(frame(16.9f), page, 40f, measurer) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+    }
+
+    @Test
     fun `unwrapped header art stays below body text without reserving extra body space`() {
         val pixel = java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB)
         pixel.setRGB(0, 0, java.awt.Color(16, 112, 176).rgb)
@@ -69,6 +85,53 @@ class PdfFloatingBandsTest {
             } }
             assertTrue(ink > 20, "Body glyphs must remain visible over unwrapped page-band art")
         }
+    }
+
+    @Test
+    fun `a top and bottom header picture reserves its trailing clearance and the empty anchor line`() {
+        val anchor = image(42f).copy(anchor = PdfBoxAnchor.PARAGRAPH,
+            distances = PdfMargins(0f, 0f, 3f, 0f))
+        val baselines = listOf(PdfImageWrap.NONE, PdfImageWrap.TOP_BOTTOM).map { wrap ->
+            val header = PdfPageBand(8f, 100f, listOf(p(" ").copy(anchoredImages = listOf(anchor.copy(wrap = wrap)))))
+                .withContentReservation()
+            val document = PdfDocument(page, listOf(p("Body")), PdfFlow(header))
+            var baseline = 0f
+            Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun writeString(text: String, positions: List<org.apache.pdfbox.text.TextPosition>) {
+                        if (text == "Body") baseline = positions.first().yDirAdj
+                    }
+                }.getText(pdf)
+            }
+            assertTrue(baseline > 0f)
+            baseline
+        }
+        assertEquals(39f, baselines[1] - baselines[0], .001f)
+    }
+
+    @Test
+    fun `a full-width fixed header frame reserves its clearance and the empty anchor line`() {
+        val cases = listOf(PdfBoxWrap.NONE to null, PdfBoxWrap.BOTH to null, PdfBoxWrap.BOTH to PdfTextBoxAutoFit.HEIGHT)
+        val positions = cases.map { (wrap, autoFit) ->
+            val frame = PdfTextBox(20f, 18f, 200f, 20f, listOf(p("Frame")), PdfBoxAnchor.PAGE,
+                padding = PdfMargins(2f, 2f, 2f, 2f), wrap = wrap)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND))
+                .withAutoFit(autoFit)
+                .let { if (wrap == PdfBoxWrap.NONE) it else it.withWrapPadding(PdfMargins(0f, 0f, 1f, 0f)) }
+            val header = PdfPageBand(8f, 100f, listOf(frame, p(" "))).withContentReservation()
+            val found = mutableMapOf<String, Float>()
+            Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(p("Body")), PdfFlow(header)), FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun writeString(text: String, positions: List<org.apache.pdfbox.text.TextPosition>) {
+                        if (text in setOf("Frame", "Body")) found[text] = positions.first().yDirAdj
+                    }
+                }.getText(pdf)
+            }
+            found
+        }
+        assertEquals(positions[0].getValue("Frame"), positions[1].getValue("Frame"), .001f)
+        assertEquals(13f, positions[1].getValue("Body") - positions[0].getValue("Body"), .001f)
+        assertEquals(11.001f, positions[2].getValue("Body") - positions[0].getValue("Body"), .002f)
     }
 
     @Test
@@ -88,6 +151,27 @@ class PdfFloatingBandsTest {
         }
         assertEquals(2, baselines.size)
         assertEquals(baselines[0], baselines[1], .001f)
+    }
+
+    @Test
+    fun `an isolated square wrapped footer picture reserves the trailing blank paragraph below the image`() {
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val anchor = PdfAnchoredImage(PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 200f, 12f),
+            20f, 20f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.BOTH).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+        fun footer(picture: PdfAnchoredImage, tail: PdfParagraph = p(" ").copy(spaceAfter = 3f)): PdfPageBand =
+            PdfPageBand(8f, 100f, listOf(p(" ").copy(anchoredImages = listOf(picture)), tail)).withContentReservation()
+
+        for (offset in listOf(20f, 42f)) {
+            val (elements, height) = FlowLayouter.bandContent(footer(anchor.copy(top = offset)), page, 1, 1, 1, measurer, footer = true)
+            assertEquals(offset + 29f, height, .001f)
+            assertEquals(183f, elements.filterIsInstance<PositionedImage>().single().top, .001f)
+        }
+        assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.bandContent(footer(anchor, p("Printed footer")), page, 1, 1, 1, measurer, footer = true)
+        }
+        assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.bandContent(footer(anchor.copy(left = 21f)), page, 1, 1, 1, measurer, footer = true)
+        }
     }
 
 }

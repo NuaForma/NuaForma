@@ -25,7 +25,8 @@ class NativeScalingBreakTest {
             support.rejectChanged("/scaling-breaks/scaling/a4/source.docx", "word/document.xml", "w") {
                 it.replaceFirst("<w:w w:val=\"50\"/>", bad)
             }
-        for (bad in listOf("w:type=\"column\"", "w:type=\"invalid\"", "type=\"page\"", "w:type=\"page\" w:clear=\"all\""))
+        for (bad in listOf("w:type=\"invalid\"", "type=\"page\"", "w:type=\"page\" w:clear=\"all\"",
+            "w:type=\"column\" w:clear=\"all\""))
             support.rejectChanged("/scaling-breaks/middle/a4/source.docx", "word/document.xml", "br") {
                 it.replaceFirst("w:type=\"page\"", bad)
             }

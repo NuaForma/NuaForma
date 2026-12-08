@@ -1,5 +1,11 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.PositionedVector
+import dev.nuaforma.pdf.internal.TableLayouter
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -31,6 +37,102 @@ class PdfNumberingTest {
         assertEquals(listOf("1.","a)","i)","ii)","2.","a)","iii)"),resolve(levels,listOf(0,1,2,2,0,1,2)))
         val custom= listOf(rule("%1"),rule("%2"),rule("%3",restart=0))
         assertEquals(listOf("1","1","1","2","2","2","1","1"),resolve(custom,listOf(0,1,2,1,2,0,1,2)))
+    }
+
+    @Test
+    fun `an unnumbered level retains literal punctuation and restarts its descendants`() {
+        val levels = listOf(rule("%1."), rule("", PdfNumberFormat.NONE), rule("%1.%2.%3."))
+        val steps = listOf(0, 1, 2, 1, 2, 0)
+        assertEquals(listOf("1.", "", "1..1.", "", "1..1.", "2."), resolve(levels, steps))
+        val literal = levels.toMutableList().apply { set(1, rule("(%2)", PdfNumberFormat.NONE)) }
+        assertEquals(listOf("1.", "()", "1..1.", "()", "1..1.", "2."), resolve(literal, steps))
+    }
+
+    @Test
+    fun `an empty marker reserves its suffix without adding printed text`() {
+        val style = PdfTextStyle("regular", 10f)
+        val label = PdfListLabel(PdfListValue("list", 0, null, ""), style, tabStop = 36f)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), 0f, 0f,
+            PdfParagraphFormat(leftIndent = 36f, firstLineIndent = -12f, exactLineHeight = 16f), label)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `an outline marker paints at the baseline and keeps its list advance`() {
+        val style = PdfTextStyle("regular", 12f)
+        val ink = PdfRectangleRun(5.8125f, 7.3125f, PdfBorder(.1875f, PdfColor(0, 0, 0)),
+            PdfMargins(0f, .6914f, .09375f, .6973f))
+        val label = PdfListLabel(PdfListValue("list", 0, null, "\uF0FF"), style,
+            suffix = PdfListSuffix.NOTHING, markerOutline = ink)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 16f), label)
+        val measurer = TextMeasurer { text, _ ->
+            assertFalse('\uF0FF' in text)
+            TextMetrics(text.length * 5f, 9f, 3f)
+        }
+        val line = FlowLayouter.paragraph(paragraph, 140f, measurer).lines.single()
+        val marker = line.filterIsInstance<PositionedVector>().single()
+        val body = line.filterIsInstance<PositionedText>().single()
+        assertEquals(ink.advanceWidth, body.x - marker.x, .001f)
+        assertEquals(body.baseline, marker.top + ink.advanceHeight, .001f)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `legacy cell list tabs split an initial word at the saved stop and continue at the left indent`() {
+        val style = PdfTextStyle("regular", 10f)
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun paragraph(stop: Float, text: String = "Western A") = PdfParagraph(listOf(PdfTextRun(text, style)),
+            format = PdfParagraphFormat(exactLineHeight = 14f, firstLineIndent = -25f),
+            listLabel = PdfListLabel(PdfListValue("list", 0, 1, "(1)"), style, tabStop = stop, ignoreIndentTab = true))
+        fun measure(stop: Float, text: String = "Western A") = FlowLayouter.paragraph(paragraph(stop, text),
+            70f, measurer, permitMarginOverflow = true, fixedBodyCell = true).lines.map { line ->
+            line.filterIsInstance<PositionedText>()
+        }
+        val near = measure(60f)
+        assertEquals(listOf("(1)", "We"), near[0].map { it.text })
+        assertEquals(listOf("stern", " ", "A"), near[1].map { it.text })
+        assertEquals(60f, near[0][1].x)
+        assertEquals(0f, near[1][0].x)
+
+        val beyond = measure(115f)
+        assertEquals(listOf("(1)", "W"), beyond[0].map { it.text })
+        assertEquals("estern A", beyond[1].joinToString("") { it.text })
+        assertEquals(115f, beyond[0][1].x)
+        assertTrue(beyond[0][1].checkHorizontalInk)
+        assertEquals(listOf("(1)", "W"), measure(115f, "W").single().map { it.text })
+        val error = assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.paragraph(paragraph(115f), 70f, measurer, permitMarginOverflow = true)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+
+        val side = PdfTableCell(listOf(PdfParagraph(listOf(PdfTextRun("Side", style)),
+            format = PdfParagraphFormat(exactLineHeight = 14f))))
+        val merged = PdfTableCell(listOf(paragraph(115f)), rowSpan = 2)
+        val mergedGrid = PdfTable(listOf(70f, 130f), listOf(PdfTableRow(listOf(merged, side)), PdfTableRow(listOf(side))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val mergedLayout = TableLayouter.measure(mergedGrid, measurer, 200f)
+        val mergedTexts = mergedLayout.rowCells(0).first().pieces.first().elements.filterIsInstance<PositionedText>()
+        assertEquals(listOf("(1)", "W"), mergedTexts.map { it.text })
+        assertEquals(115f, mergedTexts[1].x)
+
+        val source = paragraph(115f, "W")
+        val cell = PdfTableCell(listOf(source.copy(format = source.format.copy(firstLineIndent = -18f))))
+        val table = PdfTable(listOf(70f), listOf(PdfTableRow(listOf(cell))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val narrowPage = PdfPage(135f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        val physical = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(PdfDocument(narrowPage, listOf(table), PdfFlow()), FoundationLetter.fonts())
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, physical.code)
+        assertTrue(physical.message.orEmpty().contains("physical page"), physical.message)
     }
 
     @Test fun `letter rollover matches Word repeated letters rather than spreadsheet column names`() {

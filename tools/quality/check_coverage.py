@@ -10,6 +10,11 @@ MODULES = (
     "nuaforma-docx-pdf", "nuaforma-pdf", "nuaforma-server", "nuaforma-playground",
 )
 NATIVE_DOCX_READER = "dev/nuaforma/docx/pdf/adapters/nativeengine/NativeDocxReader"
+PDF_PAGE_LAYOUTER = "dev/nuaforma/pdf/internal/PageLayouter"
+REQUIRED_METHODS = {
+    NATIVE_DOCX_READER: "readDocument",
+    PDF_PAGE_LAYOUTER: "layout",
+}
 
 
 def validate(root):
@@ -34,11 +39,15 @@ def validate(root):
     }
     if classes.keys() - all_production:
         raise ValueError("Coverage contains non-production classes")
-    if NATIVE_DOCX_READER in all_production:
-        reader = classes.get(NATIVE_DOCX_READER)
-        reader_lines = reader.find("counter[@type='LINE']") if reader is not None else None
-        if reader_lines is None or int(reader_lines.get("covered", "0")) == 0:
-            raise ValueError("No coverage recorded for NativeDocxReader; check JaCoCo instrumentation")
+    for class_name, method in REQUIRED_METHODS.items():
+        if class_name not in all_production:
+            continue
+        entry = classes.get(class_name)
+        path = f"method[@name='{method}']/counter[@type='LINE']"
+        lines = entry.find(path) if entry is not None else None
+        if lines is None or int(lines.get("covered", "0")) == 0:
+            raise ValueError(f"No coverage recorded for {class_name.rsplit('/', 1)[-1]}.{method}; "
+                             "check JaCoCo instrumentation")
     counters = {node.attrib["type"]: node.attrib for node in report.findall("counter")}
     if int(counters.get("LINE", {}).get("covered", "0")) <= 0:
         raise ValueError("No covered production lines were recorded")

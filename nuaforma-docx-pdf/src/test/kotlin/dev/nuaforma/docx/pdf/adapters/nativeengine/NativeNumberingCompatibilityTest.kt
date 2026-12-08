@@ -1,8 +1,10 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -74,16 +76,48 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
-    fun `known unused none and legacy definitions stay inert but active unsupported geometry and malformed metadata fail`() {
-        for (definition in listOf(level(0, "none", ""), level(0, extra = "<w:legacy w:legacy=\"1\" w:legacySpace=\"0\" w:legacyIndent=\"283\"/>"))) {
+    fun `unnumbered levels are allowed while active legacy geometry and malformed metadata fail`() {
+        val noMarker = level(0, "none", "")
+        val legacyGeometry = level(0, extra = "<w:legacy w:legacy=\"1\" w:legacySpace=\"0\" w:legacyIndent=\"283\"/>")
+        for (definition in listOf(noMarker, legacyGeometry)) {
             val extra = "<w:abstractNum w:abstractNumId=\"9\">$definition</w:abstractNum><w:num w:numId=\"9\"><w:abstractNumId w:val=\"9\"/></w:num>"
             val p = body(paragraph())
             assertEquals("1.", NativeDocxNumbering(root(extra), p) { emptyList() }.entry(p.elements().single())!!.value.text)
-            assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra), body(paragraph(9))) { emptyList() } }
+            val active = body(paragraph(9))
+            if (definition == noMarker) {
+                assertEquals("", NativeDocxNumbering(root(extra), active) { emptyList() }.entry(active.elements().single())!!.value.text)
+            } else {
+                assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra), active) { emptyList() } }
+            }
             assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(extra.replace("<w:lvl ", "<w:lvl unexpected=\"1\" ")), p) { emptyList() } }
         }
         val bad = level(0, "unknown", "%1")
         assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root("<w:abstractNum w:abstractNumId=\"9\">$bad</w:abstractNum>"), body(paragraph())) { emptyList() } }
+    }
+
+    @Test
+    fun `number references use their list scope and never fabricate missing or unnumbered targets`() {
+        val levels = level(0) + level(1, pattern = "%2.")
+        val body = body(paragraph() + paragraph(depth = 1) + paragraph(depth = 1) + "<w:p/>" + paragraph(id = 2))
+        val (heading, first, second, plain, otherList) = body.elements()
+        val secondList = """<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>"""
+        val numbering = NativeDocxNumbering(root(extra = secondList, first = levels), body, capturePositions = true) { emptyList() }
+        val full = NativeDocxFields.ReferenceNumber.FULL
+        val relative = NativeDocxFields.ReferenceNumber.RELATIVE
+        assertEquals("1.2", numbering.referenceNumber(first, second, full))
+        assertEquals("2", numbering.referenceNumber(first, second, relative))
+        assertEquals("1.2", numbering.referenceNumber(plain, second, relative))
+        assertEquals("1.2", numbering.referenceNumber(otherList, second, relative))
+        assertEquals("1", numbering.referenceNumber(second, heading, relative))
+        assertEquals("0", numbering.referenceNumber(second, plain, full))
+
+        val none = body(paragraph())
+        val owned = NativeDocxNumbering(root(first = level(0, "none", "")), none, capturePositions = true) { emptyList() }
+        assertEquals("0", numbering.referenceNumber(plain, none.elements().single(), full))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            owned.referenceNumber(plain, none.elements().single(), full)
+        }
+        assertEquals("Paragraph-number reference to an unnumbered list level is not qualified", failure.message)
     }
 
     @Test
@@ -100,6 +134,30 @@ class NativeNumberingCompatibilityTest {
         assertEquals("\u007f", label("Arial"))
         assertEquals("\u007f", label("Times New Roman", """w:asciiTheme="minorHAnsi""""))
         assertEquals("\uf0ff", label("Symbol", pattern = "&#61695;"))
+    }
+
+    @Test
+    fun `Symbol bullet size follows the paragraph mark unless numbering supplies its own size`() {
+        for ((size, expected) in listOf("" to 14f, """<w:sz w:val="26"/>""" to 13f)) {
+            val parts = PdfFixture.parts()
+            parts["word/numbering.xml"] = """<w:numbering xmlns:w="$word"><w:abstractNum w:abstractNumId="0">
+                ${level(0, "bullet", "&#61623;", """<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>$size</w:rPr>""")}
+                </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>""".toByteArray()
+            parts["word/_rels/document.xml.rels"] = parts.getValue("word/_rels/document.xml.rels").decodeToString()
+                .replace("</Relationships>", """<Relationship Id="numbering" Target="numbering.xml"
+                    Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"/></Relationships>""").toByteArray()
+            parts["[Content_Types].xml"] = parts.getValue("[Content_Types].xml").decodeToString()
+                .replace("</Types>", """<Override PartName="/word/numbering.xml"
+                    ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>""").toByteArray()
+            val item = paragraph().replace("</w:pPr>", """<w:rPr><w:sz w:val="28"/></w:rPr></w:pPr>""")
+                .replace("<w:r><w:t>", """<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>""")
+            parts["word/document.xml"] = parts.getValue("word/document.xml").decodeToString()
+                .replace(Regex("<w:p>.*?</w:p>")) { item }.toByteArray()
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            val label = requireNotNull((model.blocks.single() as PdfParagraph).listLabel)
+            assertEquals(expected, label.style.size)
+            assertNull(label.markerOutline)
+        }
     }
 
     @Test

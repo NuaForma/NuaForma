@@ -54,6 +54,10 @@ DOCX tests include the unmodified Libre Barcode 39 font under SIL Open Font Lice
 
 Optional local scan verification uses ZXing-C++ 3.1.1, Apache-2.0 licensed, through its Python wheel with no additional runtime requirements declared. This tool is not a Gradle, CI or production dependency. The reviewed [upstream license](https://github.com/zxing-cpp/zxing-cpp/blob/v3.1.1/LICENSE) and [release](https://github.com/zxing-cpp/zxing-cpp/releases/tag/v3.1.1) belong to that tool, not to the font. The independently published wheel is checksum-verified before local installation into ignored QA storage.
 
+## German hyphenation patterns
+
+The shared PDF engine includes the German reformed-spelling TeX patterns, version 2024-02-28, from [the pinned tex-hyphen revision](https://github.com/hyphenation/tex-hyphen/tree/5684c0f51c0b81133db2efbe60a408b4155a3ff5). The [unmodified resource](nuaforma-pdf/src/main/resources/hyphenation/hyph-de-1996.tex) contains its complete MIT license and original copyright. SHA-256 is `374ad1ce3263f8a2791ec070ef9b516c532dae64456f3fb656e617e8ae53a9d3`. The library loads this bundled data on demand and adds no Java dependency.
+
 ## Bundled native PDF runtime
 
 The Apache-2.0 [CycloneDX Gradle plugin 3.5.1](https://github.com/CycloneDX/cyclonedx-gradle-plugin/tree/cyclonedx-gradle-plugin-3.5.1) and its schema-validation dependencies are build-only tools. They are not included on NuaForma's production classpath or in the service/Playground runtime. The generated inventory is not a relicensing of the components it describes; original runtime notices/source obligations remain separate.

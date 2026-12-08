@@ -24,7 +24,7 @@ The independent image probe uses a 14-point floor with an 8-point and a 40-point
 
 ## Note restart boundary
 
-The existing one-paginated-section limit remains. Within that section, `numRestart="eachSect"` has the same numbering sequence as `continuous`, including when physical pages change. It does not restart on each page. Active notes spanning multiple source sections and `eachPage` remain explicit failures. This is not general section-dependent note pagination. Both footnotes and endnotes retain the existing placement, content and resource limits.
+Footnotes normally continue numbering across pages and sections. An explicit section `numRestart="eachSect"` restarts numbering at the document's starting value, as shown by Word exports with multiple paginated sections. A document-level `eachSect` setting alone retains continuous numbering for those saved sections. Each-page restarts and different starting values or formats across sections remain outside the qualified profile. Endnotes still require one paginated section. All existing placement, content and resource limits apply.
 
 ## Independent evidence and reproduction
 
@@ -42,3 +42,17 @@ The independent 250-document local corpus is a compatibility probe, not a Word v
 ## Hebrew numeral lists in right-to-left paragraphs
 
 The shared PDF renderer supports ordinary right-aligned body paragraphs with a hanging tab and a Hebrew numeral marker or decimal marker. `hebrew1` uses Hebrew numerals from 1 through 299, including the conventional forms for 15 and 16. The marker is placed from the right and its terminal parenthesis mirrors without changing the saved list value. The paragraph text follows its existing explicit Hebrew font and direction requirements. Signed margin overhangs, mixed-script marker patterns, and the active `hebrew2` and `chosung` formats remain outside this profile.
+
+## Legacy list stops near a cell edge
+
+For an ordinary fixed body cell with the legacy ignore-indent setting, an
+explicit list stop positions the first part of the word. If the remaining
+space holds fewer characters than the word, the rest continues at the cell's
+paragraph indent. Word places one initial character at the stop even when it
+falls past the cell edge. This placement still obeys the physical page bounds.
+
+Nine Word controls cover a stop inside the right edge, stops beyond the edge,
+one-letter and multi-letter words, a hanging marker, a vertically merged cell,
+and the same inputs with the legacy behavior inactive. The initial text and marker positions agree
+within 0.05 points. Line spacing differs in some controls with the existing
+fonts and table spacing policies.

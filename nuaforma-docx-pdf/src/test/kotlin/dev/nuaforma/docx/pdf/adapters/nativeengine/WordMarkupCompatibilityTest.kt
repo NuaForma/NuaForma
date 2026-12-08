@@ -75,8 +75,20 @@ class WordMarkupCompatibilityTest {
             assertThrows(NativeDocxReadException::class.java) { normalize(root(wrapper(leaf))) }
         }
         for (bad in listOf("""<vendor:typoFeatureVersion val="2"/>""", """<vendor:typoFeatureVersion val="1"><w:p/></vendor:typoFeatureVersion>""",
-            """<vendor:typoFeatureVersion w:val="1"/>""", """<vendor:unknown val="1"/>""")) {
+            """<vendor:typoFeatureVersion w:val="1"/>""", """<vendor:unknown val="1"/>""",
+            """<vendor:typoFeatureVersion val="1">unexpected</vendor:typoFeatureVersion>""",
+            """<vendor:typoFeatureVersion val="1"/><vendor:typoFeatureVersion val="0"/>""",
+            """<vendor:typoFeatureVersion val="1" extra="1"/>""")) {
             assertThrows(NativeDocxReadException::class.java) { normalize(settings(wrapper(bad))) }
+        }
+        val matched = wrapper("""<vendor:typoFeatureVersion val="1"/>""")
+        for (invalid in listOf(
+            matched.replace("Requires=\"vendor\"", "Requires=\"vendor w\""),
+            matched.replace(namespace, "urn:other"),
+            matched.replace("</mc:AlternateContent>", """<mc:Choice Requires="vendor"/></mc:AlternateContent>"""),
+            "<w:compat>$matched</w:compat>",
+        )) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(settings(invalid)) }
         }
     }
 

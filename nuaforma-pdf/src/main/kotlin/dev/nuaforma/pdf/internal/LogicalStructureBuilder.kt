@@ -38,7 +38,8 @@ internal object LogicalStructureBuilder {
             add(PdfSemanticNode(semantic.id, semantic.role, parent, semantic.level, text = text))
             semantic.captionTargetId?.let { captions[semantic.id] = it }
             p.endDestinations.forEach { aliases[it.name] = semantic.id }
-            p.listLabel?.let { span(semanticChildId(semantic.id, "label"), PdfSemanticRole.LABEL, semantic.id, it.value.text) }
+            p.listLabel?.takeIf { it.value.text.isNotEmpty() }
+                ?.let { span(semanticChildId(semantic.id, "label"), PdfSemanticRole.LABEL, semantic.id, it.value.text) }
             for ((index, run) in p.runs.withIndex()) when (run) {
                 is PdfTextRun -> {
                     val contentOwner = run.semantics?.id ?: semantic.id
@@ -156,7 +157,8 @@ internal object LogicalStructureBuilder {
 
     fun paragraphText(p: PdfParagraph, includeNoteCalls: Boolean = true, includeObjects: Boolean = true): String? {
         if (p.runs.any { it is PdfPageField }) return null
-        val label = p.listLabel?.let { it.value.text + if (it.suffix == PdfListSuffix.NOTHING) "" else if (it.suffix == PdfListSuffix.TAB) "\t" else " " }.orEmpty()
+        val label = p.listLabel?.takeIf { it.value.text.isNotEmpty() }
+            ?.let { it.value.text + if (it.suffix == PdfListSuffix.NOTHING) "" else if (it.suffix == PdfListSuffix.TAB) "\t" else " " }.orEmpty()
         return label + p.runs.joinToString("") { run ->
             when (run) {
                 is PdfTextRun -> if (!includeNoteCalls && run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) "" else run.text

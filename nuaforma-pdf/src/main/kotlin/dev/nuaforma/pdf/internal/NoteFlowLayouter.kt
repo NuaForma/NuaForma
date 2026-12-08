@@ -7,7 +7,8 @@ internal object NoteFlowLayouter {
     private data class Work(val block: PdfBlock?, val startNotes: PdfNoteSeparator? = null)
     private data class BlankImageWrap(val left: Float, val top: Float, val bottom: Float)
 
-    fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl): List<PageLayout> {
+    fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl,
+               nominalBottom: Float = document.page.height - document.page.margins.bottom): List<PageLayout> {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val physicalBottom = page.height - page.margins.bottom
@@ -28,7 +29,11 @@ internal object NoteFlowLayouter {
         document.blocks.forEachIndexed { n, b -> if (b is PdfParagraph) neighbors[b] = (document.blocks.getOrNull(n - 1) as? PdfParagraph) to (document.blocks.getOrNull(n + 1) as? PdfParagraph) }
         document.notes.forEach { index(it.paragraphs) }
 
-        fun paragraph(p: PdfParagraph) = measured.getOrPut(p) { FlowLayouter.paragraph(p.copy(anchoredImages = emptyList()), width, measurer, previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p) }
+        fun paragraph(p: PdfParagraph) = measured.getOrPut(p) {
+            val runs = if (p.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)) p.runs.drop(1) else p.runs
+            FlowLayouter.paragraph(p.copy(runs = runs, anchoredImages = emptyList()), width, measurer,
+                previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p)
+        }
 
         fun closePage() {
             if (!closed) {
@@ -97,13 +102,18 @@ internal object NoteFlowLayouter {
                     if (block.runs.filterIsInstance<PdfPageBreak>().any { it.destinations.isNotEmpty() })
                         unsupported("Bookmark destinations at page breaks with notes are not qualified")
                     val wrappedImages = block.anchoredImages.filter { it.wrap != PdfImageWrap.NONE }
-                    if (block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
+                    val leadingPageBreak = block.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)
+                    if (leadingPageBreak && endnotes != null) unsupported("Explicit page breaks inside notes are not qualified")
+                    if (leadingPageBreak || block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)
                     if (p.breakAfter.isNotEmpty() && (block.format.keepWithNext || block.format.keepLines))
                         unsupported("Inline page breaks with paragraph keep rules are not qualified")
                     if (endnotes != null && p.breakAfter.isNotEmpty()) unsupported("Explicit page breaks inside notes are not qualified")
-                    val forcedStart = block.format.pageBreakBefore || explicitlyStartedPage == pages.lastIndex
+                    val forcedStart = block.format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                     var before = ParagraphSpacing.before(block, after, bodyItems == 0, forcedStart)
+                    if (endnotes == null && notes.bodyBottom == physicalBottom && !notes.hasPending && blankImageWrap == null &&
+                        ParagraphSpacing.finalTableMarkFits(bodyBlocks, blockIndex, top + before + p.height(),
+                            physicalBottom, nominalBottom)) continue
                     if (block.format.keepWithNext && blockIndex >= protectedThrough) {
                         val groupBlocks = if (blockIndex < document.blocks.size) document.blocks else bodyBlocks
                         val group = ParagraphKeeps.measure(groupBlocks, blockIndex,
@@ -193,7 +203,7 @@ internal object NoteFlowLayouter {
                 }
                 is PdfTable -> {
                     if (block.requiresWholeNestedRow()) unsupported("Splittable rows with nested tables and notes are not qualified")
-                    val offset = block.textRelativeTopOffset
+                    val offset = block.anchoredTopOffset
                     if (offset != null && !block.reserveAnchoredTableSpace) unsupported("Floating tables with notes are not qualified")
                     val table = TableLayouter.measure(block, measurer, width)
                     TableLayouter.checkWidth(table.table, width, page.margins.left, page.width - page.margins.left)

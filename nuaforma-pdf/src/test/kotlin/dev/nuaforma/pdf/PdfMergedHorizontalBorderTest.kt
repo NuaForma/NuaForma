@@ -5,6 +5,7 @@ import dev.nuaforma.pdf.internal.TableLayouter
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,12 +15,14 @@ class PdfMergedHorizontalBorderTest {
     private val black = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)), 2L)
     private val blue = PdfEdgeStroke(PdfBorder(.5f, PdfColor(32, 88, 170)), 1L)
 
-    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null): PdfTable {
+    private fun table(top: PdfEdgeStroke = blue, side: PdfEdgeStroke? = null,
+        preferredWidth: Float? = null, finalBottom: PdfEdgeStroke? = null): PdfTable {
         val paragraph = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
             format = PdfParagraphFormat(exactLineHeight = 14f))
         val merged = PdfTableCell(listOf(paragraph), columnSpan = 2, borders = PdfCellBorders(bottom = black, left = side))
-        val flat = PdfTableCell(listOf(paragraph), borders = PdfCellBorders(top = top))
-        return PdfTable(listOf(80f, 60f), listOf(PdfTableRow(listOf(merged)), PdfTableRow(listOf(flat, flat))), border = null)
+        val flat = PdfTableCell(listOf(paragraph), borders = PdfCellBorders(top = top, bottom = finalBottom))
+        return PdfTable(listOf(80f, 60f), listOf(PdfTableRow(listOf(merged)), PdfTableRow(listOf(flat, flat))),
+            border = null, preferredWidth = preferredWidth?.let(PdfPreferredWidth::points))
     }
 
     @Test
@@ -83,5 +86,59 @@ class PdfMergedHorizontalBorderTest {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT,
                 assertThrows(PdfRenderException::class.java) { TableLayouter.measure(source, measure, 200f) }.code)
         }
+    }
+
+    @Test
+    fun `fixed matching widths reserve the winning border at a horizontal span`() {
+        val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f), measure, 200f)
+        assertEquals(listOf(0f, .5f), measured.topInsets)
+        assertTrue(TableLayouter.canFragmentRow(measured, 0))
+        assertEquals(.5f, measured.fragmentClosing(0))
+        assertFalse(TableLayouter.canContinueBetweenRows(measured, 1))
+        assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(top = thick, preferredWidth = 135f), measure, 200f)
+        }
+    }
+
+    @Test
+    fun `a narrow unused slot in a fixed grid leaves the preceding cell outline visible`() {
+        val content = PdfParagraph(listOf(PdfTextRun("Cell", PdfTextStyle("regular", 10f))),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val light = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val heavy = PdfEdgeStroke(PdfBorder(3f, blue.border.color), 2L)
+        val full = PdfTableRow(listOf(PdfTableCell(listOf(content), columnSpan = 2,
+            borders = PdfCellBorders(heavy, light, heavy, light))))
+        val shorter = PdfTableRow(listOf(PdfTableCell(listOf(content),
+            borders = PdfCellBorders(light, light, light, light)))).withOmittedColumns(0, 1)
+        fun source(slot: Float) = PdfTable(listOf(80f, slot), listOf(full, shorter), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(80f + slot))
+
+        val layout = TableLayouter.measure(source(1.75f), measure, 200f)
+        val elements = mutableListOf<dev.nuaforma.pdf.internal.PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 0f, 0f, elements)
+        val vertical = elements.filterIsInstance<PositionedTableBorder>().filterNot { it.horizontal }
+        assertTrue(vertical.any { it.x == 81.75f && it.top == 0f })
+        assertTrue(vertical.any { it.x == 80f && it.top == layout.offsets[1] })
+        assertFalse(vertical.any { it.x == 81.75f && it.top >= layout.offsets[1] })
+        assertThrows(PdfRenderException::class.java) { TableLayouter.measure(source(3f), measure, 200f) }
+
+        val paginated = PdfTable(listOf(80f, 1.75f), listOf(full, full, shorter), border = null, repeatedHeaderRows = 1,
+            preferredWidth = PdfPreferredWidth.points(81.75f), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+        val measured = TableLayouter.measure(paginated, measure, 160f)
+        val firstTwo = measured.offsets[2] + measured.closing
+        val page = PdfPage(180f, firstTwo + 21f, PdfMargins(10f, 10f, 10f, 10f))
+        val pages = dev.nuaforma.pdf.internal.FlowLayouter.layout(PdfDocument(page, listOf(paginated), PdfFlow()), measure)
+        assertEquals(2, pages.size)
+        assertEquals(listOf(2, 2), pages.map { sheet -> sheet.elements.count { it is dev.nuaforma.pdf.internal.PositionedText } })
+    }
+
+    @Test
+    fun `whole rows with fitted horizontal rules can close with their own colors`() {
+        val thick = PdfEdgeStroke(PdfBorder(1f, blue.border.color), 1L)
+        val measured = TableLayouter.measure(table(top = thick, preferredWidth = 140f, finalBottom = black),
+            measure, 200f)
+        assertTrue(TableLayouter.canContinueBetweenRows(measured, 1))
+        assertFalse(TableLayouter.canContinueBetweenRows(measured, 0))
     }
 }

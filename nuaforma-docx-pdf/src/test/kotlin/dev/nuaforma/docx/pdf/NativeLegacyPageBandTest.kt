@@ -14,6 +14,7 @@ import dev.nuaforma.pdf.PdfTab
 import dev.nuaforma.pdf.PdfTabAlignment
 import dev.nuaforma.pdf.PdfTabStop
 import dev.nuaforma.pdf.PdfTable
+import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -131,6 +132,71 @@ class NativeLegacyPageBandTest {
         assertThrows(NativeDocxReadException::class.java) { paragraphs(source(21600, tab), "header") }
         assertThrows(NativeDocxReadException::class.java) {
             paragraphs(source(10800, "<w:r><w:t>Visible overlap</w:t></w:r>"), "header")
+        }
+    }
+
+    @Test
+    fun `visual RTL band tables reverse cells and retain the two outer pictures`() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/own-engine-anchored-images/left/source.docx"))
+            .use { PdfFixture.unzip(it.readBytes()) }
+        val body = fixture.getValue("word/document.xml").decodeToString()
+        val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(body)).value
+            .replace("""behindDoc="0"""", """behindDoc="1"""")
+            .replace("""relativeFrom="margin"""", """relativeFrom="column"""")
+            .replace("1219200", "406400")
+            .replace(Regex("<wp:wrapSquare[^>]*/>"), "<wp:wrapNone/>")
+        val second = drawing.replace("""id="1"""", """id="2"""")
+            .replace("""relativeHeight="0"""", """relativeHeight="1"""")
+        val imagePart = fixture.keys.single { it.startsWith("word/media/") }
+        fun source(compose: (String) -> String = { it }): Map<String, ByteArray> {
+            fun cell(width: Int, label: String, image: String = "") = """
+                <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/></w:tcPr>
+                $image<w:p><w:r><w:t>$label</w:t></w:r></w:p></w:tc>""".trimIndent()
+            val first = cell(1600, "Logical first", "<w:p><w:r>$drawing</w:r></w:p>")
+            val middle = cell(4800, "Middle")
+            val last = cell(1200, "Logical last", "<w:p><w:r>$second</w:r></w:p>")
+            val table = """
+                <w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="7600" w:type="dxa"/><w:jc w:val="center"/>
+                <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/>
+                <w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>
+                <w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>
+                <w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="4800"/><w:gridCol w:w="1200"/></w:tblGrid>
+                <w:tr>$first$middle$last</w:tr></w:tbl>""".trimIndent()
+            val parts = band("header", compose(table))
+            parts[imagePart] = fixture.getValue(imagePart)
+            val types = "[Content_Types].xml"
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
+                """<Default Extension="png" ContentType="image/png"/></Types>""").toByteArray()
+            val header = "word/header1.xml"
+            parts[header] = parts.getValue(header).decodeToString().replace("<w:hdr ",
+                """<w:hdr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" """).toByteArray()
+            parts["word/_rels/header1.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="logo" Type="$rel/image" Target="${imagePart.removePrefix("word/")}"/>
+                </Relationships>""".trimIndent().toByteArray()
+            return parts
+        }
+        val table = blocks(source(), "header").single() as PdfTable
+        assertEquals(listOf(60f, 240f, 80f), table.columnWidths)
+        val cells = table.rows.single().cells
+        assertEquals(listOf("Logical last", "Middle", "Logical first"), cells.map {
+            (it.blocks.last() as PdfParagraph).runs.filterIsInstance<PdfTextRun>().single().text
+        })
+        val images = cells.flatMap { it.blocks.filterIsInstance<PdfParagraph>() }.flatMap { it.anchoredImages }
+        assertEquals(2, images.size)
+        assertEquals(listOf(1L, 0L), images.map { it.drawingOrder?.stackingOrder })
+        val wide = blocks(source { it.replace("""w:w="4800"""", """w:w="6800"""")
+            .replace("""w:w="7600"""", """w:w="9600"""") }, "header").single() as PdfTable
+        assertEquals(6f, wide.rightOverflow)
+        assertThrows(NativeDocxReadException::class.java) {
+            blocks(source { it.replace("""w:w="4800"""", """w:w="9600"""")
+                .replace("""w:w="7600"""", """w:w="12400"""") }, "header")
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            blocks(source { it.replace("""w:val="center"""", """w:val="left"""") }, "header")
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            blocks(source { it.replace("""behindDoc="1"""", """behindDoc="0"""") }, "header")
         }
     }
 

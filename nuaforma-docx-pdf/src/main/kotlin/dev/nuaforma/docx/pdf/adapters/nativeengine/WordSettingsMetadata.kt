@@ -11,7 +11,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val automaticHyphenation: Boolean = false, val underlineTrailingSpaces: Boolean? = null, val suppressBottomSpacing: Boolean = false,
         val suppressTopSpacing: XmlElement? = null, val lineGridInTables: Boolean = false,
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
-        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false)
+        val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
+        val splitPageBreakAndParagraphMark: Boolean = false, val ignoreTextBoxVerticalAlignment: Boolean = false,
+        val ansiKerningPairs: Boolean = false, val doNotHyphenateCapitals: Boolean = false)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -26,6 +28,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         "printPostScriptOverText")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")
+    private val scriptsWithoutFarEastLayout = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK,
+        Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.ARABIC)
+    private val fieldsWithQualifiedFarEastInputs = Regex("(?i)^(PAGE|PAGEREF|TOC)(?:\\s|$)")
 
     fun normalizeGrid(node: XmlElement, reject: () -> Nothing): Boolean {
         leaf(node, setOf("type", "linePitch", "charSpace"), reject)
@@ -163,6 +168,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         settings.children.removeAll(settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "docVars" }.toSet())
         val compatibility = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "compat" }
         if (compatibility.size > 1) throw failure(part, compatibility[1])
+        val automaticHyphenation = settings.elements().any {
+            it.name.namespaceURI == word && it.name.localPart == "autoHyphenation" &&
+                it.attribute(word, "val") !in setOf("0", "false", "off")
+        }
         var formatting = Formatting()
         var gutterAtTop = false
         val headerDefaults = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "hdrShapeDefaults" }
@@ -181,9 +190,22 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         fun containsText(node: XmlElement, predicate: (Char) -> Boolean): Boolean =
             node.children.filterIsInstance<XmlText>().any { text -> text.text.any(predicate) }
 
-        fun hasEastAsianPunctuation(node: XmlElement): Boolean = containsText(node) {
-            it in '\u3000'..'\u303F' || it in '\uFE10'..'\uFE6F' || it in '\uFF00'..'\uFFEF'
+        fun eastAsianPunctuation(point: Int) = point in 0x3000..0x303F || point in 0xFE10..0xFE6F || point in 0xFF00..0xFFEF
+
+        fun hasEastAsianPunctuation(node: XmlElement) = containsText(node) { eastAsianPunctuation(it.code) }
+
+        fun hasFarEastLayoutRisk(text: String): Boolean = text.codePoints().anyMatch { point ->
+            eastAsianPunctuation(point) || Character.isLetter(point) && Character.UnicodeScript.of(point) !in scriptsWithoutFarEastLayout
         }
+
+        fun hasUnqualifiedFarEastField(instruction: String): Boolean =
+            !fieldsWithQualifiedFarEastInputs.containsMatchIn(instruction.trim()) || hasFarEastLayoutRisk(instruction)
+
+        fun hasArabicText(node: XmlElement): Boolean = node.name.localPart == "t" &&
+            node.children.filterIsInstance<XmlText>().any { text ->
+                text.text.codePoints().anyMatch { point -> Character.isLetter(point) &&
+                    Character.UnicodeScript.of(point) == Character.UnicodeScript.ARABIC }
+            }
 
         fun eastAsianLanguage(tag: String?): Boolean {
             val subtags = tag.orEmpty().lowercase().split('-', '_')
@@ -191,7 +213,24 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 subtags.drop(1).any { it in setOf("hans", "hant", "jpan", "kore", "hang", "hani") }
         }
 
+        fun hasWrappingFloats(): Boolean = parts.values.any { root ->
+            root.descendants().any { node ->
+                context.checkActive()
+                canWrapFloatingObject(node)
+            }
+        }
+
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
+            "useFELayout" -> !complexText || containsWordNode(::hasArabicText) && !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "sym", "noLineBreaksAfter", "noLineBreaksBefore" -> true
+                    "t" -> node.children.filterIsInstance<XmlText>().any { hasFarEastLayoutRisk(it.text) }
+                    "instrText" -> hasUnqualifiedFarEastField(node.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                    "lvlText" -> node.attribute(word, "val")?.let(::hasFarEastLayoutRisk) == true
+                    "fldSimple" -> hasUnqualifiedFarEastField(node.attribute(word, "instr").orEmpty())
+                    else -> false
+                }
+            }
             "balanceSingleByteDoubleByteWidth" -> {
                 val previousLatinProfile = !complexText && !containsWordNode { node ->
                     node.name.localPart == "t" && hasEastAsianPunctuation(node)
@@ -218,6 +257,33 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     "noLineBreaksAfter", "noLineBreaksBefore", "sym" -> true
                     else -> false
                 }
+            }
+            "doNotSuppressIndentation" -> !hasWrappingFloats()
+            "doNotAutofitConstrainedTables" -> !containsWordNode { node ->
+                node.name.localPart == "tbl" && !hasFixedTableLayout(node)
+            } || !hasWrappingFloats()
+            "autofitToFirstFixedWidthCell" -> !containsWordNode { node ->
+                node.name.localPart == "tbl" && !hasFixedTableLayout(node) && canAutoFitUnspecifiedCells(node)
+            }
+            "doNotVertAlignCellWithSp" -> !containsWordNode { node ->
+                node.name.localPart == "tc" && hasPotentialFloatingCellContent(node)
+            }
+            "doNotBreakConstrainedForcedTable" -> !containsWordNode { it.name.localPart == "tblpPr" }
+            "cachedColBalance" -> !containsWordNode { node ->
+                node.name.localPart == "cols" &&
+                    (node.attribute(word, "num") !in setOf(null, "1") || node.elements().isNotEmpty())
+            }
+            "displayHangulFixedWidth" -> !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "sym" -> true
+                    "t", "instrText" -> node.children.filterIsInstance<XmlText>().any { containsHangul(it.text) }
+                    "fldSimple" -> node.attribute(word, "instr")?.let(::containsHangul) == true
+                    else -> false
+                }
+            }
+            "allowHyphenationAtTrackBottom" -> !automaticHyphenation && !containsWordNode { node ->
+                node.name.localPart in setOf("softHyphen", "sym", "fldSimple", "instrText") ||
+                    node.name.localPart == "t" && containsText(node) { it == '-' || it == '\u00AD' || it == '\u2010' }
             }
             "shapeLayoutLikeWW8" -> parts.values.none { root ->
                 root.descendants().any { node ->
@@ -298,7 +364,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
                 "doNotHyphenateCaps" -> {
                     valid(editorNames.add(child.name.localPart))
-                    toggle(child, word) { throw failure(part, child) }
+                    val enabled = toggle(child, word) { throw failure(part, child) }
+                    formatting = formatting.copy(doNotHyphenateCapitals = enabled)
                     settings.children.remove(child)
                 }
                 "embedTrueTypeFonts", "saveSubsetFonts" -> {
@@ -342,8 +409,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     settings.children.remove(child)
                 }
                 "compat" -> {
-                    val resolved = compatibility(child, complexText, ::inactiveLegacyProperty) { failure(part, it) }
-                    formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation)
+                    val resolved = compatibility(child, ::inactiveLegacyProperty) { failure(part, it) }
+                    formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation,
+                        doNotHyphenateCapitals = formatting.doNotHyphenateCapitals)
                 }
             }
         }
@@ -377,6 +445,49 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return active
     }
 
+    private fun canWrapFloatingObject(node: XmlElement): Boolean = when (node.name.namespaceURI) {
+        word -> node.name.localPart in setOf("framePr", "tblpPr")
+        vmlWord -> node.name.localPart == "wrap" && node.attribute("", "type") !in setOf("none", "topAndBottom")
+        wordDrawing -> node.name.localPart == "anchor" && node.elements().filter {
+            it.name.namespaceURI == wordDrawing && it.name.localPart.startsWith("wrap")
+        }.singleOrNull()?.name?.localPart !in setOf("wrapNone", "wrapTopAndBottom")
+        else -> false
+    }
+
+    private fun hasFixedTableLayout(table: XmlElement): Boolean =
+        wordChild(table, "tblPr")?.let { wordChild(it, "tblLayout") }?.attribute(word, "type") == "fixed"
+
+    private fun hasPotentialFloatingCellContent(cell: XmlElement): Boolean = cell.descendants().any { node ->
+        context.checkActive()
+        when (node.name.namespaceURI) {
+            wordDrawing -> node.name.localPart == "anchor"
+            word -> node.name.localPart in setOf("pict", "framePr")
+            else -> false
+        }
+    }
+
+    private fun canAutoFitUnspecifiedCells(table: XmlElement): Boolean {
+        val entries = table.elements()
+        if (entries.any { it.name.namespaceURI != word || it.name.localPart !in setOf("tblPr", "tblGrid", "tr") }) return true
+        return entries.filter { it.name.localPart == "tr" }.any { row ->
+            row.elements().any cellEntry@{ cell ->
+                context.checkActive()
+                if (cell.name.namespaceURI != word) return@cellEntry true
+                if (cell.name.localPart in setOf("trPr", "tblPrEx")) return@cellEntry false
+                if (cell.name.localPart != "tc") return@cellEntry true
+                val width = wordChild(cell, "tcPr")?.let { wordChild(it, "tcW") }
+                width?.attribute(word, "type") !in setOf("dxa", "pct") ||
+                    (width?.attribute(word, "w")?.toIntOrNull() ?: 0) <= 0
+            }
+        }
+    }
+
+    private fun wordChild(parent: XmlElement, local: String): XmlElement? =
+        parent.elements().singleOrNull { it.name.namespaceURI == word && it.name.localPart == local }
+
+    private fun containsHangul(text: String): Boolean =
+        text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HANGUL }
+
     private fun canUseWord97Wrapping(node: XmlElement): Boolean {
         val name = node.name.localPart
         if (node.name.namespaceURI == word && name in setOf("framePr", "tblpPr")) return true
@@ -393,9 +504,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return offset < 0
     }
 
-    private fun compatibility(root: XmlElement, complexText: Boolean, inactiveLegacyProperty: (String) -> Boolean,
+    private fun compatibility(root: XmlElement, inactiveLegacyProperty: (String) -> Boolean,
                               failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
+        val allowTrackBottomHyphenation = "allowHyphenationAtTrackBottom"
+        val word2013TrackBottomHyphenation = "useWord2013TrackBottomHyphenation"
+        val allowTrackBottom = root.elements().singleOrNull {
+            it.name.namespaceURI == word && it.name.localPart == "compatSetting" &&
+                it.attribute(word, "name") == allowTrackBottomHyphenation
+        }?.attribute(word, "val")
         var additive = false
         var flipMirror = false
         var overrideNormal = false
@@ -407,6 +524,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var justifySoftLineBreaks = true
         var ignoreNumberingIndentTab = false
         var preserveSameStyleSpacingInTables = false
+        var splitPageBreakAndParagraphMark = false
+        var ignoreTextBoxVerticalAlignment = false
+        var ansiKerningPairs = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -414,17 +534,21 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
             if (setting.name.namespaceURI != word) continue
             if (setting.name.localPart in setOf("ulTrailSpace", "useFELayout", "suppressBottomSpacing", "suppressTopSpacing",
-                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable")) {
+                    "adjustLineHeightInTable", "doNotExpandShiftReturn", "doNotUseIndentAsNumberingTabStop", "allowSpaceOfSameStyleInTable",
+                    "splitPgBreakAndParaMark", "doNotVertAlignInTxbx", "useAnsiKerningPairs")) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 val enabled = boolean(setting.attribute(word, "val"), ::reject)
-                if (setting.name.localPart == "useFELayout" && enabled && complexText) reject()
+                if (setting.name.localPart == "useFELayout" && enabled && !inactiveLegacyProperty(setting.name.localPart)) reject()
                 if (setting.name.localPart == "ulTrailSpace") trailingSpaces = enabled
                 if (setting.name.localPart == "suppressBottomSpacing") suppressBottomSpacing = enabled
                 if (setting.name.localPart == "adjustLineHeightInTable") lineGridInTables = enabled
                 if (setting.name.localPart == "doNotExpandShiftReturn") justifySoftLineBreaks = !enabled
                 if (setting.name.localPart == "doNotUseIndentAsNumberingTabStop") ignoreNumberingIndentTab = enabled
                 if (setting.name.localPart == "allowSpaceOfSameStyleInTable") preserveSameStyleSpacingInTables = enabled
+                if (setting.name.localPart == "splitPgBreakAndParaMark") splitPageBreakAndParagraphMark = enabled
+                if (setting.name.localPart == "doNotVertAlignInTxbx") ignoreTextBoxVerticalAlignment = enabled
+                if (setting.name.localPart == "useAnsiKerningPairs") ansiKerningPairs = enabled
                 if (setting.name.localPart == "suppressTopSpacing" && enabled) suppressTopSpacing = setting
                 root.children.remove(setting)
             } else if (setting.name.localPart == "useNormalStyleForList") {
@@ -433,7 +557,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
             } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
-                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8")) {
+                    "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
+                    "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth",
+                    "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable", "cachedColBalance")) {
                 val name = setting.name.localPart
                 if (!names.add(name)) reject()
                 toggle(setting, word, ::reject)
@@ -443,6 +569,16 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 if (!names.add(setting.name.localPart)) reject()
                 toggle(setting, word, ::reject)
                 additive = boolean(setting.attribute(word, "val"), ::reject)
+                root.children.remove(setting)
+            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == allowTrackBottomHyphenation) {
+                namedCompatibility(setting, names, ::reject)
+                root.children.remove(setting)
+            } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") == word2013TrackBottomHyphenation &&
+                allowTrackBottom != null) {
+                namedCompatibility(setting, names, ::reject)
+                // The renderer permits supported discretionary breaks at the bottom of a track.
+                // Word ignores its secondary setting when explicitly allowed to break there.
+                if (!boolean(allowTrackBottom, ::reject) && !inactiveLegacyProperty(allowTrackBottomHyphenation)) reject()
                 root.children.remove(setting)
             } else if (setting.name.localPart == "compatSetting" && setting.attribute(word, "name") in compatibilityNames) {
                 namedCompatibility(setting, names, ::reject)
@@ -455,7 +591,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         return Formatting(additive, flipMirror, overrideNormal, openType, underlineTrailingSpaces = trailingSpaces,
             suppressBottomSpacing = suppressBottomSpacing, suppressTopSpacing = suppressTopSpacing,
             lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
-            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables)
+            ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables,
+            splitPageBreakAndParagraphMark = splitPageBreakAndParagraphMark, ignoreTextBoxVerticalAlignment = ignoreTextBoxVerticalAlignment,
+            ansiKerningPairs = ansiKerningPairs)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

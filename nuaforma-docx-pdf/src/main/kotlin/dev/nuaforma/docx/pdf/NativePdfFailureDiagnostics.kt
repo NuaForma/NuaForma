@@ -18,10 +18,21 @@ internal object NativePdfFailureDiagnostics {
         val diagnostic = Diagnostic(code, RejectionReason.NATIVE_PDF_RENDER_REJECTED)
         if (mode != LoggingMode.DEVELOPMENT) return diagnostic
         val message = error.message.orEmpty()
-        val explanation = if (message.length <= 192 && (message in explanations || error.code == PdfFailureCode.CONTENT_OVERFLOW && measuredOverflow.matches(message))) message
+        val knownDetail = message.length <= 192 && when (error.code) {
+            PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
+            PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message)
+            PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message)
+            else -> false
+        }
+        val explanation = if (message.length <= 192 && (message in explanations || knownDetail)) message
             else "No recognized renderer explanation is available"
         return diagnostic.withSourceContext(DocumentSourceContext("${error.code}: $explanation", null, null, ""))
     }
+
+    private val tableFragment = Regex("Conflicting borders in fragmented rows are not qualified; " +
+        "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")
+
+    private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
 
     // Only owned reasons plus numeric measurements cross the diagnostic boundary; no arbitrary text.
     private val overflowReasons = setOf(
@@ -31,6 +42,8 @@ internal object NativePdfFailureDiagnostics {
         "Inline image exceeds physical right boundary",
         "Inline image exceeds physical top boundary",
         "Inline image exceeds physical bottom boundary",
+        "Wrapped image extends above its anchor paragraph",
+        "Wrapped image exceeds the bottom of the body area",
         "Paragraph background exceeds physical left boundary",
         "Paragraph background exceeds physical right boundary",
         "Paragraph background exceeds physical top boundary",
@@ -41,6 +54,12 @@ internal object NativePdfFailureDiagnostics {
         "Text background exceeds physical right boundary",
         "Text background exceeds physical top boundary",
         "Text background exceeds physical bottom boundary",
+        "A run border cannot span physical lines",
+        "Run border exceeds line height",
+        "Run border exceeds physical left boundary",
+        "Run border exceeds physical right boundary",
+        "Run border exceeds physical top boundary",
+        "Run border exceeds physical bottom boundary",
         "Image exceeds area width",
         "Image exceeds remaining area height",
         "Page break requires another layout area",
@@ -91,6 +110,8 @@ internal object NativePdfFailureDiagnostics {
 
     // Add only fixed application-owned explanations. Unknown/new reasons retain their code, never raw text.
     private val explanations = setOf(
+        "An inline picture must clear its owning paragraph's side frames",
+        "A side-wrapped frame overlaps a floating table",
         "A text frame owner requires body flow",
         "A text frame owner requires paginated body flow",
         "A text frame requires one owning body paragraph",
@@ -116,6 +137,9 @@ internal object NativePdfFailureDiagnostics {
         "Cell-relative rectangles require an empty final paragraph in an unsplit body cell",
         "Cell-relative rectangles cannot cross a page fragment",
         "Text that must fit on one line requires wrapping",
+        "A shared run border requires matching text styles",
+        "Run borders require ordinary inline text",
+        "Run borders require natural font metrics",
         "Text requires wrapping between its explicit line breaks",
         "Inline page breaks require body pagination",
         "Inline page breaks inside page bands are not qualified",
@@ -144,7 +168,7 @@ internal object NativePdfFailureDiagnostics {
         "Archival output requires an independent validator",
         "Automatic inline image spacing is not qualified",
         "Automatic table minimum widths exceed the containing width or layout limit",
-        "Automatic table widths require plain terminal tabs or one undecorated interior default tab",
+        "Automatic table widths require plain terminal tabs or consecutive interior default tabs with optional background shading",
         "Automatic table widths with tabs or floating images are not qualified",
         "Bidi contents are not qualified",
         "Bidi justification is not qualified",
@@ -161,6 +185,9 @@ internal object NativePdfFailureDiagnostics {
         "Circular or excessively nested references",
         "Combining image and text-frame wrapping is not qualified",
         "A table next to an active wrapped frame is not qualified",
+        "A floating cell picture requires the first row fragment",
+        "A square-wrapped cell picture intersects printable cell lines",
+        "Cell pictures require a qualified page-band or body cell",
         "Conflicting borders in fragmented rows are not qualified",
         "Conflicting custom borders with merged or nested cells are not qualified",
         "Conflicting custom table borders across pages are not qualified",
@@ -180,6 +207,9 @@ internal object NativePdfFailureDiagnostics {
         "Field pagination contains a cycle",
         "Field pagination did not converge within eight passes",
         "Floating image overlaps the reserved footnote area",
+        "Floating cell picture crosses a cell or row-fragment boundary",
+        "Floating cell picture has no area on the physical page",
+        "Only one floating picture is qualified per body table",
         "Floating text frame overlaps the reserved footnote area",
         "Rotated frames inside the note text area are not qualified",
         "Keep with next beside a floating image is not qualified",
@@ -271,6 +301,7 @@ internal object NativePdfFailureDiagnostics {
         "Owning note calls inside floating tables are not qualified",
         "Images beside floating tables are not qualified",
         "Overlapping floating body objects are not qualified",
+        "Page-relative tables require a position at or below preceding body flow",
         "Rotated frames beside floating tables are not qualified",
         "Overlapping floating image layers are not qualified",
         "Overlapping floating page-band objects are not qualified",

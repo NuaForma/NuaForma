@@ -8,7 +8,8 @@ Issue [#57](https://github.com/NuaForma/NuaForma/issues/57), roadmap part 12. Th
 - Text `REF` from actual same-paragraph bookmark contents, `PAGEREF` with section display numbering, optional internal hyperlinks, and body `PAGE`/`NUMPAGES`/`SECTIONPAGES`.
 - Explicit `TOC \o "first-last"` levels 1–9, optional `\h`, print-inert `\z`, and directly assigned levels with `\u`. Explicit TOC paragraph styles retain fonts, indentation, spacing and tabs. Explicit `\t "Style,Level"` selectors resolve named paragraph styles in ordinary body paragraphs. Comma and semicolon separators are accepted. An eligible heading already selected by `\o` keeps its outline level. Caption lists and switches outside this grammar reject.
 - Simple fields and complete complex fields with split instruction runs. A standalone, possibly multi-paragraph TOC cache is replaced as one unit; only the identified built-in Table of Contents content control is unwrapped. Other content controls remain unsupported. An otherwise empty paragraph with the closing field marker keeps its section break. Cached results are never treated as reference or sequence values.
-- Missing/duplicate targets, executable/unknown instructions, unsupported formatting, partial field-result bookmarks, unresolved/repeated page fields, recursive text references and resource limits fail explicitly. No field opens a URL or reads an external file.
+- Internal hyperlinks and their embedded `PAGEREF` fields accept unique case-insensitive bookmark matches and retain the actual destination name. If both refer to the same missing bookmark, the field prints the bold English notice `Error! Bookmark not defined.` without a link. Word uses its localized equivalent.
+- Other missing/duplicate targets, executable/unknown instructions, unsupported formatting, partial field-result bookmarks, unresolved/repeated page fields, recursive text references and resource limits fail explicitly. No field opens a URL or reads an external file.
 
 All counters, mappings, identities and iteration state belong to one render job. Shared-engine concurrency tests check independent results. Limits include 1,000 source fields, 1,000 reference ranges, 100,000 expanded text characters, 12,000 logical nodes, 32 reference nesting levels and eight pagination passes, alongside existing page/source/font/image budgets.
 
@@ -29,3 +30,20 @@ Heading levels, contents/entry roles, caption labels and known figure/table asso
 The engine-only golden suite adds one two-page contents/reference fixture, visually reviewed using PDFBox and independent Poppler. All twenty existing pages, their inventory rows and font/logo inputs are byte-identical. The new tests retain actual-PDF text, links, target pages and embedded-font assertions, and registered-provider tests validate all four current PDF profiles independently (sixteen PDFs / forty-eight pages, including twelve archival files).
 
 Playground and REST use the existing provider without new controls or contract changes; no transport, publication, release, site or deployment change is needed. Field grammar follows Microsoft's primary documentation for [SEQ](https://support.microsoft.com/en-us/word/field-codes-seq-sequence-field), [REF](https://support.microsoft.com/en-us/word/field-codes-ref-field), [PAGEREF](https://support.microsoft.com/en-us/word/field-codes-pageref-field) and [TOC](https://support.microsoft.com/en-us/word/field-codes-toc-table-of-contents-field), within the explicitly qualified subset above.
+
+Native table fields recalculate `SUM` and `PRODUCT` over the nearest
+consecutive numeric cells to the left or above, and can add two explicit cell
+references within the same rectangular body table. Values come from the bound
+cells. A field's saved result supplies formatting only. An explicit decimal
+or currency picture uses the DOCX decimal separator. Word controls cover
+leading nonnumeric cells, interruptions in a run of numbers, empty inputs and
+chained calculations. The PDF/A-3b field tests also check circular references
+and preserve field diagnostics at the original Word marker.
+
+A repeating header or footer can use a nested `IF` field to compare the
+current decimal page number with a literal number. One branch contains a
+nested `PAGE` field with optional surrounding text, and the other contains
+literal text or is empty. The comparison follows the displayed page number,
+including a section's explicit start. Word's straight and typographic double
+quotes yield the same result. Four three-page Word and PDF/A-3b controls
+match their printed labels, within 0.17 pt of the Word glyph origins.

@@ -15,6 +15,11 @@ internal class WebAddressBreaks private constructor(
 
     fun minimumWidth(): Float = width(slices(endpoints.first { it > start }))
 
+    fun widestSegment(): Float = (listOf(0) + endpoints).zipWithNext().maxOf { (from, until) ->
+        PageLayouter.checkCancellation()
+        width(slices(until, from))
+    }
+
     fun take(available: Float): List<TextRunSlice> {
         var chosen = emptyList<TextRunSlice>()
         for (end in endpoints) {
@@ -43,12 +48,12 @@ internal class WebAddressBreaks private constructor(
         return chosen
     }
 
-    private fun slices(end: Int): List<TextRunSlice> {
+    private fun slices(end: Int, initial: Int = start): List<TextRunSlice> {
         var offset = 0
         return buildList {
             for ((index, run) in runs.withIndex()) {
                 val (text, style) = run
-                val from = maxOf(0, start - offset)
+                val from = maxOf(0, initial - offset)
                 val until = minOf(text.length, end - offset)
                 if (from < until) add(TextRunSlice(index, from, until, measurer.measure(text.substring(from, until), style)))
                 offset += text.length

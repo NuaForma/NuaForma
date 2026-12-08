@@ -4,6 +4,7 @@ import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -140,6 +141,64 @@ class PdfNavigationTest {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(PdfDocument(page, listOf(block), PdfFlow()), FoundationLetter.fonts())
             }.code)
+        }
+    }
+
+    @Test fun `headings in a fixed inline body frame keep their outline destinations`() {
+        val heading = paragraph("Frame heading").copy(semantics = PdfBlockSemantics("heading-in-frame", PdfSemanticRole.HEADING, 1))
+        val host = PdfParagraph(listOf(PdfTextRun(" ", style)), format = PdfParagraphFormat(leftIndent = 12f))
+        val frame = PdfTextBox(0f, 0f, 160f, 62f, listOf(heading), padding = PdfMargins(5f, 5f, 5f, 5f))
+            .withInlineParagraph(host)
+        val model = PdfDocument(page, listOf(paragraph("Intro"), frame), PdfFlow())
+        Loader.loadPDF(PdfEngine().render(model, FoundationLetter.fonts())).use { pdf ->
+            val destination = pdf.documentCatalog.names.dests.names.getValue("heading-in-frame") as PDPageXYZDestination
+            assertEquals(0, destination.retrievePageNumber())
+            assertEquals(47, destination.left)
+            assertEquals("Frame heading", pdf.documentCatalog.documentOutline.firstChild.title)
+        }
+    }
+
+    @Test fun `an unrotated page-relative frame keeps the generated heading destination at its printed position`() {
+        val alias = PdfTextNavigation(destinations = listOf(PdfDestination("heading-anchor")))
+        val heading = paragraph("Page frame heading", alias)
+            .copy(semantics = PdfBlockSemantics("page-frame-heading", PdfSemanticRole.HEADING, 1))
+        val frame = PdfTextBox(35f, 60f, 160f, 62f, listOf(heading), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(5f, 6f, 5f, 6f))
+        val model = PdfDocument(page, listOf(paragraph("Intro"), frame), PdfFlow())
+        Loader.loadPDF(PdfEngine().render(model, FoundationLetter.fonts())).use { pdf ->
+            val destination = pdf.documentCatalog.names.dests.names.getValue("page-frame-heading") as PDPageXYZDestination
+            assertEquals(0, destination.retrievePageNumber())
+            assertEquals(41, destination.left)
+            assertTrue(destination.top in 135..160)
+            val bookmark = pdf.documentCatalog.names.dests.names.getValue("heading-anchor") as PDPageXYZDestination
+            assertEquals(destination.retrievePageNumber(), bookmark.retrievePageNumber())
+            assertEquals(destination.left, bookmark.left)
+            assertEquals(destination.top, bookmark.top)
+            assertEquals("Page frame heading", pdf.documentCatalog.documentOutline.firstChild.title)
+        }
+    }
+
+    @Test fun `internal links to and from an inline body frame use final physical positions`() {
+        val into = PdfTextNavigation(PdfLink.Internal("inside"))
+        val back = PdfTextNavigation(PdfLink.Internal("outside"), listOf(PdfDestination("inside")))
+        val host = PdfParagraph(listOf(PdfTextRun(" ", style)), format = PdfParagraphFormat(leftIndent = 12f))
+        val frame = PdfTextBox(0f, 0f, 160f, 62f, listOf(paragraph("ExitFrame", back)), padding = PdfMargins(5f, 5f, 5f, 5f))
+            .withInlineParagraph(host)
+        val outside = paragraph("Outside", PdfTextNavigation(destinations = listOf(PdfDestination("outside"))), next = true)
+        val model = PdfDocument(page, listOf(paragraph("EnterFrame", into), frame, outside), PdfFlow())
+        Loader.loadPDF(PdfEngine().render(model, FoundationLetter.fonts())).use { pdf ->
+            val physical = pdf.getPage(0)
+            val destinations = pdf.documentCatalog.names.dests.names
+            assertEquals(0, destinations.getValue("inside").retrievePageNumber())
+            assertEquals(47, (destinations.getValue("inside") as PDPageXYZDestination).left)
+            assertEquals(1, destinations.getValue("outside").retrievePageNumber())
+            val links = physical.annotations.filterIsInstance<PDAnnotationLink>().associateBy { it.contents }
+            assertEquals(setOf("EnterFrame", "ExitFrame"), links.keys)
+            assertEquals("inside", (links.getValue("EnterFrame").destination as PDNamedDestination).namedDestination)
+            val fromFrame = links.getValue("ExitFrame")
+            assertEquals("outside", (fromFrame.destination as PDNamedDestination).namedDestination)
+            assertEquals(47f, fromFrame.rectangle.lowerLeftX, .01f)
+            assertTrue(fromFrame.rectangle.upperRightY < links.getValue("EnterFrame").rectangle.lowerLeftY)
         }
     }
 

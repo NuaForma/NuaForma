@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.contracts.GenerationLogging
 import dev.nuaforma.contracts.LoggingMode
+import dev.nuaforma.docx.pdf.NativeWordFeatureSupport
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
@@ -11,6 +12,8 @@ import org.apache.pdfbox.pdfparser.PDFStreamParser
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 class NativeTextFramePlacementTest {
     private val part = "word/document.xml"
@@ -21,14 +24,190 @@ class NativeTextFramePlacementTest {
     private val inline = "<wp:inline>" + floating.substring(floating.indexOf("<wp:extent"))
         .replace("<wp:wrapNone/>", "").replace("</wp:anchor>", "</wp:inline>")
 
-    private fun read(xml: String): PdfTextBox = NativeDocxReader(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))) { _, _, _ -> "fixture" }
-        .read(PdfFixture.zip(source + (part to xml.toByteArray()))).blocks.filterIsInstance<PdfTextBox>().single()
+    private fun readModel(xml: String): PdfDocument =
+        NativeDocxReader(GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+
+    private fun read(xml: String): PdfTextBox = readModel(xml).blocks.filterIsInstance<PdfTextBox>().single()
 
     private fun rejected(xml: String, reason: String) {
         assertNotEquals(document, xml)
         val error = assertThrows(NativeDocxReadException::class.java) { read(xml) }
         assertEquals(reason, error.message)
         assertEquals(part, error.part)
+    }
+
+    @Test
+    fun `a fixed first-page side frame measures its percentage width from the text margins`() {
+        val relative = """<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH>"""
+        val anchored = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")
+            .replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>0</wp:posOffset>")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2286000" cy="508076"/>""")
+            .replace("</wp:anchor>", "$relative</wp:anchor>")
+        val xml = document.replace(floating, anchored)
+        val model = readModel(xml)
+        val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(.4f * (model.page.width - model.page.margins.left - model.page.margins.right), box.width, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, box.anchor)
+        assertNotNull(box.anchorParagraphId)
+        rejected(xml.replace("508076", "509000"), "Inconsistent frame geometry")
+    }
+
+    @Test
+    fun `a fixed early text frame can wrap the following text along its left-side contour`() {
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon><wp:start x="275" y="0"/>
+            <wp:lineTo x="275" y="21472"/><wp:lineTo x="21325" y="21472"/><wp:lineTo x="21325" y="0"/>
+            <wp:lineTo x="275" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        val anchor = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>0</wp:posOffset>")
+            .replace("<wp:wrapNone/>", contour)
+            .replace("""cy="508000"""", """cy="1778000"""")
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val story = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
+            val host = """<w:p><w:r><w:drawing>$anchor</w:drawing></w:r></w:p>"""
+            val following = "<w:p><w:r><w:t>Body text beside the saved frame.</w:t></w:r></w:p>".repeat(10)
+            "<w:body>$host$following$section</w:body>"
+        }
+
+        for (behind in listOf("0", "1")) {
+            val model = readModel(story.replace("""behindDoc="0"""", """behindDoc="$behind""""))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(PdfBoxAnchor.PAGE, box.anchor)
+            assertEquals(PdfBoxWrap.BOTH, box.wrap)
+            assertEquals(PdfDrawingLayer.FOREGROUND, box.drawingOrder?.layer)
+            assertNotNull(box.wrapInsets)
+            assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == box.anchorParagraphId })
+        }
+
+        val marginStory = story.replace("<w:body>", "<w:body><w:p><w:r><w:t>Earlier body line.</w:t></w:r></w:p>")
+            .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>"""),
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>1524000</wp:posOffset></wp:positionV>""")
+        val marginModel = readModel(marginStory)
+        val marginFrame = marginModel.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(marginModel.page.margins.top + 120f, marginFrame.top, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, marginFrame.anchor)
+        assertEquals(PdfBoxWrap.BOTH, marginFrame.wrap)
+        assertNotNull(marginFrame.anchorParagraphId)
+    }
+
+    @Test
+    fun `a right aligned full width autofit frame positions its visible right edge at the margin`() {
+        val fullWidth = 6_094_730 // Two points narrower than the fixture's text area.
+        val anchor = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")
+            .replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:align>right</wp:align>")
+            .replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+            .replace("cx=\"2286000\"", "cx=\"$fullWidth\"")
+            .replace("distL=\"0\"", "distL=\"114300\"")
+            .replace("distR=\"0\"", "distR=\"114300\"")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("<a:noAutofit/>", "<a:spAutoFit/>")
+        fun frame(rightEffect: Int): PdfTextBox {
+            val drawing = anchor.replace("r=\"0\" b=\"0\"", "r=\"$rightEffect\" b=\"0\"")
+            return read(document.replace(floating, drawing))
+        }
+        val plain = frame(0)
+        val extended = frame(25_400)
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, extended.autoFit)
+        assertEquals(PdfBoxWrap.TOP_BOTTOM, extended.wrap)
+        assertEquals(plain.width, extended.width)
+        assertEquals(2f, plain.left - extended.left, .001f)
+    }
+
+    @Test
+    fun `a foreground overlay on a dedicated picture cover retains only the picture wrapping`() {
+        val photoSource = requireNotNull(javaClass.getResourceAsStream("/own-engine-anchored-images/left/source.docx"))
+            .use { PdfFixture.unzip(it.readBytes()) }
+        val photoDocument = photoSource.getValue(part).decodeToString()
+        val section = requireNotNull(Regex("<w:sectPr\\b[^>]*>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(photoDocument)).value
+        val photo = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(photoDocument)).value
+            .replace("cx=\"1219200\" cy=\"1219200\"", "cx=\"7264400\" cy=\"10185400\"")
+            .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>"), """<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>"), """<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+        val box = floating.replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace("relativeHeight=\"0\"", "relativeHeight=\"262144\"")
+        val preamble = photoDocument.substringBefore("<w:body>").replace("<w:document ",
+            """<w:document xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" """)
+        fun readCover(extraText: String = "", picture: String = photo, following: String = section): PdfDocument {
+            val body = "<w:p><w:pPr>$section</w:pPr>$picture<w:r><w:drawing>$box</w:drawing></w:r>$extraText</w:p>" +
+                "<w:p><w:r><w:t>Second page</w:t></w:r></w:p>$following"
+            val xml = "$preamble<w:body>$body</w:body></w:document>"
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(photoSource + (part to xml.toByteArray())))
+        }
+
+        val cover = readCover().pageSequences.first().blocks
+        assertEquals(PdfBoxWrap.NONE, cover.filterIsInstance<PdfTextBox>().single().wrap)
+        assertEquals(PdfImageWrap.BOTH, cover.filterIsInstance<PdfParagraph>().single().anchoredImages.single().wrap)
+        assertThrows(NativeDocxReadException::class.java) { readCover("<w:r><w:t>Visible cover flow</w:t></w:r>") }
+
+        val fullBleed = photo.replace("cx=\"7264400\" cy=\"10185400\"", "cx=\"7620000\" cy=\"11430000\"")
+        val continuous = if (section.contains("<w:type ")) {
+            section.replace(Regex("<w:type [^>]*/>"), """<w:type w:val="continuous"/>""")
+        } else section.replace("</w:sectPr>", """<w:type w:val="continuous"/></w:sectPr>""")
+        for (next in listOf(section, continuous)) {
+            val model = readCover(picture = fullBleed, following = next)
+            assertEquals(2, model.pageSequences.size)
+            val picture = model.pageSequences.first().blocks.filterIsInstance<PdfParagraph>().single().anchoredImages.single()
+            assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+            assertEquals(PdfImageWrap.NONE, picture.wrap)
+            assertEquals(model.page.width, picture.image.width, .001f)
+            assertEquals(model.page.height, picture.image.height, .001f)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readCover(picture = fullBleed.replace("cy=\"11430000\"", "cy=\"10185400\""), following = continuous)
+        }
+    }
+
+    @Test
+    fun `nonvisual frame identity preserves geometry while a hidden frame remains explicit`() {
+        val xml = document.replace("<wps:cNvSpPr", """<wps:cNvPr id="1" name="Footer frame" descr="Editing description"/><wps:cNvSpPr""")
+        val original = read(document)
+        val named = read(xml)
+        assertEquals(original.left, named.left)
+        assertEquals(original.top, named.top)
+        assertEquals(original.paragraphs.single().runs, named.paragraphs.single().runs)
+        rejected(xml.replace("id=\"1\" name=\"Footer frame\"", "id=\"1\" name=\"Footer frame\" hidden=\"1\""),
+            "Unsupported nonvisual frame properties")
+    }
+
+    @Test
+    fun `only an empty transparent square wrapped header marker stays outside the print model`() {
+        val number = RegexOption.DOT_MATCHES_ALL
+        val shape = floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", number),
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", number),
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+            .replace(Regex("<wp:extent[^>]*>"), """<wp:extent cx="304800" cy="393700"/>""")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides" distT="0"/>""")
+            .replace(Regex("<wps:spPr>.*?</wps:spPr>", number), """<wps:spPr>
+                <a:xfrm><a:off x="5197093" y="3581880"/><a:ext cx="297815" cy="396240"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>""")
+            .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", number),
+                """<w:txbxContent><w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr></w:p></w:txbxContent>""")
+        fun readHeader(drawing: String): PdfPageBand? {
+            val preamble = document.substringBefore("<w:body>").replace("<w:document", "<w:hdr").replace("</w:document>", "</w:hdr>")
+            val header = "$preamble<w:p><w:r><w:drawing>$drawing</w:drawing></w:r></w:p></w:hdr>"
+            val body = document.replaceFirst("<w:sectPr>",
+                """<w:sectPr><w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="emptyMarkerHeader"/>""")
+                .replace("<w:pgMar ", "<w:pgMar w:header=\"0\" ")
+            val types = source.getValue("[Content_Types].xml").decodeToString().replace("</Types>",
+                """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>""")
+            val rels = "word/_rels/document.xml.rels"
+            val links = source.getValue(rels).decodeToString().replace("</Relationships>",
+                """<Relationship Id="emptyMarkerHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>""")
+            val parts = source + mapOf(part to body.toByteArray(), "[Content_Types].xml" to types.toByteArray(),
+                rels to links.toByteArray(), "word/header1.xml" to header.toByteArray())
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(parts)).pageSequences.single().flow?.header
+        }
+
+        assertTrue(requireNotNull(readHeader(shape)).blocks.none { it is PdfTextBox })
+        assertThrows(NativeDocxReadException::class.java) {
+            readHeader(shape.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
+        }
     }
 
     private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {
@@ -91,6 +270,20 @@ class NativeTextFramePlacementTest {
         assertEquals(40f, frame.height)
         assertEquals(PdfAlignment.CENTER, frame.inlineParagraph?.format?.alignment)
         assertEquals(1.5f, frame.inlineParagraph?.format?.automaticLineSpacing?.multiple)
+        val implicit = read(body.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>"))
+        assertEquals(frame.paragraphs.single().runs, implicit.paragraphs.single().runs)
+        assertEquals(frame.inlineParagraph?.format, implicit.inlineParagraph?.format)
+        assertEquals(frame.width, implicit.width)
+        assertEquals(frame.height, implicit.height)
+        val noBorders = """<w:pBdr><w:top w:val="nil"/><w:bottom w:val="nil"/></w:pBdr>"""
+        assertNull(read(body.replace(hostGeometry, hostGeometry.replace("</w:pPr>", "$noBorders</w:pPr>"))).inlineParagraph?.borders)
+        val centered = body.replace("anchor=\"t\"", "anchor=\"ctr\"")
+        assertEquals(PdfVerticalAlignment.CENTER,
+            read(centered.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>")).verticalAlignment)
+        val direction = """<w:textDirection w:val="btLr"/>"""
+        val marked = inline.replaceFirst("<w:pPr>", "<w:pPr>$direction")
+        assertEquals(frame.paragraphs.single().runs, read(body.replace(inline, marked)).paragraphs.single().runs)
+        rejected(body.replace(inline, marked.replace(direction, direction + direction)), "Duplicate inline frame paragraph direction")
 
         val cases = listOf(
             inline.replace("<wp:inline>", "<wp:inline distT=\"1\">") to "Unsupported inline frame distances",
@@ -101,6 +294,36 @@ class NativeTextFramePlacementTest {
             inline.replace("<a:noAutofit/>", "<a:spAutoFit/>") to "Inline text frames require fixed unrotated body geometry",
         )
         for ((shape, reason) in cases) rejected(body.replace(inline, shape), reason)
+    }
+
+    @Test
+    fun `inline frames keep a leading soft line break and tolerate unpainted terminal space`() {
+        val props = """<w:pPr><w:spacing w:before="120" w:after="80" w:line="240" w:lineRule="auto"/></w:pPr>"""
+        val plain = document.replace(floating, inline)
+            .replaceFirst(Regex("<w:body><w:p><w:pPr>.*?</w:pPr>"), "<w:body><w:p>$props")
+            .replaceFirst(Regex("</w:drawing></w:r><w:r>.*?F00_BODY</w:t></w:r>"), "</w:drawing></w:r>")
+        val space = """<w:r><w:t xml:space="preserve"> </w:t></w:r>"""
+        val decorated = plain.replaceFirst("</w:drawing></w:r>", "</w:drawing></w:r>$space")
+        val expected = requireNotNull(read(plain).inlineParagraph)
+        val same = requireNotNull(read(decorated).inlineParagraph)
+        assertEquals(expected.runs, same.runs)
+        assertEquals(expected.spaceBefore, same.spaceBefore)
+        assertEquals(expected.spaceAfter, same.spaceAfter)
+
+        val line = """<w:r><w:rPr><w:sz w:val="32"/></w:rPr><w:br/></w:r>"""
+        val withBreak = decorated.replaceFirst("<w:r><w:drawing>", "$line<w:r><w:drawing>")
+        val blocks = readModel(withBreak).blocks
+        val prefix = blocks[0] as PdfParagraph
+        val frame = requireNotNull((blocks[1] as PdfTextBox).inlineParagraph)
+        assertEquals(16f, prefix.minimumLineStyle?.size)
+        assertEquals(6f, prefix.spaceBefore)
+        assertEquals(0f, prefix.spaceAfter)
+        assertTrue(prefix.format.keepWithNext)
+        assertEquals(0f, frame.spaceBefore)
+        assertEquals(4f, frame.spaceAfter)
+
+        val underline = """<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"""
+        rejected(decorated.replace(space, underline), "Inline text frames require a dedicated body paragraph")
     }
 
     @Test
@@ -155,9 +378,38 @@ class NativeTextFramePlacementTest {
         assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
         assertEquals(PdfColor(40, 101, 163), (actual.paragraphs.single().runs.single() as PdfTextRun).style.color)
 
-        for (invalid in listOf(saved.replace(directColor, ""), saved.replace("""val="dk1"""", """val="lt1""""),
+        for (invalid in listOf(saved.replace("Direct Frame Text", "\u05D0"), saved.replace("""val="dk1"""", """val="accent1""""),
             saved.replace("<a:noAutofit/>", "<a:spAutoFit/>"))) {
             rejected(document.replace(floating, invalid), "Unsupported shape content")
+        }
+    }
+
+    @Test
+    fun `explicit fill and Latin run paint take precedence over bounded saved frame references`() {
+        val directColor = """<w:color w:val="2865A3"/>"""
+        val fill = """<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"""
+        val painted = floating
+            .replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), "<a:ln><a:noFill/></a:ln>")
+            .replaceFirst("</w:rPr></w:r>", "$directColor</w:rPr><w:t>Direct Frame Text</w:t></w:r>")
+        val line = """<a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef>"""
+        val fillRef = """<a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef>"""
+        val effect = """<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"""
+        val font = """<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>"""
+        val styled = painted.replace("<wps:txbx>", "<wps:style>$line$fillRef$effect$font</wps:style><wps:txbx>")
+        val control = read(document.replace(floating, painted))
+        for (reference in listOf("lt1", "dk1")) {
+            val actual = read(document.replace(floating, styled.replace("""val="lt1"""", """val="$reference"""")))
+            assertEquals(PdfColor(255, 0, 0), actual.fill)
+            assertNull(actual.border)
+            assertEquals(control.padding, actual.padding)
+            assertEquals(control.paragraphs.single().runs, actual.paragraphs.single().runs)
+        }
+        for (active in listOf(
+            styled.replace(fill, "<a:noFill/>"),
+            styled.replace("""<a:fillRef idx="1">""", """<a:fillRef idx="4">"""),
+            styled.replace("""<a:effectRef idx="0">""", """<a:effectRef idx="1">"""),
+        )) {
+            rejected(document.replace(floating, active), "Unsupported shape content")
         }
     }
 
@@ -236,13 +488,36 @@ class NativeTextFramePlacementTest {
         assertEquals(8.6f, narrowRight.wrapPadding.right, .001f)
         assertEquals(PdfBoxWrap.BOTH, narrowRight.wrap)
         assertEquals(18f, read(payloadFor(drawing(4_325_620))).wrapPadding.right, .001f)
-        rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
-        rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must cover the entire text area or reach its right margin")
+        rejected(payloadFor(drawing(4_318_000)), "Square-wrapped text frames must reach a text-area margin")
+        rejected(payloadFor(drawing(1_270_000)), "Square-wrapped text frames must reach a text-area margin")
+        val left = read(payloadFor(drawing(635_000)))
+        assertEquals(50f, left.left, .001f)
+        assertEquals(PdfBoxWrap.BOTH, left.wrap)
+        assertNotNull(left.anchorParagraphId)
+        val savedHeight = """<wp14:sizeRelV xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin"><wp14:pctHeight>20000</wp14:pctHeight></wp14:sizeRelV>"""
+        for ((anchor, x) in listOf(automatic to 390f, automatic.replace("4953000", "635000") to 50f)) {
+            val original = read(payloadFor(anchor))
+            val restored = read(payloadFor(anchor.replace("</wp:anchor>", "$savedHeight</wp:anchor>")))
+            assertEquals(PdfTextBoxAutoFit.HEIGHT, restored.autoFit)
+            assertEquals(original.height, restored.height, .001f)
+            assertEquals(x, restored.left, .001f)
+            assertEquals(original.wrapPadding, restored.wrapPadding)
+        }
         val tightNearRight = read(payloadFor(cutout.replace("<wp:posOffset>4953000</wp:posOffset>", "<wp:posOffset>4445000</wp:posOffset>")))
         assertEquals(350f, tightNearRight.left, .001f)
         assertEquals(PdfBoxWrap.BOTH, tightNearRight.wrap)
         assertEquals(0f, tightNearRight.wrapPadding.right, .001f)
-        rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach the right margin")
+        val leftContour = drawing(635_000).replace("""<wp:wrapSquare wrapText="bothSides"/>""", contour
+            .replace("10800", "21711").replace("21600", "21553"))
+        val saved = read(payloadFor(leftContour))
+        assertEquals(PdfBoxWrap.BOTH, saved.wrap)
+        assertEquals(50f, saved.left, .001f)
+        assertEquals(47f / 21600f, saved.wrapInsets?.right ?: error("Missing contour"), .0001f)
+        assertEquals(left.wrapPadding.bottom + saved.height * 111f / 21600f, saved.wrapPadding.bottom, .001f)
+        assertNotNull(saved.anchorParagraphId)
+        rejected(payloadFor(leftContour.replace("<a:noAutofit/>", "<a:spAutoFit/>")),
+            "A saved contour extending beyond its frame requires fixed dimensions")
+        rejected(payloadFor(cutout.replace("""x="21600"""", """x="12000"""")), "Wrapped text frame contour must reach a text-area margin")
     }
 
     @Test
@@ -264,23 +539,7 @@ class NativeTextFramePlacementTest {
             .replace("<wps:bodyPr ", """<wps:bodyPr fromWordArt="0" """)
         val payload = document.replace(floating, rectangle)
             .replace("<w:body>", "<w:body><w:p><w:r><w:t>BEFORE_OUTLINE</w:t></w:r></w:p>")
-        val themePart = "word/theme/theme1.xml"
-        val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
-        val line = """<a:ln w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
-            """</a:solidFill><a:prstDash val="solid"/></a:ln>"""
-        val theme = PdfFixture.unzip(template).getValue(themePart).decodeToString()
-            .replace(Regex("""<a:accent1>.*?</a:accent1>""", RegexOption.DOT_MATCHES_ALL), """<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>""")
-            .replace(Regex("""<a:lnStyleLst>.*?</a:lnStyleLst>""", RegexOption.DOT_MATCHES_ALL), "<a:lnStyleLst>$line$line$line</a:lnStyleLst>")
-        val types = "[Content_Types].xml"
-        val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
-        val relationships = "word/_rels/document.xml.rels"
-        val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
-        fun model(xml: String, themeXml: String = theme) = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-            .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to themeXml.toByteArray(),
-                types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
-                relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))
-
-        val outlined = model(payload)
+        val outlined = readWithThemeOutline(payload, 25_400)
         val box = outlined.blocks.filterIsInstance<PdfTextBox>().single()
         assertEquals(PdfBorder(2f, PdfColor(28, 51, 78)), box.border)
         assertNull(box.fill)
@@ -297,12 +556,304 @@ class NativeTextFramePlacementTest {
             assertEquals(1, pdf.numberOfPages)
             assertTrue(PDFStreamParser(pdf.getPage(0)).parse().any { it is Operator && it.name == "re" })
         }
-        val unpainted = model(payload.replace(outline, colorReference("lnRef", "0", "accent1"))).blocks.filterIsInstance<PdfTextBox>().single()
+        val unpainted = readWithThemeOutline(payload.replace(outline, colorReference("lnRef", "0", "accent1")), 25_400)
+            .blocks.filterIsInstance<PdfTextBox>().single()
         assertNull(unpainted.border)
         assertEquals(PdfBoxWrap.BOTH, unpainted.wrap)
         assertEquals("Dashed frame strokes are not qualified", assertThrows(NativeDocxReadException::class.java) {
-            model(payload, theme.replace("""val="solid"""", """val="dash""""))
+            readWithThemeOutline(payload, 25_400, dash = "dash")
         }.message)
+    }
+
+    @Test
+    fun `a hidden rectangular outline can inherit its inset or override it directly`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val direct = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), noOutline)
+        val insetReference = """<a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef>"""
+        val style = """<wps:style>$insetReference
+            <a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+            <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"/></wps:style>"""
+        val payload = document.replace(floating, direct.replace("<wps:txbx>", "$style<wps:txbx>"))
+        val baseline = read(document.replace(floating, direct))
+
+        for ((width, directWidth) in listOf(12_700 to null, 38_100 to null, 50_800 to 12_700, 50_800 to 0)) {
+            val xml = if (directWidth == null) payload else payload.replace(noOutline, """<a:ln w="$directWidth"><a:noFill/></a:ln>""")
+            val box = readWithThemeOutline(xml, width).blocks.filterIsInstance<PdfTextBox>().single()
+            val inset = (directWidth ?: width) / 25_400f
+            assertNull(box.border)
+            assertEquals(PdfMargins(baseline.padding.top + inset, baseline.padding.right + inset,
+                baseline.padding.bottom + inset, baseline.padding.left + inset), box.padding)
+            assertEquals(baseline.paragraphs.single().runs, box.paragraphs.single().runs)
+        }
+
+        rejected(payload, "Theme outline requires an embedded document theme")
+        rejected(payload.replace(noOutline, """<a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"""),
+            "Unsupported shape content")
+        rejected(payload.replace("""val="50000"""", """val="100001""""), "Unsupported shape content")
+        rejected(payload.replace(noOutline, """<a:ln w="50801"><a:noFill/></a:ln>"""), "Unsupported shape content")
+    }
+
+    @Test
+    fun `fixed frame theme color fills automatic paint and leaves font selection to Word text styles`() {
+        val directStyle = """<w:color w:val="2865A3"/>"""
+        val frame = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL),
+            "<a:ln><a:noFill/></a:ln>")
+            .replaceFirst(Regex("""<w:rFonts\b[^>]*/>"""), "")
+            .replaceFirst("</w:rPr></w:r>", "$directStyle</w:rPr><w:t>Theme Frame Text</w:t></w:r>")
+        val references = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+            """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+        }
+        val themeStyle = """<wps:style>$references<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"""
+        val styled = frame.replace("<wps:txbx>", "$themeStyle<wps:txbx>")
+        val baseline = readWithThemeOutline(document.replace(floating, frame), 12_700, fontId = ::testFontId)
+        val ordinary = baseline.blocks.filterIsInstance<PdfTextBox>().single().paragraphs.single().runs.single() as PdfTextRun
+        for ((foreground, color) in listOf(
+            directStyle to PdfColor(40, 101, 163),
+            "" to PdfColor(214, 226, 239),
+            """<w:color w:val="auto"/>""" to PdfColor(214, 226, 239),
+        )) {
+            val xml = document.replace(floating, styled.replace(directStyle, foreground))
+            val themed = readWithThemeOutline(xml, 12_700, fontId = ::testFontId)
+            val run = themed.blocks.filterIsInstance<PdfTextBox>().single().paragraphs.single().runs.single() as PdfTextRun
+            assertEquals(ordinary.style.fontId, run.style.fontId)
+            assertEquals(ordinary.style.size, run.style.size)
+            assertEquals(color, run.style.color)
+        }
+        rejected(document.replace(floating, styled.replace(directStyle, "")), "Theme color requires an embedded document theme")
+    }
+
+    private fun testFontId(family: String, bold: Boolean, italic: Boolean) =
+        "${family.filter(Char::isLetterOrDigit)}-$bold-$italic"
+
+    @Test
+    fun `fixed frame can paint an inherited outline and height autofit can retain a hidden one`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val direct = floating.replaceFirst(Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL), noOutline)
+        val line = """<a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef>"""
+        val style = """<wps:style>$line<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+            <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"/></wps:style>"""
+        val styled = direct.replace("<wps:txbx>", "$style<wps:txbx>")
+        val baseline = read(document.replace(floating, direct))
+        val visible = readWithThemeOutline(document.replace(floating, styled.replace(noOutline, "")), 38_100)
+            .blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBorder(3f, PdfColor(56, 93, 138)), visible.border)
+        assertEquals(PdfMargins(baseline.padding.top + 1.5f, baseline.padding.right + 1.5f,
+            baseline.padding.bottom + 1.5f, baseline.padding.left + 1.5f), visible.padding)
+        assertEquals(baseline.paragraphs.single().runs, visible.paragraphs.single().runs)
+
+        val autofitting = styled.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+        val fit = readWithThemeOutline(document.replace(floating, autofitting), 38_100)
+            .blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, fit.autoFit)
+        assertNull(fit.border)
+        assertEquals(visible.padding, fit.padding)
+        rejected(document.replace(floating, autofitting.replace(noOutline, "")), "Unsupported shape content")
+        rejected(document.replace(floating, autofitting.replace("""wrap="square"""", """wrap="none"""")), "Unsupported shape content")
+    }
+
+    @Test
+    fun `fixed frame keeps hidden compound outline clearance and paints an empty themed text box`() {
+        val noOutline = "<a:ln><a:noFill/></a:ln>"
+        val sourceLine = Regex("""<a:ln\b[^>]*>.*?</a:ln>""", RegexOption.DOT_MATCHES_ALL)
+        val ordinary = floating.replaceFirst(sourceLine, noOutline)
+        val hidden = """<a:ln w="76200" cmpd="dbl"><a:noFill/><a:miter lim="800000"/><a:headEnd/><a:tailEnd/></a:ln>"""
+        val baseline = read(document.replace(floating, ordinary))
+        val compound = read(document.replace(floating, ordinary.replace(noOutline, hidden)))
+        val padding = baseline.padding
+        assertEquals(PdfMargins(padding.top + 3f, padding.right + 3f, padding.bottom + 3f, padding.left + 3f), compound.padding)
+        assertNull(compound.border)
+        assertEquals(baseline.fill, compound.fill)
+        assertEquals(baseline.paragraphs.single().runs, compound.paragraphs.single().runs)
+        rejected(document.replace(floating, ordinary.replace(noOutline,
+            hidden.replace("<a:noFill/>", """<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"""))),
+            "Only centered solid frame strokes are qualified")
+
+        val references = listOf("lnRef", "fillRef", "effectRef").joinToString("") {
+            """<a:$it idx="0"><a:schemeClr val="accent1"/></a:$it>"""
+        }
+        val themeStyle = """<wps:style>$references<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"""
+        val empty = ordinary.replace(Regex("""<w:r>.*?</w:r>""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace("<wps:txbx>", "$themeStyle<wps:txbx>")
+        val qualified = read(document.replace(floating, empty))
+        assertEquals(baseline.fill, qualified.fill)
+        assertEquals(baseline.padding, qualified.padding)
+        assertTrue(qualified.paragraphs.flatMap { it.runs }.filterIsInstance<PdfTextRun>().all { it.text.isBlank() })
+    }
+
+    @Test
+    fun `rounded shape retains printable corners and adjusts the text rectangle`() {
+        val ordinary = read(document)
+        val shortSide = minOf(ordinary.width, ordinary.height)
+        val baseline = ordinary.padding
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        val rounded = floating.replace("""prst="rect"""", """prst="roundRect"""")
+        for ((adjustment, factor) in listOf(null to 0.16667f, 0 to 0f, 25_000 to .25f)) {
+            val shape = if (adjustment == null) rounded else rounded.replace("<a:avLst/>",
+                """<a:avLst><a:gd name="adj" fmla="val $adjustment"/></a:avLst>""")
+            val xml = document.replace(floating, shape)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(shortSide * factor, box.cornerRadius, .001f)
+            val adjustmentInset = box.cornerRadius * 0.29289f + (ordinary.border?.width ?: 0f) / 2f
+            assertEquals(baseline.left + adjustmentInset, box.padding.left, .001f)
+            assertEquals(baseline.top + adjustmentInset, box.padding.top, .001f)
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                val drawsCurves = PDFStreamParser(pdf.getPage(0)).parse().filterIsInstance<Operator>().any { it.name == "c" }
+                assertEquals(factor != 0f, drawsCurves)
+            }
+        }
+        val badFormula = rounded.replace("<a:avLst/>", """<a:avLst><a:gd name="adj" fmla="val 50001"/></a:avLst>""")
+        rejected(document.replace(floating, badFormula), "Invalid rounded rectangle corner value")
+    }
+
+    @Test
+    fun `leading full-width margin boxes preserve host paragraphs and apply Word nonoverlap geometry`() {
+        val section = Regex("""<w:sectPr\b[^>]*>.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)?.value
+            ?: error("Missing fixture page geometry")
+        fun anchor(id: Int, behind: Boolean, overlap: Boolean, height: Int): String =
+            floating.replace(Regex("""<wp:positionH\b[^>]*>.*?</wp:positionH>""", RegexOption.DOT_MATCHES_ALL),
+                """<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>""")
+                .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>""", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV>""")
+                .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace(Regex("""cx="[0-9]+" cy="[0-9]+""""), """cx="6604000" cy="${height * 12700}"""")
+                .replace(Regex("""\bbehindDoc="[01]""""), """behindDoc="${if (behind) 1 else 0}"""")
+                .replace(Regex("""\ballowOverlap="[01]""""), """allowOverlap="${if (overlap) 1 else 0}"""")
+                .replace(Regex("""<wp:docPr id="[0-9]+""""), """<wp:docPr id="$id"""")
+        val upper = anchor(21, behind = false, overlap = true, height = 60)
+        val lower = anchor(22, behind = true, overlap = false, height = 40)
+        fun host(drawing: String, text: String = "") = "<w:p><w:r><w:drawing>$drawing</w:drawing></w:r>$text</w:p>"
+        val firstHost = host(upper)
+        val secondHost = host(lower, "<w:r><w:t>Body after frames</w:t></w:r>")
+        val body = Regex("""<w:body>.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)
+        val stylesPart = "word/styles.xml"
+        val styles = source.getValue(stylesPart).decodeToString()
+        val outline = """<w:outlineLvl w:val="0"/>"""
+        val inheritedStyle = """<w:style w:type="paragraph" w:styleId="ProbeOutline">
+            <w:name w:val="Probe outline"/><w:pPr>$outline</w:pPr></w:style>"""
+        for (properties in listOf("", outline, """<w:pStyle w:val="ProbeOutline"/>""")) {
+            val leading = firstHost.replaceFirst("<w:p>", "<w:p><w:pPr>$properties</w:pPr>")
+            val xml = document.replace(body) { "<w:body>$leading$secondHost$section</w:body>" }
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + mapOf(
+                    part to xml.toByteArray(),
+                    stylesPart to styles.replace("</w:styles>", "$inheritedStyle</w:styles>").toByteArray(),
+                )))
+            val frames = model.blocks.take(2).filterIsInstance<PdfTextBox>()
+            val (first, second) = frames
+            assertEquals(model.page.margins.top, first.top)
+            assertEquals(first.top + first.height, second.top)
+            assertEquals(first.left, second.left)
+            assertEquals(PdfDrawingLayer.BACKGROUND, second.drawingOrder?.layer)
+            assertTrue(frames.all { it.anchor == PdfBoxAnchor.PAGE && it.wrap == PdfBoxWrap.TOP_BOTTOM })
+            val paragraphs = model.blocks.drop(2).filterIsInstance<PdfParagraph>()
+            assertEquals(2, paragraphs.size)
+            assertEquals("Body after frames", paragraphs.last().runs.filterIsInstance<PdfTextRun>().single().text)
+        }
+    }
+
+    @Test
+    fun `anchored implicit text frames retain geometry with arrowhead and grouping editing locks`() {
+        val nonvisual = Regex("""<wps:cNvSpPr\b[^>]*/>""")
+        val baseline = read(document)
+        fun input(locks: String) = document.replace(floating,
+            floating.replaceFirst(nonvisual, "<wps:cNvSpPr>$locks</wps:cNvSpPr>"))
+        for (locks in listOf(
+            """<a:spLocks noChangeArrowheads="1"/>""",
+            """<a:spLocks noGrp="1"/>""",
+            """<a:spLocks noChangeArrowheads="true" noGrp="false"/>""",
+        )) {
+            val actual = read(input(locks))
+            assertEquals(baseline.padding, actual.padding)
+            assertEquals(baseline.fill, actual.fill)
+            assertEquals(baseline.border, actual.border)
+            assertEquals(baseline.anchor, actual.anchor)
+            assertEquals(baseline.paragraphs.single().runs, actual.paragraphs.single().runs)
+        }
+        for (invalid in listOf(
+            """<a:spLocks noChangeArrowheads="2"/>""",
+            """<a:spLocks noGrp="1"><a:extLst/></a:spLocks>""",
+            """<a:spLocks noGrp="1"/><a:spLocks noChangeArrowheads="1"/>""",
+        )) rejected(input(invalid), "Text frame required")
+    }
+
+    @Test
+    fun `a full-width anchored frame can move a spaced body paragraph and its keep group below the frame`(@TempDir temporary: Path) {
+        val support = NativeWordFeatureSupport(temporary)
+        val section = requireNotNull(Regex("""<w:sectPr\b[^>]*>.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val frame = floating.replace(Regex("""<wp:positionH\b[^>]*>.*?</wp:positionH>"""),
+            """<wp:positionH relativeFrom="column"><wp:posOffset>4445</wp:posOffset></wp:positionH>""")
+            .replace(Regex("""<wp:positionV\b[^>]*>.*?</wp:positionV>"""),
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>347345</wp:posOffset></wp:positionV>""")
+            .replace(Regex("""cx="[0-9]+" cy="[0-9]+""""), """cx="6832600" cy="508000"""")
+            .replace("distT=\"0\"", "distT=\"45720\"").replace("distB=\"0\"", "distB=\"45720\"")
+            .replace(Regex("""distL="[0-9]+""""), """distL="114300"""")
+            .replace(Regex("""distR="[0-9]+""""), """distR="114300"""")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replaceFirst("</w:rPr></w:r>", "</w:rPr><w:t>FRAME_CAPTION</w:t></w:r>")
+        fun paragraph(text: String, before: Int = 0, keep: String = "", drawing: String = "") =
+            """<w:p><w:pPr>$keep<w:spacing w:before="$before" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr>
+                <w:r><w:t>$text</w:t></w:r>$drawing</w:p>"""
+        fun payload(drawing: String, keep: String = ""): String {
+            val host = paragraph("OWNING_BODY_TEXT", 400, keep, "<w:r><w:drawing>$drawing</w:drawing></w:r>")
+            val body = paragraph("PREVIOUS_BODY_TEXT") + host + paragraph("FOLLOWUP_BODY_TEXT")
+            return document.substringBefore("<w:body>") + "<w:body>$body$section</w:body>" + document.substringAfter("</w:body>")
+        }
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        for (keep in listOf("", "<w:keepNext/>")) {
+            val xml = payload(frame, keep)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+                .read(PdfFixture.zip(source + (part to xml.toByteArray())))
+            val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+            assertEquals(PdfBoxWrap.TOP_BOTTOM, box.wrap)
+            assertEquals(27.35f, box.top, .01f)
+            Loader.loadPDF(PdfEngine().render(model, listOf(PdfFont("fixture", font)))).use { pdf ->
+                val text = PDFTextStripper().apply { sortByPosition = true }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                assertTrue(text.indexOf("PREVIOUS_BODY_TEXT") in 0 until text.indexOf("FRAME_CAPTION"))
+                assertTrue(text.indexOf("FRAME_CAPTION") in 0 until text.indexOf("OWNING_BODY_TEXT"))
+                assertTrue(text.indexOf("OWNING_BODY_TEXT") in 0 until text.indexOf("FOLLOWUP_BODY_TEXT"))
+                val positions = support.positions(pdf, Regex("FRAME_CAPTION|OWNING_BODY_TEXT"))
+                val clearance = positions.getValue("OWNING_BODY_TEXT").y - positions.getValue("FRAME_CAPTION").y
+                assertTrue(clearance in 50f..65f, "Owner spacing must be preserved below the frame ($clearance pt)")
+            }
+        }
+        rejected(payload(frame.replace("347345", "38100")),
+            "Square-wrapped text frames must reach a text-area margin")
+        val topAndBottom = frame.replace("""<wp:wrapSquare wrapText="bothSides"/>""", "<wp:wrapTopAndBottom/>")
+            .replace("6832600", "3000000")
+        for ((anchor, layer) in listOf(topAndBottom to PdfDrawingLayer.FOREGROUND,
+            topAndBottom.replace("behindDoc=\"0\"", "behindDoc=\"1\"") to PdfDrawingLayer.BACKGROUND)) {
+            val box = read(payload(anchor))
+            assertEquals(PdfBoxWrap.TOP_BOTTOM, box.wrap)
+            assertEquals(27.35f, box.top, .01f)
+            assertEquals(layer, box.drawingOrder?.layer)
+        }
+        val grouped = topAndBottom.replace("uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\"",
+            "uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\"")
+        val failure = assertThrows(NativeDocxReadException::class.java) { read(payload(grouped)) }
+        assertEquals("Grouped DrawingML shapes in a text frame are not supported", failure.message)
+        assertTrue(failure.sourceContext.path.orEmpty().endsWith("/x:graphic[1]/x:graphicData[1]"))
+    }
+
+    private fun readWithThemeOutline(xml: String, width: Int, dash: String = "solid",
+        fontId: (String, Boolean, Boolean) -> String = { _, _, _ -> "fixture" }): PdfDocument {
+        val themePart = "word/theme/theme1.xml"
+        val template = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
+        val line = """<a:ln w="$width" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/>""" +
+            """</a:solidFill><a:prstDash val="$dash"/></a:ln>"""
+        val theme = PdfFixture.unzip(template).getValue(themePart).decodeToString()
+            .replace(Regex("""<a:accent1>.*?</a:accent1>""", RegexOption.DOT_MATCHES_ALL), """<a:accent1><a:srgbClr val="4F81BD"/></a:accent1>""")
+            .replace(Regex("""<a:lnStyleLst>.*?</a:lnStyleLst>""", RegexOption.DOT_MATCHES_ALL), "<a:lnStyleLst>$line$line$line</a:lnStyleLst>")
+        val types = "[Content_Types].xml"
+        val type = """<Override PartName="/$themePart" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"""
+        val relationships = "word/_rels/document.xml.rels"
+        val link = """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"""
+        return NativeDocxReader(GenerationContext(), fontId)
+            .read(PdfFixture.zip(source + mapOf(part to xml.toByteArray(), themePart to theme.toByteArray(),
+                types to source.getValue(types).decodeToString().replace("</Types>", "$type</Types>").toByteArray(),
+                relationships to source.getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray())))
     }
 
     @Test

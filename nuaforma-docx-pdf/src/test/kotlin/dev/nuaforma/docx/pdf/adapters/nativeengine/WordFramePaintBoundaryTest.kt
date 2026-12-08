@@ -43,8 +43,18 @@ class WordFramePaintBoundaryTest {
     """.trimIndent()
 
     @Test
-    fun `the dark fallback is passive only for direct fixed Latin text paint`() {
+    fun `only plain fixed Latin text can use the dark frame fallback`() {
         assertTrue(inactive(shape))
+        assertTrue(inactive(shape.replace("<w:p>$wordRun</w:p>", "<w:p/>")))
+        for ((before, after) in listOf(
+            fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
+            fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
+            fonts to "",
+            color to "",
+            color to """<w:color w:val="auto"/>""",
+        )) {
+            assertTrue(inactive(shape.replaceFirst(before, after)), after)
+        }
         val incompatible = listOf(
             "<wps:spPr><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>" to "<f:spPr/>",
             "<a:ln>" to """<a:ln w="0">""",
@@ -56,7 +66,6 @@ class WordFramePaintBoundaryTest {
             "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:spAutoFit/>",
             "<wps:bodyPr><a:noAutofit/>" to "<wps:bodyPr><a:noAutofit>text</a:noAutofit>",
             "<w:txbxContent><w:p>$wordRun</w:p></w:txbxContent>" to "<w:txbxContent/>",
-            "<w:p>$wordRun</w:p>" to "<w:p/>",
             "<w:p>$wordRun</w:p>" to "<f:p>$wordRun</f:p>",
             "<w:p>$wordRun</w:p>" to "<w:tbl/>",
             "<w:p>$wordRun</w:p>" to "<w:p><f:bookmarkStart/>$wordRun</w:p>",
@@ -68,12 +77,7 @@ class WordFramePaintBoundaryTest {
             "<w:t>Café</w:t>" to "<w:t>Café<f:extra/></w:t>",
             "Café" to "Ž",
             "Café" to "漢",
-            fonts to """<w:rFonts w:ascii="Liberation Sans"/>""",
             fonts to """<w:rFonts w:ascii="" w:hAnsi="Liberation Sans"/>""",
-            fonts to """<w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:hAnsiTheme="minorHAnsi"/>""",
-            fonts to "",
-            color to "",
-            color to """<w:color w:val="auto"/>""",
             """<a:schemeClr val="dk1"/>""" to """<f:schemeClr val="dk1"/>""",
             """<a:schemeClr val="dk1"/>""" to """<a:srgbClr val="dk1"/>""",
             """<a:schemeClr val="dk1"/>""" to """<a:schemeClr val="dk1" f:extra="0"/>""",
@@ -125,9 +129,60 @@ class WordFramePaintBoundaryTest {
         }
     }
 
+    @Test
+    fun `rounded corners allow one bounded adjustment and leave default Word geometry intact`() {
+        val standard = """<a:prstGeom prst="roundRect"/>"""
+        val adjusted = """<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 50000"/></a:avLst></a:prstGeom>"""
+        assertEquals(.16667f, WordFramePaint.roundedCornerScale(element(standard), ::reject))
+        assertEquals(.5f, WordFramePaint.roundedCornerScale(element(adjusted), ::reject))
+        assertEquals(0f, WordFramePaint.roundedCornerScale(element(adjusted.replace("50000", "0")), ::reject))
+        val invalid = listOf(
+            standard.replace("roundRect", "rect"),
+            standard.replace("<a:prstGeom ", """<a:prstGeom f:visible="1" """),
+            standard.replace("/>", ">text</a:prstGeom>"),
+            adjusted.replace("avLst", "ahLst"),
+            adjusted.replace("<a:avLst>", """<a:avLst f:extra="1">"""),
+            adjusted.replace("<a:avLst>", "<a:avLst>text"),
+            adjusted.replace("</a:avLst>", "<a:gd/></a:avLst>"),
+            adjusted.replace("a:gd", "f:gd"),
+            adjusted.replace("""name="adj"""", """name="other""""),
+            adjusted.replace("""fmla="val 50000"""", """fmla="val 50001""""),
+            adjusted.replace("""fmla="val 50000"""", """fmla="*/ 1 1 1""""),
+            adjusted.replace("""fmla="val 50000"/>""", """fmla="val 50000"><a:gd/></a:gd>"""),
+            adjusted.replace("""fmla="val 50000"/>""", """fmla="val 50000">text</a:gd>"""),
+        )
+        for (invalidGeometry in invalid) {
+            assertThrows(IllegalArgumentException::class.java, {
+                WordFramePaint.roundedCornerScale(element(invalidGeometry), ::reject)
+            }, invalidGeometry)
+        }
+    }
+
+    @Test
+    fun `a passive compound outline inset cannot hide active endpoints or paint`() {
+        val line = """<a:ln cmpd="dbl" w="50800"><a:noFill/><a:miter lim="800000"/><a:headEnd/><a:tailEnd/></a:ln>"""
+        assertEquals(2f, WordFramePaint.hiddenCompoundInset(element(line)))
+        for ((original, replacement) in listOf(
+            """w="50800"""" to """w="76201"""",
+            """w="50800"""" to """w="wide"""",
+            """cmpd="dbl"""" to """cmpd="sng"""",
+            """cmpd="dbl"""" to """cmpd="dbl" extra="1"""",
+            "<a:noFill/>" to "<a:solidFill/>",
+            "<a:noFill/>" to "text<a:noFill/>",
+            "<a:headEnd/>" to """<a:headEnd type="triangle"/>""",
+            "<a:tailEnd/>" to """<a:tailEnd type="triangle"/>""",
+            "<a:miter " to "<a:round ",
+            """lim="800000"""" to """lim="799999"""",
+            """<a:miter lim="800000"/>""" to """<a:miter lim="800000"><a:rect/></a:miter>""",
+            """<a:miter lim="800000"/>""" to """<a:miter lim="800000">text</a:miter>""",
+        )) {
+            assertNull(WordFramePaint.hiddenCompoundInset(element(line.replaceFirst(original, replacement))), replacement)
+        }
+    }
+
     private fun inactive(value: String): Boolean {
         val node = xml.read(value.toByteArray())
-        return WordFramePaint.hasInactiveShapeStyle(node.elements().single { it.name.localPart == "style" }, node)
+        return WordFramePaint.hasQualifiedShapeStyle(node.elements().single { it.name.localPart == "style" }, node)
     }
 
     private fun element(value: String): XmlElement =

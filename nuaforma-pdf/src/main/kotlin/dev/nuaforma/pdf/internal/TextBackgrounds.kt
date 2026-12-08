@@ -1,5 +1,7 @@
 package dev.nuaforma.pdf.internal
 
+import dev.nuaforma.pdf.PdfBorder
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfFailureCode
 import dev.nuaforma.pdf.PdfRenderException
 
@@ -8,13 +10,27 @@ internal object TextBackgrounds {
     fun rectangle(text: PositionedText, width: Float, height: Float): PositionedRectangle? {
         val color = text.style.background ?: return null
         val background = text.background ?: return null
-        val x = text.x + background.offset
-        val top = text.baseline - background.ascent
-        if (x < -.001f) reject("Text background exceeds physical left boundary", -x, 0f)
-        if (x + background.width > width + .001f) reject("Text background exceeds physical right boundary", background.width, width - x)
-        if (top < -.001f) reject("Text background exceeds physical top boundary", -top, 0f)
-        if (top + background.height > height + .001f) reject("Text background exceeds physical bottom boundary", background.height, height - top)
-        return PositionedRectangle(x, top, background.width, background.height, color, null)
+        return rectangle(text, background, width, height, color, null)
+    }
+
+    fun border(text: PositionedText, width: Float, height: Float): PositionedRectangle? {
+        val stroke = text.style.runBorder?.stroke ?: return null
+        val geometry = text.runBorderBox ?: return null
+        if (geometry.height <= 0f) reject("Run border exceeds line height", stroke.width, geometry.height + stroke.width)
+        return rectangle(text, geometry, width, height, null, stroke)
+    }
+
+    private fun rectangle(text: PositionedText, box: TextBackground, width: Float, height: Float,
+        color: PdfColor?, stroke: PdfBorder?): PositionedRectangle {
+        val x = text.x + box.offset
+        val top = text.baseline - box.ascent
+        val bleed = (stroke?.width ?: 0f) / 2f
+        val description = if (stroke == null) "Text background" else "Run border"
+        if (x - bleed < -.001f) reject("$description exceeds physical left boundary", bleed - x, 0f)
+        if (x + box.width + bleed > width + .001f) reject("$description exceeds physical right boundary", box.width + bleed, width - x)
+        if (top - bleed < -.001f) reject("$description exceeds physical top boundary", bleed - top, 0f)
+        if (top + box.height + bleed > height + .001f) reject("$description exceeds physical bottom boundary", box.height + bleed, height - top)
+        return PositionedRectangle(x, top, box.width, box.height, color, stroke)
     }
 
     private fun reject(reason: String, required: Float, available: Float): Nothing =

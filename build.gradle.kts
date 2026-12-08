@@ -238,7 +238,7 @@ val coverageReport = tasks.register<JacocoReport>("coverageReport") {
     })
     reports {
         xml.required.set(true)
-        html.required.set(true)
+        html.required.set(!providers.environmentVariable("CI").map { it == "true" }.orElse(false).get())
         csv.required.set(false)
     }
 }

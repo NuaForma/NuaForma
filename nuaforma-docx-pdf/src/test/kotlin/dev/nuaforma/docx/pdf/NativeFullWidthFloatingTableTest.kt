@@ -5,14 +5,19 @@ import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
+import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.awt.Color
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 
@@ -127,6 +132,175 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `fixed margin table retains direct horizontal edges on a saved spanning grid`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = false, full = false))
+        val document = entries.getValue(part).decodeToString()
+        val thin = """w:val="single" w:sz="4" w:color="225588""""
+        val hidden = """w:val="nil""""
+        val anchor = """<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="2000" w:tblpY="281"/>"""
+        val tableRules = """<w:tblBorders><w:top $thin/><w:left $hidden/><w:right $hidden/></w:tblBorders>"""
+        val margins = listOf("top", "left", "bottom", "right").joinToString("") {
+            """<w:$it w:type="dxa" w:w="0"/>"""
+        }
+        fun cell(width: Int, span: String, edge: String, name: String) =
+            """<w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$span<w:tcBorders><w:top $edge/><w:bottom $edge/><w:left $hidden/><w:right $hidden/></w:tcBorders></w:tcPr>${paragraph(name)}</w:tc>"""
+        val span = """<w:gridSpan w:val="2"/>"""
+        val table = """<w:tbl><w:tblPr>$anchor<w:tblW w:w="0" w:type="auto"/>$tableRules<w:tblLayout w:type="fixed"/>""" +
+            "<w:tblCellMar>$margins</w:tblCellMar></w:tblPr>" +
+            """<w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="200"/><w:gridCol w:w="900"/></w:tblGrid>""" +
+            "<w:tr>${cell(800, "", hidden, "A")}${cell(1100, span, hidden, "B")}</w:tr>" +
+            "<w:tr>${cell(1000, span, thin, "C")}${cell(900, "", thin, "D")}</w:tr></w:tbl>"
+        fun input(markup: String) = PdfFixture.zip(entries +
+            (part to (document.substringBefore("<w:body>") + "<w:body>" + paragraph("Before the table") + paragraph("") +
+                markup + "<w:sectPr>" + document.substringAfter("<w:sectPr>")).toByteArray()))
+        val bytes = input(table)
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(listOf(40f, 10f, 45f), model.columnWidths)
+        assertEquals(2, model.rows.last().cells.first().columnSpan)
+        assertNull(model.rows.first().cells.first().borders?.top)
+        assertEquals(PdfColor(34, 85, 136), model.rows.last().cells.first().borders?.top?.border?.color)
+        assertEquals(14f, model.textRelativeTopOffset)
+        Loader.loadPDF(support.generate(bytes, "standard")).use { assertEquals(1, it.numberOfPages) }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(table.replace("1100", "1120")))
+        }
+    }
+
+    @Test
+    fun `page-relative table stays at its physical position while body text flows above it`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val body = entries.getValue(part).decodeToString()
+        fun input(y: Int, prefix: String = "", clearance: Int = 180, right: Int = clearance): ByteArray {
+            val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                .replace("""w:leftFromText="180" w:rightFromText="180"""",
+                    """w:leftFromText="$clearance" w:rightFromText="$right"""")
+                .replace("<w:body>", "<w:body>$prefix")
+            return PdfFixture.zip(entries + (part to modified.toByteArray()))
+        }
+
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(3000))
+        assertEquals(150f, model.blocks.filterIsInstance<PdfTable>().single().pageRelativeTopOffset)
+        val positions = listOf(input(3000), input(3000, paragraph("ADDED")), input(3400),
+            input(3000, clearance = 141)).map { source ->
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
+                val table = markers.getValue("FIRST_CELL").y
+                assertTrue(markers.getValue("AFTER_TABLE").y < table)
+                table
+            }
+        }
+        assertEquals(positions[0], positions[1], .001f)
+        assertEquals(20f, positions[2] - positions[0], .001f)
+        assertEquals(positions[0], positions[3], .001f)
+        for (invalid in listOf(input(3000, clearance = 141, right = 140), input(3000, clearance = 19))) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(invalid)
+            }
+        }
+    }
+
+    @Test
+    fun `a full-width table may start in a clear upper page margin`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val body = entries.getValue(part).decodeToString()
+        fun input(y: Int, visiblePrefix: Boolean = false): ByteArray {
+            val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                .let { if (visiblePrefix) it else it.replace("BEFORE_TABLE", "") }
+            return PdfFixture.zip(entries + (part to modified.toByteArray()))
+        }
+
+        val page = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(600)).page
+        val insideLeadingBlank = (page.margins.top * 20).toInt() + 10
+        val positions = listOf(600, 800, insideLeadingBlank).map { offset ->
+            Loader.loadPDF(support.generate(input(offset), "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
+                assertTrue(markers.getValue("AFTER_TABLE").y > markers.getValue("FIRST_CELL").y)
+                markers.getValue("FIRST_CELL").y
+            }
+        }
+        assertEquals(10f, positions[1] - positions[0], .001f)
+        assertEquals((insideLeadingBlank - 800) / 20f, positions[2] - positions[1], .001f)
+        assertThrows(GenerationException::class.java) { support.generate(input(600, visiblePrefix = true), "standard") }
+        assertThrows(GenerationException::class.java) { support.generate(input(0), "standard") }
+    }
+
+    @Test
+    fun `multiple full-width text anchors keep following paragraphs clear of both tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val doc = entries.getValue(part).decodeToString().replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+            """w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="81"""")
+        val first = "<w:tbl>" + doc.substringAfter("<w:tbl>").substringBefore("</w:tbl>") + "</w:tbl>"
+        val second = first.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "LAST_CELL")
+        for (middle in listOf("", paragraph("BETWEEN"))) {
+            val body = doc.replace(first, first + middle + second)
+            val input = PdfFixture.zip(entries + (part to body.toByteArray()))
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val anchors = support.positions(pdf, Regex("FIRST_CELL|BETWEEN|NEXT_CELL|AFTER_TABLE"))
+                val y = listOfNotNull(anchors.getValue("FIRST_CELL"), anchors["BETWEEN"],
+                    anchors.getValue("NEXT_CELL"), anchors.getValue("AFTER_TABLE")).map { it.y }
+                assertTrue(y.zipWithNext().all { (above, below) -> below > above })
+            }
+        }
+    }
+
+    @Test
+    fun `neutral automatic row shading preserves the table fill`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = false, full = true))
+        val body = entries.getValue(part).decodeToString().replace("<w:tblLayout",
+            """<w:shd w:val="clear" w:color="auto" w:fill="000064"/><w:tblLayout""")
+        fun input(row: String) = PdfFixture.zip(entries + (part to body.replace("<w:tr>", "<w:tr>$row").toByteArray()))
+        val neutral = """<w:tblPrEx><w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:tblPrEx>"""
+        Loader.loadPDF(support.generate(input(""), "standard")).use { expected ->
+            Loader.loadPDF(support.generate(input(neutral), "standard")).use { actual ->
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                }
+            }
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(neutral.replace("w:fill=\"auto\"", "w:fill=\"FFFFFF\"")))
+        }
+    }
+
+    @Test
+    fun `an automatic full-width text anchor retains the exact spanning heading width`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val original = entries.getValue(part).decodeToString()
+        val width = requireNotNull(Regex("""<w:tblW w:w="(\d+)" w:type="dxa"""").find(original)).groupValues[1].toInt()
+        val heading = "<w:tr>" + cell(width, "FULL_HEADING").replace("</w:tcPr>", """<w:gridSpan w:val="2"/></w:tcPr>""") + "</w:tr>"
+        val candidate = original.replace("<w:tblLayout w:type=\"fixed\"/>", "")
+            .replace("</w:tblGrid>", "</w:tblGrid>$heading")
+            .replace("w:vertAnchor=\"text\" w:tblpY=\"1\"", """w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="81"""")
+        fun input(doc: String) = PdfFixture.zip(entries + (part to doc.toByteArray()))
+
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(candidate))
+        val table = model.blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(width / 20f, table.columnWidths.sum(), .001f)
+        assertEquals(2, table.rows.first().cells.single().columnSpan)
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(candidate.replace(heading,
+                heading.replace("w:w=\"$width\"", "w:w=\"${width - 100}\""))))
+        }
+    }
+
+    @Test
     fun `a near full margin centered table reserves its height in body flow`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
@@ -189,6 +363,29 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `an unprinted paragraph can flow beside a fixed centered table`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 1248))
+        val document = parts.getValue(part).decodeToString()
+            .replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="124"""")
+        val emptyLine = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr></w:p>"""
+        fun input(lines: Int) = PdfFixture.zip(parts + (part to document.replace("</w:tbl>", "</w:tbl>" + emptyLine.repeat(lines)).toByteArray()))
+        val buffered = input(5)
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(buffered)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(31.2f, table.leftIndent, .01f)
+        assertEquals(6.15f, table.textRelativeTopOffset)
+        assertFalse(table.reserveAnchoredTableSpace)
+        Loader.loadPDF(support.generate(buffered, "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertTrue(markers.getValue("AFTER_TABLE").y > markers.getValue("FIRST_CELL").y)
+        }
+        assertThrows(GenerationException::class.java) { support.generate(input(1), "standard") }
+    }
+
+    @Test
     fun `one centered floating table stays in its first page sequence before a landscape section`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
@@ -222,6 +419,244 @@ class NativeFullWidthFloatingTableTest {
         val uncentered = centered.replace(""" w:tblpXSpec="center"""", "")
         assertThrows(NativeDocxReadException::class.java) {
             NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(bytes(uncentered))
+        }
+    }
+
+    @Test
+    fun `centered anchored tables can occupy both margins while staying within the physical page`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun input(spareTwips: Int, layout: String, bordered: Boolean = false): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val xml = parts.getValue(part).decodeToString()
+                .replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="437"""")
+                .replace("""<w:tblLayout w:type="fixed"/>""", """<w:tblLayout w:type="$layout"/>""")
+            val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+                """<w:$it w:val="single" w:sz="12" w:color="000000"/>"""
+            }
+            val styled = if (bordered) xml.replace("</w:tblPr>", "<w:tblBorders>$sides</w:tblBorders></w:tblPr>") else xml
+            return PdfFixture.zip(parts + (part to styled.toByteArray()))
+        }
+
+        for (layout in listOf("fixed", "autofit")) {
+            val source = input(-1_500, layout)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source)
+            val table = model.blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(-37.5f, table.leftIndent, .01f)
+            assertEquals(37.5f, table.rightOverflow, .01f)
+            assertEquals(21.8f, table.textRelativeTopOffset)
+            assertEquals(false, table.reserveAnchoredTableSpace)
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+                val before = markers.getValue("BEFORE_TABLE")
+                val first = markers.getValue("FIRST_CELL")
+                val after = markers.getValue("AFTER_TABLE")
+                assertEquals(before.x - 37.5f + table.cellMargins.left, first.x, .2f)
+                assertEquals(before.x, after.x, .01f)
+                assertTrue(after.y < first.y)
+            }
+        }
+        val borderedSource = input(-1_500, "autofit", bordered = true)
+        val bordered = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(borderedSource)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-36.75f, bordered.leftIndent, .01f)
+        assertEquals(38.25f, bordered.rightOverflow, .01f)
+        Loader.loadPDF(support.generate(borderedSource, "standard")).use { assertEquals(1, it.numberOfPages) }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(-4_000, "fixed"))
+        }
+    }
+
+    @Test
+    fun `full-width wrapping anchors clear colliding body paragraphs and ordinary tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_500))
+        val xml = parts.getValue(part).decodeToString()
+            .replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="437"""")
+        val carrier = paragraph("AFTER_TABLE")
+        val ordinaryTable = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr>${cell(4000, "WRAP_BELOW")}</w:tr></w:tbl>"""
+        for (follower in listOf(paragraph("WRAP_BELOW"), ordinaryTable)) {
+            val source = PdfFixture.zip(parts + (part to xml.replace(carrier, carrier + follower).toByteArray()))
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source)
+            assertTrue(model.blocks.filterIsInstance<PdfTable>().first().fullWidthAnchorWrap)
+            Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE|WRAP_BELOW"))
+                assertTrue(markers.getValue("AFTER_TABLE").y < markers.getValue("FIRST_CELL").y)
+                assertTrue(markers.getValue("WRAP_BELOW").y >= markers.getValue("FIRST_CELL").y + 13.9f)
+            }
+        }
+    }
+
+    @Test
+    fun `a full-width floating table defaults to the left margin and keeps its vertical offset`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 10))
+        val positioned = parts.getValue(part).decodeToString()
+            .replace("tblpY=\"1\"", "tblpY=\"149\"")
+            .replace("<w:tblOverlap w:val=\"never\"/>", "")
+            .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+            .replace(Regex("""<w:tblW w:w="[0-9]+" w:type="dxa"/>"""), """<w:tblW w:w="0" w:type="auto"/>""")
+        val input = PdfFixture.zip(parts + (part to positioned.toByteArray()))
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(0f, table.leftIndent)
+        assertEquals(7.4f, table.textRelativeTopOffset)
+        assertTrue(table.fullWidthAnchorWrap)
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+    }
+
+    @Test
+    fun `a right-anchored overwide table ends at the right margin with no clipping`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun input(spareTwips: Int): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val positioned = parts.getValue(part).decodeToString()
+                .replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+                .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+            return PdfFixture.zip(parts + (part to positioned.toByteArray()))
+        }
+        val source = input(-1_000)
+        val reader = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+        val table = reader.read(source).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-50f, table.leftIndent, .01f)
+        assertEquals(0f, table.rightOverflow)
+        assertTrue(table.fullWidthAnchorWrap)
+        Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x - 50f + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+        for (invalid in listOf(-4_000, 1_000)) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(invalid))
+            }
+        }
+    }
+
+    @Test
+    fun `legacy right aligned anchors retain the extra right cell padding`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val settings = "word/settings.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_000))
+        val positioned = parts.getValue(part).decodeToString().replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+        val legacySettings = parts.getValue(settings).decodeToString()
+            .replace(Regex("""(w:name="compatibilityMode"[^>]+w:val=")15""")) { match -> match.groupValues[1] + "14" }
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()) + (settings to legacySettings.toByteArray()))
+        val translated = source(positioned)
+        val reader = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+        val table = reader.read(translated).blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(-44.6f, table.leftIndent, .01f)
+        assertEquals(5.4f, table.rightOverflow)
+        Loader.loadPDF(support.generate(translated, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(markers.getValue("BEFORE_TABLE").x - 44.6f + table.cellMargins.left, markers.getValue("FIRST_CELL").x, .2f)
+            assertTrue(markers.getValue("FIRST_CELL").y < markers.getValue("AFTER_TABLE").y)
+        }
+        val changedOffset = source(positioned.replace("w:tblpY=\"1\"", "w:tblpY=\"601\""))
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(changedOffset)
+        }
+    }
+
+    @Test
+    fun `an inactive row look mask has no effect without conditional table styles`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val styles = "word/styles.xml"
+        val baseline = template(support, floating = false, full = true)
+        val parts = PdfFixture.unzip(baseline)
+        val document = parts.getValue(part).decodeToString()
+        val rowLook = """<w:tblPrEx><w:tblLook w:val="0000" w:firstRow="0" w:noHBand="off"/></w:tblPrEx>"""
+        val positioned = document.replace("<w:tr>", "<w:tr>$rowLook")
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()))
+        Loader.loadPDF(support.generate(baseline, "standard")).use { expected ->
+            Loader.loadPDF(support.generate(source(positioned), "standard")).use { actual ->
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val activeMask = source(positioned.replace("w:val=\"0000\"", "w:val=\"0020\""))
+        val style = """<w:style w:type="table" w:styleId="RowLookStyle"><w:name w:val="Row look"/>
+            <w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>"""
+        val conditionalStyles = parts.getValue(styles).decodeToString().replace("</w:styles>", "$style</w:styles>")
+        val conditionalTable = positioned.replace("<w:tblPr>", """<w:tblPr><w:tblStyle w:val="RowLookStyle"/>""")
+        val activeStyle = PdfFixture.zip(parts + (part to conditionalTable.toByteArray()) + (styles to conditionalStyles.toByteArray()))
+        for (invalid in listOf(activeMask, activeStyle)) {
+            val problem = assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(invalid)
+            }
+            assertEquals("A row table-look exception requires an inactive mask and no conditional table styles", problem.message)
+        }
+    }
+
+    @Test
+    fun `legacy floating tables retain skipped leading slots and their remaining cell borders`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val settings = "word/settings.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1_000))
+        val base = parts.getValue(part).decodeToString()
+            .replace("w:tblpY=", "w:tblpXSpec=\"right\" w:tblpY=")
+            .replace("w:type=\"fixed\"", "w:type=\"autofit\"")
+        val legacySettings = parts.getValue(settings).decodeToString()
+            .replace(Regex("""(w:name="compatibilityMode"[^>]+w:val=")15""")) { match -> match.groupValues[1] + "14" }
+        val width = requireNotNull(Regex("""w:gridCol w:w="([0-9]+)"""").find(base)).groupValues[1].toInt()
+        val remaining = requireNotNull(Regex("""w:gridCol w:w="([0-9]+)"""").findAll(base).lastOrNull()).groupValues[1].toInt()
+        fun source(xml: String) = PdfFixture.zip(parts + (part to xml.toByteArray()) + (settings to legacySettings.toByteArray()))
+        val slot = """<w:gridBefore w:val="1"/><w:wBefore w:w="$width" w:type="dxa"/>"""
+        val omitted = "<w:tr><w:trPr>$slot</w:trPr>${cell(remaining, "REMAINING_CELL")}</w:tr>"
+        val table = base.replace("</w:tbl>", "$omitted</w:tbl>")
+        val sides = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+            """<w:$it w:val="single" w:color="000000" w:sz="4"/>"""
+        }
+        val outline = """<w:tcBorders><w:left w:val="nil"/><w:bottom w:val="single" w:color="000000" w:sz="4"/></w:tcBorders>"""
+        val borderedRow = omitted.replace("</w:tcPr>", "$outline</w:tcPr>")
+        val bordered = table.replace(omitted, borderedRow).replace("</w:tblPr>", "<w:tblBorders>$sides</w:tblBorders></w:tblPr>")
+        val tint = PdfColor(192, 45, 57)
+        val colored = bordered.replace(outline, outline.replace("000000", "C02D39"))
+        for (variant in listOf(table, bordered, colored)) {
+            val input = source(variant)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+                .blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(1, model.rows.last().omittedLeadingColumns)
+            assertTrue(model.fullWidthAnchorWrap)
+            if (variant == colored) assertEquals(tint, model.rows.last().cells.single().borders?.bottom?.border?.color)
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL|REMAINING_CELL|AFTER_TABLE"))
+                assertEquals(markers.getValue("SECOND_CELL").x, markers.getValue("REMAINING_CELL").x, .1f)
+                assertTrue(markers.getValue("REMAINING_CELL").y < markers.getValue("AFTER_TABLE").y)
+                if (variant == colored) {
+                    val image = PDFRenderer(pdf).renderImageWithDPI(0, 288f)
+                    val pixel = Color(tint.red, tint.green, tint.blue).rgb
+                    val start = (markers.getValue("REMAINING_CELL").x * 4).toInt()
+                    assertTrue((0 until image.height).any { row ->
+                        image.getRGB(start, row) == pixel && image.getRGB(start + 40, row) == pixel
+                    })
+                }
+            }
+        }
+        val wrongWidth = table.replace(slot, slot.replace("w:w=\"$width\"", "w:w=\"${width - 100}\""))
+        val wrongBorder = bordered.replace(outline, outline.replace("w:sz=\"4\"", "w:sz=\"16\""))
+        for (variant in listOf(wrongWidth, wrongBorder)) {
+            assertThrows(NativeDocxReadException::class.java) {
+                NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source(variant))
+            }
         }
     }
 

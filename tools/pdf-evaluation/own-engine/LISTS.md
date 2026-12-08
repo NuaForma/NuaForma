@@ -62,3 +62,14 @@ The Word exporter refuses to overwrite an existing reference. If source bytes ch
 The delivery gate rerenders the nine earlier proofs (28 page pairs) and checks all 140 comparison PNGs against their reviewed hashes, then checks these 40 new PNGs against their reviewed versions. The full repository build, local publication checks, all ten proof renders and five independent Java/Kotlin consumers passed. Final reports contain **585 JVM tests, zero failures/errors/skips**: eleven new numbering/layout tests, four DOCX/PDF tests and one actual Java API render are included. The full verification command took 16m 54s; the final fixture/publication/build refresh took 1m 58s, with existing server checks up to date. All three generated copies of the final source match the recorded source SHA-256. All 180 PNGs match their reviewed hashes, and advanced-table/frame/rotation audits pass on final bytes, including full-page barcode decoding. This is verification duration, not conversion throughput. The current worktree remains until an authorized merge and evidence-preserving cleanup. The next proposed increment is **general tabs and leaders**.
 
 Source semantics are informed by Microsoft's [numbering-level association](https://learn.microsoft.com/en-gb/dotnet/api/documentformat.openxml.wordprocessing.paragraphstyleidinlevel?view=openxml-2.13.1) and [restart rules](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.levelrestart?view=openxml-3.0.1). The actual Word export establishes the qualified behavior recorded here.
+
+Word may save zero-depth, zero-contour material settings without a 3D
+scene. These settings are ignored after exact validation. In Word and
+the native PDF/A-3b proof, colored list markers match the corresponding
+plain markers pixel for pixel. A saved scene can change the printed
+markers even at zero depth and remains outside this profile.
+
+If a supplied font cannot encode a one-character private-use list
+marker, the development diagnostic includes that marker's Unicode code
+point. This diagnostic uses a fixed message and includes no document
+excerpt.

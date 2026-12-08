@@ -41,3 +41,28 @@ All four original-size side-by-side views, overlays and difference views were re
 | Letter | 3848d64e18c683000e98891e548ce3b0a460a11317655cc5f9b85479218de02b | 1b4b6571f3ec04e265d7c493bc137fa8047d110b0fa3fbedad61fb22e1300298 |
 
 The full `build verifyEmbeddedConsumers verifyLibraryPublication` plus every render aggregate succeeded in 21 minutes 36 seconds. All 719 JVM tests passed without failures, errors or skips, together with all five independent Java/Kotlin consumers. Final source/content/font/geometry/barcode/border audits passed across 44 documents / 179 page pairs. All 895 reviewed PNGs remain unchanged, including the twenty new views. The new profiles preserve all 2,774 visible glyphs. The generated test-resource sources exactly match the source bytes bound to their Word receipts. Java 17 library and Java 25 server boundaries remain unchanged.
+
+## Saved borderless grids with a trailing omission
+
+In Word 2003 and 2007 compatibility modes, a borderless body table may retain
+its saved three-column grid when each row has two cells. A full row spans the
+last two columns with its second cell. Another row may omit just the narrow
+last slot. Every cell and omission must agree with the stored physical widths.
+The PDF engine measures the current cell content before reusing the grid, so
+an oversized word receives a width diagnostic instead of using an incorrect
+fixed geometry. Other automatic omission patterns keep their existing checks.
+
+Word and native A/B exports are pixel-identical within each renderer when
+switching between automatic and fixed geometry for the fitting controls.
+The measured column starts differ from Word by less than 0.07 points. Existing
+vertical spacing differences in the fixed controls also appear in the matching
+automatic controls. An oversized word makes Word redistribute the columns and
+reaches the width diagnostic in the native renderer.
+
+In those borderless grids, width measurement uses the same web-address break
+rules as cell rendering. A plain URL can wrap at the supported separators.
+A hyperlink whose visible text matches its target also supports the existing
+character fallback. The PDF preserves the address and its link on each line.
+Word may place more characters on a line, so wrapping can differ while the
+saved column starts agree. Long ordinary words and unsupported addresses still
+receive the existing width diagnostic when their content exceeds the grid.

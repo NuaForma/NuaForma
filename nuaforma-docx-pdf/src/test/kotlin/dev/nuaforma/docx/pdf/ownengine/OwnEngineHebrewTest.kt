@@ -65,6 +65,94 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
+    @Test fun `explicit Hebrew separators and qualified numeric marks retain the complex-script family and size`() {
+        val latin = "Liberation Sans"
+        val script = "Hebrew Reference"
+        fun source(separator: String, forceRtl: Boolean = true, highAnsi: String = latin) = mutate("word/document.xml") { xml ->
+            val rtl = if (forceRtl) "<w:rtl/>" else ""
+            val run = """<w:r><w:rPr><w:rFonts w:ascii="$latin" w:hAnsi="$highAnsi" w:cs="$script"/>
+                <w:b w:val="0"/><w:bCs w:val="0"/><w:i w:val="0"/><w:iCs w:val="0"/>
+                <w:sz w:val="22"/><w:szCs w:val="26"/>$rtl</w:rPr><w:t xml:space="preserve">$separator</w:t></w:r>"""
+            xml.replaceFirst("</w:pPr>", "</w:pPr>$run")
+        }
+        fun model(bytes: ByteArray) = NativeDocxReader(GenerationContext()) { family, _, _ ->
+            when (family) { latin -> "latin"; script -> "hebrew"; else -> error("Unexpected family") }
+        }.read(bytes).blocks.filterIsInstance<PdfParagraph>().first().runs.filterIsInstance<PdfTextRun>().first()
+
+        for (separator in listOf(" - ", "–", ".", ",", " ", "12.11.2026", "4", "4 – ")) {
+            val run = model(source(separator))
+            assertEquals(separator, run.text)
+            assertEquals("hebrew", run.style.fontId)
+            assertEquals(13f, run.style.size)
+        }
+        for (value in listOf("שלום", "4", "4 – ")) {
+            assertEquals(model(source(value)), model(source(value, highAnsi = "Unused High ANSI Face")))
+        }
+        assertEquals("latin", model(source(" - ", forceRtl = false)).style.fontId)
+        for (unsupported in listOf("M", "123", "12.11.26", "12 – ", "4 – M"))
+            assertThrows(IllegalArgumentException::class.java) { model(source(unsupported)) }
+    }
+
+    @Test fun `ordinary Hebrew body lines measure their own mixed font sizes`() {
+        val source = mutate("word/document.xml") { xml ->
+            val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val added = """<w:r><w:rPr><w:rtl/><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Liberation Sans"/>
+                <w:b/><w:bCs/><w:i w:val="0"/><w:iCs w:val="0"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
+                <w:t xml:space="preserve"> תוספת</w:t></w:r>"""
+            val autospace = """<w:spacing w:line="240" w:lineRule="auto"/>"""
+            val mark = """<w:rPr><w:rtl/><w:b/><w:bCs/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>"""
+            val changed = first.value.replace("</w:pPr>", "$autospace$mark</w:pPr>").replace("</w:p>", "$added</w:p>")
+            xml.replaceRange(first.range, changed)
+        }
+        val model = read(source)
+        val first = model.blocks.filterIsInstance<PdfParagraph>().first()
+        assertEquals(listOf(18f, 10f), first.runs.filterIsInstance<PdfTextRun>().map { it.style.size })
+        assertNull(first.minimumLineStyle)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            val content = PDFTextStripper().getText(pdf)
+            assertTrue(content.contains("דוח התקדמות הפרויקט") && content.contains("תוספת"))
+        }
+    }
+
+    @Test fun `ordinary Hebrew body paragraphs map signed Word indents to physical page sides`() {
+        fun indented(right: Int) = read(mutate("word/document.xml") {
+            it.replaceFirst("<w:pPr>", """<w:pPr><w:ind w:left="232" w:right="$right"/>""")
+        })
+        val document = indented(-709)
+        val format = document.blocks.filterIsInstance<PdfParagraph>().first().format
+        assertEquals(-35.45f, format.leftIndent, .001f)
+        assertEquals(11.6f, format.rightIndent, .001f)
+        Loader.loadPDF(PdfEngine().render(document, fonts())).use { assertEquals(2, it.numberOfPages) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(indented(-2800), fonts())
+        }.code)
+    }
+
+    @Test fun `justified Hebrew paragraphs retain their indents and Word soft-break policy`() {
+        val source = mutate("word/document.xml") { xml ->
+            val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val newLine = """<w:r><w:rPr><w:rFonts w:cs="Liberation Sans"/><w:szCs w:val="36"/><w:bCs/><w:iCs w:val="0"/><w:rtl/></w:rPr><w:br/><w:t>שלום עולם</w:t></w:r>"""
+            val changed = first.value.replace(Regex("<w:jc[^>]*/>"), "")
+                .replace("</w:pPr>", """<w:jc w:val="both"/><w:ind w:left="232" w:right="140"/></w:pPr>""")
+                .replace("</w:p>", "$newLine</w:p>")
+            xml.replaceRange(first.range, changed)
+        }
+        val withoutExpansion = mutate("word/settings.xml", source) { xml ->
+            if ("<w:compat>" in xml) xml.replaceFirst("<w:compat>", "<w:compat><w:doNotExpandShiftReturn/>")
+            else xml.replace("</w:settings>", "<w:compat><w:doNotExpandShiftReturn/></w:compat></w:settings>")
+        }
+        for ((bytes, expand) in listOf(source to true, withoutExpansion to false)) {
+            val model = read(bytes)
+            val paragraph = model.blocks.filterIsInstance<PdfParagraph>().first()
+            assertEquals(PdfAlignment.JUSTIFY, paragraph.format.alignment)
+            assertEquals(7f, paragraph.format.leftIndent, .001f)
+            assertEquals(11.6f, paragraph.format.rightIndent, .001f)
+            assertEquals(expand, paragraph.justifySoftLineBreaks)
+            assertTrue(paragraph.runs.any { it is PdfLineBreak })
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { assertEquals(2, it.numberOfPages) }
+        }
+    }
+
     @Test fun `inherited Hebrew proofing language stays separate from the Latin text language`() {
         fun source(language: String) = mutate("word/styles.xml") { it.replaceFirst("</w:rPr>", "$language</w:rPr>") }
         val settings = """<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>"""

@@ -220,6 +220,7 @@ class WordThemeColorsTest {
             assertEquals(PdfColor(luminance, luminance, luminance), colors.cellFill(shading("pct$percent")))
         }
         assertEquals(PdfColor(214, 201, 178), colors.cellFill(shading("pct20", "314978", "FFE9C1")))
+        assertEquals(PdfColor(217, 217, 217), colors.cellFill(shading("pct15", "auto", "FFFFFF")))
         for (element in listOf(shading("pct99"), shading("pct20", "broken"), shading("pct20", extra = "w:themeFill=\"accent1\"")))
             assertThrows(NativeDocxReadException::class.java) { colors.cellFill(element) }
         assertThrows(NativeDocxReadException::class.java) {
@@ -257,6 +258,7 @@ class WordThemeColorsTest {
         val samples = listOf(
             shading("solid", "03A783") to PdfColor(3, 167, 131),
             shading("pct20") to PdfColor(204, 204, 204),
+            shading("pct15", "auto", "FFFFFF") to PdfColor(217, 217, 217),
             shading("pct20", "314978", "FFE9C1") to PdfColor(214, 201, 178),
         )
         val reject = { _: dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement, message: String ->

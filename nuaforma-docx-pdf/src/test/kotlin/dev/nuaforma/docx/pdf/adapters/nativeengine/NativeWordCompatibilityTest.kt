@@ -10,7 +10,8 @@ import java.util.zip.*
 
 class NativeWordCompatibilityTest {
 
-    private fun source(properties: String, content: String = "<w:r><w:t>VISIBLE</w:t></w:r>", styles: String = ""): ByteArray {
+    private fun source(properties: String, content: String = "<w:r><w:t>VISIBLE</w:t></w:r>", styles: String = "",
+        compatibilityMode: Int = 12): ByteArray {
         val input = requireNotNull(javaClass.getResourceAsStream("/native-profile/word-letter.docx")).use { it.readBytes() }
         return ByteArrayOutputStream().also { out -> ZipOutputStream(out).use { zip -> ZipInputStream(input.inputStream()).use { original ->
             while (true) {
@@ -19,6 +20,9 @@ class NativeWordCompatibilityTest {
                 val changed = when (entry.name) {
                     "word/document.xml" -> bytes.decodeToString().replace("<w:body>", "<w:body><w:p><w:pPr>$properties</w:pPr>$content</w:p>").toByteArray()
                     "word/styles.xml" -> bytes.decodeToString().replace("</w:styles>", styles + "</w:styles>").toByteArray()
+                    "word/settings.xml" -> bytes.decodeToString().replace(
+                        Regex("""(w:name="compatibilityMode"[^>]*w:val=")12"""),
+                    ) { it.groupValues[1] + compatibilityMode }.toByteArray()
                     else -> bytes
                 }
                 zip.putNextEntry(ZipEntry(entry.name)); zip.write(changed); zip.closeEntry()
@@ -63,6 +67,17 @@ class NativeWordCompatibilityTest {
         val report = NativeDocxPdfProvider(NativePdfConfiguration(emptyList())).cleanTemplate(bytes.inputStream(), output, context())
         assertArrayEquals(bytes, output.toByteArray())
         assertTrue(report.changes.isEmpty())
+    }
+
+    @Test
+    fun `modern visible text measures its runs while blank lines retain the mark`() {
+        val automatic = """<w:spacing w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="36"/></w:rPr>"""
+        val text = """<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>VISIBLE</w:t></w:r>"""
+        val modern = read(source(automatic, text, compatibilityMode = 15)).blocks.first() as PdfParagraph
+        val blank = read(source(automatic, "", compatibilityMode = 15)).blocks.first() as PdfParagraph
+        assertNull(modern.minimumLineStyle)
+        assertEquals(10f, (modern.runs.single() as PdfTextRun).style.size)
+        assertEquals(18f, blank.minimumLineStyle?.size)
     }
 
     @Test

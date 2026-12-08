@@ -36,7 +36,7 @@ class PdfBidiTextTest {
         assertEquals("שלום עולם 123", extract(mixed))
     }
 
-    @Test fun `unqualified direction controls marks mirroring and RTL indent fail explicitly`() {
+    @Test fun `unsupported direction controls marks and mirroring fail explicitly`() {
         for (text in listOf("שָׁלוֹם", "مرحبا", "שלום (עולם)", "שלום\u200F", "\uFB1D", "שלום NuaForma עולם", "HEA שלום", "שלום Мир", "שלום Αθήνα")) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(document(paragraph(text)), FoundationLetter.fonts())
@@ -49,9 +49,7 @@ class PdfBidiTextTest {
             PdfEngine().render(document(paragraph("שלום", PdfTextDirection.LEFT_TO_RIGHT)), FoundationLetter.fonts())
         }.code)
         val p = paragraph("שלום")
-        assertThrows(PdfRenderException::class.java) {
-            PdfEngine().render(document(PdfParagraph(p.runs, format = p.format.copy(firstLineIndent = 10f))), FoundationLetter.fonts())
-        }
+        assertEquals("שלום", extract(p.copy(format = p.format.copy(firstLineIndent = 10f))))
         assertThrows(PdfRenderException::class.java) {
             PdfEngine().render(document(PdfParagraph(p.runs + PdfTab(style), format = p.format)), FoundationLetter.fonts())
         }

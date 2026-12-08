@@ -13,10 +13,10 @@ Footnote pagination reserves a page-bottom area transactionally before accepting
 ## Qualified bounded source scope
 
 - Ordinary DOCX footnote/endnote parts and relationships, independently numbered continuous decimal, Roman or alphabetic labels (and the bounded source #230 Chicago profile below), explicit starts and source IDs independent of display numbers.
-- Page-bottom footnotes can span paginated sections with one document-wide numbering policy. Each note stays with the section containing its call. Document-end endnotes require one paginated section. Inert source bookmarks/links retain the existing resource policy; note calls in page bands, frames or notes reject explicitly.
+- Page-bottom footnotes can span paginated sections with one document-wide starting value and number format. An explicit section restart resets that section's footnote counter. Each note stays with the section containing its call. Document-end endnotes require one paginated section. Inert source bookmarks and links retain the existing resource policy. Note calls in page bands, frames or notes reject explicitly.
 - Paragraph text, inherited character/paragraph formatting, raised markers, explicit paragraph spacing, hanging indents, keeps/widows and qualified automatic line spacing. Notes cannot contain images, tables, nested notes, executable/general fields or a generated contents list.
 - Atomic table rows can own calls. A splittable row without a call can continue onto the next page when its geometry and borders support fragmentation. Existing footnote reservations bound every fragment, and a qualified repeated heading is repainted on each page. Owning calls in repeated headings or fragmented rows still reject. Nested or vertically spanning tables with notes require a complete current-page placement. A rectangular body picture with text permitted on its left can retain its placement when the affected lines are blank and the exclusion stays above the reserved footnote area. Other image-wrapping interactions and wrapped frames with notes remain unqualified.
-- Custom marks, each-page and multi-section note-number restarts, section-end/beneath-text placement, visible continuation notices and custom separator styling/spacing reject rather than disappear. Source #231 accepts `eachSect` within the existing single-section boundary, including across physical pages; see the [precise limits](../../../docs/native-list-spacing-compatibility.md). The qualified separator is a 12-point paragraph with a 144-point rule; continuation width is the full text area.
+- Custom marks, each-page restarts, section-end or beneath-text placement, visible continuation notices and arbitrary separator styling remain outside the qualified profile. The [note restart guide](../../../docs/native-list-spacing-compatibility.md) describes the supported Word settings. The qualified separator is a 12-point paragraph with a 144-point rule. Continuation width is the full text area.
 - Existing document/page/output limits and cooperative cancellation apply; additional bounds include 500 used notes, 128 paragraphs per definition and 20,000 measured footnote lines. No additional renderer process is introduced.
 
 ## Verification and independent Word evidence
@@ -57,9 +57,13 @@ A missing or malformed rule still reports a source diagnostic. Parts
 with actual note definitions retain the existing spacing rules.
 
 
-## Section restart with one referenced footnote
+## Footnote numbering across sections
 
-If the whole document references just one footnote, the reader accepts a section-local
-`numRestart="eachSect"` policy. A restart cannot change the ordinal in this case.
-The document-wide starting value and number format still apply. Other section-local
-numbering overrides and cases with multiple referenced footnotes retain the existing checks.
+Sections with `numRestart="eachSect"` use the document-wide starting value for their first footnote. An absent section setting or explicit `continuous` carries the running number forward. Word exports confirm that `eachSect` in document settings alone leaves the saved sections continuous. The DOCX adapter resolves these labels before pagination and keeps a distinct PDF link target for each note, including when two notes share a label. Different section formats or starts in the same document remain outside the qualified profile.
+
+Policy-only footnote and endnote parts may also contain a known paragraph-style
+reference on the first separator paragraph. The reference does not affect output
+because there are no note definitions in that part. Separator structure is still
+validated, and notes with actual definitions use the normal separator checks.
+Independent Word and native PDF comparisons found identical pages within each
+renderer with and without the reference, including a style with large spacing.

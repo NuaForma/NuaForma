@@ -249,18 +249,54 @@ class NativeNoteCompatibilityTest {
     }
 
     @Test
-    fun `active footnote restarts and section-specific policies remain explicit source failures`() {
+    fun `section controls footnote restarts while preserving note identity`() {
+        val provider = provider()
+        val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+        val settings = parts.getValue("word/settings.xml").decodeToString()
+        fun policy(restart: String) = """<w:footnotePr><w:numRestart w:val="$restart"/></w:footnotePr>"""
+        fun section(restart: String?) = "<w:sectPr>" + restart?.let(::policy).orEmpty() +
+            """<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
+        fun paragraph(id: Int) = """<w:p><w:r><w:t>PARAGRAPH$id</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="$id"/></w:r></w:p>"""
+        for ((global, local, expected) in listOf(
+            Triple("continuous", null, listOf("1", "2", "3")),
+            Triple("eachSect", null, listOf("1", "2", "3")),
+            Triple("continuous", "eachSect", listOf("1", "2", "1")),
+            Triple("eachSect", "eachSect", listOf("1", "2", "1")),
+            Triple("eachSect", "continuous", listOf("1", "2", "3")),
+        )) {
+            val body = paragraph(1) + paragraph(2) + "<w:p><w:pPr>${section(null)}</w:pPr></w:p>" + paragraph(3) + section(local)
+            parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$body</w:body></w:document>""".toByteArray()
+            parts["word/settings.xml"] = settings.replace("</w:settings>", "${policy(global)}</w:settings>").toByteArray()
+            val input = PdfFixture.zip(parts)
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+            assertEquals(expected, model.notes.map { it.number.text })
+            Loader.loadPDF(pdf(provider, input, "pdfa-3b")).use { document ->
+                assertEquals(2, document.numberOfPages)
+                val destinations = document.documentCatalog.names?.dests?.names.orEmpty()
+                for (id in 1..3) {
+                    val page = document.getPage(if (id == 3) 1 else 0)
+                    assertSame(page.cosObject, destinations["source-footnote$id"]?.page?.cosObject)
+                    assertSame(page.cosObject, destinations["source-footnote$id-call"]?.page?.cosObject)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `each-page restarts and differing section formats remain explicit source failures`() {
         val original = PdfFixture.unzip(source(false, true)).toMutableMap()
         val xml = original.getValue("word/document.xml").decodeToString()
         val settings = original.getValue("word/settings.xml").decodeToString()
         val section = """<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
         val sectionLocal = xml.replaceFirst("</w:pPr>", "$section</w:pPr>")
         val global = sectionLocal.replace(Regex("<w:footnotePr>.*?</w:footnotePr>"), "")
-        val restarting = settings.replace("</w:settings>", """<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr></w:settings>""")
+        val restarting = settings.replace("</w:settings>", """<w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr></w:settings>""")
         val cases = listOf(
             Triple(xml.replace("continuous", "eachPage"), settings, "restarts"),
             Triple(sectionLocal, settings, "document-wide footnote policy"),
-            Triple(global, restarting, "continuous numbering")
+            Triple(global, restarting, "restarts"),
+            Triple(global.replace("<w:sectPr><w:pgSz", """<w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr><w:pgSz"""),
+                settings, "restarts"),
         )
         for ((document, policy, message) in cases) {
             original["word/document.xml"] = document.toByteArray()
@@ -269,6 +305,42 @@ class NativeNoteCompatibilityTest {
                 NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(original))
             }
             assertTrue(failure.message!!.contains(message), failure.message)
+        }
+    }
+
+    @Test
+    fun `leading hard breaks keep ordinary and grouped paragraphs on the destination page with footnotes`() {
+        val provider = provider()
+        val parts = PdfFixture.unzip(source(letter = false, automatic = true)).toMutableMap()
+        fun call(text: String, note: Int) = """<w:p><w:r><w:t>$text</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Reference"/></w:rPr><w:footnoteReference w:id="$note"/></w:r></w:p>"""
+        for (properties in listOf("<w:keepNext/>", "<w:keepLines/>", "", """<w:spacing w:line="280" w:lineRule="exact"/>""")) {
+            fun render(inline: Boolean): ByteArray {
+                val before = if (inline) "" else "<w:pageBreakBefore/>"
+                val breakRun = if (inline) """<w:r><w:br w:type="page"/></w:r>""" else ""
+                val second = if (properties == "<w:keepLines/>") "<w:r><w:br/><w:t>SECOND_KEPT_LINE</w:t></w:r>" else ""
+                val heading = "<w:p><w:pPr>$properties$before</w:pPr>$breakRun<w:r><w:t>KEPT_HEADING</w:t></w:r>$second</w:p>"
+                val section = """<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
+                val body = call("FIRST", 1) + heading + call("SECOND", 2) + section
+                parts["word/document.xml"] = """<w:document xmlns:w="$word"><w:body>$body</w:body></w:document>""".toByteArray()
+                return pdf(provider, PdfFixture.zip(parts), "pdfa-3b")
+            }
+            Loader.loadPDF(render(false)).use { reference ->
+                Loader.loadPDF(render(true)).use { inline ->
+                    assertEquals(2, inline.numberOfPages)
+                    for (page in 0..1) {
+                        assertImagesMatch(PDFRenderer(reference).renderImageWithDPI(page, 96f),
+                            PDFRenderer(inline).renderImageWithDPI(page, 96f)) {
+                            pixelTolerance = 0.0
+                            allowedDifferentPixelsPercent = 0.0
+                            threshold = 1
+                        }
+                        val contents = PDFTextStripper().apply { startPage = page + 1; endPage = page + 1 }.getText(inline)
+                        assertEquals(page == 1, contents.contains("KEPT_HEADING"))
+                        assertTrue(contents.contains("NOTE0${page + 1}"))
+                        assertFalse(contents.contains("NOTE0${2 - page}"))
+                    }
+                }
+            }
         }
     }
 

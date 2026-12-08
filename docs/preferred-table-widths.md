@@ -107,9 +107,48 @@ a source diagnostic.
 A centered table that reserves space in ordinary body flow can continue
 onto the next page. When its first row moves to a fresh page, the table
 keeps its starting offset. Once rows have already printed, continuation
-rows start at the normal top of the body area. The wider centered profile
-requires blank paragraphs followed by an explicit page break, so there is
-no visible text to wrap beside the table.
+rows start at the normal top of the body area. A centered table with larger
+side gaps inside the text column requires blank flow to an explicit page break.
+
+A centered text-relative table can extend into both margins when the grid
+and border fit within the physical page. Word retains ordinary body text
+that fits above its anchor. This also applies to an automatic table when
+its saved point widths match the complete grid. Four Word and native
+PDF/A-3b controls retained the same text order. The table marker's relative
+position differed by at most 0.84 pt horizontally and 0.04 pt vertically.
+
+When the anchored table covers the complete text column, a paragraph
+line or following ordinary table that would intersect it moves below it.
+Content that fits above the anchor retains its position. Three Word and
+native PDF/A-3b controls preserved the positions relative to preceding
+text within 0.08 pt vertically, including the case where an ordinary
+table starts immediately after a paragraph above the anchor.
+
+A single text-relative table that almost fills the text column can use
+Word's default left margin or its explicit left margin alignment. The
+stored vertical offset and a resolved automatic grid are retained. For
+right alignment, a wide table can use the left margin while its right
+edge stays at the text margin. Both use the same flow exclusion as wide
+centered anchors. The adapter checks the outer border against both
+physical page edges.
+
+A right-aligned table in Word compatibility mode 14 can extend past the
+right text margin by its right cell padding. The supported anchor has no
+vertical offset and cannot overlap other anchors. Five Word and native
+PDF/A-3b controls with different padding and uniform borders placed the
+table and following text within 0.05 pt of the Word markers. An all-zero
+row-level look mask has no effect when the table has no conditional style
+regions. The controls with and without that mask rendered identically.
+
+Later rows in the same legacy floating table can omit the first column
+when they declare the exact width of the skipped grid slot. The remaining
+cells keep their column positions and may suppress the edge next to that
+slot or retain matching horizontal rules. Four Word and native PDF/A-3b
+controls retained the position of the following text. Measured vertical
+differences across the table and following text were at most 0.06 pt.
+Those horizontal rules can use a different color from the main grid at
+the same width. Word and the native renderer both kept the darker stroke
+at a shared boundary and painted the explicit red or white exterior rule.
 
 ## Optional hyphens in automatic cells
 

@@ -34,7 +34,7 @@ internal object DocumentTransforms {
                         anchor.copy(image = image(anchor.image, semanticChildId(key, "anchor$anchorIndex"))) }, semantics = own) else block
                     if (input.contents != null && scope != Scope.BODY) unsupported("Contents require a body block")
                     paragraph(input, key, scope).also { output ->
-                        textSize += output.sumOf { p -> p.runs.sumOf { when (it) { is PdfTextRun -> it.text.length.toLong(); is PdfPageField -> 4L; else -> 0L } } + (p.listLabel?.value?.text?.length ?: 0) }
+                        textSize += output.sumOf { p -> p.runs.sumOf { when (it) { is PdfTextRun -> it.text.length.toLong(); is PdfConditionalPageNumber -> it.maximumTextLength.toLong(); is PdfPageField -> 4L; else -> 0L } } + (p.listLabel?.value?.text?.length ?: 0) }
                         if (textSize > 100_000) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Expanded document text budget exceeded")
                     }
                 }
@@ -46,10 +46,11 @@ internal object DocumentTransforms {
                     block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, metadata(block, key, PdfSemanticRole.FRAME))
                     .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
                     .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
-                    .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets).withAnchorParagraph(block.anchorParagraphId))
+                    .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets).withAnchorParagraph(block.anchorParagraphId)
+                    .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath))
                 }
                 is PdfTable -> {
-                    if (block.textRelativeTopOffset != null && (scope != Scope.BODY || document.flow == null))
+                    if (block.anchoredTopOffset != null && (scope != Scope.BODY || document.flow == null))
                         unsupported("Floating tables require the main body flow")
                     listOf(PdfTable(block.columnWidths, block.rows.mapIndexed { rowIndex, row ->
                     PdfTableRow(row.cells.mapIndexed { cellIndex, cell ->
@@ -59,7 +60,10 @@ internal object DocumentTransforms {
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
                         .withExactHeight(row.exactHeight)
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace))
+                    .let { table -> block.pageRelativeTopOffset?.let(table::withPageRelativeTopOffset)
+                        ?: table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace) }
+                    .withFullWidthAnchorWrap(block.fullWidthAnchorWrap)
+                    .withSideAnchorClearance(block.sideAnchorClearance))
                 }
             }
         }

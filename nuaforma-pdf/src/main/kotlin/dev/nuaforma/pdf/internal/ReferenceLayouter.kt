@@ -146,13 +146,17 @@ internal object ReferenceLayouter {
             val outline = heading != null && p.format.textDirection == null
             if (id !in required && !outline) return p
             if (p.runs.filterIsInstance<PdfTextRun>().any { run -> run.navigation?.destinations?.any { it.name == id } == true }) return p
+            val target = PdfDestination(id, if (outline) heading.title.take(256) else null, heading?.level ?: 0)
+            if (outline && !p.listLabel?.value?.text.isNullOrBlank() && p.runs.all { it is PdfTextRun && it.text.isBlank() }) {
+                if (p.endDestinations.any { it.name == id }) return p
+                return p.withEndDestinations(p.endDestinations + target)
+            }
             var attached = false
             val runs = p.runs.map { run ->
                 if (!attached && run is PdfTextRun && run.text.isNotBlank()) {
                     attached = true
                     val old = run.navigation
-                    run.copy(navigation = PdfTextNavigation(old?.link, old?.destinations.orEmpty() + PdfDestination(id,
-                        if (outline) heading.title.take(256) else null, heading?.level ?: 0), old?.logicalId))
+                    run.copy(navigation = PdfTextNavigation(old?.link, old?.destinations.orEmpty() + target, old?.logicalId))
                 } else run
             }
             if (!attached) unsupported("A navigation target requires visible text")

@@ -63,13 +63,13 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         clusters = result
     }
 
-    fun next(available: Float): List<TextRunSlice> {
+    fun next(available: Float, atLeastOne: Boolean = false): List<TextRunSlice> {
         val start = cursor
         var width = 0.0
         while (cursor < clusters.size) {
             PageLayouter.checkCancellation()
             val next = clusters[cursor].sumOf { it.metrics.width.toDouble() }
-            if (width + next > available + .001f) break
+            if (width + next > available + .001f && !(atLeastOne && cursor == start)) break
             width += next
             cursor++
         }

@@ -130,4 +130,37 @@ class WordTableWidthSyntaxTest {
         assertNull(WordTableWidths.gridFromPhysicalRows(listOf(row(listOf(0, 2400)))))
         assertNull(WordTableWidths.gridFromPhysicalRows(listOf(first, row(listOf(2000, 2000)))))
     }
+
+    @Test
+    fun `row justification and table cell toggles are normalized only when structurally unambiguous`() {
+        fun source(data: String) = xml.read("""<w:root xmlns:w="$word" xmlns:o="urn:other">$data</w:root>""".toByteArray())
+        val data = source("""<w:tcPr><w:noWrap w:val="1"/><w:hideMark w:val="off"/></w:tcPr>
+            <w:tblPrEx><w:jc w:val="right"/></w:tblPrEx>""")
+        assertTrue(WordTableWidths.normalizeSource(data, ::reject))
+        val props = data.elements().first().elements()
+        assertEquals(listOf("true", "false"), props.map { it.attribute(word, "val") })
+        assertFalse(WordTableWidths.normalizeSource(data, ::reject))
+        for (markup in listOf(
+            """<w:tblPrEx><w:jc w:val="left"/><w:jc w:val="right"/></w:tblPrEx>""",
+            """<w:tblPrEx><o:jc w:val="left"/></w:tblPrEx>""",
+            """<w:tblPrEx><w:jc w:val="both"/></w:tblPrEx>""",
+            """<w:tblPrEx><w:jc w:val="left"><w:foo/></w:jc></w:tblPrEx>""",
+            """<w:tcPr><w:noWrap/><w:noWrap w:val="off"/></w:tcPr>""",
+            """<w:tcPr><w:hideMark w:val="unknown"/></w:tcPr>""",
+            """<w:tcPr><o:hideMark w:val="false"/></w:tcPr>""",
+            """<w:tcPr><w:tcW w:type="dxa"/></w:tcPr>""",
+            """<w:tcPr><w:tcW w:type="none" w:w="20"/></w:tcPr>""",
+            """<w:tcPr><w:tcW w:type="pct" w:w="5001"/></w:tcPr>""",
+            """<w:tblPr><w:tblW w:type="pct" w:w="10001"/></w:tblPr>""",
+            """<w:tblPr><w:tblLayout w:type="floating"/></w:tblPr>""",
+        )) {
+            assertThrows(NativeDocxReadException::class.java, {
+                WordTableWidths.normalizeSource(source(markup), ::reject)
+            }, markup)
+        }
+        assertEquals(125f, WordTableWidths.overwidePercentage(node("125%", "pct"), ::reject))
+        assertNull(WordTableWidths.overwidePercentage(node("100%", "pct"), ::reject))
+        assertNull(WordTableWidths.overwidePercentage(node("1500", "dxa"), ::reject))
+        assertNull(WordTableWidths.overwidePercentage(null, ::reject))
+    }
 }

@@ -13,6 +13,11 @@ internal object WordThemeScriptFonts {
     private val localeTag = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
     private val scriptRoles = setOf("majorBidi", "minorBidi", "majorEastAsia", "minorEastAsia")
     private val themeSlots = setOf("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme")
+    private val complexSlots = setOf(QName(word, "eastAsiaTheme"), QName(word, "cstheme"))
+    private val explicitTextSlots = setOf("ascii", "hAnsi", "cs")
+    private val latinThemeSlots = setOf(QName(word, "asciiTheme"), QName(word, "hAnsiTheme"))
+    private val ordinaryScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK,
+        Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.ARABIC)
 
     fun usesThemeFonts(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
         context.checkActive()
@@ -26,6 +31,62 @@ internal object WordThemeScriptFonts {
         node.name == QName(word, "rFonts") &&
             (node.attribute(word, "asciiTheme") in scriptRoles || node.attribute(word, "hAnsiTheme") in scriptRoles)
     }
+
+    fun dormantComplexDefaults(parts: Map<String, XmlElement>, context: GenerationContext): List<XmlElement> {
+        val defaults = listOf("word/styles.xml", "word/stylesWithEffects.xml").mapNotNull { name ->
+            parts[name]?.child("docDefaults")?.child("rPrDefault")?.child("rPr")?.child("rFonts")
+        }.filter { fonts -> fonts.attributes.keys.any { it in complexSlots } }
+        if (defaults.isEmpty() || defaults.any { fonts ->
+                fonts.attribute(word, "cstheme") !in setOf(null, "majorBidi", "minorBidi") ||
+                    fonts.attribute(word, "eastAsiaTheme") !in setOf(null, "majorEastAsia", "minorEastAsia", "majorHAnsi", "minorHAnsi")
+            }) return emptyList()
+        val inactive = parts.values.none { root ->
+            root.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && when (node.name.localPart) {
+                    "rFonts" -> node.attributes.any { (key, value) ->
+                        key in complexSlots && node !in defaults || key in latinThemeSlots && value in scriptRoles
+                    }
+                    "rPr" -> (node.enabled("rtl") || node.enabled("cs")) && !node.hasDirectComplexFont()
+                    "r", "lvl" -> requiresOtherDefaultFont(node)
+                    "fldSimple", "fldChar", "instrText", "sym" -> true
+                    else -> false
+                }
+            }
+        }
+        return defaults.takeIf { inactive }.orEmpty()
+    }
+
+    fun removeDormantComplexSlots(defaults: List<XmlElement>) {
+        for (font in defaults) font.attributes.keys.removeAll(complexSlots)
+    }
+
+    private fun requiresOtherDefaultFont(node: XmlElement): Boolean {
+        val properties = node.child("rPr")
+        val text = if (node.name.localPart == "lvl") node.child("lvlText")?.attribute(word, "val").orEmpty()
+            else node.elements().filter { it.name == QName(word, "t") }
+                .flatMap { it.children.filterIsInstance<XmlText>() }.joinToString("") { it.text }
+        val inheritsComplexFont = properties?.hasDirectComplexFont() != true
+        return text.codePoints().anyMatch { point ->
+            val script = Character.UnicodeScript.of(point)
+            point in 0x3000..0x303F || point in 0xFE10..0xFE6F || point in 0xFF00..0xFFEF ||
+                Character.isLetter(point) && script !in ordinaryScripts ||
+                (script == Character.UnicodeScript.ARABIC || Character.getDirectionality(point) == Character.DIRECTIONALITY_ARABIC_NUMBER) &&
+                inheritsComplexFont
+        }
+    }
+
+    private fun XmlElement.hasDirectComplexFont(): Boolean = child("rFonts")?.let { fonts ->
+        explicitTextSlots.all { name ->
+            fonts.attribute(word, name)?.let { it.isNotBlank() && it.length <= 128 && it.none(Char::isISOControl) } == true
+        }
+    } == true
+
+    private fun XmlElement.enabled(name: String): Boolean =
+        child(name)?.let { it.attribute(word, "val") in setOf(null, "true", "1", "on") } == true
+
+    private fun XmlElement.child(local: String): XmlElement? =
+        elements().singleOrNull { it.name == QName(word, local) }
 
     fun languages(settings: XmlElement?, reject: (XmlElement, String) -> Nothing): Map<String, Locale> =
         languages(settings, false, reject)

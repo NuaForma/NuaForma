@@ -56,4 +56,46 @@ class WordTableOmittedGridTest {
             WordTableOmittedGrid.validateSource(row(stored.replace("13", "5001")), ::reject)
         }
     }
+
+    @Test
+    fun `omitted slots cannot absorb cells or silently use malformed saved widths`() {
+        val invalid = listOf(
+            """<w:gridBefore/>""",
+            """<w:gridAfter w:val="no"/>""",
+            """<w:gridAfter w:val="1">text</w:gridAfter>""",
+            """<w:gridAfter w:val="1"><w:drawing/></w:gridAfter>""",
+            """<w:gridAfter x:val="1"/>""",
+            """<w:gridAfter w:unknown="1"/>""",
+            """<w:wAfter w:type="dxa" w:w="1"/>""",
+            """<w:gridAfter w:val="1"/><w:wAfter w:type="dxa"/>""",
+            """<w:gridAfter w:val="1"/><w:wAfter w:type="dxa" w:w="0"/>""",
+            """<w:gridAfter w:val="1"/><w:wAfter w:type="dxa" w:w="288001"/>""",
+            """<w:gridBefore w:val="1"/><w:wBefore w:type="dxa" w:w="1100"/>""",
+            """<w:gridBefore w:val="2"/><w:gridAfter w:val="1"/>""",
+        )
+        for (markup in invalid) {
+            assertThrows(IllegalArgumentException::class.java, {
+                WordTableOmittedGrid.read(row(markup), grid, reject = ::reject)
+            }, markup)
+        }
+        val tinyTail = listOf(166f, 250f, 247f, 1.75f)
+        val qualified = """<w:gridAfter w:val="1"/><w:wAfter w:type="pct" w:w="13"/>"""
+        assertEquals(0, WordTableOmittedGrid.savedPercentageTail(null, tinyTail, true))
+        assertEquals(1, WordTableOmittedGrid.savedPercentageTail(row(qualified), tinyTail, true))
+        assertNull(WordTableOmittedGrid.savedPercentageTail(row(qualified), tinyTail, false))
+        assertNull(WordTableOmittedGrid.savedPercentageTail(row(qualified), listOf(1.75f), true))
+        assertNull(WordTableOmittedGrid.savedPercentageTail(row(qualified), grid, true))
+        for (markup in listOf(
+            qualified.replace("<w:gridAfter", "<x:gridAfter"),
+            qualified.replace("<w:wAfter", "<x:wAfter"),
+            qualified.replace("""w:val="1"""", """w:val="2""""),
+            qualified.replace("pct", "dxa"),
+            qualified.replace("13", "zero"),
+            qualified.replace("13", "0"),
+            qualified.replace("13", "16"),
+            qualified + """<w:gridBefore w:val="0"/>""",
+        )) {
+            assertNull(WordTableOmittedGrid.savedPercentageTail(row(markup), tinyTail, true), markup)
+        }
+    }
 }

@@ -2,6 +2,9 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import dev.nuaforma.pdf.PdfBorder
+import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfRunBorder
 import javax.xml.namespace.QName
 
 /** Source-shape guards for run scaling, baseline shifts, double strike and emphasis. */
@@ -150,13 +153,15 @@ internal object WordInactiveRunProperties {
         }
     }
 
-    fun requireInvisibleBorder(node: XmlElement, reject: (XmlElement, String) -> Nothing) {
+    fun runBorder(node: XmlElement, allowVisible: Boolean, reject: (XmlElement, String) -> Nothing): PdfRunBorder? {
         if (node.name != QName(word, "bdr") || node.attributes.keys.any {
                 it.namespaceURI != word || it.localPart !in setOf("val", "color", "sz", "space", "frame", "shadow")
             } || node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
             reject(node, "Unsupported run border properties")
-        if (node.attribute(word, "val") !in setOf("none", "nil"))
-            reject(node, "Visible run borders are not qualified")
+        val kind = node.attribute(word, "val")
+        val invisible = kind in setOf("none", "nil")
+        if (!invisible && (!allowVisible || kind != "single"))
+            reject(node, "Visible run borders require a single rule on ordinary body text")
         val size = node.attribute(word, "sz")
         val space = node.attribute(word, "space")
         val color = node.attribute(word, "color")
@@ -164,7 +169,14 @@ internal object WordInactiveRunProperties {
             (space != null && space.toIntOrNull() !in 0..31) ||
             (color != null && color != "auto" && !color.matches(Regex("[0-9A-Fa-f]{6}"))) ||
             listOf("frame", "shadow").any { node.attribute(word, it) !in setOf(null, "0", "1", "false", "true") })
-            reject(node, "Invalid invisible run border attributes")
+            reject(node, "Invalid run border attributes")
+        if (invisible) return null
+        val eighths = size?.toIntOrNull()?.takeIf { it in 2..48 } ?: reject(node, "Run border width requires 2 to 48 eighths of a point")
+        if (listOf("frame", "shadow").any { node.attribute(word, it) in setOf("1", "true") })
+            reject(node, "Run border frames and shadows are not qualified")
+        val rgb = color?.takeUnless { it == "auto" }?.toInt(16) ?: 0
+        return PdfRunBorder(PdfBorder(eighths / 8f, PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255)),
+            space?.toFloatOrNull() ?: 0f)
     }
 
     fun baselinePosition(node: XmlElement, reject: (XmlElement, String) -> Nothing): Float {

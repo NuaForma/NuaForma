@@ -72,6 +72,41 @@ class WordFloatingBandsTest {
         return NativeDocxPdfProvider(NativePdfConfiguration(fonts, validator))
     }
 
+    @Test
+    fun `a blank header preserves its visible tight picture and clips a fully off-page copy`() {
+        val entries = parts(resource("/word-compatibility/a4/source.docx"))
+        val part = "word/header1.xml"
+        val original = entries.getValue(part).decodeToString()
+        val inline = requireNotNull(Regex("<wp:inline[^>]*>.*?</wp:inline>", RegexOption.DOT_MATCHES_ALL).find(original)).value
+        val root = original.substringBefore("<w:p")
+        val bodyPart = "word/document.xml"
+        entries[bodyPart] = entries.getValue(bodyPart).decodeToString()
+            .replace("""w:header="0"""", """w:header="600"""").toByteArray()
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="21600" y="0"/><wp:lineTo x="21600" y="21600"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        fun run(x: Int, y: Int, id: Int): String {
+            val drawing = anchor(inline.replace("""cy="635000"""", """cy="381000""""), x, y, id)
+                .replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"column\"")
+                .replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+                .replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+                .replace("<wp:wrapNone/>", contour)
+            return "<w:r><w:drawing>$drawing</w:drawing></w:r>"
+        }
+        fun read(visibleY: Int): PdfDocument {
+            entries[part] = ("$root<w:p>" + run(320, visibleY, 1001) + run(700, -8, 1004) + "</w:p></w:hdr>").toByteArray()
+            return NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries))
+        }
+        val document = read(-9)
+        val header = requireNotNull(document.flow?.header)
+        val picture = header.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(document.page.margins.left + 320f, picture.left, .001f)
+        assertEquals(header.offset - 9f, picture.top, .001f)
+        assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+        assertEquals(PdfImageWrap.NONE, picture.wrap)
+        assertThrows(NativeDocxReadException::class.java) { read(49) }
+    }
+
     private fun standardPdf(bytes: ByteArray, provider: NativeDocxPdfProvider): ByteArray {
         val output = ByteArrayOutputStream()
         provider.generate(GenerationRequest(bytes.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX),
@@ -502,7 +537,7 @@ class WordFloatingBandsTest {
             "<wp14:pctWidth>0</wp14:pctWidth>" to "<wp14:pctWidth>100001</wp14:pctWidth>",
             "<wp14:pctHeight>0</wp14:pctHeight>" to "<wp14:pctHeight>-1</wp14:pctHeight>",
             "relativeFrom=\"margin\"><wp14:pctWidth>" to "relativeFrom=\"unknown\"><wp14:pctWidth>",
-            "<wp:wrapNone/>" to "<wp:wrapSquare wrapText=\"bothSides\"/>")) {
+            "<wp:wrapNone/>" to "<wp:wrapSquare wrapText=\"largest\"/>")) {
             val entries = parts(source("a4"))
             entries["word/footer1.xml"] = entries.getValue("word/footer1.xml").decodeToString().replace(old, replacement).toByteArray()
             assertThrows(NativeDocxReadException::class.java) { NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)) }
@@ -592,6 +627,126 @@ class WordFloatingBandsTest {
         samePicture(image("page", "<wp:posOffset>-76200</wp:posOffset>"), image("topMargin", "<wp:posOffset>-76200</wp:posOffset>"))
         assertThrows(NativeDocxReadException::class.java) { image("page", "<wp:align>center</wp:align>") }
         assertThrows(NativeDocxReadException::class.java) { image("page", "<wp:align>top</wp:align>", behind = false) }
+    }
+
+    @Test
+    fun `an unwrapped footer picture can use the body margin as its vertical origin`() {
+        val entries = parts(source("a4"))
+        val part = "word/footer1.xml"
+        val footer = entries.getValue(part).decodeToString()
+        val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>(-?\d+)</wp:posOffset></wp:positionV>""")
+        val original = requireNotNull(position.find(footer))
+        fun read() = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)).pageSequences.first()
+        fun picture(sequence: PdfPageSequence) = requireNotNull(sequence.flow?.footer).blocks
+            .filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+
+        val page = read()
+        val reference = picture(page)
+        val absoluteSource = zip(entries)
+        val relative = original.groupValues[1].toLong() - kotlin.math.round(page.page.margins.top * 12700f).toLong()
+        entries[part] = footer.replace(position,
+            """<wp:positionV relativeFrom="margin"><wp:posOffset>$relative</wp:posOffset></wp:positionV>""").toByteArray()
+        val actual = picture(read())
+        assertEquals(reference.anchor, actual.anchor)
+        assertEquals(reference.left, actual.left, .001f)
+        assertEquals(reference.top, actual.top, .001f)
+        assertEquals(reference.image.height, actual.image.height, .001f)
+        val provider = provider()
+        sameRenderedPages(standardPdf(absoluteSource, provider), standardPdf(zip(entries), provider))
+    }
+
+    @Test
+    fun `only fixed square footer wrapping below both text areas is inert`() {
+        val entries = parts(source("a4"))
+        val part = "word/footer1.xml"
+        val footer = entries.getValue(part).decodeToString()
+        val source = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(zip(entries)).pageSequences.first()
+        val logo = requireNotNull(source.flow?.footer).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.anchoredImages }.single()
+        val body = "word/document.xml"
+        val margins = Regex("""<w:pgMar\b[^>]*/>""")
+        entries[body] = entries.getValue(body).decodeToString().replace(margins) {
+            it.value.replace(Regex("""w:footer="[0-9]+""""), """w:footer="1200"""")
+                .replace(Regex("""w:bottom="[0-9]+""""), """w:bottom="1600"""")
+        }.toByteArray()
+        val position = Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>""")
+        fun input(top: Float, wrapped: Boolean, distance: Int = 0, effect: String = ""): ByteArray {
+            val relative = kotlin.math.round((top - source.page.margins.top) * 12700).toLong()
+            var xml = footer.replace(position,
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>$relative</wp:posOffset></wp:positionV>""")
+            if (wrapped) xml = xml.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace("<wp:anchor distT=\"0\"", "<wp:anchor distT=\"${distance * 12700}\"")
+            if (effect.isNotEmpty()) xml = xml.replace(Regex("""<wp:effectExtent\b[^>]*/>"""), "")
+                .replaceFirst("<wp:docPr", "<wp:effectExtent $effect/><wp:docPr")
+            return zip(entries + (part to xml.toByteArray()))
+        }
+
+        val provider = provider()
+        val below = source.page.height - maxOf(logo.image.height + 2f, 20f)
+        assertTrue(below > source.page.height - 60f)
+        sameRenderedPages(standardPdf(input(below, false), provider), standardPdf(input(below, true), provider))
+        for (invalid in listOf(input(source.page.height - 66f, true), input(below, true, distance = 50))) {
+            val failure = assertThrows(GenerationException::class.java) { standardPdf(invalid, provider) }
+            assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains("Wrapped floating images"))
+        }
+        fun footerEffect(value: String): PdfAnchoredImage {
+            val footer = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(input(below, true, effect = value), inspectImages = true)
+                .pageSequences.first().flow?.footer
+            return requireNotNull(footer).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+        val noEffect = footerEffect("""l="0" t="0" r="0" b="0"""")
+        val bottomRounding = footerEffect("""l="0" t="0" r="0" b="6350"""")
+        assertEquals(noEffect.top, bottomRounding.top)
+        assertEquals(noEffect.left, bottomRounding.left)
+        assertEquals(.5f, bottomRounding.distances.bottom - noEffect.distances.bottom, .001f)
+        for ((side, value) in listOf(
+            "l" to """l="1" t="0" r="0" b="0"""",
+            "t" to """l="0" t="1" r="0" b="0"""",
+            "r" to """l="0" t="0" r="1" b="0"""",
+            "b" to """l="0" t="0" r="0" b="6351"""",
+        )) {
+            val error = assertThrows(NativeDocxReadException::class.java) { footerEffect(value) }
+            assertEquals("Unsupported anchored image effectExtent/@$side", error.message)
+        }
+    }
+
+    @Test
+    fun `a margin-relative body logo preserves only its supported square wrapping clearance`() {
+        val entries = parts(source("a4"))
+        val part = "word/document.xml"
+        val document = entries.getValue(part).decodeToString()
+        val anchor = Regex("""<wp:anchor\b[^>]*>.*?</wp:anchor>""", RegexOption.DOT_MATCHES_ALL).find(document)!!.value
+        val square = anchor.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace(Regex("""<wp14:sizeRel[HV]\b[^>]*>.*?</wp14:sizeRel[HV]>"""), "")
+            .replace(Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>"""),
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>609600</wp:posOffset></wp:positionV>""")
+            .replace(Regex("""<wp:effectExtent\b[^>]*/>"""), "")
+        fun read(padding: String, edit: (String) -> String = { it }): Pair<PdfPage, PdfAnchoredImage> {
+            val drawing = edit(square.replaceFirst("<wp:docPr", "<wp:effectExtent $padding/><wp:docPr"))
+            val patched = document.replaceFirst(anchor, drawing)
+            val native = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(
+                zip(entries + (part to patched.toByteArray())), inspectImages = true,
+            )
+            val picture = native.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.first()
+            return native.page to picture
+        }
+        val (page, logo) = read("""l="0" t="0" r="6350" b="6350"""")
+        assertEquals(page.margins.top + 48f, logo.top, .001f)
+        assertEquals(.5f, logo.distances.right, .001f)
+        assertEquals(.5f, logo.distances.bottom, .001f)
+        for ((side, padding) in listOf(
+            "l" to """l="1" t="0" r="0" b="0"""",
+            "t" to """l="0" t="1" r="0" b="0"""",
+            "r" to """l="0" t="0" r="12701" b="0"""",
+            "b" to """l="0" t="0" r="0" b="6351"""",
+        )) {
+            val error = assertThrows(NativeDocxReadException::class.java) { read(padding) }
+            assertEquals("Unsupported anchored image effectExtent/@$side", error.message)
+        }
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            read("""l="0" t="0" r="0" b="0"""") { it.replace(">609600<", ">-1<") }
+        }
+        assertEquals("Margin-relative body picture requires a nonnegative offset", error.message)
     }
 
     @Test

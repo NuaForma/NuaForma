@@ -20,7 +20,7 @@ The report merges execution data from all existing module JVM test suites agains
 
 JaCoCo measures JVM execution in those Gradle test processes, not browser JavaScript, Python helpers, independent consumers or sandboxed renderer/validator child JVMs. Do not propagate the test agent into isolated children, change sandbox rules or interpret unmeasured child execution as a failed runtime test. Run Playground JavaScript checks separately. Coverage percentages and static findings are useful signals, not proof of security, behavioral correctness or document fidelity.
 
-The inventory check requires recorded execution for `NativeDocxReader`. Its integration tests can pass even when JaCoCo cannot instrument the class, for example when instrumentation pushes a large method beyond the JVM method-size limit.
+The inventory check requires recorded execution in `NativeDocxReader.readDocument` and `PageLayouter.layout`. Their integration tests can pass even when JaCoCo cannot instrument a large method within the JVM bytecode or ASM analysis limits. The document reader separates table construction and cell border resolution, and the page layouter separates tab placement, to keep those methods measurable.
 
 ## GitHub Actions
 
@@ -28,13 +28,13 @@ Pull requests targeting `develop`/`main` run the required `Build (Java 25)` and 
 
 A newer pull request run cancels the older job for each Java version. Push and manual runs retain the per-branch queue so successive develop snapshots publish in order.
 
-The Java 25 job runs the complete suite once with the module toolchains and verifies the aggregate coverage report. The Java 17 job checks independent Maven and Gradle consumers and dependency rejection under Java 17. Native AMD64 and ARM64 jobs assemble the applications and test the actual images. The scanner consumes the verified report and excludes test execution and report regeneration (`-x test -x coverageReport`). Checkout retains full Git history without persisted credentials. Sonar receives public project source and analysis metadata; never run it on customer templates, private extensions or production data.
+The Java 25 job runs the complete suite once with the module toolchains and verifies the aggregate XML coverage report within its 45-minute budget. CI omits the HTML report, which remains available locally. The Java 17 job checks independent Maven and Gradle consumers and dependency rejection under Java 17. Native AMD64 and ARM64 jobs assemble the applications and test the actual images. A separate Sonar job receives the tested checkout's report from the same workflow run and checks its revision before compiling analysis inputs. It excludes test execution and report regeneration (`-x test -x coverageReport`). Checkout retains full Git history without persisted credentials. Sonar receives public project source and analysis metadata; never run it on customer templates, private extensions or production data.
 
 Gradle can run up to three DOCX-to-PDF test classes at a time in separate JVMs. This keeps JVM-wide settings isolated and leaves methods within each class sequential. All classes still count toward the same coverage report.
 
 The scanner runs for pushes/manual runs on `develop` or `main`, and for opened/reopened/updated PRs targeting those branches when both repositories are `NuaForma/NuaForma`. Fork and Dependabot PRs still build/test but skip authenticated analysis. The workflow never uses `pull_request_target` or privileged artifact handoffs. `SONAR_TOKEN` is provided only to the scanner step, not to compilation/tests; eligible analysis fails clearly if it is absent. Same-repository code and workflow changes remain trusted maintainer input and can execute during Gradle scanning; review them accordingly.
 
-The scanner does not wait for or override the server-side Quality Gate. The README badge shows the current `develop` Quality Gate, which can lag a recent push while Sonar processes the report. Requiring both Java builds does not add a mandatory Sonar gate or change its quality profiles/issue dispositions. Do not lower a gate or suppress findings merely to get a green badge. The project does not yet import browser/Python coverage.
+The scanner does not wait for or override the server-side Quality Gate. The README badge shows the current `develop` Quality Gate, which can lag a recent push while Sonar processes the report. The GitHub Java jobs measure build success, and the SonarCloud app separately reports the Quality Gate. Snapshot and release qualification still verify the applicable actual Sonar result. The project does not yet import browser/Python coverage.
 
 ## Reviewed dependency verification
 
