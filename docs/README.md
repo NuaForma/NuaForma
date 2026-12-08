@@ -97,7 +97,7 @@ Unreleased #234 qualifies [Word-compatible synthetic bold](word-synthetic-bold.m
 
 Unreleased #233 qualifies [passive Office package resources](word-passive-office-package.md), with strict graph checks and unchanged caller-font requirements.
 
-This checkout uses the native DOCX reader and shared `nuaforma-pdf` renderer. Libraries target Java 17; server/Playground use Java 25, with separate Java 17 PDF validators. This guide targets the native engine selected for `0.5.0-alpha.8`. Consult the actual signed release and matching Maven/container artifacts for published availability; older LibreOffice-based images do not gain this implementation automatically. Source builds and checks do not themselves publish artifacts. Local evaluation can use staged libraries and the source container; publication retains its candidate-specific qualification and approval gates.
+This checkout uses the native DOCX reader and shared `nuaforma-pdf` renderer. Libraries target Java 17; server/Playground use Java 25, with separate Java 17 PDF validators. This guide targets the native engine selected for `0.5.0-alpha.9`. Consult the actual signed release and matching Maven/container artifacts for published availability; older LibreOffice-based images do not gain this implementation automatically. Source builds and checks do not themselves publish artifacts. Local evaluation can use staged libraries and the source container; publication retains its candidate-specific qualification and approval gates.
 
 Published 0.4.0-alpha.1 retains runtime contract `0.8`, accepting compatible provider minima `0.1` through `0.8`. Its DOCX/PDF providers require 0.8 for optional document inspection and source diagnostics; rich-text metadata and the PDF diagnostic facet remain available. Keep all NuaForma libraries aligned and review the [rich-text compatibility notes](rich-text.md#contracts-and-compatibility) when upgrading extensions. PDF generation defaults to PDF/A-3b. Only exact `NUAFORMA_PDFA_VALIDATION=false` delegates conformance checking downstream; structural/font checks and the container validation boundary remain mandatory. See the [current PDF guide](../nuaforma-docx-pdf/README.md).
 
@@ -175,6 +175,6 @@ Unreleased #254–#257 qualify original proofing preferences, printer-tray metad
 
 - [Long words in fixed cells](long-word-breaking.md): opt-in grapheme-safe wrapping with preserved columns, source offsets and measured overflow.
 
-Selected 0.5.0-alpha.8 preserves more Word table layouts, cell-anchored shapes, paragraph formatting and footer pictures. See the [release notes](../release-notes/0.5.0-alpha.8.md) and [candidate audit](release-0.5.0-alpha.8-audit.md).
+Selected 0.5.0-alpha.9 preserves more Word table layouts, page-band logos, paragraph formatting and saved fields. It supports qualified German automatic hyphenation and retains eligible full-size JPEGs. See the [release notes](../release-notes/0.5.0-alpha.9.md) and [candidate audit](release-0.5.0-alpha.9-audit.md).
 
 - [Font family and face identity](font-family-identities.md): shared bounded OpenType naming and extended variant qualification (unreleased source).
