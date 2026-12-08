@@ -136,4 +136,50 @@ class WordSavedFooterFramesTest {
         val headerOrder = header.entries.single { it.value.layer == PdfDrawingLayer.BACKGROUND }.value
         assertEquals(WordInlineVmlPolygons.headerOrder(-6112), headerOrder)
     }
+
+    @Test fun `unwrapped bands only normalize bounded transparent frames with no secondary content`() {
+        val source = """
+            <w:ftr xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <w:p><w:r><w:pict><v:shape type="#_x0000_t202" filled="false" stroked="false"
+                  style="position:absolute;margin-left:100pt;margin-top:806pt;width:72pt;height:16pt;
+                  mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:-10">
+                <v:textbox inset="0,0,0,0"><w:txbxContent><w:p><w:r><w:t>Caption</w:t></w:r></w:p></w:txbxContent></v:textbox>
+                <w10:wrap type="none"/></v:shape></w:pict></w:r></w:p>
+            </w:ftr>
+        """.trimIndent()
+        fun normalize(text: String) = WordSavedFooterFrames(context).normalize(parts() + (footerPath to xml.read(text.toByteArray())))
+        val accepted = normalize(source.replace("""filled="false"""", """filled="f""""))
+        assertEquals(PdfDrawingLayer.BACKGROUND, accepted.values.single().layer)
+        val invalid = listOf(
+            "<w:pict>" to """<w:pict w:metadata="1">""",
+            "<w:pict>" to "<w:pict>unexpected",
+            "<v:shape " to "<v:rect ",
+            "<v:shape " to """<v:shape extra="1" """,
+            """type="#_x0000_t202"""" to """type="#_x0000_t75"""",
+            """filled="false"""" to """filled="true"""",
+            """stroked="false"""" to """stroked="true"""",
+            "position:absolute" to "position:relative",
+            "margin-left:100pt" to "margin-left:-1pt",
+            "margin-left:100pt" to "margin-left:700pt",
+            "margin-top:806pt" to "margin-top:unknown",
+            "width:72pt" to "width:NaNpt",
+            "width:72pt" to "width:0pt",
+            "height:16pt" to "height:0pt",
+            "height:16pt" to "height:60pt",
+            "z-index:-10" to "z-index:0",
+            "z-index:-10" to "z-index:invalid",
+            "mso-position-horizontal-relative:page" to "mso-position-horizontal-relative:column",
+            "mso-position-vertical-relative:page" to "mso-position-vertical-relative:paragraph",
+            """inset="0,0,0,0"""" to """inset="0,2,0,0"""",
+            "<w:txbxContent>" to "<w:other/><w:txbxContent>",
+            """<w10:wrap type="none"/>""" to """<w10:wrap type="through"/>""",
+            """<w10:wrap type="none"/>""" to """<w10:wrap type="none">unexpected</w10:wrap>""",
+        )
+        for ((original, replacement) in invalid) {
+            val edited = if (original == "<v:shape " && replacement == "<v:rect ")
+                source.replace(original, replacement).replace("</v:shape>", "</v:rect>")
+            else source.replaceFirst(original, replacement)
+            assertTrue(normalize(edited).isEmpty(), replacement)
+        }
+    }
 }

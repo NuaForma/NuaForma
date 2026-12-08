@@ -78,6 +78,36 @@ class WordPageBackdropTest {
     }
 
     @Test
+    fun `strokes are painted on edges that remain visible and active geometry is rejected`() {
+        val full = backdrop(rectangle, stroke, left = 5f, height = 842f)
+        val lines = full.paragraphs.single().lines
+        assertEquals(4, lines.size)
+        assertEquals(listOf(.5f, 1f, 1f, .5f), lines.map { it.stroke.width })
+        assertEquals(841.75f, lines.last().toY)
+        assertNull(backdrop(rectangle).backgroundPath)
+        val outside = listOf<() -> Unit>(
+            { backdrop(rectangle, left = -.01f) },
+            { backdrop(rectangle, left = 12.01f) },
+            { backdrop(rectangle, width = 446f) },
+            { backdrop(rectangle, left = 12f, width = 600f) },
+            { backdrop(rectangle, height = 841f) },
+            { backdrop(rectangle, stroke.replace("12700", "63500")) },
+            { backdrop(rectangle, stroke.replace("12700", "1270")) },
+            { backdrop(rectangle + polygon) },
+            { backdrop("") },
+            { backdrop(rectangle.replace("rect", "roundRect")) },
+            { backdrop(rectangle.replace("<a:avLst/>", "<a:gd/>")) },
+            { backdrop(rectangle.replace("<a:avLst/>", "<a:avLst><a:gd/></a:avLst>")) },
+            { backdrop(rectangle.replace("<a:avLst/>", "<a:avLst>text</a:avLst>")) },
+            { backdrop(polygon.replace("""<a:lnTo><a:pt x="1000" y="0"/></a:lnTo>""",
+                """<a:cubicBezTo><a:pt x="400" y="0"/><a:pt x="600" y="0"/><a:pt x="1000" y="0"/></a:cubicBezTo>""")) },
+        )
+        for (invalid in outside) {
+            assertThrows(NativeDocxReadException::class.java) { invalid() }
+        }
+    }
+
+    @Test
     fun `the clipped outline and fill paint on the physical page`() {
         val box = backdrop(rectangle, stroke, left = 5f, width = 595f)
         val glyphs = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf"))

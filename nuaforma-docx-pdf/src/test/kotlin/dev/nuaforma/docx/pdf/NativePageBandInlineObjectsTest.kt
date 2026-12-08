@@ -11,6 +11,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -160,10 +161,40 @@ class NativePageBandInlineObjectsTest {
         assertEquals(base.height, qualified.height)
         assertEquals(base.left, qualified.left)
         assertEquals(base.top, qualified.top)
+        assertFalse(WordFooterShapeGroup.matches(drawing(group.replace("custGeom", "prstGeom"))))
+        assertFalse(WordFooterShapeGroup.matches(drawing(group.replace("wps:txbx>", "wps:other>"))))
+        val insetStyle = """<wps:bodyPr rot="0" vert="horz" anchor="t" wrap="square"
+            lIns="12700" tIns="25400" rIns="38100" bIns="50800"><a:noAutofit/></wps:bodyPr>"""
+        val explicitInsets = optional.replace("<wps:bodyPr/></wps:wsp></wpg:wgp>", "$insetStyle</wps:wsp></wpg:wgp>")
+        val inset = read(explicitInsets).text.padding
+        assertEquals(1f, inset.left)
+        assertEquals(2f, inset.top)
+        assertEquals(3f, inset.right)
+        assertEquals(4f, inset.bottom)
+        for (invalidStyle in listOf(
+            insetStyle.replace("""lIns="12700"""", """lIns="254001""""),
+            insetStyle.replace("""tIns="25400"""", """tIns="not-a-number""""),
+            insetStyle.replace("""wrap="square"""", """wrap="none""""),
+            insetStyle.replace("""anchor="t"""", """anchor="ctr""""),
+        )) {
+            assertThrows(IllegalStateException::class.java) { read(explicitInsets.replace(insetStyle, invalidStyle)) }
+        }
 
         for ((original, replacement) in listOf(
             """relativeFrom="column"""" to """relativeFrom="margin"""",
             "<wp:posOffset>" to """<wp:posOffset active="1">""",
+            "4318000</wp:posOffset>" to "invalid</wp:posOffset>",
+            "4318000</wp:posOffset>" to "12700001</wp:posOffset>",
+            "4318000</wp:posOffset>" to "4318000<wp:unexpected/></wp:posOffset>",
+            """<wp:extent cx="2667000" cy="381000"/>""" to """<wp:extent cx="12699" cy="381000"/>""",
+            """<wp:extent cx="2667000" cy="381000"/>""" to """<wp:extent cx="12700001" cy="381000"/>""",
+            """<wp:extent cx="2667000" cy="381000"/>""" to """<wp:extent cx="2667000" cy="12699"/>""",
+            """<wp:extent cx="2667000" cy="381000"/>""" to """<wp:extent cx="2667000" cy="1524001"/>""",
+            """<a:chExt cx="2667000" cy="381000"/>""" to """<a:chExt cx="0" cy="381000"/>""",
+            """<a:chExt cx="2667000" cy="381000"/>""" to """<a:chExt cx="2667000" cy="0"/>""",
+            """<a:chOff x="0" y="0"/>""" to """<a:chOff x="1" y="0"/>""",
+            """<a:chOff x="0" y="0"/>""" to """<a:chOff x="0" y="-12700001"/>""",
+            """<a:chOff x="0" y="0"/>""" to """<a:chOff x="unknown" y="0"/>""",
             """layoutInCell="1"""" to """layoutInCell="0"""",
             """<wp:simplePos x="0" y="0"/>""" to """<wp:simplePos x="1" y="0"/>""",
             """r="12700" b="0"""" to """r="12701" b="0"""",
@@ -173,8 +204,23 @@ class NativePageBandInlineObjectsTest {
             """<wps:cNvSpPr txBox="true"/>""" to """<wps:cNvSpPr txBox="false"/>""",
             """idx="minor"""" to """idx="major"""",
             """val="lt1"""" to """val="dk1"""",
+            """<a:schemeClr val="lt1"/>""" to """<a:schemeClr val="lt1"><a:shade val="50000"/></a:schemeClr>""",
+            """<a:shade val="50000"/>""" to """<a:tint val="50000"/>""",
+            """<a:shade val="50000"/>""" to """<a:shade val="50000"/><a:tint val="50000"/>""",
             """<a:shade val="50000"/>""" to """<a:shade val="60000"/>""",
             """<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>""" to """<a:prstGeom prst="rect"><a:gd/></a:prstGeom>""",
+            """<a:xfrm rot="10800000">""" to """<a:xfrm rot="0" flipH="1">""",
+            """<a:xfrm rot="10800000">""" to """<a:xfrm rot="0"><a:off x="0" y="0"/>""",
+            """x="254000" y="0"""" to """x="-1" y="0"""",
+            """x="254000" y="0"""" to """x="254000" y="-1"""",
+            """cx="2286000" cy="381000"""" to """cx="0" cy="381000"""",
+            """cx="2286000" cy="381000"""" to """cx="2286000" cy="0"""",
+            """cx="2286000" cy="381000"""" to """cx="3000000" cy="381000"""",
+            """cx="2286000" cy="381000"""" to """cx="2286000" cy="420000"""",
+            "<wps:txbx>" to """<wps:txbx flags="1">""",
+            "<w:txbxContent>" to """<w:txbxContent w:mode="1">""",
+            "</w:txbxContent>" to "<w:p/><w:p/><w:p/></w:txbxContent>",
+            "</w:txbxContent>" to "<w:tbl/></w:txbxContent>",
         )) {
             val modified = optional.replaceFirst(original, replacement)
             assertTrue(modified != optional, replacement)

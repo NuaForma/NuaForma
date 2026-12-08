@@ -711,6 +711,45 @@ class WordFloatingBandsTest {
     }
 
     @Test
+    fun `a margin-relative body logo preserves only its supported square wrapping clearance`() {
+        val entries = parts(source("a4"))
+        val part = "word/document.xml"
+        val document = entries.getValue(part).decodeToString()
+        val anchor = Regex("""<wp:anchor\b[^>]*>.*?</wp:anchor>""", RegexOption.DOT_MATCHES_ALL).find(document)!!.value
+        val square = anchor.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            .replace(Regex("""<wp14:sizeRel[HV]\b[^>]*>.*?</wp14:sizeRel[HV]>"""), "")
+            .replace(Regex("""<wp:positionV relativeFrom="page"><wp:posOffset>-?\d+</wp:posOffset></wp:positionV>"""),
+                """<wp:positionV relativeFrom="margin"><wp:posOffset>609600</wp:posOffset></wp:positionV>""")
+            .replace(Regex("""<wp:effectExtent\b[^>]*/>"""), "")
+        fun read(padding: String, edit: (String) -> String = { it }): Pair<PdfPage, PdfAnchoredImage> {
+            val drawing = edit(square.replaceFirst("<wp:docPr", "<wp:effectExtent $padding/><wp:docPr"))
+            val patched = document.replaceFirst(anchor, drawing)
+            val native = NativeDocxReader(context()) { _, _, _ -> "regular" }.read(
+                zip(entries + (part to patched.toByteArray())), inspectImages = true,
+            )
+            val picture = native.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.first()
+            return native.page to picture
+        }
+        val (page, logo) = read("""l="0" t="0" r="6350" b="6350"""")
+        assertEquals(page.margins.top + 48f, logo.top, .001f)
+        assertEquals(.5f, logo.distances.right, .001f)
+        assertEquals(.5f, logo.distances.bottom, .001f)
+        for ((side, padding) in listOf(
+            "l" to """l="1" t="0" r="0" b="0"""",
+            "t" to """l="0" t="1" r="0" b="0"""",
+            "r" to """l="0" t="0" r="12701" b="0"""",
+            "b" to """l="0" t="0" r="0" b="6351"""",
+        )) {
+            val error = assertThrows(NativeDocxReadException::class.java) { read(padding) }
+            assertEquals("Unsupported anchored image effectExtent/@$side", error.message)
+        }
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            read("""l="0" t="0" r="0" b="0"""") { it.replace(">609600<", ">-1<") }
+        }
+        assertEquals("Margin-relative body picture requires a nonnegative offset", error.message)
+    }
+
+    @Test
     fun `page band clips a partly visible picture but rejects off-page body art and invisible band art`() {
         val entries = parts(source("a4"))
         val footer = entries.getValue("word/footer1.xml").decodeToString()

@@ -73,6 +73,11 @@ class WordInlineVmlPolygonsTest {
             "mso-position-horizontal-relative:char" to "mso-position-horizontal-relative:page",
             "mso-position-vertical-relative:line" to "mso-position-vertical-relative:page",
             "<v:group " to """<v:group id="alias" """,
+            "</v:group>" to "<v:rect/></v:group>",
+            "</v:group>" to "unexpected</v:group>",
+            "</v:group>" to ("""<v:shape path="m0,0l1,0,1,1xe"/>""".repeat(7) + "</v:group>"),
+            "</w:pict>" to "unexpected</w:pict>",
+            "<w:pict " to """<w:pict w:active="1" """,
             "position:absolute;left:0" to "position:fixed;left:0",
             ";left:0" to ";left:-1",
             ";top:0" to ";top:-1",
@@ -91,12 +96,22 @@ class WordInlineVmlPolygonsTest {
                 picture(inspect = true) { it.replaceFirst(original, replacement) }
             }, replacement)
         }
+        for (invalid in listOf(
+            "", "l0,0,20,20,40,0xe", "m0,0l1,0xe", "m0,0l1,0,2,0,2xe",
+            "m0,0l100000,0,1,1xe", "m0,0l100,0,100,101xe",
+            "m0,0l1,0,1,1x".repeat(9) + "e",
+            "m0,0l" + "1,1,".repeat(257) + "1,1xe",
+            "m0,0l1,0,1,1xe" + " ".repeat(4096),
+        )) {
+            assertThrows(IllegalArgumentException::class.java, { picture(path = invalid, inspect = true) }, invalid.take(60))
+        }
     }
 
     @Test
     fun `page relative header artwork preserves open filled contours and internal raster order`() {
         val xml = """
             <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:o="urn:schemas-microsoft-com:office:office"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
                 xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
               <v:group coordorigin="0,0" coordsize="600,70"
@@ -166,17 +181,45 @@ class WordInlineVmlPolygonsTest {
         val fullEdge = inspect(interleaved.replace("""to="600,69"""", """to="600,70""""))
         assertEquals(70f, fullEdge.edge?.toY)
         assertThrows(IllegalArgumentException::class.java) { inspect(xml, byteArrayOf(1, 2, 3)) }
+        val titled = xml.replace("""<v:imagedata r:id="sample"/>""", """<v:imagedata r:id="sample" o:title="Logo"/>""")
+        assertEquals(2, inspect(titled).images.size)
+        assertThrows(IllegalArgumentException::class.java) { inspect(titled.replace("Logo", "L".repeat(257))) }
+        assertThrows(IllegalArgumentException::class.java) { inspect(titled.replace("Logo", "L&#x9;logo")) }
+        fun pngHeader(field: Int, value: Int): ByteArray = ByteArrayOutputStream().also {
+            it.write(png.copyOfRange(0, field))
+            it.write(byteArrayOf((value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte()))
+            it.write(png.copyOfRange(field + 4, png.size))
+        }.toByteArray()
+        for ((field, value) in listOf(8 to 0, 12 to 0, 16 to 0, 16 to 513, 20 to 0, 20 to 513)) {
+            assertThrows(IllegalArgumentException::class.java) { inspect(xml, pngHeader(field, value)) }
+        }
         val invalidGroups = listOf(
             "margin-left:0pt" to "margin-left:1pt",
             "margin-top:0pt" to "margin-top:1pt",
             "width:600pt" to "width:599pt",
             "height:70pt" to "height:70",
+            "height:70pt" to "height:unknownpt",
+            "height:70pt" to "height:Infinitypt",
+            "height:70pt" to "height:.9pt",
+            "z-index:-10" to "z-index:unknown",
             "z-index:-10" to "z-index:0",
             "z-index:-10" to "z-index:-134217729",
             """type="none"""" to """type="square"""",
             """<w10:wrap type="none"/>""" to """<w10:wrap type="none"><w10:style/></w10:wrap>""",
+            """<w10:wrap type="none"/>""" to """<w10:wrap type="none">unexpected</w10:wrap>""",
+            """<w10:wrap type="none"/>""" to """<w10:other type="none"/>""",
+            "mso-position-vertical-relative:page" to "mso-position-vertical-relative:paragraph",
+            "mso-position-horizontal-relative:page" to "mso-position-horizontal-relative:column",
+            "</w:pict>" to "unexpected</w:pict>",
+            "</v:group>" to "unexpected</v:group>",
+            "<w:pict " to """<w:pict w:active="1" """,
             """fillcolor="#ab0029"""" to """fillcolor="windowText"""",
             """<v:rect """ to """<v:rect active="1" """,
+            "</v:rect>" to "unexpected</v:rect>",
+            """<v:fill type="solid"/>""" to """<v:fill type="solid">unexpected</v:fill>""",
+            """<v:fill type="solid"/>""" to """<v:fill type="solid"><v:shadow/></v:fill>""",
+            """<v:fill type="solid"/>""" to """<v:fill type="gradient"/>""",
+            """<v:fill type="solid"/>""" to """<v:stroke/>""",
             """width:600;height:70""" to """width:599;height:70""",
             """width:600;height:70""" to """width:600;height:69""",
             """type="#_x0000_t75"""" to """type="#_x0000_t202"""",
@@ -184,6 +227,10 @@ class WordInlineVmlPolygonsTest {
             """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample">unexpected</v:imagedata>""",
             """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample" r:state="1"/>""",
             """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample"><v:shadow/></v:imagedata>""",
+            """<v:imagedata r:id="sample"/>""" to """<v:shadow r:id="sample"/>""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample"/>unexpected""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata/>""",
+            """stroked="false">""" to """stroked="true">""",
         )
         for ((original, replacement) in invalidGroups) {
             assertThrows(IllegalArgumentException::class.java, {
@@ -196,6 +243,8 @@ class WordInlineVmlPolygonsTest {
             """strokeweight=".000001pt"""" to """strokeweight="1pt"""",
             """strokecolor="#ab0029"""" to """strokecolor="#aaaaaa"""",
             """dashstyle="solid"""" to """dashstyle="dash"""",
+            """<v:stroke dashstyle="solid"/>""" to """<v:stroke dashstyle="solid">unexpected</v:stroke>""",
+            """<v:stroke dashstyle="solid"/>""" to """<v:stroke dashstyle="solid"><v:shadow/></v:stroke>""",
         )) {
             assertThrows(IllegalArgumentException::class.java, {
                 inspect(interleaved.replaceFirst(original, replacement))
