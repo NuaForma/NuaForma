@@ -209,7 +209,7 @@ jobs:
 
       - name: Compile sources for static analysis
         if: steps.coverage.outputs.submit == 'true'
-        run: ./gradlew --no-daemon classes testClasses --warning-mode=fail
+        run: ./gradlew --no-daemon classes testClasses -Pkotlin.daemon.jvmargs=-Xmx2g --warning-mode=fail
 
       - name: Analyze with SonarQube Cloud
         if: steps.sonar.outputs.analyze == 'true' && steps.coverage.outputs.submit == 'true'
