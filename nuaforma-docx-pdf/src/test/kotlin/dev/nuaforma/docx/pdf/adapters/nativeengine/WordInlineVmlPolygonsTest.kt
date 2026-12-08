@@ -19,9 +19,10 @@ class WordInlineVmlPolygonsTest {
     private val context = GenerationContext()
 
     private fun picture(path: String = "m0,0l100,0,100,100,0,100xm30,30l30,70,70,70,70,30xe",
-                        left: Int = 80, solid: String = "solid", inspect: Boolean = false) =
+                        left: Int = 80, solid: String = "solid", inspect: Boolean = false,
+                        edit: (String) -> String = { it }) =
         WordInlineVmlPolygons(context).read(ConversionXml(context).read(
-            """<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml">
+            edit("""<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml">
             <v:group coordorigin="0,0" coordsize="100,100"
                 style="width:42.55pt;height:42.55pt;mso-position-horizontal-relative:char;mso-position-vertical-relative:line">
               <v:shape coordorigin="0,0" coordsize="100,100" style="position:absolute;left:0;top:0;width:100;height:100"
@@ -33,7 +34,7 @@ class WordInlineVmlPolygonsTest {
                 <v:path arrowok="t"/><v:fill type="solid"/>
               </v:shape>
             </v:group>
-            </w:pict>""".toByteArray(),
+            </w:pict>""").toByteArray(),
         ), inspect) { _, reason -> throw IllegalArgumentException(reason) }
 
     @Test
@@ -56,6 +57,40 @@ class WordInlineVmlPolygonsTest {
         assertThrows(IllegalArgumentException::class.java) { picture(left = 95) }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0c15,15,20,20,100,100xe") }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0l20,30,101,100xe", inspect = true) }
+    }
+
+    @Test
+    fun `inline VML polygons reject active paint styling and malformed coordinate systems`() {
+        val replacements = listOf(
+            """coordorigin="0,0"""" to """coordorigin="x,0"""",
+            """coordsize="100,100"""" to """coordsize="0,100"""",
+            """coordsize="100,100"""" to """coordsize="100,100,100"""",
+            "width:42.55pt" to "width:0pt",
+            "height:42.55pt" to "height:8000pt",
+            "width:42.55pt" to "width:forty",
+            "width:42.55pt" to "width:42.55pt;width:42.55pt",
+            "width:42.55pt" to "width:42.55pt;rotation:60",
+            "mso-position-horizontal-relative:char" to "mso-position-horizontal-relative:page",
+            "mso-position-vertical-relative:line" to "mso-position-vertical-relative:page",
+            "<v:group " to """<v:group id="alias" """,
+            "position:absolute;left:0" to "position:fixed;left:0",
+            ";left:0" to ";left:-1",
+            ";top:0" to ";top:-1",
+            ";width:100" to ";width:0",
+            ";height:100" to ";height:101",
+            """filled="true"""" to """filled="false"""",
+            """stroked="false"""" to """stroked="true"""",
+            """fillcolor="#be1b34"""" to """fillcolor="buttonText"""",
+            """<v:path arrowok="t"/>""" to """<v:path arrowok="f"/>""",
+            """<v:fill type="solid"/>""" to """<v:fill type="solid" opacity="10%"/>""",
+            "<v:shape " to """<v:shape active="1" """,
+            "</v:shape>" to "<v:shadow/></v:shape>",
+        )
+        for ((original, replacement) in replacements) {
+            assertThrows(IllegalArgumentException::class.java, {
+                picture(inspect = true) { it.replaceFirst(original, replacement) }
+            }, replacement)
+        }
     }
 
     @Test
@@ -124,6 +159,47 @@ class WordInlineVmlPolygonsTest {
         assertEquals(69f, variant.edge?.toY)
         assertThrows(IllegalArgumentException::class.java) {
             render(png, interleaved.replace("left:200", "left:105"))
+        }
+        fun inspect(source: String, data: ByteArray? = png) = WordInlineVmlPolygons(context).readHeader(
+            ConversionXml(context).read(source.toByteArray()), page, true, { data },
+        ) { _, reason -> throw IllegalArgumentException(reason) }
+        val fullEdge = inspect(interleaved.replace("""to="600,69"""", """to="600,70""""))
+        assertEquals(70f, fullEdge.edge?.toY)
+        assertThrows(IllegalArgumentException::class.java) { inspect(xml, byteArrayOf(1, 2, 3)) }
+        val invalidGroups = listOf(
+            "margin-left:0pt" to "margin-left:1pt",
+            "margin-top:0pt" to "margin-top:1pt",
+            "width:600pt" to "width:599pt",
+            "height:70pt" to "height:70",
+            "z-index:-10" to "z-index:0",
+            "z-index:-10" to "z-index:-134217729",
+            """type="none"""" to """type="square"""",
+            """<w10:wrap type="none"/>""" to """<w10:wrap type="none"><w10:style/></w10:wrap>""",
+            """fillcolor="#ab0029"""" to """fillcolor="windowText"""",
+            """<v:rect """ to """<v:rect active="1" """,
+            """width:600;height:70""" to """width:599;height:70""",
+            """width:600;height:70""" to """width:600;height:69""",
+            """type="#_x0000_t75"""" to """type="#_x0000_t202"""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:target="sample"/>""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample">unexpected</v:imagedata>""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample" r:state="1"/>""",
+            """<v:imagedata r:id="sample"/>""" to """<v:imagedata r:id="sample"><v:shadow/></v:imagedata>""",
+        )
+        for ((original, replacement) in invalidGroups) {
+            assertThrows(IllegalArgumentException::class.java, {
+                inspect(xml.replaceFirst(original, replacement))
+            }, replacement)
+        }
+        for ((original, replacement) in listOf(
+            """from="600,0"""" to """from="590,0"""",
+            """to="600,69"""" to """to="599,69"""",
+            """strokeweight=".000001pt"""" to """strokeweight="1pt"""",
+            """strokecolor="#ab0029"""" to """strokecolor="#aaaaaa"""",
+            """dashstyle="solid"""" to """dashstyle="dash"""",
+        )) {
+            assertThrows(IllegalArgumentException::class.java, {
+                inspect(interleaved.replaceFirst(original, replacement))
+            }, replacement)
         }
     }
 }

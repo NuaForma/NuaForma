@@ -1,6 +1,7 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.*
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
@@ -99,6 +100,57 @@ class NativeJpegCompatibilityTest {
         }
         for (invalid in listOf("""distL="-1"""", """distR="4294967296"""", """distB="1.5"""", """wp:distT="0"""")) {
             assertThrows(GenerationException::class.java, { generate(variant(invalid), "standard") }, invalid)
+        }
+    }
+
+    @Test
+    fun `ordinary body picture paragraphs preserve their text or saved tabs without changing the image dimensions`() {
+        val parts = PdfFixture.unzip(source(label = false))
+        val part = "word/document.xml"
+        val original = parts.getValue(part).decodeToString()
+        val image = picture(1, 144, 72, true)
+        val rels = "word/_rels/document.xml.rels"
+        val settings = "word/settings.xml"
+        val types = "[Content_Types].xml"
+        val withSettings = parts + mapOf(
+            settings to """<w:settings xmlns:w="$w"><w:defaultTabStop w:val="720"/></w:settings>""".toByteArray(),
+            rels to parts.getValue(rels).decodeToString().replace("</Relationships>",
+                """<Relationship Id="settings" Type="$rel/settings" Target="settings.xml"/></Relationships>""").toByteArray(),
+            types to parts.getValue(types).decodeToString().replace("</Types>",
+                """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""").toByteArray(),
+        )
+        val spacing = """<w:spacing w:line="240" w:lineRule="auto"/>"""
+        val plainText = "<w:r><w:t>Caption</w:t></w:r>"
+        val tabs = "<w:r><w:tab/><w:tab/></w:r>"
+        fun read(content: String, properties: String = ""): PdfParagraph {
+            val edited = original.replace("<w:p>$image</w:p>", "<w:p><w:pPr>$spacing$properties</w:pPr>$content</w:p>")
+            assertNotEquals(original, edited)
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+                .read(PdfFixture.zip(withSettings + (part to edited.toByteArray())), inspectImages = true)
+                .blocks.filterIsInstance<PdfParagraph>().single { it.runs.any { run -> run is PdfImageRun } }
+        }
+
+        val caption = read(plainText + image)
+        assertEquals("Caption", caption.runs.filterIsInstance<PdfTextRun>().single().text)
+        assertEquals(144f, caption.runs.filterIsInstance<PdfImageRun>().single().image.width)
+        val aligned = read(tabs + image)
+        assertEquals(2, aligned.runs.filterIsInstance<PdfTab>().size)
+        assertEquals(72f, aligned.runs.filterIsInstance<PdfImageRun>().single().image.height)
+        val invalid = listOf(
+            tabs + image to """<w:ind w:left="240"/>""",
+            tabs + image to """<w:ind w:right="240"/>""",
+            tabs + image to """<w:ind w:firstLine="240"/>""",
+            tabs + image to """<w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs>""",
+            tabs + image to """<w:jc w:val="right"/>""",
+            "<w:r><w:rPr><w:u w:val=\"single\"/></w:rPr><w:tab/></w:r>$image" to "",
+            "<w:r><w:rPr><w:strike/></w:rPr><w:tab/></w:r>$image" to "",
+            "<w:r><w:rPr><w:highlight w:val=\"yellow\"/></w:rPr><w:tab/></w:r>$image" to "",
+            tabs + picture(1, 144, 20, true) to "",
+            "<w:r><w:tab/></w:r>".repeat(16) + image to "",
+        )
+        for ((content, properties) in invalid) {
+            val failure = assertThrows(NativeDocxReadException::class.java) { read(content, properties) }
+            assertEquals(part, failure.part)
         }
     }
 

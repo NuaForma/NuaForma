@@ -3,6 +3,10 @@ package dev.nuaforma.docx.pdf
 import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordHeaderDrawingGroup
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordThemeColors
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfParagraph
@@ -57,7 +61,9 @@ class NativeHeaderParagraphFrameTest {
         assertThrows(GenerationException::class.java) { support.generate(rotated, "standard") }
     }
 
-    private fun group(source: ByteArray, height: Int): ByteArray = rewrite(source) {
+    private fun group(source: ByteArray, height: Int): ByteArray = rewrite(source) { groupXml(height) }
+
+    private fun groupXml(height: Int): String =
         """
         <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -80,6 +86,58 @@ class NativeHeaderParagraphFrameTest {
           </mc:AlternateContent></w:r></w:p>
         </w:hdr>
         """.trimIndent()
+
+    private fun groupDrawing(xml: String): XmlElement =
+        ConversionXml(GenerationContext()).read(xml.toByteArray()).descendants().single { it.name.localPart == "drawing" }
+
+    private fun rejectGroup(node: XmlElement, detail: String): Nothing = error("${node.name.localPart}: $detail")
+
+    @Test
+    fun `grouped header geometry rejects active metadata coordinates and decorations`() {
+        val source = groupXml(762_000)
+        val variants = listOf(
+            source.replace("<w:drawing>", """<w:drawing w:extra="1">"""),
+            source.replace("<wp:inline>", """<wp:inline distR="12700">"""),
+            source.replace("<wp:inline>", """<wp:inline w:extra="0">"""),
+            source.replace("<wp:docPr ", "<wp:unknown/><wp:docPr "),
+            source.replace("""name="Group"""", """active="Group""""),
+            source.replace("<wp:docPr", """<wp:cNvGraphicFramePr cap="1"/><wp:docPr"""),
+            source.replace("<wp:extent ", """<wp:extent z="5" """),
+            source.replace("""cx="1524000"""", """cx="900000000""""),
+            source.replace("""b="11430"""", """b="63500""""),
+            source.replace("""t="0" r="0"""", """t="12700" r="0""""),
+            source.replace("<wpg:wgp>", """<wpg:wgp active="1">"""),
+            source.replace("<wpg:wgp>", """<wpg:wgp><wpg:cNvGrpSpPr active="1"/>"""),
+            source.replace("</wpg:wgp>", "<wsp:bodyPr/></wpg:wgp>"),
+            source.replace("<wpg:grpSpPr>", """<wpg:grpSpPr bwMode="gray">"""),
+            source.replace("<a:chOff ", "<a:chExt/><a:chOff "),
+            source.replace("""<a:chOff x="0" y="0"/>""", """<a:chOff x="12700" y="0"/>"""),
+            source.replace("""<a:chExt cx="1524000" cy="762000"/>""", """<a:chExt cx="1524000" cy="0"/>"""),
+            source.replace("""<a:chExt cx="1524000" cy="762000"/>""", """<a:chExt cx="1000000" cy="762000"/>"""),
+            source.replace("""<a:off x="25400" y="0"/>""", """<a:off x="-25400" y="0"/>"""),
+            source.replace("""<a:ext cx="1016000" cy="406400"/>""", """<a:ext cx="1016000" cy="0"/>"""),
+            source.replace("""txBox="1"""", """txBox="0""""),
+            source.replace("<w:txbxContent><w:p>", "<w:txbxContent><w:tbl/><w:p>"),
+            source.replace("<w:txbxContent>", """<w:txbxContent w:mode="1">"""),
+            source.replace("""lIns="0"""", """lIns="1000000""""),
+            source.replace("<wsp:bodyPr ", """<wsp:bodyPr vert="vert" """),
+            source.replace("</wsp:spPr>", "<a:effectLst/></wsp:spPr>"),
+            source.replace("""<a:prstGeom prst="rect"/>""", """<a:prstGeom prst="rect"><a:avLst><a:gd/></a:avLst></a:prstGeom>"""),
+            source.replace("""<a:off x="0" y="762000"/><a:ext cx="1524000" cy="0"/>""",
+                """<a:off x="0" y="749300"/><a:ext cx="1524000" cy="12700"/>"""),
+            source.replace("""<a:ln w="19050">""", """<a:ln w="19050" cap="round">"""),
+        )
+        val base = groupDrawing(source)
+        assertTrue(WordHeaderDrawingGroup.matches(base))
+        val group = WordHeaderDrawingGroup.read(base, WordThemeColors(null, ::rejectGroup), null, ::rejectGroup)
+        assertEquals(120f, group.width)
+        assertEquals(80f, group.frame?.width)
+        for ((index, xml) in variants.withIndex()) {
+            val drawing = groupDrawing(xml)
+            assertThrows(IllegalStateException::class.java, {
+                WordHeaderDrawingGroup.read(drawing, WordThemeColors(null, ::rejectGroup), null, ::rejectGroup)
+            }, "invalid header group case $index")
+        }
     }
 
     @Test

@@ -16,8 +16,8 @@ class WordSavedFooterFramesTest {
     private val footerPath = "word/footer1.xml"
 
     private fun parts(top: String = "807pt", target: String = "Footer", path: String = footerPath,
-        shapePath: String = "m,l,21600r21600,l21600,xe"): Map<String, XmlElement> {
-        val footer = xml.read("""
+        shapePath: String = "m,l,21600r21600,l21600,xe", edit: (String) -> String = { it }): Map<String, XmlElement> {
+        val footer = xml.read(edit("""
             <w:ftr xmlns:w="$word" xmlns:v="urn:schemas-microsoft-com:vml"
                 xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word"
                 xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
@@ -34,7 +34,7 @@ class WordSavedFooterFramesTest {
                 </v:shape>
               </w:pict></w:r></w:p>
             </w:ftr>
-            """.trimIndent().toByteArray())
+            """.trimIndent()).toByteArray())
         val main = xml.read("""<w:document xmlns:w="$word"><w:body><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
             <w:pgMar w:bottom="1440"/></w:sectPr></w:body></w:document>""".trimIndent().toByteArray())
         val settings = xml.read("""<w:settings xmlns:w="$word"><w:compat><w:doNotSuppressIndentation/></w:compat></w:settings>""".toByteArray())
@@ -64,6 +64,48 @@ class WordSavedFooterFramesTest {
             parts(shapePath = "m,0,l,10000,10000,e"))) {
             assertTrue(WordSavedFooterFrames(context).normalize(invalid).isEmpty())
             assertThrows(NativeDocxReadException::class.java) { checkWrapSetting(invalid) }
+        }
+    }
+
+    @Test fun `footer frame normalization retains active shapes and invalid drawing metadata for diagnosis`() {
+        val variants = listOf(
+            """w14:anchorId="AB123456"""" to """w14:anchorId="INVALID"""",
+            "<w:pict " to """<w:pict w:extra="1" """,
+            "<v:shapetype " to """<v:shapetype mode="1" """,
+            """o:spt="202"""" to """o:spt="201"""",
+            """joinstyle="miter"""" to """joinstyle="round"""",
+            """o:connecttype="rect"""" to """o:connecttype="custom"""",
+            """id="Footer"""" to """id="invalid id"""",
+            """type="#_x0000_t202"""" to """type="#_x0000_t75"""",
+            """filled="f"""" to """filled="t"""",
+            """stroked="f"""" to """stroked="t"""",
+            """o:allowincell="f"""" to """o:allowincell="t"""",
+            "<v:shape " to """<v:shape unsupported="1" """,
+            "<v:shape " to """<v:shape o:spid="invalid id" """,
+            "<v:shape " to """<v:shape alt="${"a".repeat(2049)}" """,
+            "position:absolute" to "position:relative",
+            "margin-left:0" to "margin-left:1pt",
+            "margin-top:807pt" to "margin-top:thirty",
+            "width:595.3pt" to "width:600pt",
+            "width:595.3pt" to "width:.5pt",
+            "height:19.9pt" to "height:99pt",
+            "z-index:251657216" to "z-index:-1",
+            "v-text-anchor:bottom" to "v-text-anchor:top",
+            "mso-position-vertical-relative:page" to "mso-position-vertical-relative:line",
+            "mso-position-horizontal-relative:page" to "mso-position-horizontal-relative:column",
+            "width:595.3pt" to "width:595.3pt;width:595.3pt",
+            """inset=",0,,0"""" to """inset="1,0,1,0"""",
+            "<v:textbox " to """<v:textbox own="1" """,
+            "<w:txbxContent>" to "<w:drawing/><w:txbxContent>",
+            """anchory="page"""" to """anchory="margin"""",
+            "</v:shape>" to "<v:fill/></v:shape>",
+        )
+        for ((original, replacement) in variants) {
+            val source = parts { it.replaceFirst(original, replacement) }
+            val picture = source.getValue(footerPath).descendants().single { it.name.localPart == "pict" }
+            val originalElements = picture.elements().toList()
+            assertTrue(WordSavedFooterFrames(context).normalize(source).isEmpty(), replacement)
+            assertEquals(originalElements, picture.elements(), replacement)
         }
     }
 

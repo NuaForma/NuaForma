@@ -69,6 +69,47 @@ class WordVmlWatermarksTest {
     }
 
     @Test
+    fun `WordArt source inspection reports why a saved watermark is outside the profile`() {
+        val saved = mark()
+        val mutations = listOf(
+            """<w:pict>""" to """<w:pict w:unknown="1">""",
+            "</v:shapetype>" to "</v:shapetype><v:rect/>",
+            """adj="10800"""" to """adj="10000"""",
+            """o:spt="136"""" to """o:spt="137"""",
+            """textpathok="t"""" to """textpathok="f"""",
+            """fitshape="t"""" to """fitshape="f"""",
+            """xrange="6629,14971"""" to """xrange="0,14971"""",
+            """shapetype="t"""" to """shapetype="f"""",
+            """id="Watermark"""" to """id=" """",
+            """id="Watermark"""" to """id="${"W".repeat(129)}"""",
+            "<v:shape " to """<v:shape alt="Unexpected" """,
+            """stroked="f"""" to """stroked="t"""",
+            """o:allowincell="f"""" to """o:allowincell="t"""",
+            """fillcolor="silver"""" to """fillcolor="blue"""",
+            "position:absolute" to "position:relative",
+            "margin-top:0" to "margin-top:0;margin-top:1",
+            "width:461.85pt" to "width:1in",
+            "height:197.95pt" to "height:700pt",
+            "rotation:315" to "rotation:30",
+            "</v:shape>" to "<v:rect/></v:shape>",
+            """<v:fill opacity=".5"/>""" to """<v:fill opacity=".5"><v:shadow/></v:fill>""",
+            """anchory="margin"""" to """anchory="page"""",
+            """opacity=".5"""" to """opacity=".001"""",
+            """string="DRAFT"""" to """string=" """",
+            """string="DRAFT"""" to """string="${"A".repeat(129)}"""",
+            """string="DRAFT"""" to """string="Héllo"""",
+            "font-size:1pt" to "font-size:2pt",
+        )
+        for ((original, replacement) in mutations) {
+            val modified = saved.replaceFirst(original, replacement)
+            val failure = assertThrows(NativeDocxReadException::class.java, {
+                reader().read(source(modified), inspectImages = true)
+            }, replacement)
+            assertEquals("word/header1.xml", failure.part)
+        }
+    }
+
+    @Test
     fun `a generated Word watermark in an existing header keeps its tint and rotation`() {
         val marked = generated(TextWatermark("REVIEW", "#C02040", .6, 90.0))
         val mark = reader().read(marked, { _, _, _ -> Font.createFont(Font.TRUETYPE_FONT, font.inputStream()) })

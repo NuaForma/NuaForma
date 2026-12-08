@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
+import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -65,7 +68,71 @@ class NativePageBandInlineObjectsTest {
     @Test
     fun `grouped footer artwork keeps its curved fill, painted text and physical right clip`() {
         val support = NativeWordFeatureSupport(temporary)
-        val group = """<w:r><w:drawing xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
+        val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
+        val footer = """<w:p>$group$field</w:p><w:p/>"""
+        for (profile in listOf("standard", "pdfa-1b", "pdfa-3b")) {
+            Loader.loadPDF(support.generate(source(footer = footer), profile)).use { pdf ->
+                val labels = support.positions(pdf, Regex("FOOTER|ART|1"))
+                assertTrue(labels.keys.containsAll(listOf("FOOTER", "ART", "1")))
+                val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                val painted = Color(image.getRGB(image.width - 3, (labels.getValue("FOOTER").y * 2f - 18f).toInt()))
+                assertTrue(painted.red in 55..75 && painted.green in 35..50 && painted.blue in 78..95)
+            }
+        }
+        val invalid = footer.replace("rot=\"10800000\"", "rot=\"5400000\"")
+        assertThrows(GenerationException::class.java) { support.generate(source(footer = invalid), "standard") }
+    }
+
+    @Test
+    fun `footer source inspection rejects active geometry and formatting that cannot preserve located artwork`() {
+        val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
+        fun inspect(footer: String) = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(source(footer = footer), inspectImages = true)
+
+        val footer = """<w:p>$group$field</w:p><w:p/>"""
+        val invalidGroups = listOf(
+            """relativeFrom="column"""" to """relativeFrom="margin"""",
+            """relativeFrom="paragraph"""" to """relativeFrom="page"""",
+            """simplePos="0"""" to """simplePos="1"""",
+            """locked="0"""" to """locked="1"""",
+            """allowOverlap="1"""" to """allowOverlap="0"""",
+            "<wp:wrapNone/>" to "<wp:wrapSquare/>",
+            ">4318000</wp:posOffset>" to ">bogus</wp:posOffset>",
+            ">25400</wp:posOffset>" to ">12700001</wp:posOffset>",
+            """name="Footer artwork"""" to """unexpected="Footer artwork"""",
+            """<a:chOff x="0" y="0"/>""" to """<a:chOff x="12700" y="0"/>""",
+            """<a:chExt cx="2667000" cy="381000"/>""" to """<a:chExt cx="0" cy="381000"/>""",
+            """prst="rect"""" to """prst="ellipse"""",
+            "<wps:txbx>" to """<wps:txbx active="1">""",
+            "<w:txbxContent>" to "<w:txbxContent><w:tbl/>",
+            "<wps:bodyPr/>" to """<wps:bodyPr vert="vert"/>""",
+            """<a:ln><a:noFill/></a:ln>""" to """<a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>""",
+        )
+        inspect(footer)
+        for ((original, replacement) in invalidGroups) {
+            val modified = footer.replaceFirst(original, replacement)
+            assertTrue(modified != footer, replacement)
+            val failure = assertThrows(NativeDocxReadException::class.java, { inspect(modified) }, replacement)
+            assertEquals("word/footer1.xml", failure.part)
+        }
+
+        val rule = rule(160)
+        val invalidParagraphs = listOf(
+            "<w:p>$rule</w:p>",
+            "<w:p>$field$rule</w:p>",
+            "<w:p>$rule$field<w:r><w:t>Unexpected</w:t></w:r></w:p>",
+            """<w:p><w:pPr><w:jc w:val="center"/></w:pPr>$rule$field</w:p>""",
+            """<w:p><w:pPr><w:ind w:left="240"/></w:pPr>$rule$field</w:p>""",
+            """<w:p><w:pPr><w:ind w:right="240"/></w:pPr>$rule$field</w:p>""",
+            """<w:p><w:pPr><w:ind w:firstLine="240"/></w:pPr>$rule$field</w:p>""",
+        )
+        for (invalid in invalidParagraphs) {
+            val failure = assertThrows(NativeDocxReadException::class.java) { inspect(invalid) }
+            assertEquals("word/footer1.xml", failure.part)
+        }
+    }
+
+    private val group = """<w:r><w:drawing xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
             <wp:anchor simplePos="0" relativeHeight="100" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
             <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>4318000</wp:posOffset></wp:positionH>
             <wp:positionV relativeFrom="paragraph"><wp:posOffset>25400</wp:posOffset></wp:positionV>
@@ -85,20 +152,6 @@ class NativePageBandInlineObjectsTest {
             <a:prstGeom prst="rect"/><a:noFill/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r>
             <w:rPr><w:color w:val="FFFFFF"/></w:rPr><w:t>FOOTER ART</w:t></w:r></w:p><w:p/>
             </w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"""
-        val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
-        val footer = """<w:p>$group$field</w:p><w:p/>"""
-        for (profile in listOf("standard", "pdfa-1b", "pdfa-3b")) {
-            Loader.loadPDF(support.generate(source(footer = footer), profile)).use { pdf ->
-                val labels = support.positions(pdf, Regex("FOOTER|ART|1"))
-                assertTrue(labels.keys.containsAll(listOf("FOOTER", "ART", "1")))
-                val image = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
-                val painted = Color(image.getRGB(image.width - 3, (labels.getValue("FOOTER").y * 2f - 18f).toInt()))
-                assertTrue(painted.red in 55..75 && painted.green in 35..50 && painted.blue in 78..95)
-            }
-        }
-        val invalid = footer.replace("rot=\"10800000\"", "rot=\"5400000\"")
-        assertThrows(GenerationException::class.java) { support.generate(source(footer = invalid), "standard") }
-    }
 
     private fun findInk(image: BufferedImage, matches: (Color) -> Boolean): Pair<Int, Int> {
         for (y in 0 until image.height) for (x in 0 until image.width) {

@@ -1,0 +1,131 @@
+package dev.nuaforma.docx.pdf.adapters.nativeengine
+
+import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfColor
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WordInlineHorizontalRuleTest {
+    private val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+    private val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private val extent = """cx="635000" cy="0""""
+    private val inline = """
+        <w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="$drawing" xmlns:wps="$wps" xmlns:o="urn:other">
+          <wp:inline distT="0"><wp:extent $extent/><wp:docPr id="1" name="Rule" descr="A rule" title="Rule"/>
+            <wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="$wps"><wps:wsp>
+              <wps:cNvCnPr/><wps:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext $extent/></a:xfrm>
+                <a:prstGeom prst="line"><a:avLst/></a:prstGeom>
+                <a:ln w="25400"><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:ln>
+              </wps:spPr><wps:bodyPr/>
+            </wps:wsp></a:graphicData></a:graphic>
+          </wp:inline>
+        </w:drawing>
+    """.trimIndent()
+    private val themeStyle = """
+        <wps:style xmlns:wps="$wps" xmlns:a="$drawing" xmlns:o="urn:other">
+          <a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef>
+          <a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+          <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+          <a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef>
+        </wps:style>
+    """.trimIndent()
+    private val theme = """
+        <a:theme xmlns:a="$drawing"><a:themeElements><a:fmtScheme><a:lnStyleLst>
+          <a:ln cap="flat" cmpd="sng" algn="ctr"><a:solidFill/><a:prstDash val="solid"/></a:ln>
+        </a:lnStyleLst></a:fmtScheme></a:themeElements></a:theme>
+    """.trimIndent()
+
+    private fun xml(text: String) = ConversionXml(GenerationContext()).read(text.toByteArray())
+    private fun reject(node: XmlElement, detail: String): Nothing = error("${node.name.localPart}: $detail")
+    private fun read(text: String = inline) = WordInlineHorizontalRule.read(xml(text), null,
+        WordThemeColors(null, ::reject), ::reject)
+
+    @Test
+    fun `a fixed inline connector uses its declared horizontal advance and direct stroke`() {
+        assertTrue(WordInlineHorizontalRule.matches(xml(inline)))
+        assertFalse(WordInlineHorizontalRule.matches(xml(inline.replace("""prst="line"""", """prst="rect""""))))
+        val rule = read()
+        assertEquals(50f, rule.width)
+        assertEquals(2f, rule.stroke.width)
+        assertEquals(PdfColor(18, 52, 86), rule.stroke.color)
+    }
+
+    @Test
+    fun `active connector placement geometry and effects fail explicitly`() {
+        val invalid = listOf(
+            inline.replace("<wp:inline ", "<wp:anchor ").replace("</wp:inline>", "</wp:anchor>"),
+            inline.replace("<wp:cNvGraphicFramePr/>", "<wp:cNvGraphicFramePr/><wp:cNvGraphicFramePr/>"),
+            inline.replace("</w:drawing>", "<w:object/></w:drawing>"),
+            inline.replace("""distT="0"""", """distT="12700""""),
+            inline.replace("""distT="0"""", """o:distT="0""""),
+            inline.replace("""distT="0"""", """other="0""""),
+            inline.replace("<wp:extent", "<wp:effectExtent l=\"12700\" t=\"0\" r=\"0\" b=\"0\"/><wp:extent"),
+            inline.replace("<wp:cNvGraphicFramePr/>", """<wp:cNvGraphicFramePr id="17"/>"""),
+            inline.replace("""name="Rule"""", """x="Rule""""),
+            inline.replace("<a:graphic>", """<a:graphic option="1">"""),
+            inline.replace("""uri="$wps"""", """uri="urn:other""""),
+            inline.replace("<wps:wsp>", """<wps:wsp id="1">"""),
+            inline.replace("<wps:bodyPr/>", "<wps:txbx/>"),
+            inline.replace("<wps:bodyPr/>", """<wps:bodyPr rot="12"/>"""),
+            inline.replace("<wps:cNvCnPr/>", """<wps:cNvCnPr id="2"/>"""),
+            inline.replace("<wps:spPr>", "<wps:spPr><a:effectLst/>"),
+            inline.replace("<a:xfrm>", """<a:xfrm rot="12">"""),
+            inline.replace("""x="0" y="0"""", """x="1" y="0""""),
+            inline.replace("635000", "100"),
+            inline.replace("""cy="0"""", """cy="12700""""),
+            inline.replace("<a:ext $extent/>", """<a:ext cx="12700" cy="0"/>"""),
+            inline.replace("<a:avLst/>", "<a:avLst><a:gd/></a:avLst>"),
+            inline.replace("<a:ln ", """<a:ln cap="rnd" """),
+            inline.replace("</a:ln>", "<a:prstDash val=\"dot\"/></a:ln>"),
+        )
+        for ((index, malformed) in invalid.withIndex()) {
+            assertThrows(IllegalStateException::class.java, { read(malformed) }, "invalid connector case $index")
+        }
+    }
+
+    @Test
+    fun `theme inheritance permits neutral line defaults and rejects a different paint or geometry`() {
+        val neutralTheme = xml(theme)
+        requireNeutralWordLineStyle(xml(themeStyle), neutralTheme, ::reject)
+        requireNeutralWordLineStyle(xml(themeStyle.replace(Regex("<a:lnRef.*?</a:lnRef>"), "")), null, ::reject)
+
+        val invalidStyles = listOf(
+            themeStyle.replace("<wps:style ", """<wps:style active="1" """),
+            themeStyle.replace("</wps:style>", "text</wps:style>"),
+            themeStyle.replace("</wps:style>", """<a:lnRef idx="1"/><a:fillRef idx="0"/></wps:style>"""),
+            themeStyle.replace("a:effectRef", "a:missingRef"),
+            themeStyle.replace("a:effectRef", "o:effectRef"),
+            themeStyle.replace("""idx="1"""", """idx="2""""),
+            themeStyle.replace("</a:lnRef>", "<a:srgbClr/></a:lnRef>"),
+            themeStyle.replace("</a:lnRef>", "text</a:lnRef>"),
+            themeStyle.replace("a:schemeClr", "o:schemeClr"),
+            themeStyle.replace("accent1", "accent2"),
+            themeStyle.replace("""<a:schemeClr val="accent1"/>""", """<a:schemeClr val="accent1"><a:shade/></a:schemeClr>"""),
+            themeStyle.replace("""<a:schemeClr val="accent1"/>""", """<a:schemeClr val="accent1">text</a:schemeClr>"""),
+        )
+        for (style in invalidStyles) {
+            assertThrows(IllegalStateException::class.java) { requireNeutralWordLineStyle(xml(style), neutralTheme, ::reject) }
+        }
+        val invalidThemes = listOf(
+            null,
+            theme.replace("a:ln ", "a:noFill ").replace("</a:ln>", "</a:noFill>"),
+            theme.replace("flat", "round"),
+            theme.replace("sng", "dbl"),
+            theme.replace("ctr", "in"),
+            theme.replace("solidFill", "noFill"),
+            theme.replace("""val="solid"""", """val="dot""""),
+            theme.replace("""<a:prstDash val="solid"/>""", """<a:prstDash val="solid"><a:dash/></a:prstDash>"""),
+        )
+        for (source in invalidThemes) {
+            assertThrows(IllegalStateException::class.java) { requireNeutralWordLineStyle(xml(themeStyle), source?.let(::xml), ::reject) }
+        }
+    }
+}
