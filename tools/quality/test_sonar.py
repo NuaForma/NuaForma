@@ -45,7 +45,7 @@ class SonarEventTest(unittest.TestCase):
         self.assertIn("  pull_request:\n    branches: [main, develop]\n", workflow)
         self.assertEqual(workflow.count("secrets.SONAR_TOKEN"), 1)
         scan = workflow.split("- name: Analyze with SonarQube Cloud\n", 1)[1]
-        self.assertIn("if: steps.reuse.outputs.reuse != 'true' && (matrix.java == '25' && steps.sonar.outputs.analyze == 'true')", scan)
+        self.assertIn("if: steps.sonar.outputs.analyze == 'true' && steps.coverage.outputs.submit == 'true'", scan)
         self.assertIn('if [ -z "$SONAR_TOKEN" ]; then', scan)
         self.assertIn("exit 1", scan)
         self.assertIn("-x test -x coverageReport", scan)
@@ -54,6 +54,23 @@ class SonarEventTest(unittest.TestCase):
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("fetch-depth: 0", workflow)
         self.assertIn("python3 tools/quality/probe_dependency_verification.py", workflow)
+
+    def test_analysis_consumes_only_this_workflows_verified_report(self):
+        workflow = (check_coverage.ROOT / ".github/workflows/build.yml").read_text()
+        build, tail = workflow.split("\n  sonar:\n", 1)
+        sonar, snapshot = tail.split("\n  snapshot:\n", 1)
+        self.assertIn("timeout-minutes: 45", build)
+        self.assertIn("python3 tools/quality/check_coverage.py", build)
+        self.assertIn("name: sonar-input-${{ github.sha }}", build)
+        self.assertIn("needs: build", sonar)
+        self.assertIn("uses: actions/download-artifact@", sonar)
+        self.assertIn("name: sonar-input-${{ github.sha }}", sonar)
+        self.assertNotIn("github-token:", sonar)
+        self.assertNotIn("run-id:", sonar)
+        self.assertIn('test "$(cat build/sonar-input/revision.txt)" = "$GITHUB_SHA"', sonar)
+        self.assertIn("test -s build/sonar-input/coverageReport.xml", sonar)
+        self.assertIn("needs: [build, sonar]", snapshot)
+        self.assertNotIn("secrets.SONAR_TOKEN", build)
 
     def test_only_coverage_job_runs_the_full_product_suite(self):
         workflow = (check_coverage.ROOT / ".github/workflows/build.yml").read_text()

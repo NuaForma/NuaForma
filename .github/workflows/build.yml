@@ -47,11 +47,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/release/ci_evidence.py select --kind java
 
-      - name: Determine Sonar analysis eligibility
-        if: steps.reuse.outputs.reuse != 'true' && (matrix.java == '25')
-        id: sonar
-        run: python3 tools/quality/sonar_event.py
-
       - name: Install the other compilation toolchain
         if: steps.reuse.outputs.reuse != 'true'
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
@@ -100,16 +95,29 @@ jobs:
         if: steps.reuse.outputs.reuse != 'true' && (matrix.java == '17')
         run: python3 tools/quality/probe_dependency_verification.py
 
-      - name: Analyze with SonarQube Cloud
-        if: steps.reuse.outputs.reuse != 'true' && (matrix.java == '25' && steps.sonar.outputs.analyze == 'true')
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Bind Sonar input to the tested checkout
+        if: matrix.java == '25'
         run: |
-          if [ -z "$SONAR_TOKEN" ]; then
-            echo 'SONAR_TOKEN is required for trusted Sonar analysis. See docs/code-quality.md.' >&2
-            exit 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+          mkdir -p build/sonar-input
+          git rev-parse HEAD > build/sonar-input/revision.txt
+          if [ "${{ steps.reuse.outputs.reuse }}" = 'true' ]; then
+            printf 'reuse\n' > build/sonar-input/mode.txt
+          else
+            printf 'full\n' > build/sonar-input/mode.txt
+            cp build/reports/jacoco/coverageReport/coverageReport.xml build/sonar-input/
           fi
-          ./gradlew --no-daemon sonar -Pcoverage=true -x test -x coverageReport --warning-mode=fail
+
+      - name: Retain verified Sonar input
+        if: matrix.java == '25'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-input-${{ github.sha }}
+          path: build/sonar-input
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Record completed full qualification inputs
         id: evidence
@@ -130,9 +138,93 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  sonar:
+    name: Submit SonarQube Cloud analysis
+    needs: build
+    permissions:
+      contents: read
+    concurrency:
+      group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-sonar
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the tested sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Determine Sonar analysis eligibility
+        id: sonar
+        run: python3 tools/quality/sonar_event.py
+
+      - name: Download verified coverage from this run
+        if: steps.sonar.outputs.analyze == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-input-${{ github.sha }}
+          path: build/sonar-input
+
+      - name: Verify the tested coverage revision
+        id: coverage
+        if: steps.sonar.outputs.analyze == 'true'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(cat build/sonar-input/revision.txt)" = "$GITHUB_SHA"
+          case "$(cat build/sonar-input/mode.txt)" in
+            reuse) printf 'submit=false\n' >> "$GITHUB_OUTPUT" ;;
+            full)
+              test -s build/sonar-input/coverageReport.xml
+              mkdir -p build/reports/jacoco/coverageReport
+              cp build/sonar-input/coverageReport.xml build/reports/jacoco/coverageReport/
+              printf 'submit=true\n' >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo 'Unrecognized Sonar qualification input' >&2; exit 1 ;;
+          esac
+
+      - name: Install Java 17 compilation toolchain
+        if: steps.coverage.outputs.submit == 'true'
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Java 25 for analysis
+        if: steps.coverage.outputs.submit == 'true'
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-jdk: false
+          cache-dependency-path: |
+            *.gradle.kts
+            gradle.properties
+            gradle/**/*.toml
+            gradle/**/*.properties
+            gradle/verification-metadata.xml
+            nuaforma-*/build.gradle.kts
+            nuaforma-*/gradle.lockfile
+
+      - name: Compile sources for static analysis
+        if: steps.coverage.outputs.submit == 'true'
+        run: ./gradlew --no-daemon classes testClasses --warning-mode=fail
+
+      - name: Analyze with SonarQube Cloud
+        if: steps.sonar.outputs.analyze == 'true' && steps.coverage.outputs.submit == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo 'SONAR_TOKEN is required for trusted Sonar analysis. See docs/code-quality.md.' >&2
+            exit 1
+          fi
+          ./gradlew --no-daemon sonar -Pcoverage=true -x test -x coverageReport --warning-mode=fail
+
   snapshot:
     name: Publish develop snapshot
-    needs: build
+    needs: [build, sonar]
     if: github.repository == 'NuaForma/NuaForma' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
     permissions:
       contents: read
