@@ -86,6 +86,38 @@ class PdfTableLayoutOptionsTest {
         assertEquals("A square-wrapped cell picture intersects printable cell lines", failure.message)
     }
 
+    @Test
+    fun `overwide leading spaces advance one line only for an undecorated left-aligned cell prefix`() {
+        val measured = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val format = PdfParagraphFormat(exactLineHeight = 14f)
+        val words = " ".repeat(13) + "Text"
+        val plain = PdfParagraph(listOf(PdfTextRun(words, style)), format = format)
+        val enabled = plain.withOverwideLeadingSpaceWrapping(true)
+        fun layout(paragraph: PdfParagraph): TableLayouter.Measured {
+            val row = PdfTableRow(listOf(PdfTableCell(listOf(paragraph))))
+            val table = PdfTable(listOf(60f), listOf(row), cellMargins = PdfMargins(0f, 0f, 0f, 0f))
+            return TableLayouter.measure(table, measured, 100f)
+        }
+
+        val short = enabled.copy(runs = listOf(PdfTextRun("    Text", style)))
+        val normalHeight = layout(short).rowCells(0).single().contentHeight
+        assertEquals(normalHeight + 14f, layout(enabled).rowCells(0).single().contentHeight, .001f)
+        val split = enabled.copy(runs = listOf(PdfTextRun(" ".repeat(13), style), PdfTextRun("Text", style)))
+        assertEquals(normalHeight + 14f, layout(split).rowCells(0).single().contentHeight, .001f)
+        for (invalid in listOf(
+            plain,
+            enabled.copy(format = format.copy(alignment = PdfAlignment.RIGHT)),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.copy(underline = true)))),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.withStrikethrough(true)))),
+            enabled.copy(runs = listOf(PdfTextRun(words, style.withBackground(PdfColor(200, 200, 200))))),
+            enabled.copy(runs = listOf(PdfTextRun(" ".repeat(13), style), PdfTextRun("Text", style.copy(size = 11f)))),
+            enabled.copy(runs = listOf(PdfTextRun(" ".repeat(25) + "Text", style))),
+        )) {
+            val error = assertThrows(PdfRenderException::class.java) { layout(invalid) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
     private fun placeCellPicture(offset: Float, wrap: PdfImageWrap, host: PdfParagraph = blank): PositionedImage {
         val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
         val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)

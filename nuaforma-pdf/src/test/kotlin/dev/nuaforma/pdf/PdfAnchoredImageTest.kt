@@ -75,6 +75,16 @@ class PdfAnchoredImageTest {
             base.copy(format = PdfParagraphFormat(textDirection = PdfTextDirection.RIGHT_TO_LEFT)) to "Right-to-left text beside a floating image is not qualified",
             base.copy(runs = listOf(PdfLineBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
             base.copy(runs = listOf(PdfImageRun(image()), text)) to "Inline drawings beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfPageBreak(style), text)) to "Explicit breaks beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfHorizontalRuleRun(10f, PdfLineStroke()), text)) to "Inline drawings beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfNoteLabel(style), text)) to "Note calls or labels beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfNoteCall("call", "note", style), text)) to "Note calls or labels beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfPageNumber(style), text)) to "Page fields are supported only in page bands",
+            base.copy(runs = listOf(PdfSequenceField("id", "example", style), text)) to "Field results beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfReferenceField("id", PdfReferenceKind.CURRENT_PAGE, style), text)) to
+                "Field results beside a floating image are not qualified",
+            base.copy(runs = listOf(PdfTab(style).withNavigation(PdfTextNavigation(link = PdfLink.Internal("target"))), text)) to
+                "Tabs beside a floating image are not qualified",
         )
         for ((paragraph, message) in cases) {
             val error = assertThrows(PdfRenderException::class.java) { layout(listOf(paragraph)) }
@@ -237,6 +247,29 @@ class PdfAnchoredImageTest {
         for (invalid in listOf(document(44f), document(62f, PdfColor(255, 255, 255)))) {
             val overlap = assertThrows(PdfRenderException::class.java) { layout(invalid) }
             assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+        }
+    }
+
+    @Test fun `decorated captions do not qualify for overlapping transparent frame contours`() {
+        fun frame(id: String, top: Float, text: PdfParagraph) =
+            PdfTextBox(20f, top, 65f, 60f, listOf(text), PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.BOTH)
+                .withAnchorParagraph(id).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, if (id == "first") 0 else 1))
+        val ordinary = paragraph("Caption")
+        for (paint in listOf(
+            style.copy(underline = true),
+            style.withStrikethrough(true),
+            style.withSyntheticBold(true),
+            style.withBackground(PdfColor(240, 240, 240)),
+        )) {
+            val painted = ordinary.copy(runs = listOf(PdfTextRun("Caption", paint)))
+            for ((first, second) in listOf(ordinary to painted, painted to ordinary)) {
+                val blocks = listOf(
+                    frame("first", 40f, first), paragraph("First").copy(semantics = PdfBlockSemantics("first")),
+                    frame("second", 62f, second), paragraph("Second").copy(semantics = PdfBlockSemantics("second")),
+                )
+                val overlap = assertThrows(PdfRenderException::class.java) { layout(blocks) }
+                assertEquals("A side-wrapped frame overlaps a floating object", overlap.message)
+            }
         }
     }
 

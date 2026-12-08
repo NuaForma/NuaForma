@@ -1,5 +1,10 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.PositionedElement
+import dev.nuaforma.pdf.internal.PositionedRectangle
+import dev.nuaforma.pdf.internal.TableLayouter
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -40,6 +45,53 @@ class PdfRectangleGeometryTest {
         )) {
             assertEquals("Invalid table-cell rectangle",
                 assertThrows(IllegalArgumentException::class.java) { invalid() }.message)
+        }
+    }
+
+    @Test
+    fun `table layout keeps a cell rectangle at its text anchor and reports conflicts in context`() {
+        val style = PdfTextStyle("regular", 10f)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Cell", style)),
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val rectangle = PdfCellRectangle(12f, 4f, 18f, 14f, ink, PdfBorder(1f, ink))
+        val pictured = paragraph.withCellRectangle(rectangle)
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun measure(content: List<PdfBlock> = listOf(pictured), columns: Int = 1, rows: Int = 1,
+            split: Boolean = false, alignment: PdfVerticalAlignment = PdfVerticalAlignment.TOP,
+            band: Boolean = false, depth: Int = 0): TableLayouter.Measured {
+            val cell = PdfTableCell(content, columnSpan = columns, rowSpan = rows, verticalAlignment = alignment)
+            val grid = PdfTable(List(columns) { 90f }, listOf(PdfTableRow(listOf(cell), allowSplit = split)) +
+                List(rows - 1) { PdfTableRow(emptyList()) })
+            return TableLayouter.measure(grid, measurer, 200f, band = band, depth = depth)
+        }
+        val measured = measure()
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(measured, 0f, measured.contentEnd, 20f, 30f, output)
+        val box = output.filterIsInstance<PositionedRectangle>().single { it.fill == ink }
+        assertEquals(18f, box.width)
+        assertEquals(14f, box.height)
+        assertEquals(ink, box.fill)
+        val unsupported = listOf<() -> Unit>(
+            { measure(columns = 2) },
+            { measure(rows = 2) },
+            { measure(split = true) },
+            { measure(alignment = PdfVerticalAlignment.CENTER) },
+            { measure(band = true) },
+            { measure(depth = 1) },
+            { measure(content = listOf(pictured, pictured)) },
+            { measure(content = listOf(pictured.withBackground(ink))) },
+            { measure(content = listOf(pictured.copy(lines = listOf(PdfLineDrawing(0f, 0f, 10f, 0f))))) },
+            { measure(content = listOf(pictured.copy(format = pictured.format.copy(rightIndent = 3f))
+                .withPageOffset(PdfParagraphPageOffset(3f, PdfPageSide.EVEN)))) },
+            { measure(content = listOf(pictured.copy(borders = PdfParagraphBorders()))) },
+        )
+        for (invalid in unsupported) {
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { invalid() }.code)
+        }
+        for (bounds in listOf(rectangle.copy(top = 0f), rectangle.copy(left = 85f))) {
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+                measure(content = listOf(paragraph.withCellRectangle(bounds)))
+            }.code)
         }
     }
 }

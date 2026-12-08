@@ -1,5 +1,10 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PageLayout
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.apache.pdfbox.rendering.PDFRenderer
@@ -95,6 +100,25 @@ class PdfPageBandsTest {
         Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
             assertEquals(1, pdf.numberOfPages)
             assertEquals("Body", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `a physical section page count does not replace the overall document count in a repeated band`() {
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        val runs = listOf(PdfPageNumber(style), PdfTextRun("/", style), PdfPageCount(style),
+            PdfTextRun("/", style), PdfSequencePageCount(style))
+        val footer = PdfPageBand(8f, 20f, listOf(PdfParagraph(runs, 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))))
+        val flow = PdfFlow(footer = footer)
+        val pages = List(2) { PageLayout(page, emptyList()) }
+        val decorated = FlowLayouter.decorate(pages, flow, firstPageNumber = 3, totalPages = 8, measurer = metrics)
+        assertEquals(listOf("3/8/2", "4/8/2"), decorated.map { layout ->
+            layout.elements.filterIsInstance<PositionedText>().joinToString("") { it.text }
+        })
+        for ((start, total) in listOf(1 to 0, 1 to 33, -1 to 2, 9_999 to 2, 1 to 1)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                FlowLayouter.decorate(pages, flow, start, total, metrics)
+            }
         }
     }
 
