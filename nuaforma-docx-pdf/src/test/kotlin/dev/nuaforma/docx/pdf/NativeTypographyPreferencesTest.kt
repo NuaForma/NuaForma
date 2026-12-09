@@ -61,7 +61,9 @@ class NativeTypographyPreferencesTest {
             assertArrayEquals(source, clean.toByteArray(), name)
             Loader.loadPDF(reference).use { word ->
                 val expected = characters(word)
-                for (profile in listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")) {
+                val profiles = wordLayoutProfiles(includeArchivalInFullMatrix = true, representative = name in
+                    setOf("trailing-1", "ligatures", "hyphenation", "bands-letter", "inherited-underline", "strike-1"))
+                for (profile in profiles) {
                     val output = ByteArrayOutputStream()
                     try {
                         provider.generate(GenerationRequest(source.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX),

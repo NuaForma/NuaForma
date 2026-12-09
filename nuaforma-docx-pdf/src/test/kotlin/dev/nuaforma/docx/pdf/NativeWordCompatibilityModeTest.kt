@@ -67,7 +67,9 @@ class NativeWordCompatibilityModeTest {
             Loader.loadPDF(reference).use { word ->
                 val expected = WordLayoutOracle.positions(word, case.marker)
                 assertTrue(expected.isNotEmpty(), case.name)
-                for (profile in listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")) {
+                val profiles = wordLayoutProfiles(includeArchivalInFullMatrix = true, representative = case.name in
+                    setOf("spacing-a4", "table-legacy", "mirror-letter", "font-open-type"))
+                for (profile in profiles) {
                     val rendered = ByteArrayOutputStream()
                     provider.generate(GenerationRequest(source.inputStream(), GenerationRequirements(FormatRequest(DocumentFormat.DOCX),
                         FormatRequest(DocumentFormat.PDF, mapOf("profile" to profile)))), rendered, GenerationContext())

@@ -40,7 +40,9 @@ class NativeWhitespacePaddingTest {
         for (variant in listOf("missing", "default", "preserve", "trimmed", "effect-zero", "effect-small", "effect-right-bottom", "effect-left-top", "effect-all", "effect-table", "effect-cell-exact", "effect-bands")) {
             val resource = "/whitespace-padding/$variant/$paper/"
             val count = when { variant == "effect-bands" -> 1; variant == "effect-cell-exact" -> 4; variant.startsWith("effect-") -> 3; else -> 23 }
-            val profiles = if (paper == "a4") listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b") else listOf("standard")
+            val profiles = wordLayoutProfiles(paper == "a4", variant in setOf(
+                "preserve", "effect-all", "effect-cell-exact", "effect-bands",
+            ))
             support.verify(resource, profiles, pattern, count)
         }
     }
