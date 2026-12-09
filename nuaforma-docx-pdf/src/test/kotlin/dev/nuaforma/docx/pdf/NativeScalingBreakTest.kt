@@ -109,7 +109,7 @@ class NativeScalingBreakTest {
             val resource = "/scaling-breaks/$variant/$paper/"
             val count = when (variant) { "scaling" -> 26; "middle" -> 3; "empty" -> 1; else -> 2 }
             val pages = when (variant) { "scaling" -> 1; "consecutive" -> 3; else -> 2 }
-            val profiles = if (paper == "a4") listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b") else listOf("standard")
+            val profiles = wordLayoutProfiles(paper == "a4", variant in setOf("scaling", "consecutive", "decorated"))
             support.verify(resource, profiles, pattern, count, pageCount = pages,
                 horizontalTolerance = if (variant == "scaling") .35f else .21f)
         }

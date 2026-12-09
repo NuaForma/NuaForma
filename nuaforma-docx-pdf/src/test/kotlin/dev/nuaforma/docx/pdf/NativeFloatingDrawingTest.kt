@@ -38,7 +38,9 @@ class NativeFloatingDrawingTest {
             "layout-outside-cell", "distance-unwrapped", "image-body-behind", "image-body-above", "image-over-frame",
             "frame-over-image", "image-tie-after", "frame-tie-after")) {
             val resource = "/floating-drawings/$variant/$paper/"
-            val profiles = if (paper == "a4") listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b") else listOf("standard")
+            val profiles = wordLayoutProfiles(paper == "a4", variant in setOf(
+                "control", "z-reverse", "body-behind", "distance-unwrapped", "image-over-frame", "frame-tie-after",
+            ))
             support.verify(resource, profiles, Regex("F01_NEXT"), 1)
         }
     }

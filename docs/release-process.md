@@ -32,6 +32,8 @@ After approval, download the large archives once. The publisher rehashes them on
 
 Nexus uses at most six workers with a persistent TLS connection per worker. Preflight checks remain anonymous and complete before writes. Each bounded write batch records all pending/acknowledged paths; failed/uncertain writes are never automatically retried, and no next batch begins after failure. Module metadata follows the complete artifact upload. Anonymous downloads verify all actual artifacts, detached signatures and module indexes. Checksum sidecars are checked locally and acknowledged on upload, rather than individually downloaded again. All connections close when the operation ends.
 
+Nexus checks every artifact path and reads the module metadata through the same bounded connection pool. Its path check includes the POMs. Maven Central uses a separate POM absence check. The Nexus publisher logs elapsed time and request counts for preflight, each write phase and anonymous verification.
+
 Production and Playground indexes retain both qualified native architectures and exact approved configuration identities. Prereleases leave `latest` unchanged. The website is prepared alongside the product; after publication bind the real source/index digests, run bounded static/package checks and promote its PR. Preserve existing document fixtures and unchanged pipe starters. Do not rerun product tests or regenerate Word examples for the site version change.
 
 ## Non-publishing rehearsal

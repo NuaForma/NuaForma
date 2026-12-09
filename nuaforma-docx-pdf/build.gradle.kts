@@ -40,6 +40,8 @@ tasks.test {
     inputs.files(fileTree(project(":nuaforma-pdf").layout.buildDirectory.dir("pdfa-validation")) { include("*.jar") })
         .withPropertyName("validatorRuntimeJars").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("java.awt.headless", "true")
+    systemProperty("nuaforma.docx.pdf.exhaustiveProfiles",
+        providers.gradleProperty("exhaustiveDocxPdfProfiles").map { it.toBooleanStrict() }.orElse(false).get())
     doFirst {
         systemProperty("nuaforma.pdf.validation", project(":nuaforma-pdf").layout.buildDirectory.dir("pdfa-validation").get().asFile.absolutePath)
         systemProperty("nuaforma.pdf.validation.java", javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }.get().executablePath.asFile.absolutePath)

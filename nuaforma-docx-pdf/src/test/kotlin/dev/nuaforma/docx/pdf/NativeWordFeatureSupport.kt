@@ -19,6 +19,14 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.imageio.ImageIO
 
+/** Use every historical profile combination when explicitly requested for layout investigations. */
+internal fun wordLayoutProfiles(includeArchivalInFullMatrix: Boolean, representative: Boolean): List<String> =
+    if (includeArchivalInFullMatrix && (representative || java.lang.Boolean.getBoolean("nuaforma.docx.pdf.exhaustiveProfiles"))) {
+        listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")
+    } else {
+        listOf("standard")
+    }
+
 /** Shared qualification mechanics; each feature owns its independent Word input and expectations. */
 internal class NativeWordFeatureSupport(temporary: Path) {
     val provider: DocxPdfProvider

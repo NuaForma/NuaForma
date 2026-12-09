@@ -2,15 +2,29 @@ import os
 import pathlib
 import tempfile
 import unittest
+import urllib.error
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from central_portal import upload
 from central_publish import publish
 from maven_destination import destination
-from publish_candidate import publish_libraries
+from publish_candidate import MODULES, publish_libraries, require_absent
 
 
 class CandidateRoutingTest(unittest.TestCase):
+    def test_only_central_needs_the_extra_maven_absence_check(self):
+        def absent(url, timeout):
+            raise urllib.error.HTTPError(url, 404, "absent", {}, None)
+
+        for version, maven_requests in (("1.2.3-alpha.1", 0), ("1.2.3", len(MODULES))):
+            with self.subTest(version=version), patch("publish_candidate.run") as registry, \
+                 patch("publish_candidate.subprocess.run", return_value=SimpleNamespace(returncode=1, stderr="HTTP 404")), \
+                 patch("publish_candidate.urllib.request.urlopen", side_effect=absent) as maven:
+                require_absent({"version": version, "mavenPublication": destination(version)})
+                self.assertEqual(6, registry.call_count)
+                self.assertEqual(maven_requests, maven.call_count)
+
     def test_central_entry_points_reject_every_development_version_before_network_or_files(self):
         for version in ("1.2.3-alpha.1", "1.2.3-beta.1", "1.2.3-rc.1", "1.2.3-SNAPSHOT"):
             with self.subTest(version=version), self.assertRaises(ValueError):
