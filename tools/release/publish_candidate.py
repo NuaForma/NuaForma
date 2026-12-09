@@ -99,7 +99,10 @@ def require_absent(record):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode == 0 or "HTTP 404" not in result.stderr:
         raise ValueError("Release already exists or its absence cannot be established; inspect before recovery")
-    # Reject an already visible Maven version; require every expected name to be absent.
+    # The Nexus uploader already checks every Maven path, including every POM,
+    # before its first write. Central still needs its own absence check here.
+    if record["mavenPublication"]["kind"] == "prerelease":
+        return
     for module in MODULES:
         url = record["mavenPublication"]["repository"] + f"dev/nuaforma/{module}/{record['version']}/{module}-{record['version']}.pom"
         try:

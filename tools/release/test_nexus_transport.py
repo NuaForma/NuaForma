@@ -101,7 +101,7 @@ class NexusTransportTest(unittest.TestCase):
                 self.assertEqual("published", result["state"])
                 self.assertTrue(result["publicBytesMatch"])
                 self.assertEqual(174, len(result["uploaded"]))
-                self.assertLessEqual(len(connections), 7)
+                self.assertLessEqual(len(connections), 6)
                 self.assertGreater(peak, 1)
                 self.assertLessEqual(peak, 6)
                 self.assertTrue(all(auth is None for method, _, auth in calls if method != "PUT"))
@@ -109,6 +109,11 @@ class NexusTransportTest(unittest.TestCase):
                 writes = [(m, p) for m, p, _ in calls if m == "PUT"]
                 self.assertEqual(len(writes), len(set(writes)))
                 self.assertEqual(378, len(calls))
+                preflight = calls[:150]
+                self.assertEqual(144, sum(method == "HEAD" for method, _, _ in preflight))
+                self.assertEqual(6, sum(method == "GET" and path.endswith("maven-metadata.xml")
+                                        for method, path, _ in preflight))
+                self.assertEqual("PUT", calls[len(preflight)][0])
                 self.assertNotIn("disposable-test-only", receipt.read_text())
                 print(f"Six-module loopback rehearsal: {len(calls)} HTTP requests, "
                       f"{len(connections)} persistent connections, peak {peak}, {elapsed:.2f}s; no external writes")

@@ -11,6 +11,7 @@ import io
 import json
 import pathlib
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
 import urllib.request
@@ -176,20 +177,24 @@ def _publish_bundle(bundle, version, modules, approved_hashes, bundle_sha256, au
     payloads = entries(bundle, version, modules, approved_hashes, bundle_sha256)
     # Preflight every path and all metadata before the first mutation. Anonymous reads
     # also ensure the promised download access is available; only a real 404 is absence.
-    def absent(name):
-        data, _ = request(name, method="HEAD", opener=opener, missing=True)
-        require(data is None, "Immutable Maven version already exists; do not overwrite or blindly retry")
-    if workers == 1:
-        for name in sorted(payloads):
-            absent(name)
-    else:
-        list(pool.map(absent, sorted(payloads)))
-    metadata = {}
-    for module in modules:
-        name = f"dev/nuaforma/{module}/maven-metadata.xml"
+    def preflight(item):
+        name, module = item
+        if module is None:
+            data, _ = request(name, method="HEAD", opener=opener, missing=True)
+            require(data is None, "Immutable Maven version already exists; do not overwrite or blindly retry")
+            return None
         data, headers = request(name, opener=opener, missing=True)
         conditional = {"If-None-Match": "*"} if data is None else ({"If-Match": headers["ETag"]} if headers.get("ETag") else {})
-        metadata[name] = (updated_metadata(data, module, version), conditional)
+        return name, (updated_metadata(data, module, version), conditional)
+
+    started = time.monotonic()
+    checks = [(name, None) for name in sorted(payloads)]
+    checks.extend((f"dev/nuaforma/{module}/maven-metadata.xml", module) for module in modules)
+    # Metadata reads share the same bounded pool as the path checks. No extra TLS
+    # connection is needed, and all results must arrive before the first PUT.
+    results = map(preflight, checks) if workers == 1 else pool.map(preflight, checks)
+    metadata = dict(result for result in results if result is not None)
+    print(f"Nexus preflight ({len(checks)} requests): {time.monotonic() - started:.2f}s", flush=True)
     indexes = {}
     for name, (data, conditional) in metadata.items():
         indexes[name] = (data, conditional)
@@ -213,7 +218,10 @@ def _publish_bundle(bundle, version, modules, approved_hashes, bundle_sha256, au
     sidecars = [(name, (data, {})) for name, data in sorted(payloads.items()) if not name.endswith(SUFFIXES)]
     module_indexes = [(name, value) for name, value in indexes.items() if name.endswith(".xml")]
     index_checksums = [(name, value) for name, value in indexes.items() if not name.endswith(".xml")]
-    for phase in (base_files, sidecars, module_indexes, index_checksums):
+    phases = (("artifacts", base_files), ("signatures and checksums", sidecars),
+              ("module metadata", module_indexes), ("metadata checksums", index_checksums))
+    for label, phase in phases:
+        started = time.monotonic()
         for offset in range(0, len(phase), workers):
             batch = phase[offset:offset + workers]
             if workers == 1:
@@ -236,6 +244,7 @@ def _publish_bundle(bundle, version, modules, approved_hashes, bundle_sha256, au
                     raise failure
             record["pending"] = None
             save()
+        print(f"Nexus write {label} ({len(phase)} requests): {time.monotonic() - started:.2f}s", flush=True)
     record["state"] = "verifying"
     save()
     def verify(item):
@@ -247,11 +256,13 @@ def _publish_bundle(bundle, version, modules, approved_hashes, bundle_sha256, au
     visible = [(name, data) for name, data in payloads.items()
                if name.endswith(SUFFIXES) or name.endswith(".asc")]
     visible += [(name, data) for name, (data, _) in indexes.items() if name.endswith(".xml")]
+    started = time.monotonic()
     if workers == 1:
         for item in visible:
             verify(item)
     else:
         list(pool.map(verify, visible))
+    print(f"Nexus anonymous verification ({len(visible)} requests): {time.monotonic() - started:.2f}s", flush=True)
     record.update(state="published", publicBytesMatch=True, artifacts=len(approved_hashes))
     save()
     return record
