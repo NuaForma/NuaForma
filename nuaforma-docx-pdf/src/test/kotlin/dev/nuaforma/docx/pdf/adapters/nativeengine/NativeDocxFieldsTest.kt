@@ -59,6 +59,8 @@ class NativeDocxFieldsTest {
         assertTrue(parse("SEQ Figures \\c").repeat)
         assertEquals(1, parse("SEQ Figures \\s 2").headingReset)
         assertEquals("REF", parse("ref \"_Ref123\" \\h").kind)
+        assertEquals(NativeDocxFields.ReferenceNumber.CURRENT_LEVEL, parse("REF _Ref123 \\n \\h").referenceNumber)
+        assertThrows(IllegalArgumentException::class.java) { parse("REF _Ref123 \\n \\r") }
         assertTrue(parse("PAGEREF _Ref123 \\h").linked)
         val contents = parse("TOC \\o \"2-4\" \\h \\u \\z")
         assertEquals(1, contents.firstLevel); assertEquals(3, contents.lastLevel)

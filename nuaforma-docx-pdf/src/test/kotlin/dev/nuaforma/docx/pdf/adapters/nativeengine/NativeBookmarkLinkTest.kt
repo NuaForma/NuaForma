@@ -82,8 +82,8 @@ class NativeBookmarkLinkTest {
     }
 
     @Test
-    fun relativeAndFullParagraphReferencesUseResolvedNumberingRatherThanFieldCaches() {
-        fun fields(target: String) = listOf("r", "w").joinToString("") { policy ->
+    fun paragraphReferencesUseResolvedNumberingForAllThreeWordContexts() {
+        fun fields(target: String) = listOf("r", "w", "n").joinToString("") { policy ->
             """<w:fldSimple w:instr="REF $target \$policy \h"><w:r><w:t>999</w:t></w:r></w:fldSimple>"""
         }
 
@@ -122,14 +122,44 @@ class NativeBookmarkLinkTest {
             val paragraphs = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
                 .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfParagraph>()
             fun runs(index: Int) = paragraphs[index].runs.filterIsInstance<PdfTextRun>()
+            val current = if (patterns[2] == "%3.") "1" else "1.1.1"
             for ((index, relative) in expected.withIndex()) {
-                assertEquals(listOf(relative, "1.1.1"), runs(3 + index).map { it.text })
-                assertEquals(listOf("Numbered", "Numbered"), runs(3 + index).map { (it.navigation?.link as? PdfLink.Internal)?.destination })
+                assertEquals(listOf(relative, "1.1.1", current), runs(3 + index).map { it.text })
+                assertEquals(List(3) { "Numbered" }, runs(3 + index).map { (it.navigation?.link as? PdfLink.Internal)?.destination })
             }
-            assertEquals(listOf("1.1.1", "1.1.1"), runs(5).map { it.text })
-            assertEquals(listOf("0", "0"), runs(7).map { it.text })
-            assertEquals(listOf("Error! Bookmark not defined.", "Error! Bookmark not defined."), runs(8).map { it.text })
-            assertEquals(listOf(null, null), runs(8).map { it.navigation?.link })
+            assertEquals(listOf("1.1.1", "1.1.1", current), runs(5).map { it.text })
+            assertEquals(List(3) { "0" }, runs(7).map { it.text })
+            assertEquals(List(3) { "Error! Bookmark not defined." }, runs(8).map { it.text })
+            assertEquals(List(3) { null }, runs(8).map { it.navigation?.link })
         }
+    }
+
+    @Test
+    fun simpleAndComplexHyperlinkFieldsRetainTheirVisibleTextAndStyling() {
+        val href = "https://example.org/reference#details"
+        val label = """<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Link </w:t></w:r>
+            <w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>label</w:t></w:r>"""
+        val instruction = "HYPERLINK &quot;$href&quot; \\* MERGEFORMAT"
+        fun readField(field: String): List<PdfTextRun> {
+            val parts = PdfFixture.parts()
+            val path = "word/document.xml"
+            val source = parts.getValue(path).decodeToString()
+            parts[path] = source.replace("<w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r>", field).toByteArray()
+            val document = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            return (document.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>()
+        }
+        fun control(type: String) = """<w:r><w:fldChar w:fldCharType="$type"/></w:r>"""
+        val simple = """<w:fldSimple w:instr="$instruction">$label</w:fldSimple>"""
+        val complex = control("begin") + "<w:r><w:instrText>$instruction</w:instrText></w:r>" +
+            control("separate") + label + control("end")
+        for (field in listOf(simple, complex)) {
+            val runs = readField(field)
+            assertEquals(listOf("Link ", "label"), runs.map { it.text })
+            assertEquals(listOf(false, true), runs.map { it.style.underline })
+            assertEquals(List(2) { PdfLink.External(href) }, runs.map { it.navigation?.link })
+            assertEquals(1, runs.map { requireNotNull(it.navigation?.logicalId) }.distinct().size)
+        }
+        val failure = assertThrows(NativeDocxReadException::class.java) { readField(simple.replace(href, "file:///placeholder.docx")) }
+        assertEquals("Unsupported hyperlink scheme; use HTTP, HTTPS, mailto or tel", failure.message)
     }
 }

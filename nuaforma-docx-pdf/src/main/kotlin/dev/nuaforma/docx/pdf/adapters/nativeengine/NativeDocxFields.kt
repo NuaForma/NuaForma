@@ -9,7 +9,7 @@ import javax.xml.namespace.QName
 /** Parse a closed, inert field grammar. Cached results are formatting samples, never field values. */
 internal object NativeDocxFields {
     private const val W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-    enum class ReferenceNumber { RELATIVE, FULL }
+    enum class ReferenceNumber { CURRENT_LEVEL, RELATIVE, FULL }
 
     data class Instruction(val kind: String, val argument: String? = null, val linked: Boolean = false,
         val restart: Int? = null, val repeat: Boolean = false, val headingReset: Int? = null,
@@ -40,6 +40,13 @@ internal object NativeDocxFields {
         }
         if (tokens.isEmpty()) fail("Empty field instruction")
         val kind = tokens.first().uppercase(Locale.ROOT)
+        if (kind == "HYPERLINK") {
+            val address = tokens.getOrNull(1)?.takeIf { it.isNotBlank() && !it.startsWith('\\') }
+                ?: fail("A hyperlink field requires one external address")
+            if (tokens.size != 2 && (tokens.size != 4 || tokens[2] != "\\*" || !tokens[3].equals("MERGEFORMAT", ignoreCase = true)))
+                fail("Unsupported hyperlink field switch")
+            return Instruction(kind, address, mergeFormat = tokens.size == 4)
+        }
         if (kind !in setOf("SEQ", "REF", "PAGEREF", "PAGE", "NUMPAGES", "SECTIONPAGES", "TOC", "DOCPROPERTY", "SET",
                 "FORMCHECKBOX", "FORMTEXT", "MERGEFIELD", "STYLEREF")) fail("Unsupported field instruction")
         var cursor = 1
@@ -83,9 +90,13 @@ internal object NativeDocxFields {
                 isPageCount(kind) && switch == "\\#" ->
                     if (next() != "0") fail("Only the ordinary decimal picture is qualified for page fields")
                 kind in setOf("REF", "PAGEREF", "TOC") && switch == "\\h" -> linked = true
-                kind == "REF" && switch in setOf("\\r", "\\w") -> {
+                kind == "REF" && switch in setOf("\\n", "\\r", "\\w") -> {
                     if (referenceNumber != null) fail("Conflicting paragraph-number reference switches")
-                    referenceNumber = if (switch == "\\r") ReferenceNumber.RELATIVE else ReferenceNumber.FULL
+                    referenceNumber = when (switch) {
+                        "\\n" -> ReferenceNumber.CURRENT_LEVEL
+                        "\\r" -> ReferenceNumber.RELATIVE
+                        else -> ReferenceNumber.FULL
+                    }
                 }
                 kind == "TOC" && switch == "\\o" -> {
                     val range = next().split('-').map { it.toIntOrNull() ?: fail("Invalid contents levels") }

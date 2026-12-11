@@ -104,12 +104,20 @@ class NativeNumberingCompatibilityTest {
         val numbering = NativeDocxNumbering(root(extra = secondList, first = levels), body, capturePositions = true) { emptyList() }
         val full = NativeDocxFields.ReferenceNumber.FULL
         val relative = NativeDocxFields.ReferenceNumber.RELATIVE
+        val currentLevel = NativeDocxFields.ReferenceNumber.CURRENT_LEVEL
         assertEquals("1.2", numbering.referenceNumber(first, second, full))
         assertEquals("2", numbering.referenceNumber(first, second, relative))
         assertEquals("1.2", numbering.referenceNumber(plain, second, relative))
         assertEquals("1.2", numbering.referenceNumber(otherList, second, relative))
         assertEquals("1", numbering.referenceNumber(second, heading, relative))
         assertEquals("0", numbering.referenceNumber(second, plain, full))
+        assertEquals("2", numbering.referenceNumber(plain, second, currentLevel))
+        assertEquals("1", numbering.referenceNumber(first, heading, currentLevel))
+        assertEquals("0", numbering.referenceNumber(second, plain, currentLevel))
+
+        val includedAncestors = level(0) + level(1, pattern = "%1.%2.")
+        val compound = NativeDocxNumbering(root(extra = secondList, first = includedAncestors), body, capturePositions = true) { emptyList() }
+        assertEquals("1.2", compound.referenceNumber(plain, second, currentLevel))
 
         val none = body(paragraph())
         val owned = NativeDocxNumbering(root(first = level(0, "none", "")), none, capturePositions = true) { emptyList() }

@@ -487,18 +487,7 @@ internal class NativeDocxReader(
                 val target = element.attribute("", "Target") ?: reject("Missing relationship target")
                 if (element.attribute("", "Type") == "$rel/hyperlink") {
                     check(element.attribute("", "TargetMode") == "External", "Hyperlink relationships must be external")
-                    try {
-                        PdfLink.External(target)
-                    } catch (invalid: IllegalArgumentException) {
-                        val detail = when (invalid.message) {
-                            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS, mailto or tel"
-                            "Invalid telephone link" -> "Invalid telephone hyperlink"
-                            "Invalid link authority" -> "Invalid hyperlink authority"
-                            "Encoded link URI exceeds the limit" -> "Encoded hyperlink exceeds the length limit"
-                            else -> "Invalid hyperlink URI"
-                        }
-                        reject(detail)
-                    }
+                    validatedExternalLink(target)
                     return@associate id to target
                 }
                 check(target.matches(Regex("(?:media/[A-Za-z0-9_.-]+\\.(?i:png|emf|wmf|jpe?g|svg)|styles\\.xml|numbering\\.xml|settings\\.xml|footnotes\\.xml|endnotes\\.xml|fontTable\\.xml|webSettings\\.xml|theme/theme1\\.xml|(?:header|footer)[1-9][0-9]?\\.xml)")), "Unsupported relationship target")
@@ -946,6 +935,19 @@ internal class NativeDocxReader(
                             "An unresolved hyperlink can only contain a page reference to the same bookmark")
                     }
                     children(run, setOf("r"))
+                    if (instruction.kind == "HYPERLINK") {
+                        check(!fields && currentNoteKind == null && (topLevelBody || bodyCell) && link == null,
+                            "Hyperlink fields require ordinary body text")
+                        val address = validatedExternalLink(requireNotNull(instruction.argument))
+                        val linkIdentity = "source-link${linkCounter++}"
+                        val contents = run.elements().flatMap {
+                            children(it, setOf("rPr", "t"))
+                            readRun(it, address, linkIdentity)
+                        }
+                        source.current = run
+                        check(contents.any { it is PdfTextRun && it.text.isNotBlank() }, "A hyperlink field requires visible display text")
+                        return contents
+                    }
                     if (instruction.kind == "FORMCHECKBOX") {
                         val form = formFields[run] ?: reject("Checkbox field requires its own form metadata")
                         run.elements().forEach { children(it, setOf("rPr", "t", "sym")) }
@@ -5703,6 +5705,18 @@ internal class NativeDocxReader(
         val encoded = java.net.URI(null, null, anchor).toASCIIString().drop(1)
             .replace(Regex("%25(?=[0-9A-Fa-f]{2})"), "%")
         return PdfLink.External("$address#$encoded")
+    }
+
+    private fun validatedExternalLink(address: String): PdfLink.External = try {
+        PdfLink.External(address)
+    } catch (invalid: IllegalArgumentException) {
+        reject(when (invalid.message) {
+            "Unsupported link scheme" -> "Unsupported hyperlink scheme; use HTTP, HTTPS, mailto or tel"
+            "Invalid telephone link" -> "Invalid telephone hyperlink"
+            "Invalid link authority" -> "Invalid hyperlink authority"
+            "Encoded link URI exceeds the limit" -> "Encoded hyperlink exceeds the length limit"
+            else -> "Invalid hyperlink URI"
+        })
     }
 
     private fun fontRunsBound(condition: Boolean) {

@@ -45,6 +45,7 @@ internal class NativeDocxNumbering(
             "Paragraph-number reference to an unnumbered list level is not qualified"
         }
         if (list.value.ordinal == null) return "0"
+        if (policy == NativeDocxFields.ReferenceNumber.CURRENT_LEVEL) return list.value.text.trimEnd('.')
         val current = positions[source]
         val sameList = current != null && current.story == targetPosition.story && current.list.value.instanceId == list.value.instanceId
         val relativeStart = if (policy == NativeDocxFields.ReferenceNumber.RELATIVE && sameList) {
