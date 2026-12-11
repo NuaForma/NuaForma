@@ -120,6 +120,7 @@ internal class NativeDocxReader(
                 source.current = node
                 source.failure(message, part)
             }
+            WordRunRevisions.normalize(root, context)
             val observe = normalizations?.let { WordSourceNormalization.observe(root, part, source) }
             NativeLineBreaks.validateSource(root, context) { node, message ->
                 source.current = node

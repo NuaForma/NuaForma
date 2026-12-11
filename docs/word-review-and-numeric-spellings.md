@@ -10,6 +10,12 @@ The bounded graph includes `comments.xml`, `commentsExtended.xml`, `commentsIds.
 
 Synthetic A4 and Letter controls cover classic comments, modern replies, stale empty caches, nonprinting reference styles and a visible expression split by comment anchors. Real Word exports without markup retain the existing preferred-table-width control pixels. Native comparisons reuse those protected goldens; they do not replace them. Source diagnostics identify the offending original part and element in development mode. Cancellation, entry, node and text budgets remain enforced.
 
+## Tracked text in the final document view
+
+PDF rendering follows Word’s final document view for qualified inline text revisions. It prints tracked insertions with their stored run styles, omits tracked deletions of plain text, and keeps paragraph boundaries whose marks were inserted. The original DOCX retains its review data.
+
+Paragraphs with template instructions alongside revisions, deleted paragraph marks, tracked moves, formatting revisions and drawings inside revision wrappers retain source diagnostics. Word’s A4 and Letter document exports match the corresponding controls with the text revisions accepted.
+
 ## View settings and package previews
 
 Qualified `displayBackgroundShape` and `doNotShadeFormData` on/off settings describe the editing view. A plain `writeProtection` recommendation describes opening the source read-only. They do not introduce PDF layout instructions and are omitted from the render representation after original-source validation. Password/crypto attributes, unknown values, duplicate declarations, foreign attributes and nested payloads remain explicit failures. Actual document backgrounds, form content and other dependent constructs retain their separate source guards. This does not add visible backgrounds or form controls.

@@ -98,8 +98,7 @@ class NativeEditingPreferencesTest {
         var run = document.substring(start, end)
         val change = "w:id=\"1\" w:author=\"Fixture\" w:date=\"2025-01-01T00:00:00Z\""
         run = when (kind) {
-            "ins" -> "<w:ins $change>$run</w:ins>"
-            "del" -> "<w:del $change>" + run.replace("<w:t", "<w:delText").replace("</w:t>", "</w:delText>") + "</w:del>"
+            "moveFrom", "moveTo" -> "<w:$kind $change>$run</w:$kind>"
             else -> {
                 require(run.contains("</w:rPr>"))
                 run.replace("</w:rPr>", "<w:rPrChange $change><w:rPr><w:b/></w:rPr></w:rPrChange></w:rPr>")
@@ -114,7 +113,7 @@ class NativeEditingPreferencesTest {
     }
 
     @Test
-    fun `invalid original preferences and actual revisions are rejected without partial PDF`() {
+    fun `invalid original preferences and unsupported revisions are rejected without partial PDF`() {
         val provider = provider()
         val malformed = listOf("<w:trackRevisions extra=\"1\"/>", "<w:trackRevisions w:val=\"unknown\"/>",
             "<w:trackRevisions/><w:trackRevisions/>", "<w:trackRevisions><w:b/></w:trackRevisions>")
@@ -127,7 +126,7 @@ class NativeEditingPreferencesTest {
             assertTrue(error.diagnostics.any { it.code == DiagnosticCodes.UNSUPPORTED_INPUT && it.part == "word/settings.xml" &&
                 it.sourceContext?.explanation == "Invalid original Word editing preference" })
         }
-        for (kind in listOf("ins", "del", "format")) for (tracking in listOf(false, true)) {
+        for (kind in listOf("moveFrom", "moveTo", "format")) for (tracking in listOf(false, true)) {
             val output = ByteArrayOutputStream()
             val error = assertThrows(GenerationException::class.java) { provider.generate(request(revision(kind, tracking)), output, GenerationContext()) }
             assertEquals(0, output.size())
