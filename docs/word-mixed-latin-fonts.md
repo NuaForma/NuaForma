@@ -39,3 +39,7 @@ The `he` and `he-IL` values in `w:lang/@w:bidi` apply to those qualified Hebrew 
 A directly declared complex-script size in the PDF range of 1–200 points applies to the qualified Hebrew text only. Adjacent Latin runs keep their own sizes.
 
 A saved complex-script hint can accompany a run or paragraph mark that explicitly enables right-to-left script selection. Its explicit direction and other qualified font properties still govern the output.
+
+## Latin-1 text with explicit script hints
+
+When a left-to-right run explicitly sets the same font for ASCII and high-ANSI characters, precomposed Latin-1 letters use that font with either a saved East Asian or complex-script hint. Word exports of French accented text on A4 and Letter match the default-hint controls, including when a separate secondary font is present. The qualification covers ordinary textual runs.

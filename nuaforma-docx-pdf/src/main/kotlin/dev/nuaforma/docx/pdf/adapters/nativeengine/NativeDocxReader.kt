@@ -543,8 +543,8 @@ internal class NativeDocxReader(
         }
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
-            basicLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
-            val face = runProperties(property, initial, themeFonts, themeColors, characterBase, basicLatinOnly, hasHebrew, allowVisibleBorder)
+            ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
+            val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew, allowVisibleBorder)
             val noProof = proofingOverrides?.get(property) ?: return face
             return face.copy(noProof = noProof)
         }
@@ -823,7 +823,7 @@ internal class NativeDocxReader(
 
             check(!uniformFonts || !mixedFonts(base), "Mixed font selection in generated contents styles is not qualified")
 
-            fun faceFor(properties: XmlElement?, initial: Face = base, basicLatinOnly: Boolean = false,
+            fun faceFor(properties: XmlElement?, initial: Face = base, ordinaryLatinOnly: Boolean = false,
                 allowVisibleBorder: Boolean = false): Face {
                 val characterStyle = properties?.one("rStyle")?.value("val")
                 val inherited = characterStyle?.let { id ->
@@ -831,7 +831,7 @@ internal class NativeDocxReader(
                         resolveRun(style.one("rPr"), acc, characterBase = initial)
                     }
                 } ?: initial
-                return resolveRun(properties, inherited, basicLatinOnly = basicLatinOnly, allowVisibleBorder = allowVisibleBorder)
+                return resolveRun(properties, inherited, ordinaryLatinOnly = ordinaryLatinOnly, allowVisibleBorder = allowVisibleBorder)
             }
 
             val directHebrewText by lazy {
@@ -1119,16 +1119,22 @@ internal class NativeDocxReader(
                 if (contents.isEmpty()) return emptyList()
                 val properties = run.one("rPr")
                 val storedFormat = propertyParagraphs.formats[run]
-                val fontHint = properties?.one("rFonts")?.value("hint")
-                // Word selects ASCII for Basic Latin independently of a run's fallback font hint.
-                val basicLatinOnly = fontHint in setOf("cs", "eastAsia") && storedFormat == null &&
+                val runFonts = properties?.one("rFonts")
+                val fontHint = runFonts?.value("hint")
+                val ascii = runFonts?.value("ascii")
+                val sameDirectLatinFace = runFonts != null && geometry.direction == null && !ascii.isNullOrBlank() &&
+                    ascii == runFonts.value("hAnsi") && runFonts.value("asciiTheme") == null && runFonts.value("hAnsiTheme") == null
+                // Word keeps precomposed Latin-1 letters in the explicitly selected shared Latin face.
+                val ordinaryLatinOnly = fontHint in setOf("cs", "eastAsia") && storedFormat == null &&
                     contents.all { node -> node.name.localPart == "t" &&
-                        node.children.all { it is XmlText && it.text.all { char -> char in ' '..'~' } } } &&
+                        node.children.all { it is XmlText && it.text.all { char ->
+                            char in ' '..'~' || sameDirectLatinFace && char in '\u00C0'..'\u00FF' && char.isLetter()
+                        } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotBlank() } }
                 val directBodyText = topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
                     link == null && pendingDestinations.isEmpty() && storedFormat == null &&
                     contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
-                val inheritedFace = faceFor(properties, basicLatinOnly = basicLatinOnly, allowVisibleBorder = directBodyText)
+                val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly, allowVisibleBorder = directBodyText)
                 properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
                     source.current = border
                     check(inheritedFace.script == null && inheritedFace.verticalPosition == 0f && inheritedFace.rtl != true &&
@@ -5764,7 +5770,7 @@ internal class NativeDocxReader(
     private fun isValidScriptFont(value: String): Boolean = value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
 
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
-        themeColors: WordThemeColors, characterBase: Face?, basicLatinOnly: Boolean, hasHebrew: Boolean,
+        themeColors: WordThemeColors, characterBase: Face?, ordinaryLatinOnly: Boolean, hasHebrew: Boolean,
         allowVisibleBorder: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
@@ -5833,14 +5839,14 @@ internal class NativeDocxReader(
         property.one("rFonts")?.let {
             attributes(it, setOf("ascii", "hAnsi", "asciiTheme", "hAnsiTheme", "cs", "eastAsia", "hint"))
             val hint = it.value("hint")
-            val basicLatinHint = basicLatinOnly && hint in setOf("cs", "eastAsia") &&
+            val ordinaryLatinHint = ordinaryLatinOnly && hint in setOf("cs", "eastAsia") &&
                 initial.rtl != true && property.one("rtl") == null && !initial.capitals && !initial.smallCaps &&
                 property.one("caps") == null && property.one("smallCaps") == null
             val explicitComplexHint = hasHebrew && hint == "cs" && property.one("rtl")?.let { direction ->
                 direction.value("val") in setOf(null, "true", "1", "on")
             } == true
-            check(hint in setOf(null, "default") || basicLatinHint || explicitComplexHint,
-                "Non-default font hints require ordinary Basic Latin text or an explicit Hebrew direction")
+            check(hint in setOf(null, "default") || ordinaryLatinHint || explicitComplexHint,
+                "Non-default font hints require qualified Latin text or an explicit Hebrew direction")
 
             fun family(name: String): String? = it.value(name + "Theme")?.let { key ->
                 val kind = when (key) {
@@ -5855,7 +5861,7 @@ internal class NativeDocxReader(
             val family = family("ascii") ?: reject("Explicit Latin font required")
             val highAnsi = family("hAnsi") ?: reject("Explicit high-ANSI font required")
             check(family.isNotBlank() && highAnsi.isNotBlank(), "Empty Latin font family")
-            if (!basicLatinHint) {
+            if (!ordinaryLatinHint) {
                 val scriptFamily = it.value("cs")
                 check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
                     "Separate complex-script font faces are outside this proof")

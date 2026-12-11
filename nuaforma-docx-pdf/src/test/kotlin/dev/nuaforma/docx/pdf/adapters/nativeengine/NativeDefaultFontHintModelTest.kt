@@ -5,6 +5,8 @@ import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class NativeDefaultFontHintModelTest {
 
@@ -61,5 +63,27 @@ class NativeDefaultFontHintModelTest {
             val bytes = PdfFixture.zip(parts.mapValues { (name, data) -> if (name == "word/document.xml") after.toByteArray() else data })
             assertThrows(NativeDocxReadException::class.java) { read(bytes) }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["eastAsia", "cs"])
+    fun `a common direct Latin font retains precomposed accented letters despite a script hint`(hint: String) {
+        fun readHinted(value: String, highAnsi: String): List<PdfTextRun> {
+            val parts = PdfFixture.parts()
+            val part = "word/document.xml"
+            val properties = """<w:rFonts w:ascii="DejaVu Sans" w:hAnsi="$highAnsi" w:hint="$hint"
+                w:eastAsia="Noto Serif" w:cs="Noto Serif"/><w:lang w:val="fr-FR"/>"""
+            parts[part] = parts.getValue(part).decodeToString().replace("<w:b/>", properties)
+                .replace("Hello {name}", value).toByteArray()
+            return NativeDocxReader(GenerationContext()) { family, _, _ -> if (family == "DejaVu Sans") "latin" else "other" }
+                .read(PdfFixture.zip(parts)).blocks.filterIsInstance<PdfParagraph>().single().runs.filterIsInstance<PdfTextRun>()
+        }
+
+        val ordinary = "Élève déjà Noël"
+        val runs = readHinted(ordinary, "DejaVu Sans")
+        assertEquals(ordinary, runs.joinToString("") { it.text })
+        assertEquals(setOf("latin"), runs.map { it.style.fontId }.toSet())
+        assertThrows(NativeDocxReadException::class.java) { readHinted(ordinary, "Noto Serif") }
+        assertThrows(NativeDocxReadException::class.java) { readHinted("東", "DejaVu Sans") }
     }
 }
