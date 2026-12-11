@@ -143,14 +143,57 @@ class PdfLongWordBreaksTest {
     }
 
     @Test
-    fun `shaped oversized words reject explicitly while fitting words remain supported`() {
+    fun `bounded pair kerned words measure the selected substring without crossing the line boundary`() {
         val shaped = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.PAIRS))
+        val kerned = TextMeasurer { text, font ->
+            val initial = measurer.measure(text, font)
+            val correction = text.windowed(2).sumOf { if (it == "AV") -3 else if (it == "VA") 4 else 0 }
+            initial.copy(width = initial.width + correction)
+        }
+        val word = LongWordBreaks(listOf("AVAVA" to shaped), kerned)
+        assertEquals(10f, word.maximumUnbreakableWidth)
+        val parts = buildList { while (word.hasMore) add(word.next(18f).single()) }
+        assertEquals(listOf(0 to 2, 2 to 4, 4 to 5), parts.map { it.from to it.until })
+        assertEquals(listOf(17f, 17f, 10f), parts.map { it.metrics.width })
+        assertEquals(listOf("ABC", "DEF", "G"), lines(paragraph(PdfTextRun("ABCDEFG", shaped)).withLongWordBreaking(true)))
+    }
+
+    @Test
+    fun `contextual shaping and unbounded pair kerned words still reject explicitly`() {
+        val shaped = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.OPENTYPE))
         val error = assertThrows(PdfRenderException::class.java) {
             lines(paragraph(PdfTextRun("ABCDEFG", shaped)).withLongWordBreaking(true))
         }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
         assertTrue(error.message!!.contains("font shaping"))
         assertEquals(listOf("AB"), lines(paragraph(PdfTextRun("AB", shaped)).withLongWordBreaking(true)))
+        val pair = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.PAIRS))
+        for (runs in listOf(listOf("A".repeat(65) to pair), listOf("AB" to pair, "CD" to style))) {
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+                LongWordBreaks(runs, measurer)
+            }.code)
+        }
+    }
+
+    @Test
+    fun `real pair kerned lines draw the same glyphs as explicit breaks`() {
+        val narrow = PdfPage(35f, 200f, PdfMargins(10f, 10f, 10f, 10f))
+        val font = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.PAIRS))
+        val automatic = PdfParagraph(listOf(PdfTextRun("AVAVAV", font))).withLongWordBreaking(true)
+        val explicit = PdfParagraph(listOf(PdfTextRun("AV", font), PdfLineBreak(font), PdfTextRun("AV", font),
+            PdfLineBreak(font), PdfTextRun("AV", font)))
+
+        fun render(value: PdfParagraph) = PdfEngine().render(PdfDocument(narrow, listOf(value)), FoundationLetter.fonts())
+
+        Loader.loadPDF(render(automatic)).use { actual ->
+            Loader.loadPDF(render(explicit)).use { expected ->
+                assertEquals(PDFTextStripper().getText(expected), PDFTextStripper().getText(actual))
+                val a = PDFRenderer(actual).renderImageWithDPI(0, 96f)
+                val b = PDFRenderer(expected).renderImageWithDPI(0, 96f)
+                assertArrayEquals(b.getRGB(0, 0, b.width, b.height, null, 0, b.width),
+                    a.getRGB(0, 0, a.width, a.height, null, 0, a.width))
+            }
+        }
     }
 
     @Test

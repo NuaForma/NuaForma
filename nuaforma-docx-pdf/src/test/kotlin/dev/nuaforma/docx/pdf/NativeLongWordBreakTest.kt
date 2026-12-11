@@ -65,11 +65,12 @@ class NativeLongWordBreakTest {
     }
 
     @Test
-    fun `oversized shaped words preserve an explicit development diagnostic`() {
+    fun `shaped words beyond the supported length preserve an explicit development diagnostic`() {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes("/long-word-breaking/12-regular/a4/source.docx")).toMutableMap()
         val original = parts.getValue("word/document.xml").decodeToString()
         val changed = original.replace("<w:rFonts", "<w:kern w:val=\"1\"/><w:rFonts")
+            .replaceFirst("ABCDEFGHIJKLMN", "A".repeat(65))
         assertNotEquals(original, changed)
         parts["word/document.xml"] = changed.toByteArray()
         for (profile in listOf("standard", "pdfa-3b")) {

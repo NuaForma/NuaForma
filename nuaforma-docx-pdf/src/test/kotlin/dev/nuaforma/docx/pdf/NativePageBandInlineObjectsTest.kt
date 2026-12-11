@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf
 import dev.nuaforma.contracts.GenerationException
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.docx.pdf.adapters.nativeengine.WordFooterShapeGroup
 import dev.nuaforma.docx.pdf.adapters.nativeengine.WordThemeColors
@@ -24,6 +25,37 @@ import javax.imageio.ImageIO
 
 class NativePageBandInlineObjectsTest {
     @TempDir lateinit var temporary: Path
+
+    @Test
+    fun `fixed grouped header line renders like the equivalent page relative line`() {
+        val placement = "position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:-1"
+        val flat = """<v:line style="$placement" from="15pt,25pt" to="105pt,65pt" strokeweight="1.5pt" strokecolor="#204060"/>"""
+        val group = """<v:group coordorigin="-100,200" coordsize="2000,500"
+            style="$placement;margin-left:10pt;margin-top:20pt;width:100pt;height:50pt">
+            <v:line style="position:absolute" from="0,250" to="1800,650" strokeweight="1.5pt" strokecolor="#204060"/>
+            </v:group>"""
+        val support = NativeWordFeatureSupport(temporary)
+
+        fun render(drawing: String, profile: String): BufferedImage {
+            val header = """<w:p xmlns:v="urn:schemas-microsoft-com:vml"><w:r><w:pict>$drawing</w:pict></w:r></w:p>"""
+            return Loader.loadPDF(support.generate(source(header = header), profile)).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            }
+        }
+
+        val expected = render(flat, "standard")
+        val origin = findInk(expected) { it.blue > it.green && it.green > it.red && it.red < 120 }
+        assertEquals(15f, origin.first / 2f, 1f)
+        assertEquals(25f, origin.second / 2f, 1f)
+        for (profile in listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")) {
+            assertImagesMatch(expected, render(group, profile), profile) {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        }
+    }
 
     @Test
     fun `a footer rule shares the page number baseline or moves one line above it`() {

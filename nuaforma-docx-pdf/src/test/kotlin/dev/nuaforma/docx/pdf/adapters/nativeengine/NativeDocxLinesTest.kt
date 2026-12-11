@@ -52,6 +52,26 @@ class NativeDocxLinesTest {
         assertSame(group.elements().single(), current)
     }
 
+    @Test
+    fun `a fixed VML group maps its line through the saved coordinate space`() {
+        val saved = """<v:group coordorigin="-100,200" coordsize="2000,500"
+            style="position:absolute;margin-left:10pt;margin-top:20pt;width:100pt;height:50pt;z-index:-1;mso-position-horizontal-relative:page;mso-position-vertical-relative:page">
+            <v:line style="position:absolute" from="0,250" to="1800,650" strokeweight="1.5pt" strokecolor="#204060"/>
+            </v:group>""".trimIndent()
+        val line = reader.drawing(xml(saved), page)
+        assertEquals(PdfLineDrawing(15f, 25f, 105f, 65f, PdfLineStroke(1.5f, PdfColor(32, 64, 96)),
+            pageX = true, pageY = true, behindText = true), line)
+        for ((from, to) in listOf(
+            "1800,650" to "1901,650",
+            "2000,500" to "0,500",
+            "width:100pt" to "width:600pt",
+            "mso-position-vertical-relative:page" to "mso-position-vertical-relative:line",
+            "</v:group>" to "<v:shape/></v:group>",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { reader.drawing(xml(saved.replace(from, to)), page) }
+        }
+    }
+
     @Test fun `border cascade replaces individual edges and nil clears inherited decoration`() {
         fun borders(content: String) = ConversionXml(GenerationContext()).read("""<w:pBdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">$content</w:pBdr>""".toByteArray())
         val top = reader.borders(borders("<w:top w:val=\"single\"/>"), null, noTheme)
