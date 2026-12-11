@@ -46,3 +46,5 @@ its paragraph-mark height when its explicit stops have no leaders. In Word
 and PDF/A-3b controls, the spacer matches an empty paragraph even when the
 saved stop lies beyond the page. Tab leaders remain visible and follow the
 normal tab rules.
+
+A single explicit left tab stop in an otherwise empty left-aligned or justified automatic table cell contributes its position to the cell's intrinsic width. It leaves no mark when it has no leader or formatting. In sixteen A4 and Letter Word controls, an inside stop left the table width unchanged and outside stops widened it. At 216 dpi the measured native table edges matched Word within one pixel.

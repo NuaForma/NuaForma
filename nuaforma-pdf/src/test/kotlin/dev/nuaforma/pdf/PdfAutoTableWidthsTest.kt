@@ -97,6 +97,27 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
+    fun `a blank cell can reserve a single explicit left tab stop without drawing a leader`() {
+        val tab = PdfTab(PdfTextStyle("regular", 10f))
+        val format = PdfParagraphFormat(exactLineHeight = 14f)
+        fun source(stop: PdfTabStop) = PdfParagraph(listOf(tab), format = format.copy(tabs = PdfTabSettings(listOf(stop))))
+
+        val stop = PdfTabStop(48.4f, PdfTabAlignment.LEFT)
+        val widths = PageLayouter.intrinsicWidths(source(stop), measurer)
+        assertEquals(48.4f, widths.minimum)
+        assertEquals(48.4f, widths.maximum)
+        val justified = source(stop).copy(format = source(stop).format.copy(alignment = PdfAlignment.JUSTIFY))
+        assertEquals(widths, PageLayouter.intrinsicWidths(justified, measurer))
+        val cells = listOf(cell("AB"), PdfTableCell(listOf(source(stop))))
+        val source = table(cells)
+        assertEquals(48.4f + source.cellMargins.left + source.cellMargins.right,
+            TableWidthResolver.resolve(source, measurer, 150f).columnWidths.last(), .01f)
+        assertThrows(PdfRenderException::class.java) {
+            PageLayouter.intrinsicWidths(source(PdfTabStop(48.4f, PdfTabAlignment.LEFT, PdfTabLeader.DOT)), measurer)
+        }
+    }
+
+    @Test
     fun `optional hyphens reduce minimum automatic cell widths without changing the unbroken width`() {
         val source = table(listOf(cell("\u00ADsection\u00ADbreak\u00ADworks\u00AD", PdfPreferredWidth.points(54f)),
             cell("DONE", PdfPreferredWidth.points(44f))))

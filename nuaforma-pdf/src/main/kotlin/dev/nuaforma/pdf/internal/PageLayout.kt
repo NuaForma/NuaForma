@@ -1064,7 +1064,7 @@ internal object PageLayouter {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic table widths with tabs or floating images are not qualified")
         val tabIndex = paragraph.runs.indexOfFirst { it is PdfTab }
         if (tabIndex >= 0) {
-            blankDefaultTabWidths(paragraph, tabIndex)?.let { return it }
+            blankTabWidths(paragraph, tabIndex)?.let { return it }
             simpleInteriorTabWidths(paragraph, tabIndex, measurer)?.let { return it }
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
@@ -1166,17 +1166,26 @@ internal object PageLayouter {
         return if (tabs == 1) first else nextDefaultTab(first, interval) + (tabs - 2) * interval
     }
 
-    private fun blankDefaultTabWidths(paragraph: PdfParagraph, tabIndex: Int): IntrinsicWidths? {
+    private fun blankTabWidths(paragraph: PdfParagraph, tabIndex: Int): IntrinsicWidths? {
         val format = paragraph.format
         val settings = format.tabs ?: PdfTabSettings()
         val firstLineLeft = format.leftIndent + format.firstLineIndent
         if (tabIndex != 0 || paragraph.listLabel != null || paragraph.eastAsianCharacterWrapping ||
             format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || format.textDirection != null ||
-            settings.stops.isNotEmpty() || firstLineLeft < 0f || format.rightIndent < 0f) return null
+            firstLineLeft < 0f || format.rightIndent < 0f) return null
         val tabs = paragraph.runs.filterIsInstance<PdfTab>()
         if (tabs.size != paragraph.runs.size || tabs.any { tab ->
                 tab.navigation != null || tab.style.underline || tab.style.strikethrough || tab.style.runBorder != null
             }) return null
+        if (settings.stops.isNotEmpty()) {
+            val stop = settings.stops.singleOrNull() ?: return null
+            if (tabs.size != 1 || tabs.single().style.background != null ||
+                stop.alignment != PdfTabAlignment.LEFT || stop.leader != PdfTabLeader.NONE || stop.position <= firstLineLeft + .001f)
+                return null
+            // Word sizes an automatic cell to its explicit stop even when the only tab is unpainted.
+            val width = stop.position + format.rightIndent
+            return IntrinsicWidths(width, width, 0f)
+        }
         val lastPaintedTab = tabs.indexOfLast { it.style.background != null }
         val end = if (lastPaintedTab < 0) firstLineLeft
             else defaultTabFieldStart(format, firstLineLeft, settings.defaultInterval, lastPaintedTab + 1)
