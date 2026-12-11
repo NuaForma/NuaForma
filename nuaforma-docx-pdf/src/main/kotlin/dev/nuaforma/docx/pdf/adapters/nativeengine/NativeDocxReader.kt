@@ -5399,6 +5399,7 @@ internal class NativeDocxReader(
 
         val headerReferences = mutableMapOf<String, XmlElement>()
         val footerReferences = mutableMapOf<String, XmlElement>()
+        var precedingSectionMarkAfter = 0f
         val parsedSequences = ranges.mapIndexed { index, (section, content) ->
             sequenceIndex = index
             // Word uses the saved section restart for numbering existing calls. A document-level
@@ -5421,7 +5422,13 @@ internal class NativeDocxReader(
                 }
             }
             val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-            val bodyBlocks = readBlocks(range, relations, false)
+            val parsedBlocks = readBlocks(range, relations, false)
+            val firstParagraph = (parsedBlocks.firstOrNull() as? PdfParagraph)?.takeIf { paragraph ->
+                precedingSectionMarkAfter > 0f && paragraph.format.collapseSpacing && paragraph.spaceBefore > 0f &&
+                    !paragraph.format.pageBreakBefore && paragraph.runs.firstOrNull() !is PdfPageBreak
+            }
+            val bodyBlocks = if (firstParagraph == null) parsedBlocks else
+                listOf(firstParagraph.copy(spaceBefore = maxOf(0f, firstParagraph.spaceBefore - precedingSectionMarkAfter))) + parsedBlocks.drop(1)
             val header = band("header", headerReferences["default"])
             val footer = band("footer", footerReferences["default"])
             val lastSource = content.lastOrNull()
@@ -5451,10 +5458,12 @@ internal class NativeDocxReader(
             // Word suppresses the unprinted mark at a qualified next-page boundary or landscape document end.
             val suppressFinalMark = finalLandscapeTableMark || sectionMarkAfterTable &&
                 (headerReferences.isEmpty() && footerReferences.isEmpty() || inheritedPageNumber || portraitToLandscape)
-            val blocks = if (suppressFinalMark && terminal != null &&
-                isUnpaintedTableTerminator(terminal, allowAutomaticSpacing = inheritedPageNumber,
-                    ignoreSpacing = portraitToLandscape || finalLandscapeTableMark)) bodyBlocks.dropLast(1)
-            else bodyBlocks
+            val unpaintedMark = terminal?.takeIf { suppressFinalMark &&
+                isUnpaintedTableTerminator(it, allowAutomaticSpacing = inheritedPageNumber,
+                    ignoreSpacing = portraitToLandscape || finalLandscapeTableMark) }
+            val blocks = if (unpaintedMark == null) bodyBlocks else bodyBlocks.dropLast(1)
+            // Word collapses the incoming paragraph's spacing against the discarded section mark's after-space.
+            precedingSectionMarkAfter = if (portraitToLandscape) unpaintedMark?.spaceAfter ?: 0f else 0f
             val first = if (section.one("titlePg")?.let(::pageToggle) == true)
                 PdfPageBands(band("header", headerReferences["first"]), band("footer", footerReferences["first"])) else null
             val even = if (evenAndOddHeaders)

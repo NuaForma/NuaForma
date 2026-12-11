@@ -312,7 +312,10 @@ internal object NoteFlowLayouter {
                                     reserve(available) -> available
                                     available.calls.isEmpty() -> null
                                     else -> {
-                                        // Word keeps the calls that would start on this page with the row fragment.
+                                        // Keep the first call with the fragment. Later calls may move with their lines.
+                                        val firstCall = DocumentLayouter.texts(available.elements)
+                                            .filter { it.span?.role == PdfSemanticRole.NOTE_REFERENCE }
+                                            .minBy { it.baseline }.let { requireNotNull(it.span).id }
                                         var low = consumed
                                         var high = available.end
                                         var best: RowFragment? = null
@@ -320,7 +323,7 @@ internal object NoteFlowLayouter {
                                             control.checkActive()
                                             val middle = (low + high) / 2f
                                             val candidate = fragmentAt(middle)
-                                            if (candidate == null || candidate.calls != available.calls) low = middle
+                                            if (candidate == null || firstCall !in candidate.calls) low = middle
                                             else if (reserve(candidate, commit = false)) {
                                                 best = candidate
                                                 low = middle

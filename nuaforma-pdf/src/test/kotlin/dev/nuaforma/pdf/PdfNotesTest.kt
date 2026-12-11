@@ -284,6 +284,26 @@ class PdfNotesTest {
         }
     }
 
+    @Test fun `a split row can place its first note now and a later note with the continuation`() {
+        val first = note("first-row-note", PdfNoteKind.FOOTNOTE, number = 1)
+        val second = note("second-row-note", PdfNoteKind.FOOTNOTE, number = 2)
+        val lines = listOf(
+            p(listOf(PdfTextRun("LINE1", style), PdfNoteCall("first-call", first.id, marker)), after = 0f),
+            p(listOf(PdfTextRun("LINE2", style), PdfNoteCall("second-call", second.id, marker)), after = 0f),
+        ) + (3..6).map { p(listOf(PdfTextRun("LINE$it", style)), after = 0f) }
+        val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(lines)), allowSplit = true)))
+        val filler = p(listOf(PdfTextRun("FILLER", style)), 60f, 0f)
+        val document = PdfDocument(page.copy(height = 160f), listOf(filler, table), PdfFlow(), notes = listOf(first, second))
+        val pages = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.map { placed ->
+            DocumentLayouter.texts(placed.elements).map { it.text.trim() }.toList()
+        }
+        assertEquals(2, pages.size, pages.toString())
+        assertTrue(pages[0].containsAll(listOf("LINE1", "first-row-note")), pages.toString())
+        assertFalse("second-row-note" in pages[0])
+        assertTrue(pages[1].containsAll(listOf("LINE2", "second-row-note")), pages.toString())
+        assertFalse("first-row-note" in pages[1])
+    }
+
     @Test fun `concurrent note plans and source numbers stay private to each render`() {
         val engine = PdfEngine()
         val pool = Executors.newFixedThreadPool(4)

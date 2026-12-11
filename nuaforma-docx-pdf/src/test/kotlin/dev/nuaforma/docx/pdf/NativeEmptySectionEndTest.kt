@@ -79,6 +79,18 @@ class NativeEmptySectionEndTest {
     }
 
     @Test
+    fun `a suppressed portrait section mark still collapses spacing before its landscape successor`() {
+        for ((after, before, expected) in listOf(Triple(0, 240, 12f), Triple(160, 240, 4f), Triple(480, 240, 0f), Triple(480, 720, 12f))) {
+            val document = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(
+                source(11906, 16838, 48, 530, "", "", nextLandscape = true, markAfter = after, nextBefore = before),
+            )
+            assertTrue(document.pageSequences.first().blocks.last() is PdfTable)
+            val next = document.pageSequences.last().blocks.first() as PdfParagraph
+            assertEquals(expected, next.spaceBefore)
+        }
+    }
+
+    @Test
     fun `an inherited ordinary page number does not create a page for a landscape section end mark`() {
         val relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val margins = """<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"
@@ -122,7 +134,8 @@ class NativeEmptySectionEndTest {
     }
 
     private fun source(width: Int, height: Int, fillerCount: Int, firstLine: Int, properties: String, contents: String,
-                       nextLandscape: Boolean = false, finalTableEnd: String? = null): ByteArray {
+                       nextLandscape: Boolean = false, finalTableEnd: String? = null, markAfter: Int = 560,
+                       nextBefore: Int = 0): ByteArray {
         val section = """<w:sectPr><w:pgSz w:w="$width" w:h="$height"/>""" +
             """<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>"""
         val tableWidth = width - 2268
@@ -132,7 +145,7 @@ class NativeEmptySectionEndTest {
             """<w:tblGrid><w:gridCol w:w="$tableWidth"/></w:tblGrid><w:tr><w:tc>""" +
             """<w:tcPr><w:tcW w:w="$tableWidth" w:type="dxa"/></w:tcPr>""" +
             line("TABLE_START") + line("TABLE_END") + "</w:tc></w:tr></w:tbl>"
-        val markSpacing = if (nextLandscape) """<w:spacing w:before="120" w:after="560" w:line="240" w:lineRule="auto"/>"""
+        val markSpacing = if (nextLandscape) """<w:spacing w:before="120" w:after="$markAfter" w:line="240" w:lineRule="auto"/>"""
             else spacing(256)
         val terminator = "<w:p><w:pPr>$properties$markSpacing$section</w:pPr>$contents</w:p>"
         val parts = PdfFixture.parts()
@@ -141,9 +154,10 @@ class NativeEmptySectionEndTest {
         parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
             .replace("DejaVu Sans", "Liberation Sans").replace("""w:val="22"""", """w:val="20"""").toByteArray()
         val finalTable = finalTableEnd?.let { "$table<w:p><w:pPr>$markSpacing</w:pPr>$it</w:p>" }.orEmpty()
+        val next = line("NEXT_SECTION").replace("w:before=\"0\"", "w:before=\"$nextBefore\"")
         parts["word/document.xml"] = ("""<w:document xmlns:w="${PdfFixture.W}"><w:body>""" +
             line("FIRST_SECTION", firstLine) + line("BODY_FILLER").repeat(fillerCount) + table + terminator +
-            line("NEXT_SECTION") + finalTable + nextSection + "</w:body></w:document>").toByteArray()
+            next + finalTable + nextSection + "</w:body></w:document>").toByteArray()
         return PdfFixture.zip(parts)
     }
 
