@@ -262,6 +262,28 @@ class PdfNotesTest {
         }
     }
 
+    @Test fun `a split row reserves a footnote only on the page containing its owning line`() {
+        for (owner in listOf(0, 5)) {
+            val foot = note("row-note", PdfNoteKind.FOOTNOTE)
+            val lines = (0..6).map { index ->
+                val runs = listOf(PdfTextRun("LINE$index", style)) + listOfNotNull(PdfNoteCall("row-call", foot.id, marker).takeIf { index == owner })
+                p(runs, after = 0f)
+            }
+            val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(lines)), allowSplit = true)))
+            val filler = p(listOf(PdfTextRun("FILLER", style)), 60f, 0f)
+            val document = PdfDocument(page.copy(height = 160f), listOf(filler, table), PdfFlow(), notes = listOf(foot))
+            val pages = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.map { placed ->
+                DocumentLayouter.texts(placed.elements).map { it.text.trim() }.toList()
+            }
+            assertEquals(2, pages.size, pages.toString())
+            val owningPage = if (owner == 0) 0 else 1
+            assertTrue("LINE$owner" in pages[owningPage], pages.toString())
+            assertTrue("row-note" in pages[owningPage], pages.toString())
+            assertFalse("row-note" in pages[1 - owningPage], pages.toString())
+            assertEquals((0..6).map { "LINE$it" }, pages.flatten().filter { it.startsWith("LINE") })
+        }
+    }
+
     @Test fun `concurrent note plans and source numbers stay private to each render`() {
         val engine = PdfEngine()
         val pool = Executors.newFixedThreadPool(4)
@@ -415,7 +437,7 @@ class PdfNotesTest {
             ReferenceLayouter.layout(PdfDocument(PdfPage(320f, 100f, page.margins), listOf(owner), PdfFlow(maxPages = 1), notes = listOf(foot)), measure, PdfRenderControl())
         }.code)
         val split = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner) +
-            (1..8).map { text("Long row $it") })), allowSplit = true)))
+            (1..8).map { text("Long row $it") }, verticalAlignment = PdfVerticalAlignment.CENTER)), allowSplit = true)))
         val repeated = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)))),
             PdfTableRow(listOf(PdfTableCell(listOf(text("Second header"))))),
             PdfTableRow(listOf(PdfTableCell(listOf(text("Data")))))), repeatedHeaderRows = 2)

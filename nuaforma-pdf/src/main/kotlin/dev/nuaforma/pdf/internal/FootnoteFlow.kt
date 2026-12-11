@@ -57,7 +57,7 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
     }
 
     /** Greedy note allocation has priority once its owning protected body lines fit. */
-    fun accept(end: Float, ids: Set<String>): Boolean {
+    fun accept(end: Float, ids: Set<String>, commit: Boolean = true): Boolean {
         control.checkActive()
         val fresh = ids.filter { it in calls && it !in assigned }
         val existing = plan
@@ -66,6 +66,7 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
         val all = pending + additions
         val required = requiredHere + additions.map { it.measured.note.id }
         val candidate = choose(all, end, required) ?: return false
+        if (!commit) return true
         pending = all
         plan = candidate
         requiredHere = required

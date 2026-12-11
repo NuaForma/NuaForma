@@ -6,6 +6,7 @@ import dev.nuaforma.pdf.*
 internal object NoteFlowLayouter {
     private data class Work(val block: PdfBlock?, val startNotes: PdfNoteSeparator? = null)
     private data class BlankImageWrap(val left: Float, val top: Float, val bottom: Float)
+    private data class RowFragment(val end: Float, val height: Float, val elements: List<PositionedElement>, val calls: Set<String>)
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl,
                nominalBottom: Float = document.page.height - document.page.margins.bottom): List<PageLayout> {
@@ -294,17 +295,46 @@ internal object NoteFlowLayouter {
                                 control.checkActive()
                                 val headerSpace = if (needHeader) headerHeight else 0f
                                 val capacity = notes.bodyBottom - top - headerSpace - table.frameAt(row) - table.closing
-                                val cut = TableLayouter.cut(table, row, consumed, consumed + maxOf(0f, capacity))
-                                if (cut > consumed + .001f) {
+                                fun fragmentAt(limit: Float): RowFragment? {
+                                    val cut = TableLayouter.cut(table, row, consumed, limit)
+                                    if (cut <= consumed + .001f) return null
                                     val fragment = mutableListOf<PositionedElement>()
                                     val height = TableLayouter.fragment(table, row, consumed, cut, left, top + headerSpace, fragment)
-                                    if (notes.accept(top + headerSpace + height + table.closing, emptySet())) {
-                                        printHeader()
-                                        pages.last().addAll(fragment)
-                                        top += height
-                                        bodyItems++
-                                        consumed = cut
+                                    return RowFragment(cut, height, fragment, NoteResolver.callIds(fragment))
+                                }
+
+                                fun reserve(fragment: RowFragment, commit: Boolean = true) =
+                                    notes.accept(top + headerSpace + fragment.height + table.closing, fragment.calls, commit)
+
+                                val available = fragmentAt(consumed + maxOf(0f, capacity))
+                                val selected = when {
+                                    available == null -> null
+                                    reserve(available) -> available
+                                    available.calls.isEmpty() -> null
+                                    else -> {
+                                        // Word keeps the calls that would start on this page with the row fragment.
+                                        var low = consumed
+                                        var high = available.end
+                                        var best: RowFragment? = null
+                                        while (high - low > .002f) {
+                                            control.checkActive()
+                                            val middle = (low + high) / 2f
+                                            val candidate = fragmentAt(middle)
+                                            if (candidate == null || candidate.calls != available.calls) low = middle
+                                            else if (reserve(candidate, commit = false)) {
+                                                best = candidate
+                                                low = middle
+                                            } else high = candidate.end
+                                        }
+                                        best?.takeIf { reserve(it) }
                                     }
+                                }
+                                if (selected != null) {
+                                    printHeader()
+                                    pages.last().addAll(selected.elements)
+                                    top += selected.height
+                                    bodyItems++
+                                    consumed = selected.end
                                 }
                                 if (consumed < end - .001f) {
                                     if (bodyItems == 0 && !notes.hasPending) overflow()
@@ -349,9 +379,13 @@ internal object NoteFlowLayouter {
                                     val headerSpace = if (needHeader) headerHeight else 0f
                                     val available = notes.bodyBottom - top - headerSpace - table.frameAt(index) - table.closing
                                     if (available > .001f && TableLayouter.canStartRow(table, index, available)) {
-                                        if (calls.isNotEmpty() || !TableLayouter.canFragmentRow(table, index))
+                                        if (!TableLayouter.canFragmentRow(table, index) || calls.isNotEmpty() &&
+                                            (!table.consistentBorders || table.rowCells(index).any { cell ->
+                                                cell.placement.cell.verticalAlignment != PdfVerticalAlignment.TOP ||
+                                                    cell.picture != null || cell.rectangle != null ||
+                                                    cell.placement.cell.blocks.any { it !is PdfParagraph }
+                                            }))
                                             unsupported("Splitting a table row across pages with notes is not qualified")
-                                        // These fragments contain no note calls. Existing reservations still bound each page.
                                         printSplitRow(index)
                                         split = true
                                         break
