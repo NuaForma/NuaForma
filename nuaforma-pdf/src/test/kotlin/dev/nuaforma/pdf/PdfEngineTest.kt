@@ -86,6 +86,14 @@ class PdfEngineTest {
         assertEquals(style.fontId, error.fontId)
     }
 
+    @Test fun `unsupported Unicode spaces are identified without including nearby text`() {
+        val error = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(document("Before\u2002After"), FoundationLetter.fonts())
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        assertEquals("Unsupported Unicode space U+2002 (EN SPACE)", error.message)
+    }
+
     @Test fun `embedding restrictions malformed resources and pixel budgets fail explicitly`() {
         val original = FoundationLetter.fonts()[0].bytes()
         val buffer = ByteBuffer.wrap(original).order(ByteOrder.BIG_ENDIAN)

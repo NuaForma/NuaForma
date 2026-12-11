@@ -1471,12 +1471,17 @@ internal object PageLayouter {
         text.codePoints().forEach { point ->
             val script = Character.UnicodeScript.of(point)
             val category = Character.getType(point)
+            val unsupportedWhitespace = point != 32 && Character.isWhitespace(point)
+            if (unsupportedWhitespace && category == Character.SPACE_SEPARATOR.toInt()) {
+                val code = point.toString(16).uppercase().padStart(4, '0')
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Unsupported Unicode space U+$code (${Character.getName(point)})")
+            }
             val privateGlyph = category == Character.PRIVATE_USE.toInt() && point in 0xE000..0xF8FF
             if ((script !in simpleScripts && !privateGlyph &&
                     !(horizontalEastAsian && EastAsianLineBreaks.isUnshapedScript(script)) &&
                     !(bidi && script == Character.UnicodeScript.HEBREW && point !in 0xFB1D..0xFB4F)) ||
                 Character.isISOControl(point) || category in unshapedForbiddenTypes ||
-                point != 32 && Character.isWhitespace(point)) {
+                unsupportedWhitespace) {
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Text requires unsupported shaping or control handling")
             }
         }

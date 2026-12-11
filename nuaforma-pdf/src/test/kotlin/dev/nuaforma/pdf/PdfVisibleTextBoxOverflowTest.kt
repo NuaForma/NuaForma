@@ -77,6 +77,24 @@ class PdfVisibleTextBoxOverflowTest {
     }
 
     @Test
+    fun `fixed full-width page frames retain their rectangle when only paragraph spacing exceeds the inset`() {
+        val paragraph = wrappedParagraph(1).copy(spaceAfter = 14f)
+        val padded = PdfTextBox(20f, 20f, 260f, 22f, listOf(paragraph), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(2f, 2f, 2f, 2f), verticalAlignment = PdfVerticalAlignment.CENTER, wrap = PdfBoxWrap.TOP_BOTTOM)
+        val placed = BoxLayouter.layout(padded, page, 0f, measure)
+        val top = PdfTextBox(20f, 20f, 260f, 22f, listOf(paragraph.copy(spaceAfter = 0f)), PdfBoxAnchor.PAGE,
+            padding = padded.padding, wrap = PdfBoxWrap.TOP_BOTTOM)
+        val control = BoxLayouter.layout(top, page, 0f, measure)
+        assertEquals(22f, placed.contentHeight)
+        assertEquals(control.elements, placed.elements)
+
+        val tooShort = PdfTextBox(20f, 20f, 260f, 13f, listOf(paragraph), PdfBoxAnchor.PAGE,
+            padding = padded.padding, wrap = PdfBoxWrap.TOP_BOTTOM)
+        val rejected = assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(tooShort, page, 0f, measure) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, rejected.code)
+    }
+
+    @Test
     fun `paragraph keep lines places the entire paragraph below a wrapped frame`() {
         val wrapped = PdfTextBox(20f, 12f, 260f, 23f, listOf(wrappedParagraph(1)),
             PdfBoxAnchor.PARAGRAPH, wrap = PdfBoxWrap.TOP_BOTTOM)

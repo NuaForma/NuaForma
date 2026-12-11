@@ -43,6 +43,8 @@ A blank paragraph hosting a leading margin frame can retain its direct or style-
 
 A fixed leading frame that excludes the full body width can precede text with footnotes. Consecutive frames can reserve space as long as their visible areas do not overlap and their combined exclusion fits above the note area. On A4 and Letter, adding a footnote preserved the measured frame and body marker positions in both Word and the native PDF/A-3b export, with one and two leading frames.
 
+A plain fixed frame that excludes the full body width starts its text at the top when paragraph spacing exceeds the text area. The glyphs must still fit within the inset, and the frame keeps its saved wrap rectangle. On A4 and Letter, the centered overfull frame and the corresponding top-aligned control with ordinary spacing rendered identically within both Word and native PDF/A-3b, including the following body and footnote.
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.

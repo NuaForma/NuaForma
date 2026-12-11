@@ -46,6 +46,14 @@ internal object BoxLayouter {
                 !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.format.textDirection == null &&
                     paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null || it is PdfLineBreak }
             }
+        val fixedFullWidthText = box.wrap == PdfBoxWrap.TOP_BOTTOM && box.anchor == PdfBoxAnchor.PAGE &&
+            box.autoFit == null && box.rotation == 0f && box.pageAlignment == null &&
+            box.left - box.wrapPadding.left <= page.margins.left + .001f &&
+            box.left + box.width + box.wrapPadding.right >= page.width - page.margins.right - .001f &&
+            box.paragraphs.all { paragraph ->
+                !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.format.textDirection == null &&
+                    paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null }
+            }
         var used = 0f
         var after = 0f
         var finalLineHeight = 0f
@@ -71,12 +79,13 @@ internal object BoxLayouter {
         val (x, y) = fixedPosition ?: locate(resolved, page, paragraphTop, halfStroke)
         val available = resolved.height - padding.top - padding.bottom
         val excess = used > available + .001f
-        val checkFinalInk = excess && fixedSideText && used - available < finalLineHeight
+        // Word starts overfull fixed text at the top. Unpainted leading and paragraph spacing can exceed the inset.
+        val checkFinalInk = excess && (fixedFullWidthText || fixedSideText && used - available < finalLineHeight)
         if (excess && !resolved.visibleTextOverflow && !checkFinalInk) overflow("Text exceeds frame content height", used, available)
         val contentBottom = padding.top + used
         val visibleWrappedOverflow = resolved.wrap == PdfBoxWrap.TOP_BOTTOM &&
             resolved.anchor == PdfBoxAnchor.PARAGRAPH && resolved.verticalAlignment == PdfVerticalAlignment.TOP
-        if (excess && resolved.wrap == PdfBoxWrap.TOP_BOTTOM && !visibleWrappedOverflow && contentBottom > resolved.height + .001f)
+        if (excess && resolved.wrap == PdfBoxWrap.TOP_BOTTOM && !visibleWrappedOverflow && !checkFinalInk && contentBottom > resolved.height + .001f)
             overflow("Text leaves the fixed wrapped frame rectangle", contentBottom, resolved.height)
         // Keep the frame rectangle (and its text-wrap contour) fixed even when text paints below it.
         val layoutHeight = when {
