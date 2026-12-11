@@ -118,8 +118,10 @@ class NativeInitialSectionMetadataTest {
         val provider = provider()
         val variants = listOf(
             changed("multi-initial") { it.replace("w:val=\"nextPage\"", "w:val=\"continuous\"") },
-            changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"oddPage\"") },
-            changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"evenPage\"") },
+            changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"oddPage\"")
+                .replace("</w:sectPr>", "<w:pgNumType w:start=\"3\"/></w:sectPr>") },
+            changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"evenPage\"")
+                .replace("</w:sectPr>", "<w:pgNumType w:start=\"2\"/></w:sectPr>") },
             changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"nextColumn\"") },
             changed("single-a4") { it.replace("w:val=\"continuous\"", "w:val=\"unknown\"") },
             changed("single-a4") { it.replace("<w:type w:val=\"continuous\"/>", "<w:type w:val=\"continuous\" extra=\"1\"/>") },

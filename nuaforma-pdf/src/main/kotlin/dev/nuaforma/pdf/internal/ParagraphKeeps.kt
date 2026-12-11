@@ -118,7 +118,12 @@ internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = fal
             (format.automaticLineSpacing != null || format.exactLineHeight != null || minimumLineHeight != null) &&
             background == null && borders == null &&
             following.all { it is PdfTextRun } && following.any { it is PdfTextRun && it.text.isNotBlank() }
-        (first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
+        // Word uses a compressed break-only paragraph as a page boundary without an empty line.
+        val compressedBreakOnly = ordinaryBody && following.isEmpty() && first.followingParagraphMark == null &&
+            format.automaticLineSpacing?.multiple?.let { it <= .05f } == true && minimumLineHeight == null &&
+            !format.pageBreakBefore && !format.keepWithNext && !format.keepLines && listLabel == null &&
+            background == null && borders == null && endDestinations.isEmpty()
+        (compressedBreakOnly || first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
             format.textDirection == null && pageOffset == null && anchoredImages.isEmpty() && lines.isEmpty() &&
             (listLabel == null || first.destinations.isEmpty()) && contents == null &&
             following.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }

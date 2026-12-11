@@ -14,6 +14,8 @@ The DOCX adapter resolves `w:w` through ordinary run/paragraph-style inheritance
 
 Body paragraphs use the shared flow engine; owning footnotes remain on the page containing their call. Page-count, text, cancellation and control budgets remain active. Word ignores saved inline page and column break markers in ordinary body table cells. NuaForma follows that behavior for those cells and retains their surrounding text and soft line breaks. Frame, page band, note and linked or directed text restrictions still apply to inline page boundaries. Wrapping around body frames remains separate. Single-page foundation rendering requires a paginated flow to use this control.
 
+A plain body paragraph containing only a hard page break can have compressed automatic line spacing of 0.05 lines or less. It advances the page without reserving an empty line or carrying its paragraph spacing forward. The minimum physical height still applies to visible text lines.
+
 ## Word controls and golden files
 
 `python3 tools/pdf-evaluation/create_scaling_break_fixtures.py <fresh-directory>` builds inert A4/Letter sources and refuses an existing output directory. Genuine Word exports retain unchanged source hashes. Fourteen controls cover natural/compressed/expanded widths, tracking, kerning, inheritance/reset, wrapping, decorations, leading/trailing/consecutive page boundaries and shaded paragraphs split across pages. All 28 Word/native page pairs were visually reviewed before initial native references were authored.

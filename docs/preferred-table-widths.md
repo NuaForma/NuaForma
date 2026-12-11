@@ -132,6 +132,12 @@ edge stays at the text margin. Both use the same flow exclusion as wide
 centered anchors. The adapter checks the outer border against both
 physical page edges.
 
+A qualified automatic floating grid with colored cell edges can keep its
+saved widths when every row declares the same point-based preferences.
+The row preferences must agree with the saved total width and differ by
+at most 3 points per column. The saved columns continue to position the
+borders.
+
 A right-aligned table in Word compatibility mode 14 can extend past the
 right text margin by its right cell padding. The supported anchor has no
 vertical offset and cannot overlap other anchors. Five Word and native

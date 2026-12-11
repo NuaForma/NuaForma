@@ -3736,12 +3736,15 @@ internal class NativeDocxReader(
                         cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
                     floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
                         floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
-                        !regions.active && headerCount == 0 && exactPhysicalGrid && cellMargins != null &&
+                        !regions.active && headerCount == 0 && cellMargins != null &&
                         tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
                         position.value("tblpX") == null && edgeAlignment == null &&
                         regions.indentation()?.value("w") in setOf(null, "0") &&
                         rowNodes.none { it.one("tblPrEx") != null } && cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
-                        rows.all { it.exactHeight == null }
+                        rows.all { it.exactHeight == null } && (exactPhysicalGrid || automaticLayout &&
+                        WordTableWidths.commonPhysicalGrid(rowNodes, widths)?.zip(widths)?.all { (preferred, saved) ->
+                            kotlin.math.abs(preferred - saved) <= 3f
+                        } == true)
                     val fixedMixedSpanningEdges = bodyCellEdgeGrid && !automaticLayout && !naturalWidths && !hasRaisedCellBorders &&
                         hasVerticalMerges && headerFlags.none { it } && continuations.isEmpty() && rowNodes.none { it.one("tblPrEx") != null } &&
                         kotlin.math.abs(dimension(tableWidth) - widths.sum()) <= .01f &&

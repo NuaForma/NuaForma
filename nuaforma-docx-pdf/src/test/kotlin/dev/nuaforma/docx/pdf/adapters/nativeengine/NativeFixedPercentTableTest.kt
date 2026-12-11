@@ -115,21 +115,30 @@ class NativeFixedPercentTableTest {
     }
 
     @Test
-    fun `a floating exact grid can keep colored borders and minimum heights in the right margin`() {
+    fun `a floating grid keeps colored borders and minimum heights with consistent cell preferences`() {
         val anchor = """<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text"
             w:horzAnchor="margin" w:tblpY="82"/>"""
         val direct = """<w:tcBorders><w:top w:val="single" w:sz="4" w:color="1D4F2B"/>
             <w:left w:val="single" w:sz="4" w:color="A6A6A5"/>
             <w:bottom w:val="nil"/><w:right w:val="single" w:sz="4" w:color="FFFFFF"/></w:tcBorders>"""
         val minimum = """<w:trPr><w:trHeight w:val="504" w:hRule="atLeast"/></w:trPr>"""
-        val table = read("4680", "dxa", automatic = true, narrowPage = true) {
+        fun floatingTable(delta: Int): PdfTable = read("4680", "dxa", automatic = true, narrowPage = true) {
             it.replace("<w:tblPr>", "<w:tblPr>$anchor").replace("</w:tcPr>", "$direct</w:tcPr>")
                 .replace("<w:tr>", "<w:tr>$minimum")
+                .replace("<w:tcW w:w=\"2400\"", "<w:tcW w:w=\"${2400 - delta}\"")
+                .replace("<w:tcW w:w=\"2280\"", "<w:tcW w:w=\"${2280 + delta}\"")
         }
-        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
-        assertEquals(14f, table.rightOverflow, .01f)
-        assertEquals(25.7f, requireNotNull(table.rows.first().minimumHeight), .01f)
-        assertEquals(PdfColor(29, 79, 43), table.rows.first().cells.first().borders?.top?.border?.color)
+
+        val exact = floatingTable(0)
+        val alternatePreferences = floatingTable(51)
+        for (table in listOf(exact, alternatePreferences)) {
+            assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+            assertEquals(exact.columnWidths, table.columnWidths)
+            assertEquals(14f, table.rightOverflow, .01f)
+            assertEquals(25.7f, requireNotNull(table.rows.first().minimumHeight), .01f)
+            assertEquals(PdfColor(29, 79, 43), table.rows.first().cells.first().borders?.top?.border?.color)
+        }
+        assertThrows(NativeDocxReadException::class.java) { floatingTable(61) }
     }
 
     @Test

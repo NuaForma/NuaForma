@@ -104,6 +104,10 @@ internal object NoteFlowLayouter {
                     val wrappedImages = block.anchoredImages.filter { it.wrap != PdfImageWrap.NONE }
                     val leadingPageBreak = block.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)
                     if (leadingPageBreak && endnotes != null) unsupported("Explicit page breaks inside notes are not qualified")
+                    if (leadingPageBreak && block.runs.size == 1) {
+                        if (blockIndex < bodyBlocks.lastIndex) nextPage(explicitBreak = true)
+                        continue
+                    }
                     if (leadingPageBreak || block.format.pageBreakBefore && bodyItems > 0) nextPage(explicitBreak = true)
                     val p = paragraph(block)
                     if (p.breakAfter.isNotEmpty() && (block.format.keepWithNext || block.format.keepLines))

@@ -30,6 +30,28 @@ class NativeSplitPageBreakMarkTest {
         }
     }
 
+    @Test
+    fun `a compressed standalone break advances the page without inserting a line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(fixture(split = false, middle = false, mode = 15)).toMutableMap()
+        val xml = parts.getValue("word/document.xml").decodeToString()
+        val before = "<w:p><w:r><w:t>BEFORE_BREAK</w:t></w:r></w:p>"
+        val after = "<w:r><w:t>AFTER_BREAK</w:t></w:r>"
+        val compressed = """<w:p><w:pPr><w:spacing w:after="200" w:line="2" w:lineRule="auto"/></w:pPr>
+            <w:r><w:br w:type="page"/></w:r></w:p><w:p>$after</w:p>"""
+        val explicit = "<w:p><w:pPr><w:pageBreakBefore/></w:pPr>$after</w:p>"
+        val positions = listOf(explicit, compressed).map { variant ->
+            val body = xml.substringBefore("<w:body>") + "<w:body>" + before + variant + "<w:sectPr>" + xml.substringAfter("<w:sectPr>")
+            parts["word/document.xml"] = body.toByteArray()
+            Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { pdf ->
+                assertEquals(2, pdf.numberOfPages)
+                support.positions(pdf, Regex("BEFORE_BREAK|AFTER_BREAK"))
+            }
+        }
+        assertEquals(setOf("1:BEFORE_BREAK", "2:AFTER_BREAK"), positions.first().keys)
+        assertEquals(positions.first(), positions.last())
+    }
+
     private fun fixture(split: Boolean, middle: Boolean, mode: Int): ByteArray = PdfFixture.zip(PdfFixture.parts().apply {
         val before = """<w:r><w:t>BEFORE_BREAK</w:t><w:br w:type="page"/></w:r>"""
         val after = "<w:r><w:t>AFTER_BREAK</w:t></w:r>"
