@@ -47,6 +47,37 @@ class NativeEmptySectionEndTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @CsvSource("A4,11906,16838,48,530", "Letter,12240,15840,45,372")
+    fun `a blank mark after a full table does not add a portrait page before landscape`(
+        format: String, width: Int, height: Int, fillerCount: Int, firstLine: Int,
+    ) {
+        val support = NativeWordFeatureSupport(temporary)
+        for (contents in listOf("", "<w:r><w:t>VISIBLE_SECTION_END</w:t></w:r>")) {
+            val template = source(width, height, fillerCount, firstLine, "", contents, nextLandscape = true)
+            Loader.loadPDF(support.generate(template, "standard")).use { pdf ->
+                assertEquals(if (contents.isEmpty()) 2 else 3, pdf.numberOfPages, format)
+                assertTrue(pdf.getPage(0).mediaBox.width < pdf.getPage(0).mediaBox.height)
+                val final = pdf.getPage(pdf.numberOfPages - 1).mediaBox
+                assertTrue(final.width > final.height)
+                if (contents.isNotEmpty()) assertTrue(PDFTextStripper().apply {
+                    startPage = 2
+                    endPage = 2
+                }.getText(pdf).contains("VISIBLE_SECTION_END"))
+            }
+        }
+    }
+
+    @Test
+    fun `the last landscape table omits its unpainted document end mark and retains visible text`() {
+        fun lastBlock(mark: String) = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(
+            source(11906, 16838, 48, 530, "", "", nextLandscape = true, finalTableEnd = mark),
+        ).pageSequences.last().blocks.last()
+
+        assertTrue(lastBlock("") is PdfTable)
+        assertTrue(lastBlock("<w:r><w:t>VISIBLE_FINAL_MARK</w:t></w:r>") is PdfParagraph)
+    }
+
     @Test
     fun `an inherited ordinary page number does not create a page for a landscape section end mark`() {
         val relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -90,7 +121,8 @@ class NativeEmptySectionEndTest {
         assertTrue(model(false, "<w:r><w:t>Footer label</w:t></w:r>").pageSequences[1].blocks.last() is PdfParagraph)
     }
 
-    private fun source(width: Int, height: Int, fillerCount: Int, firstLine: Int, properties: String, contents: String): ByteArray {
+    private fun source(width: Int, height: Int, fillerCount: Int, firstLine: Int, properties: String, contents: String,
+                       nextLandscape: Boolean = false, finalTableEnd: String? = null): ByteArray {
         val section = """<w:sectPr><w:pgSz w:w="$width" w:h="$height"/>""" +
             """<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>"""
         val tableWidth = width - 2268
@@ -100,13 +132,18 @@ class NativeEmptySectionEndTest {
             """<w:tblGrid><w:gridCol w:w="$tableWidth"/></w:tblGrid><w:tr><w:tc>""" +
             """<w:tcPr><w:tcW w:w="$tableWidth" w:type="dxa"/></w:tcPr>""" +
             line("TABLE_START") + line("TABLE_END") + "</w:tc></w:tr></w:tbl>"
-        val terminator = "<w:p><w:pPr>$properties${spacing(256)}$section</w:pPr>$contents</w:p>"
+        val markSpacing = if (nextLandscape) """<w:spacing w:before="120" w:after="560" w:line="240" w:lineRule="auto"/>"""
+            else spacing(256)
+        val terminator = "<w:p><w:pPr>$properties$markSpacing$section</w:pPr>$contents</w:p>"
         val parts = PdfFixture.parts()
+        val nextSection = if (nextLandscape) section.replace("w:w=\"$width\" w:h=\"$height\"",
+            "w:w=\"$height\" w:h=\"$width\" w:orient=\"landscape\"") else section
         parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
             .replace("DejaVu Sans", "Liberation Sans").replace("""w:val="22"""", """w:val="20"""").toByteArray()
+        val finalTable = finalTableEnd?.let { "$table<w:p><w:pPr>$markSpacing</w:pPr>$it</w:p>" }.orEmpty()
         parts["word/document.xml"] = ("""<w:document xmlns:w="${PdfFixture.W}"><w:body>""" +
             line("FIRST_SECTION", firstLine) + line("BODY_FILLER").repeat(fillerCount) + table + terminator +
-            line("NEXT_SECTION") + section + "</w:body></w:document>").toByteArray()
+            line("NEXT_SECTION") + finalTable + nextSection + "</w:body></w:document>").toByteArray()
         return PdfFixture.zip(parts)
     }
 

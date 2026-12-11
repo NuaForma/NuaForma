@@ -55,3 +55,5 @@ Word 16.0 build `16.0.20430`, with independent Poppler 26.07.0 renders at 144 dp
 Changed-pixel fractions are diagnostics, not similarity/acceptance scores. Line-anchor measurements do not bound every individual glyph advance. The reference/candidate logos have the same physical geometry within 0.1 pt on all nine pages.
 
 Current DOCX SHA-256: `0c9bc85a7244ef3003e18deedb46770f10f1719976745e4353ec3852e8029a32`. Word reference `word-reference-v2.pdf` SHA-256: `16aafb43598bbc2d4858ec10a760c37c212494bc2b973cb72f7bc1cb25f5e799`. The source, reference, receipt, candidate and comparison evidence remain in the ignored `build/own-engine-sections` directory.
+
+When a portrait table ends immediately before a next-page landscape section, Word can omit the unpainted paragraph that carries the section break. It can also omit the single unpainted end mark after the final landscape table. The adapter retains marks with visible text, page-break rules, navigation or decoration. In the mixed-orientation corpus proof, both renderers now produce three portrait and thirteen landscape pages. Visible marks remain searchable in both exports.

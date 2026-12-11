@@ -5424,21 +5424,36 @@ internal class NativeDocxReader(
             val bodyBlocks = readBlocks(range, relations, false)
             val header = band("header", headerReferences["default"])
             val footer = band("footer", footerReferences["default"])
-            val sectionMarkAfterTable = !continuousTail && index < ranges.lastIndex && content.last() in sectionEnds &&
-                section.one("pgNumType") == null && content.getOrNull(content.lastIndex - 1)?.name?.localPart == "tbl" &&
-                content.last().elements().singleOrNull()?.name?.localPart == "pPr"
+            val lastSource = content.lastOrNull()
+            val lastAfterTable = lastSource?.name?.localPart == "p" &&
+                content.getOrNull(content.lastIndex - 1)?.name?.localPart == "tbl" &&
+                lastSource.elements().singleOrNull()?.name?.localPart == "pPr"
+            val sectionMarkAfterTable = !continuousTail && index < ranges.lastIndex && lastSource != null && lastSource in sectionEnds &&
+                section.one("pgNumType") == null && lastAfterTable
             val nextSize = ranges.getOrNull(index + 1)?.first?.one("pgSz")
             val nextWidth = nextSize?.value("w")?.toIntOrNull()
             val nextHeight = nextSize?.value("h")?.toIntOrNull()
+            val portraitToLandscape = sectionMarkAfterTable && page.width < page.height &&
+                nextWidth != null && nextHeight != null && nextWidth > nextHeight &&
+                section.one("type")?.value("val") in setOf(null, "nextPage") &&
+                ranges[index + 1].first.one("type")?.value("val") in setOf(null, "nextPage")
+            val previousSize = ranges.getOrNull(index - 1)?.first?.one("pgSz")
+            val previousWidth = previousSize?.value("w")?.toIntOrNull()
+            val previousHeight = previousSize?.value("h")?.toIntOrNull()
+            val finalLandscapeTableMark = lastAfterTable && !continuousTail && index == ranges.lastIndex &&
+                page.width > page.height && previousWidth != null && previousHeight != null && previousWidth < previousHeight &&
+                section.one("type")?.value("val") in setOf(null, "nextPage")
             val inheritedPageNumber = sectionMarkAfterTable && page.width > page.height &&
                 nextWidth != null && nextHeight != null && nextWidth < nextHeight &&
                 headerReferences.isEmpty() && footerReferences.keys == setOf("default") &&
                 section.one("footerReference") == null && section.one("titlePg") == null && isPageNumberOnlyFooter(footer)
             val terminal = bodyBlocks.lastOrNull() as? PdfParagraph
-            // Word does not create a page just for an unpainted mark at a next-page section break.
-            val blocks = if (sectionMarkAfterTable && terminal != null &&
-                (headerReferences.isEmpty() && footerReferences.isEmpty() || inheritedPageNumber) &&
-                isUnpaintedSectionTerminator(terminal, allowAutomaticSpacing = inheritedPageNumber)) bodyBlocks.dropLast(1)
+            // Word suppresses the unprinted mark at a qualified next-page boundary or landscape document end.
+            val suppressFinalMark = finalLandscapeTableMark || sectionMarkAfterTable &&
+                (headerReferences.isEmpty() && footerReferences.isEmpty() || inheritedPageNumber || portraitToLandscape)
+            val blocks = if (suppressFinalMark && terminal != null &&
+                isUnpaintedTableTerminator(terminal, allowAutomaticSpacing = inheritedPageNumber,
+                    ignoreSpacing = portraitToLandscape || finalLandscapeTableMark)) bodyBlocks.dropLast(1)
             else bodyBlocks
             val first = if (section.one("titlePg")?.let(::pageToggle) == true)
                 PdfPageBands(band("header", headerReferences["first"]), band("footer", footerReferences["first"])) else null
@@ -6288,7 +6303,7 @@ internal class NativeDocxReader(
             }
     }
 
-    private fun isUnpaintedSectionTerminator(paragraph: PdfParagraph, allowAutomaticSpacing: Boolean): Boolean {
+    private fun isUnpaintedTableTerminator(paragraph: PdfParagraph, allowAutomaticSpacing: Boolean, ignoreSpacing: Boolean): Boolean {
         val format = paragraph.format
         val ordinarySpacing = format.exactLineHeight != null && paragraph.spaceAfter == 0f ||
             allowAutomaticSpacing && paragraph.minimumLineHeight == null && when (format.automaticLineSpacing?.multiple) {
@@ -6296,8 +6311,8 @@ internal class NativeDocxReader(
                 1.15f -> paragraph.spaceAfter == 10f
                 else -> false
             }
-        return ordinarySpacing && !format.pageBreakBefore && !format.keepWithNext &&
-            !format.keepLines && paragraph.spaceBefore == 0f &&
+        return (ignoreSpacing || ordinarySpacing && paragraph.spaceBefore == 0f) &&
+            !format.pageBreakBefore && !format.keepWithNext && !format.keepLines &&
             paragraph.format.leftIndent == 0f && paragraph.format.rightIndent == 0f && paragraph.format.firstLineIndent == 0f &&
             paragraph.pageOffset == null && paragraph.background == null && paragraph.endDestinations.isEmpty() && unprintedBand(listOf(paragraph)) &&
             paragraph.runs.none { (it as? PdfTextRun)?.style?.background != null }
