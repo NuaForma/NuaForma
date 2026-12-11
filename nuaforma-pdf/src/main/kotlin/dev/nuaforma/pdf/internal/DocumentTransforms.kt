@@ -88,7 +88,7 @@ internal object DocumentTransforms {
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
             PdfPageSequence(sequence.page, blocks(sequence.blocks, key, Scope.BODY), flow, sequence.numbering)
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
-                .withStartingPageParity(sequence.startingPageParity)
+                .withStartingPageParity(sequence.startingPageParity).withBodyColumns(sequence.bodyColumns)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

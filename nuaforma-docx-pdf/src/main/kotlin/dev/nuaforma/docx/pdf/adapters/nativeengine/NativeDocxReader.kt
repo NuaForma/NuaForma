@@ -426,7 +426,7 @@ internal class NativeDocxReader(
         fun readGeometry(section: XmlElement): Pair<PdfPage, XmlElement> {
             source.current = section
             attributes(section, emptySet())
-            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter", "bidi"))
+            children(section, setOf("pgSz", "pgMar", "headerReference", "footerReference", "type", "titlePg", "pgNumType", "footnotePr", "endnotePr", "pgBorders", "docGrid", "rtlGutter", "bidi", "cols"))
             pageNumbering(section) { chapterStyles }
             section.one("titlePg")?.let(::pageToggle)
             for (kind in listOf("headerReference", "footerReference")) {
@@ -5415,13 +5415,21 @@ internal class NativeDocxReader(
             if (footnoteRestart == "eachSect") sourceNotes.restartFootnoteNumbering()
             val geometry = readGeometry(section); page = geometry.first; margins = geometry.second
             sectionGrid = section.one("docGrid")
+            val columns = section.one("cols")?.let { definition ->
+                source.current = definition
+                val count = number(definition.value("num")).toInt()
+                val gap = twips(definition.value("space"))
+                check(page.width - page.margins.left - page.margins.right - (count - 1) * gap >= count,
+                    "Column gaps leave no body width")
+                PdfBodyColumns(count, gap)
+            }
             if (continuousTail && !coverForcesPageBoundary && index == 1) {
                 for (reference in section.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
                     source.current = reference
                     pageBandTarget(reference.name.localPart.removeSuffix("Reference"), reference)
                 }
                 val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-                return@mapIndexed PdfPageSequence(page, readBlocks(range, relations, false), PdfFlow())
+                return@mapIndexed PdfPageSequence(page, readBlocks(range, relations, false), PdfFlow()).withBodyColumns(columns)
             }
             for ((name, references) in listOf("header" to headerReferences, "footer" to footerReferences)) {
                 for (reference in section.elements().filter { it.name.localPart == name + "Reference" }) {
@@ -5487,13 +5495,14 @@ internal class NativeDocxReader(
             }
             PdfPageSequence(page, blocks, flow, numbering.copy(alignParity = evenAndOddHeaders && numbering.start != null))
                 .withPageFrame(frame).withExactBottomLeadingSuppression(formatting.suppressBottomSpacing)
-                .withStartingPageParity(parity)
+                .withStartingPageParity(parity).withBodyColumns(columns)
         }
         val samePageTail = continuousTail && !coverForcesPageBoundary
         val sequences = if (samePageTail) {
-            source.current = finalSection
+            source.current = finalSection.one("cols") ?: ranges.first().first.one("cols") ?: finalSection
             activePart = "word/document.xml"
             val (first, tail) = parsedSequences
+            check(first.bodyColumns == null && tail.bodyColumns == null, "Continuous multicolumn sections are not qualified")
             val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "headerReference", "footerReference")
             val firstGrid = ranges.first().first.one("docGrid")
             val lastGrid = finalSection.one("docGrid")
@@ -5674,6 +5683,7 @@ internal class NativeDocxReader(
                 }
                 PdfPageSequence(sequence.page, blocks, sequence.flow, sequence.numbering).withPageFrame(sequence.pageFrame)
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
+                    .withBodyColumns(sequence.bodyColumns)
             }
         }
         val pageBudget = when {

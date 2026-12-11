@@ -1,7 +1,10 @@
 package dev.nuaforma.pdf
 
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.pdfparser.PDFStreamParser
 import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -20,6 +23,56 @@ class PdfFlowTest {
         val error = assertThrows(PdfRenderException::class.java) { PdfEngine().render(PdfDocument(page, blocks, PdfFlow(maxPages = 1)), FoundationLetter.fonts()) }
         assertEquals(PdfFailureCode.RESOURCE_LIMIT, error.code)
         assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) { PdfEngine().render(PdfDocument(page, blocks), FoundationLetter.fonts()) }.code)
+    }
+
+    @Test fun `equal columns keep reading order and explicit breaks advance to a physical page`() {
+        val blocks = ('A'..'P').map { paragraph(it.toString()) }
+        fun render(content: List<PdfBlock>, count: Int) = Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(
+            PdfPageSequence(page, content, PdfFlow()).withBodyColumns(PdfBodyColumns(count, 20f)))), FoundationLetter.fonts()))
+        fun origins(bytes: org.apache.pdfbox.pdmodel.PDDocument): Map<String, Pair<Int, Float>> {
+            val positions = linkedMapOf<String, Pair<Int, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = currentPageNo to text.xDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(bytes)
+            return positions
+        }
+        render(blocks, 2).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val points = origins(pdf)
+            assertEquals(blocks.size, points.size)
+            assertEquals(1 to 20f, points.getValue("H"))
+            assertEquals(1 to 130f, points.getValue("I"))
+        }
+        render(blocks + paragraph("Q"), 3).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val points = origins(pdf)
+            assertEquals(1, points.getValue("Q").first)
+            assertEquals(166.6667f, points.getValue("Q").second, .001f)
+        }
+        val paragraphAfterBreak = blocks[9].copy(runs = listOf(PdfPageBreak(style)) + blocks[9].runs)
+        render(blocks.take(9) + paragraphAfterBreak + blocks.drop(10), 2).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val points = origins(pdf)
+            assertEquals(1 to 130f, points.getValue("I"))
+            assertEquals(2 to 20f, points.getValue("J"))
+        }
+    }
+
+    @Test fun `shaped column text uses searchable adjusted text operations`() {
+        val kerned = style.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS))
+        val blocks = (1..16).map { index ->
+            PdfParagraph(listOf(PdfTextRun("WAVE$index", kerned)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        }
+        val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals((1..16).map { "WAVE$it" }, PDFTextStripper().getText(pdf).lineSequence().filter(String::isNotBlank).toList())
+            val operators = PDFStreamParser(pdf.getPage(0)).parse().filterIsInstance<Operator>()
+            assertEquals(16, operators.count { it.name == "TJ" })
+        }
     }
 
     @Test fun `oversized table rows and overlapping bands reject rather than split clip or loop`() {

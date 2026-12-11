@@ -111,6 +111,7 @@ internal object PdfBoxWriter {
                 else DocumentLayouter.plain(document, measurer, control)
             DocumentLayouter.validatePlacedLinks(composed)
             val layouts = composed.pages
+            val hasBodyColumns = document.pageSequences.any { it.bodyColumns != null }
             for (layout in layouts) for (text in DocumentLayouter.texts(layout.elements)) {
                 control.checkActive()
                 if (text.text.codePoints().anyMatch { it in 0xE000..0xF8FF } ||
@@ -417,11 +418,29 @@ internal object PdfBoxWriter {
                                     if (element.style.fontFeatures.active) {
                                         val shape = shaper.shape(element.text, element.style)
                                         encoding.record(element.style.fontId, shape)
-                                        for (glyph in shape.glyphs) {
-                                            control.checkActive()
-                                            command("Tm", number(element.style.horizontalScale), number(0f), number(0f), number(1f), number(element.x + glyph.x),
-                                                number(canvasHeight - (element.baseline - element.style.baselineShift + glyph.y)))
-                                            command("Tj", COSString(encoding.glyph(element.style.fontId, glyph)))
+                                        val firstGlyph = shape.glyphs.firstOrNull()
+                                        if (hasBodyColumns && firstGlyph != null && shape.glyphs.all { it.y == firstGlyph.y }) {
+                                            // Keep shaped text searchable when a reader detects multiple text columns.
+                                            command("Tm", number(element.style.horizontalScale), number(0f), number(0f), number(1f),
+                                                number(element.x + firstGlyph.x), number(canvasHeight - (element.baseline - element.style.baselineShift + firstGlyph.y)))
+                                            val positionScale = 1_000f / (element.style.size * element.style.horizontalScale)
+                                            val adjusted = COSArray()
+                                            for ((index, glyph) in shape.glyphs.withIndex()) {
+                                                control.checkActive()
+                                                if (index > 0) {
+                                                    val previous = shape.glyphs[index - 1]
+                                                    adjusted.add(number(font.getWidth(previous.id) - (glyph.x - previous.x) * positionScale))
+                                                }
+                                                adjusted.add(COSString(encoding.glyph(element.style.fontId, glyph)))
+                                            }
+                                            command("TJ", adjusted)
+                                        } else {
+                                            for (glyph in shape.glyphs) {
+                                                control.checkActive()
+                                                command("Tm", number(element.style.horizontalScale), number(0f), number(0f), number(1f), number(element.x + glyph.x),
+                                                    number(canvasHeight - (element.baseline - element.style.baselineShift + glyph.y)))
+                                                command("Tj", COSString(encoding.glyph(element.style.fontId, glyph)))
+                                            }
                                         }
                                     } else command("Tj", COSString(encoding.normal(element.style.fontId, element.text, input)))
                                     command("ET")

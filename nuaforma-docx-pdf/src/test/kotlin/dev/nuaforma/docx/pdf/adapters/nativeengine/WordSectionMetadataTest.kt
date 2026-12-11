@@ -5,6 +5,7 @@ import dev.nuaforma.contracts.GenerationLogging
 import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfBodyColumns
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -55,15 +56,17 @@ class WordSectionMetadataTest {
 
     @Test
     fun `column diagnostics identify the column setting rather than the whole section`() {
-        fun read(columns: String) {
+        fun read(columns: String): PdfBodyColumns? {
             val parts = PdfFixture.parts()
             val name = "word/document.xml"
             parts[name] = parts.getValue(name).decodeToString().replace("</w:sectPr>", "$columns</w:sectPr>").toByteArray()
             val context = GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))
-            NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            return NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single().bodyColumns
         }
 
-        assertDoesNotThrow { read("""<w:cols w:num="1" w:sep="0"/>""") }
+        assertNull(read("""<w:cols w:num="1" w:sep="0"/>"""))
+        assertEquals(PdfBodyColumns(2, 18f), read("""<w:cols w:num="2" w:space="360"/>"""))
+        assertEquals(PdfBodyColumns(3, 0f), read("""<w:cols w:num="3" w:space="0" w:equalWidth="on"/>"""))
         val cases = mapOf(
             """<w:cols w:num="2"/>""" to "Multiple text columns in a Word section are not supported",
             """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="4000"/><w:col w:w="5000"/></w:cols>""" to

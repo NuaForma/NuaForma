@@ -15,10 +15,13 @@ internal object FlowLayouter {
     fun layout(document: PdfDocument, measurer: TextMeasurer, pageBudget: Int = document.maxPages,
         suppressExactBottomLeading: Boolean = false,
         nominalBottom: Float = document.page.height - document.page.margins.bottom,
-        pageGeometry: ((Int) -> PdfPage)? = null): List<PageLayout> {
+        pageGeometry: ((Int) -> PdfPage)? = null,
+        columns: PdfBodyColumns? = null): List<PageLayout> {
         val policy = requireNotNull(document.flow)
         var page = document.page
-        val width = page.width - page.margins.left - page.margins.right
+        val width = columns?.width(page) ?: (page.width - page.margins.left - page.margins.right)
+        val columnPage = columns?.let { PdfPage(width, page.height, page.margins.copy(left = 0f, right = 0f)) }
+        var columnIndex = 0
         var bottom = page.height - page.margins.bottom
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         var top = page.margins.top
@@ -41,6 +44,8 @@ internal object FlowLayouter {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame requires one owning body paragraph")
         }
 
+        fun textLeft(): Float = page.margins.left + columnIndex * (width + (columns?.gap ?: 0f))
+
         fun checkFloatingTableOverlap(y: Float, height: Float) {
             if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Body content beside a floating table requires text wrapping")
@@ -54,20 +59,20 @@ internal object FlowLayouter {
                         else -> true
                     }
                 }) checkFloatingTableOverlap(y, height)
-            placeLine(line, page.margins.left, y, pages.last())
+            placeLine(line, textLeft(), y, pages.last())
         }
 
         fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
             val block = document.blocks[index] as PdfParagraph
-            ParagraphBounds.check(block, page, allowFlowRightOverhang = true)
+            ParagraphBounds.check(block, columnPage ?: page, allowFlowRightOverhang = columns == null)
             val content = when {
                 block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
                 else -> block
             }
             val measured = paragraph(content, width, measurer, previous = document.blocks.getOrNull(index - 1) as? PdfParagraph,
-                next = document.blocks.getOrNull(index + 1) as? PdfParagraph, permitMarginOverflow = true,
-                rightMarginAllowance = page.margins.right, ordinaryBody = true)
+                next = document.blocks.getOrNull(index + 1) as? PdfParagraph, permitMarginOverflow = columns == null,
+                rightMarginAllowance = if (columns == null) page.margins.right else 0f, ordinaryBody = true)
             if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
@@ -76,9 +81,17 @@ internal object FlowLayouter {
         var protectedThrough = -1
 
         fun nextPage(explicitBreak: Boolean = false) {
+            if (!explicitBreak && columns != null && columnIndex + 1 < columns.count) {
+                columnIndex++
+                top = page.margins.top
+                after = 0f
+                explicitlyStartedPage = null
+                return
+            }
             if (pages.size >= minOf(policy.maxPages, pageBudget)) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded")
             pageGeometry?.let { page = it(pages.size); bottom = page.height - page.margins.bottom }
             pages += mutableListOf<PositionedElement>()
+            columnIndex = 0
             top = page.margins.top
             after = 0f
             explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
@@ -199,7 +212,7 @@ internal object FlowLayouter {
                         val destinations = (block.runs.first() as PdfPageBreak).destinations
                         if (destinations.isNotEmpty()) {
                             val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, format.pageBreakBefore)
-                            val x = page.margins.left + format.leftIndent + format.firstLineIndent
+                            val x = textLeft() + format.leftIndent + format.firstLineIndent
                             pages.last() += PositionedDestination(destinations, x, minOf(bottom, top + spacing))
                         }
                         if (block.runs.size == 1) {
@@ -207,7 +220,7 @@ internal object FlowLayouter {
                             continue
                         }
                         nextPage(explicitBreak = true)
-                    } else if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage(explicitBreak = true)
+                    } else if (format.pageBreakBefore && (columnIndex > 0 || top > page.margins.top + .001f)) nextPage(explicitBreak = true)
                     if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")

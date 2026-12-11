@@ -105,6 +105,10 @@ internal object WordAuthoringMetadata {
                             columns.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
                             columns.attributes.keys.any { it.namespaceURI != W || it.localPart !in setOf("num", "space", "equalWidth", "sep") })
                             reject("Invalid Word section column settings")
+                        if (columns.value("num") in setOf("2", "3") && columns.elements().isEmpty() &&
+                            columns.value("equalWidth") in setOf(null, "1", "true", "on") &&
+                            columns.value("sep") in setOf(null, "0", "false", "off") &&
+                            columns.value("space")?.toIntOrNull() in 0..28_800) continue
                         if (columns.value("num")?.toIntOrNull()?.let { it > 1 } == true || columns.elements().size > 1)
                             reject("Multiple text columns in a Word section are not supported")
                         if (columns.elements().isNotEmpty() || columns.value("num") !in setOf(null, "1") ||
