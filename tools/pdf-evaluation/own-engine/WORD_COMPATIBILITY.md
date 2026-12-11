@@ -12,6 +12,7 @@ Issue #196 uses generated public documents rather than a private input document.
 - Left/right indents may be negative within the physical page. First-line/hanging lengths remain nonnegative; hanging takes precedence. Off-page content rejects explicitly.
 - DOCX page bands opt into measured content reservation. Body and footnotes share the remaining area. Footer offset is measured from the physical page bottom; a footer beyond the original bottom margin does not justify deleting it.
 - Linked style metadata does not change the independent definitions selected by `pStyle` and `rStyle`. Named style-pane filters affect the editor UI only. Recognized attributes remain validated.
+- An en space (`U+2002`) can separate words in ordinary horizontal text. It uses its supplied font's advance or a half-em blank when the font lacks that glyph. The PDF preserves its Unicode value. A line occupied by leading unpainted en spaces can move its first word to the next line. Twelve Georgia controls on A4 and Letter retained the Word line breaks, with measured marker positions within 0.13 pt horizontally and 0.10 pt vertically.
 
 ## Bounded EMF support
 

@@ -2,6 +2,7 @@ package dev.nuaforma.pdf.adapters.pdfbox
 
 import dev.nuaforma.pdf.*
 import dev.nuaforma.pdf.internal.PageLayouter
+import dev.nuaforma.pdf.internal.enSpace
 import org.apache.fontbox.ttf.CmapTable
 import org.apache.pdfbox.pdmodel.font.PDCIDFontType2
 import org.apache.pdfbox.pdmodel.font.PDType0Font
@@ -23,15 +24,21 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
     private var cachedCharacters = 0
     private val enabledFonts = mutableSetOf<String>()
     private val symbolAliases = mutableMapOf<String, Map<Char, Char>>()
+    private val enSpaceFallbacks = mutableMapOf<String, Boolean>()
     private val renderContext = FontRenderContext(AffineTransform(), true, true)
 
     fun enabled(fontId: String): Boolean = fontId in enabledFonts
 
     fun fontInput(text: String, fontId: String): String {
-        if (text.none { it in ' '..'~' }) return text
+        val input = if (enSpace in text && needsEnSpaceFallback(fontId)) text.replace(enSpace, ' ') else text
+        if (input.none { it in ' '..'~' }) return input
         val aliases = symbolAliases.getOrPut(fontId) { loadSymbolAliases(fontId) }
-        if (aliases.isEmpty() || text.none(aliases::containsKey)) return text
-        return buildString(text.length) { text.forEach { append(aliases[it] ?: it) } }
+        if (aliases.isEmpty() || input.none(aliases::containsKey)) return input
+        return buildString(input.length) { input.forEach { append(aliases[it] ?: it) } }
+    }
+
+    fun needsEnSpaceFallback(fontId: String): Boolean = enSpaceFallbacks.getOrPut(fontId) {
+        trueType(fontId).unicodeCmapLookup.getGlyphId(enSpace.code) == 0
     }
 
     private fun loadSymbolAliases(fontId: String): Map<Char, Char> {
@@ -141,9 +148,11 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
         val glyphs = text.codePoints().toArray().map { point ->
             control.checkActive()
             val logical = Character.toString(point)
-            val gid = glyphId(font, style.fontId, Character.toString(printed.nextInt()))
+            val actual = printed.nextInt()
+            val gid = glyphId(font, style.fontId, Character.toString(actual))
             previous?.let { x += (kern?.getKerning(it, gid) ?: 0) * scale }
-            Glyph(gid, x, 0f, logical).also { x += ttf.getAdvanceWidth(gid) * scale; previous = gid }
+            val advance = if (point == enSpace.code && actual != point) style.size / 2f else ttf.getAdvanceWidth(gid) * scale
+            Glyph(gid, x, 0f, logical).also { x += advance; previous = gid }
         }
         return Shape(glyphs, x)
     }

@@ -26,6 +26,8 @@ class NativeRenderFailureTest {
         val cases = listOf(
             Triple(source("Visible text", "<w:pPr><w:ind w:left=\"12000\"/></w:pPr>"), PdfFailureCode.CONTENT_OVERFLOW,
                 "Paragraph indentation exceeds the physical page"),
+            Triple(source("Visible\u2003text"), PdfFailureCode.UNSUPPORTED_TEXT,
+                "Unsupported Unicode space U+2003 (EM SPACE)"),
             Triple(source("Visible text \uE000"), PdfFailureCode.MISSING_GLYPH,
                 "The supplied font cannot encode requested text; font family: Liberation Sans; variant: regular"))
         for ((bytes, failure, explanation) in cases) for (profile in listOf("standard", "pdfa-3b")) for (mode in LoggingMode.entries) {
@@ -86,6 +88,9 @@ class NativeRenderFailureTest {
             val diagnostic = NativePdfFailureDiagnostics.diagnostic(PdfRenderException(PdfFailureCode.INVALID_RESOURCE, message), LoggingMode.DEVELOPMENT)
             assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available", diagnostic.sourceContext?.explanation)
         }
+        val forgedSpace = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Unsupported Unicode space U+2003 (PRIVATE TEXT)")
+        assertEquals("UNSUPPORTED_TEXT: No recognized renderer explanation is available",
+            NativePdfFailureDiagnostics.diagnostic(forgedSpace, LoggingMode.DEVELOPMENT).sourceContext?.explanation)
     }
 
     @Test

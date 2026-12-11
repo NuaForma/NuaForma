@@ -2,6 +2,8 @@ package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.*
 
+internal const val enSpace = '\u2002'
+
 internal data class TextMetrics(val width: Float, val ascent: Float, val descent: Float, val naturalAscent: Float = ascent,
     val naturalDescent: Float = descent, val lineGap: Float = 0f, val inkLeft: Float = 0f, val inkRight: Float = width)
 internal fun interface TextMeasurer {
@@ -54,7 +56,8 @@ internal data class PageLayout(
 
 internal object PageLayouter {
     private const val softHyphen = '\u00AD'
-    private val wordFragments = Regex(" +|$softHyphen|[^ $softHyphen]+")
+    private val wordFragments = Regex(" +|$enSpace+|$softHyphen|[^ $enSpace$softHyphen]+")
+    private fun Char.isBreakSpace() = this == ' ' || this == enSpace
     private val simpleScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.COMMON)
     private val unshapedForbiddenTypes = setOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(), Character.UNASSIGNED.toInt(), Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
 
@@ -371,7 +374,7 @@ internal object PageLayouter {
                         } else null
                         val lineStart = elements.size
                         val metricLine = if (automatic != null) line.filter { it.image != null || it.vector != null ||
-                            it.lineBreak != null || it.text.any { character -> character != ' ' } }.ifEmpty { line } else line
+                            it.lineBreak != null || it.text.any { character -> !character.isBreakSpace() } }.ifEmpty { line } else line
                         val ascent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.ascent else it.metrics.naturalAscent }, if (firstLine) (if (automatic == null) marker?.ascent else marker?.naturalAscent) ?: 0f else 0f)
                         val descent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.descent else it.metrics.naturalDescent }, if (firstLine) (if (automatic == null) marker?.descent else marker?.naturalDescent) ?: 0f else 0f)
                         val height = automatic?.first ?: format.exactLineHeight ?: (ascent + descent) * 1.2f
@@ -387,7 +390,7 @@ internal object PageLayouter {
                             it is PdfImageRun && (it.padding != PdfMargins(0f, 0f, 0f, 0f) || it.clipToLine)
                         } && block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak || it is PdfPageBreak || it is PdfImageRun }
                         val whitespaceInk = automatic != null && line.any { it.image == null && it.vector == null && it.lineBreak == null &&
-                            it.text.all { character -> character == ' ' } && (it.metrics.naturalAscent > ascent || it.metrics.naturalDescent > descent) }
+                            it.text.all { character -> character.isBreakSpace() } && (it.metrics.naturalAscent > ascent || it.metrics.naturalDescent > descent) }
                         val deferInkBounds = paddedInlineImages || whitespaceInk || (measurement && format.exactLineHeight != null && !automaticSpacing ||
                             (format.automaticLineSpacing?.multiple ?: 1f) < 1f) &&
                             block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
@@ -415,9 +418,9 @@ internal object PageLayouter {
                         var x = page.margins.left + lineLeft() + alignmentOffset
                         val lastTab = line.indexOfLast { it.tab != null }
                         val firstContent = line.indices.firstOrNull { index ->
-                            index > lastTab && line[index].lineBreak == null && line[index].text.any { it != ' ' }
+                            index > lastTab && line[index].lineBreak == null && line[index].text.any { !it.isBreakSpace() }
                         } ?: line.size
-                        val lastContent = line.indexOfLast { it.lineBreak == null && it.text.any { char -> char != ' ' } }
+                        val lastContent = line.indexOfLast { it.lineBreak == null && it.text.any { char -> !char.isBreakSpace() } }
                         val shrinkTabbedSpaces = remaining < 0f && -remaining <= tabbedSpaceCompression() + .001f
                         val shrinkJustifiedSpaces = remaining < 0f && canCompressJustifiedSpaces
                         val stretch = if (shrinkTabbedSpaces || shrinkJustifiedSpaces ||
@@ -777,7 +780,7 @@ internal object PageLayouter {
                             placeTab(control, groupIndex)
                             continue
                         }
-                        if (word.all { it.text.all { character -> character == ' ' } }) {
+                        if (word.all { fragment -> fragment.text.all { it.isBreakSpace() } }) {
                             spaces += word
                             continue
                         }
@@ -790,7 +793,23 @@ internal object PageLayouter {
                             (format.alignment == PdfAlignment.LEFT || format.alignment == PdfAlignment.JUSTIFY) &&
                             requireNotNull(inlineImage.image).width + requireNotNull(inlineImage.imagePadding).left <= availableWidth() + .001f
                         val wordWidth = if (trimPictureEffect) availableWidth() else measuredWidth
-                        val spaceWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        var spaceWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        if (line.isEmpty() && firstLine && label == null && lineArea == null &&
+                            format.alignment == PdfAlignment.LEFT && inlineImage == null && !block.explicitLineBreaksOnly &&
+                            spaceWidth <= availableWidth() + .001f && wordWidth <= availableWidth() + .001f &&
+                            spaceWidth + wordWidth > availableWidth() + .001f && spaces.any { enSpace in it.text } &&
+                            spaces.all { fragment ->
+                                fragment.navigation == null && fragment.style?.let { style ->
+                                    !style.underline && !style.strikethrough && style.background == null && style.runBorder == null
+                                } == true
+                            }) {
+                            // Word wraps a word after a line occupied only by leading fixed-width spaces.
+                            line += spaces
+                            lineWidth = spaceWidth
+                            spaces.clear()
+                            spaceWidth = 0f
+                            flush()
+                        }
                         val remainingBeforeWrap = availableWidth() - lineWidth - spaceWidth
                         if (wordWidth > remainingBeforeWrap + .001f && word.any { fragment ->
                             fragment.style?.runBorder != null &&
@@ -990,8 +1009,8 @@ internal object PageLayouter {
             checkAutomaticHeight(height, naturalHeight)
             return height to (baseline + if (minimumHeight != null) height - naturalHeight else 0f)
         }
-        val metricRuns = if (p.runs.any { it is PdfTextRun && it.text.any { character -> character != ' ' } })
-            p.runs.filterNot { it is PdfTextRun && it.text.all { character -> character == ' ' } } else p.runs
+        val metricRuns = if (p.runs.any { it is PdfTextRun && it.text.any { character -> !character.isBreakSpace() } })
+            p.runs.filterNot { it is PdfTextRun && it.text.all { character -> character.isBreakSpace() } } else p.runs
         val mixedImage = if (metricRuns.size > 1 && metricRuns.all { it is PdfTextRun || it is PdfImageRun })
             metricRuns.filterIsInstance<PdfImageRun>().singleOrNull() else null
         val styles = metricRuns.mapNotNull { when (it) {
@@ -1051,7 +1070,7 @@ internal object PageLayouter {
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
         val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping)
         var widestDottedFiller = 0f
-        val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { it != ' ' } } }.maxOfOrNull { group ->
+        val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { !it.isBreakSpace() } } }.maxOfOrNull { group ->
             val full = group.sumOf { it.metrics.width.toDouble() }.toFloat()
             val filler = if (breakDottedFillers) fillerRange(group, paragraph.format.textDirection, includeUnderscores = false) else null
             when {
@@ -1305,6 +1324,9 @@ internal object PageLayouter {
                 continue
             }
             run as PdfTextRun
+            if (enSpace in run.text && (bidi || horizontalEastAsian || run.style.fontFeatures.active ||
+                    run.style.characterSpacing != 0f || run.style.runBorder != null || runs.any { it is PdfTab }))
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "An en space with shaping, tracking, run borders or tabs is not qualified")
             if (softHyphen in run.text && (bidi || runs.any { it is PdfTextRun && it.style.fontFeatures.active } ||
                     runs.any { it is PdfTab } || run.navigation?.destinations?.isNotEmpty() == true))
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Discretionary hyphens with bidi, tabs, shaping or destinations are not qualified")
@@ -1331,7 +1353,7 @@ internal object PageLayouter {
                 continue
             }
             for (match in wordFragments.findAll(run.text)) {
-                val space = match.value[0] == ' '
+                val space = match.value[0].isBreakSpace()
                 val end = match.range.last + 1
                 var start = match.range.first
                 while (start < end) {
@@ -1471,7 +1493,7 @@ internal object PageLayouter {
         text.codePoints().forEach { point ->
             val script = Character.UnicodeScript.of(point)
             val category = Character.getType(point)
-            val unsupportedWhitespace = point != 32 && Character.isWhitespace(point)
+            val unsupportedWhitespace = point != 32 && point != enSpace.code && Character.isWhitespace(point)
             if (unsupportedWhitespace && category == Character.SPACE_SEPARATOR.toInt()) {
                 val code = point.toString(16).uppercase().padStart(4, '0')
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Unsupported Unicode space U+$code (${Character.getName(point)})")

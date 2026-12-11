@@ -88,10 +88,35 @@ class PdfEngineTest {
 
     @Test fun `unsupported Unicode spaces are identified without including nearby text`() {
         val error = assertThrows(PdfRenderException::class.java) {
-            PdfEngine().render(document("Before\u2002After"), FoundationLetter.fonts())
+            PdfEngine().render(document("Before\u2003After"), FoundationLetter.fonts())
         }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
-        assertEquals("Unsupported Unicode space U+2002 (EN SPACE)", error.message)
+        assertEquals("Unsupported Unicode space U+2003 (EM SPACE)", error.message)
+    }
+
+    @Test fun `en spaces keep their Unicode mapping and width and permit a word break`() {
+        fun positions(value: String, width: Float): List<TextPosition> {
+            val positions = mutableListOf<TextPosition>()
+            val extractor = object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) { positions += text }
+            }
+            Loader.loadPDF(PdfEngine().render(document(value, width), FoundationLetter.fonts())).use(extractor::getText)
+            return positions
+        }
+
+        val inline = positions("A\u2002B", 250f)
+        assertEquals(listOf("A", "\u2002", "B"), inline.map { it.unicode })
+        assertEquals(5.5f, inline[2].xDirAdj - inline[1].xDirAdj, .015f)
+        assertEquals(inline.first().yDirAdj, inline.last().yDirAdj)
+
+        val wrapped = positions("AA\u2002\u2002\u2002BB", 70f)
+        assertEquals(listOf("A", "A", "B", "B"), wrapped.map { it.unicode })
+        assertTrue(wrapped.last().yDirAdj > wrapped.first().yDirAdj)
+        assertEquals(wrapped[0].xDirAdj, wrapped[2].xDirAdj, .015f)
+
+        val leading = positions("\u2002\u2002\u2002\u2002AA", 70f)
+        assertTrue(leading.last().yDirAdj > inline.first().yDirAdj)
+        assertEquals(inline.first().xDirAdj, leading.first { it.unicode == "A" }.xDirAdj, .015f)
     }
 
     @Test fun `embedding restrictions malformed resources and pixel budgets fail explicitly`() {

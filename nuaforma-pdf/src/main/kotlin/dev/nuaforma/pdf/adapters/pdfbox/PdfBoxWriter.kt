@@ -75,7 +75,11 @@ internal object PdfBoxWriter {
                             if (glyphWidth + style.characterSpacing < 0f)
                                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Character spacing reverses glyph advances")
                         }
-                        font.getStringWidth(input) * style.size / 1000f * style.horizontalScale + text.codePointCount(0, text.length) * style.characterSpacing
+                        val fallbackSpaces = if (enSpace in text && shaper.needsEnSpaceFallback(style.fontId)) text.count { it == enSpace } else 0
+                        val extraSpace = if (fallbackSpaces == 0) 0f else
+                            fallbackSpaces * (500f - font.getStringWidth(shaper.fontInput(" ", style.fontId)))
+                        (font.getStringWidth(input) + extraSpace) * style.size / 1000f * style.horizontalScale +
+                            text.codePointCount(0, text.length) * style.characterSpacing
                     }
                 } catch (_: IllegalArgumentException) {
                     throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text", style.fontId)

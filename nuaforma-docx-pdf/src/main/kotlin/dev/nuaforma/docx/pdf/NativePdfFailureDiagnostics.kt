@@ -21,7 +21,7 @@ internal object NativePdfFailureDiagnostics {
         val knownDetail = message.length <= 192 && when (error.code) {
             PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
             PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message)
-            PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message)
+            PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message) || isUnicodeSpaceDetail(message)
             else -> false
         }
         val recognized = message.length <= 192 && (message in explanations || knownDetail)
@@ -40,6 +40,16 @@ internal object NativePdfFailureDiagnostics {
         "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")
 
     private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
+
+    private val unicodeSpaceDetail = Regex("Unsupported Unicode space U[+]([0-9A-F]{4}) \\([A-Z -]+\\)")
+
+    private fun isUnicodeSpaceDetail(message: String): Boolean {
+        val hex = unicodeSpaceDetail.matchEntire(message)?.groupValues?.get(1) ?: return false
+        val point = hex.toInt(16)
+        return point != 32 && point != 0x2002 && Character.isWhitespace(point) &&
+            Character.getType(point) == Character.SPACE_SEPARATOR.toInt() &&
+            message == "Unsupported Unicode space U+$hex (${Character.getName(point)})"
+    }
 
     // Only owned reasons plus numeric measurements cross the diagnostic boundary; no arbitrary text.
     private val overflowReasons = setOf(
@@ -374,6 +384,7 @@ internal object NativePdfFailureDiagnostics {
         "Tab paragraphs require left alignment or qualified justification",
         "Text frame exceeds its content area or physical page",
         "Text requires unsupported shaping or control handling",
+        "An en space with shaping, tracking, run borders or tabs is not qualified",
         "The supplied font cannot encode requested text",
         "The supplied font cannot shape requested text",
         "The supplied watermark font cannot encode the text",
