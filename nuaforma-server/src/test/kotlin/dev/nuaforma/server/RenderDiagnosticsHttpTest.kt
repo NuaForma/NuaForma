@@ -51,7 +51,8 @@ class RenderDiagnosticsHttpTest {
             application { KtorServer(registry, ServerConfiguration(ServerConfiguration(temporaryDirectory = temporary), mode), events::add).installRoutes(this) }
             val cases = listOf(
                 Triple(source("Visible text", "<w:pPr><w:ind w:left=\"12000\"/></w:pPr>"), "CONTENT_OVERFLOW", "Paragraph indentation exceeds the physical page"),
-                Triple(source("Visible text \uE000", ""), "MISSING_GLYPH", "The supplied font cannot encode requested text"),
+                Triple(source("Visible text \uE000", ""), "MISSING_GLYPH",
+                    "The supplied font cannot encode requested text; font family: Liberation Sans; variant: regular"),
                 Triple(source("W".repeat(200), ""), "CONTENT_OVERFLOW", "Word and leading spaces exceed line width"))
             for ((source, failure, explanation) in cases) {
                 val request = """{"input":{"format":"docx"},"output":{"format":"pdf","options":{"profile":"pdfa-3b"}}}"""
@@ -83,8 +84,9 @@ class RenderDiagnosticsHttpTest {
                         it.text.contains(detail) })
                 } else {
                     assertFalse(diagnostic.has("sourceExplanation"))
-                    assertFalse(response.bodyAsText().contains(explanation))
-                    assertTrue(events.none { it.requestId == requestId && it.text.contains(explanation) })
+                    val internalDetail = explanation.substringBefore(';')
+                    assertFalse(response.bodyAsText().contains(internalDetail))
+                    assertTrue(events.none { it.requestId == requestId && it.text.contains(internalDetail) })
                     assertTrue(events.none { it.requestId == requestId && it.code == "DOCUMENT_SOURCE_DETAIL" })
                 }
                 assertFalse(response.headers[HttpHeaders.ContentType].orEmpty().contains("application/pdf"))
