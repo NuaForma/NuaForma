@@ -234,6 +234,34 @@ class PdfNotesTest {
         }
     }
 
+    @Test fun `a repeated header paints its footnote mark again but owns the note only once`() {
+        val note = note("header-footnote", PdfNoteKind.FOOTNOTE)
+        val headerText = p(listOf(PdfTextRun("HEADER", style), PdfNoteCall("header-call", note.id, marker)), after = 0f)
+        val header = PdfTableRow(listOf(PdfTableCell(listOf(headerText))))
+        val rows = (1..14).map { index -> PdfTableRow(listOf(PdfTableCell(listOf(text("ROW$index"))))) }
+        val table = PdfTable(listOf(160f), listOf(header) + rows, repeatedHeaderRows = 1)
+        val heading = PdfParagraph(listOf(PdfTextRun("HEAD", style)), format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val document = PdfDocument(page.copy(height = 170f), listOf(heading, table), PdfFlow(), notes = listOf(note))
+        val composed = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+        val pages = composed.pages.map { DocumentLayouter.texts(it.elements).toList() }
+        assertTrue(pages.size > 1)
+        assertTrue(pages.all { placements -> placements.count { it.text == "HEADER" } == 1 })
+        assertEquals(1, pages.first().count { it.span?.role == PdfSemanticRole.NOTE_REFERENCE })
+        assertTrue(pages.first().any { it.text == "header-footnote" })
+        for (page in pages.drop(1)) {
+            val label = page[page.indexOfFirst { it.text == "HEADER" } + 1]
+            assertEquals("1", label.text)
+            assertNull(label.navigation)
+            assertNull(label.span)
+            assertFalse(page.any { it.text == "header-footnote" })
+        }
+        Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+            val names = pdf.documentCatalog.names.dests.names
+            assertEquals(0, names.getValue("header-call").retrievePageNumber())
+            assertEquals(0, names.getValue(note.id).retrievePageNumber())
+        }
+    }
+
     @Test fun `concurrent note plans and source numbers stay private to each render`() {
         val engine = PdfEngine()
         val pool = Executors.newFixedThreadPool(4)
@@ -389,7 +417,8 @@ class PdfNotesTest {
         val split = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner) +
             (1..8).map { text("Long row $it") })), allowSplit = true)))
         val repeated = PdfTable(listOf(280f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)))),
-            PdfTableRow(listOf(PdfTableCell(listOf(text("Data")))))), repeatedHeaderRows = 1)
+            PdfTableRow(listOf(PdfTableCell(listOf(text("Second header"))))),
+            PdfTableRow(listOf(PdfTableCell(listOf(text("Data")))))), repeatedHeaderRows = 2)
         for ((paper, table) in listOf(PdfPage(320f, 135f, page.margins) to split, page to repeated)) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 ReferenceLayouter.layout(PdfDocument(paper, listOf(table), PdfFlow(), notes = listOf(foot)), measure, PdfRenderControl())

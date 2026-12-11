@@ -267,14 +267,24 @@ internal object NoteFlowLayouter {
                         val headerHeight = table.offsets[block.repeatedHeaderRows]
                         val header = mutableListOf<PositionedElement>()
                         TableLayouter.slice(table, 0f, headerHeight, left, 0f, header)
-                        if (NoteResolver.callIds(header).isNotEmpty()) unsupported("Owning calls in repeated table headers are not qualified")
+                        val headerCalls = NoteResolver.callIds(header)
+                        if (headerCalls.isNotEmpty() && (block.repeatedHeaderRows != 1 || !table.consistentBorders ||
+                                table.rowCells(0).any { cell -> cell.placement.cell.blocks.any { it !is PdfParagraph } }))
+                            unsupported("Owning calls in repeated table headers are not qualified")
+                        val repeatedHeader = if (headerCalls.isEmpty()) header else header.map { element ->
+                            if (element is PositionedText && element.span?.role == PdfSemanticRole.NOTE_REFERENCE)
+                                element.copy(span = null, navigation = null) else element
+                        }
                         var needHeader = true
+                        var firstHeader = true
 
                         fun printHeader() {
                             if (!needHeader) return
-                            pages.last().addAll(header.map { FlowLayouter.translate(it, 0f, top) })
+                            val elements = if (firstHeader) header else repeatedHeader
+                            pages.last().addAll(elements.map { FlowLayouter.translate(it, 0f, top) })
                             top += headerHeight
                             needHeader = false
+                            firstHeader = false
                         }
 
                         fun printSplitRow(row: Int) {
@@ -304,9 +314,12 @@ internal object NoteFlowLayouter {
                             }
                         }
 
-                        if (blockIndex == repeatHeaderBeforeBody) {
+                        if (blockIndex == repeatHeaderBeforeBody || headerCalls.isNotEmpty()) {
                             // Word can keep the heading with the header even when the first body row moves on.
-                            if (!notes.accept(top + headerHeight + table.closing, emptySet())) overflow()
+                            val required = headerHeight + table.closing
+                            if (blockIndex == repeatHeaderBeforeBody) {
+                                if (!notes.accept(top + required, headerCalls)) overflow()
+                            } else reserve(required, headerCalls)
                             printHeader()
                             bodyItems++
                         }
