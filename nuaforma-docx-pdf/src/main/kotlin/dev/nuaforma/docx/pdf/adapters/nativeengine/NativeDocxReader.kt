@@ -961,8 +961,10 @@ internal class NativeDocxReader(
                         run.elements().forEach { children(it, setOf("rPr", "t")) }
                         source.current = run
                         activePart = provenance[run] ?: activePart
-                        check(run.elements().any { child -> child.elements().any { it.name.localPart == "t" &&
-                            it.children.filterIsInstance<XmlText>().any { text -> text.text.isNotEmpty() } } },
+                        val display = run.elements().flatMap { child -> child.elements().filter { it.name.localPart == "t" } }
+                            .flatMap { text -> text.children.filterIsInstance<XmlText>() }.joinToString("") { it.text }
+                        // Word stores five en spaces as the placeholder for a blank legacy text input.
+                        check(display.isNotEmpty() && display != "\u2002".repeat(5),
                             "Text input field requires a stored current display value")
                         return run.elements().flatMap { readRun(it, link, logicalLink) }
                     }

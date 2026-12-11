@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -75,17 +78,31 @@ class NativeRegularTextInputTest {
         support.rejectChanged(source, "word/document.xml", "fldChar") {
             it.replace(Regex("<w:ffData>.*?</w:ffData>", RegexOption.DOT_MATCHES_ALL), "")
         }
-        for (folder in listOf("body/regular-empty", "additional/five-en-spaces", "additional/five-en-control")) {
+        for (folder in listOf("body/regular-empty", "additional/five-en-spaces")) {
             val output = ByteArrayOutputStream()
             val failure = assertThrows(GenerationException::class.java) {
                 support.generate(support.bytes("/regular-text-inputs/$folder/a4/source.docx"), "standard", output)
             }
             assertEquals(0, output.size())
             assertEquals(DiagnosticCodes.UNSUPPORTED_INPUT, failure.diagnostics.single().code)
-            if (folder.endsWith("regular-empty")) {
-                assertEquals("word/document.xml", failure.diagnostics.single().part)
-                assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("fldChar"))
-            }
+            assertEquals("word/document.xml", failure.diagnostics.single().part)
+            assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("fldChar"))
+        }
+    }
+
+    @Test
+    fun `five literal en spaces remain printable text outside a form field`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val bytes = support.generate(support.bytes("/regular-text-inputs/additional/five-en-control/a4/source.docx"), "standard")
+        Loader.loadPDF(bytes).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val characters = StringBuilder()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) { characters.append(text.unicode) }
+            }.getText(pdf)
+            assertTrue(characters.contains("F00_BEFORE"))
+            assertTrue(characters.contains("F01_AFTER"))
+            assertEquals(5, characters.count { it == '\u2002' })
         }
     }
 
