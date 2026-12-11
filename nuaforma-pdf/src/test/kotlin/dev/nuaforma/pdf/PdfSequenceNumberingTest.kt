@@ -40,6 +40,25 @@ class PdfSequenceNumberingTest {
         }
     }
 
+    @Test
+    fun `sequence parity keeps first page rules and counts padding toward the budget`() {
+        val first = PdfPageSequence(page, body(1), policy("A")).withStartingPageParity(PdfPageParity.EVEN)
+        val next = PdfPageSequence(page.copy(width = 300f), body(1), policy("B", first = true))
+            .withStartingPageParity(PdfPageParity.ODD).withExactBottomLeadingSuppression(true)
+        val engine = PdfEngine()
+        val fonts = FoundationLetter.fonts()
+        Loader.loadPDF(engine.render(PdfDocument(listOf(first, next), 3), fonts)).use { pdf ->
+            assertEquals(3, pdf.numberOfPages)
+            assertTrue(text(pdf, 1).contains("A ODD P 1 S 1 T 3"))
+            assertTrue(text(pdf, 2).isBlank())
+            assertEquals(300f, pdf.getPage(1).mediaBox.width)
+            assertTrue(text(pdf, 3).contains("B FIRST P 3 S 1 T 3"))
+        }
+        assertEquals(PdfFailureCode.RESOURCE_LIMIT, assertThrows(PdfRenderException::class.java) {
+            engine.render(PdfDocument(listOf(first, next), 2), fonts)
+        }.code)
+    }
+
     @Test fun `zero and four digit starts no leading padding single page ranges and page budgets are bounded`() {
         val engine=PdfEngine();val fonts=FoundationLetter.fonts()
         fun sequence(start: Int?,align: Boolean=false,flow: Boolean=true) = PdfPageSequence(page,body(1),if(flow) policy("N") else null,PdfPageNumbering(start,align))

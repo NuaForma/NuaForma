@@ -4,6 +4,8 @@ import dev.nuaforma.contracts.*
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -79,6 +81,23 @@ class NativeLongWordBreakTest {
             assertEquals(0, output.size())
             assertEquals("UNSUPPORTED_TEXT: Long-word breaking with font shaping is not qualified",
                 failure.diagnostics.single().sourceContext?.explanation)
+        }
+    }
+
+    @Test
+    fun `OpenType kerning matches Word line breaks inside a fixed cell`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes("/long-word-breaking/15-regular/a4/source.docx")).toMutableMap()
+        val original = parts.getValue("word/document.xml").decodeToString()
+        val word = original.indexOf("ABCDEFGHIJKLMN")
+        val endOfRunProperties = original.lastIndexOf("</w:rPr>", word)
+        assertTrue(endOfRunProperties >= 0)
+        val updated = original.replaceFirst("ABCDEFGHIJKLMN", "AV".repeat(8))
+            .replaceRange(endOfRunProperties, endOfRunProperties, "<w:kern w:val=\"2\"/>")
+        parts["word/document.xml"] = updated.toByteArray()
+        Loader.loadPDF(support.generate(PdfFixture.zip(parts), "standard")).use { pdf ->
+            val text = PDFTextStripper().getText(pdf)
+            assertEquals(listOf("AVAV", "AVAV", "AVAV", "AVAV"), Regex("\\b[AV]{2,16}\\b").findAll(text).map { it.value }.toList())
         }
     }
 

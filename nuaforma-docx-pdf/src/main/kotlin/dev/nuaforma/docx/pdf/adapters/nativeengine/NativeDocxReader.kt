@@ -436,8 +436,11 @@ internal class NativeDocxReader(
                 attributes(type, setOf("val")); children(type, emptySet())
                 val supportedContinuous = type.value("val") == "continuous" &&
                     (section === ranges.first().first || continuousTail && section === finalSection)
-                check(type.value("val") == "nextPage" || supportedContinuous,
-                    "Only next-page transitions and qualified continuous sections are supported")
+                val parityTransition = type.value("val") in setOf("evenPage", "oddPage")
+                check(type.value("val") == "nextPage" || supportedContinuous || parityTransition,
+                    "Only next-page, parity and qualified continuous section transitions are supported")
+                if (parityTransition) check(section.one("pgNumType")?.value("start") == null,
+                    "Odd and even section transitions require continued page numbering")
             }
             val size = section.one("pgSz") ?: reject("Missing page size")
             attributes(size, setOf("w", "h", "orient", "code"))
@@ -5421,11 +5424,17 @@ internal class NativeDocxReader(
                 PdfPageBands(band("header", headerReferences["even"]), band("footer", footerReferences["even"])) else null
             val flow = PdfFlow(header, footer, firstPageBands = first, evenPageBands = even)
             val numbering = pageNumbering(section) { chapterStyles }
+            val parity = when (section.one("type")?.value("val")) {
+                "oddPage" -> PdfPageParity.ODD
+                "evenPage" -> PdfPageParity.EVEN
+                else -> null
+            }
             val frame = section.one("pgBorders")?.let {
                 WordPageBorders.read(it, page) { origin, message -> source.current = origin; reject(message) }
             }
             PdfPageSequence(page, blocks, flow, numbering.copy(alignParity = evenAndOddHeaders && numbering.start != null))
                 .withPageFrame(frame).withExactBottomLeadingSuppression(formatting.suppressBottomSpacing)
+                .withStartingPageParity(parity)
         }
         val samePageTail = continuousTail && !coverForcesPageBoundary
         val sequences = if (samePageTail) {
@@ -5464,7 +5473,8 @@ internal class NativeDocxReader(
             }
             // Until the continuation crosses a page boundary, Word keeps the preceding section's page bands.
             listOf(PdfPageSequence(first.page, first.blocks + following, first.flow, first.numbering)
-                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading))
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withStartingPageParity(first.startingPageParity))
         } else parsedSequences
         val notes = sourceNotes.readDefinitions { node, kind ->
             val name = NativeDocxNotes.kindName(kind) + "s.xml"
@@ -5606,7 +5616,7 @@ internal class NativeDocxReader(
                     contentsParagraph.copy(contents = contents.withEntryLevels(entries))
                 }
                 PdfPageSequence(sequence.page, blocks, sequence.flow, sequence.numbering).withPageFrame(sequence.pageFrame)
-                    .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
+                    .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
             }
         }
         val pageBudget = when {

@@ -44,6 +44,38 @@ class OwnEngineNumberingTest {
         }
     }
 
+    @Test
+    fun `odd and even section starts preserve page counts and band selection`() {
+        for ((transition, parity, expectedStart) in listOf(
+            Triple("oddPage", PdfPageParity.ODD, 5), Triple("evenPage", PdfPageParity.EVEN, 6),
+        )) {
+            val bytes = mutate(source("continue"), "word/document.xml") { xml ->
+                val target = Regex("<w:sectPr(?: [^>]*)?>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).findAll(xml).elementAt(1)
+                val section = Regex("<w:type[^>]*/>").replace(target.value, "")
+                    .replace("</w:sectPr>", "<w:type w:val=\"$transition\"/></w:sectPr>")
+                xml.replaceRange(target.range, section)
+            }
+            val model = OwnEngineDocxReader().read(bytes)
+            assertEquals(parity, model.pageSequences[1].startingPageParity)
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+                val padding = if (parity == PdfPageParity.EVEN) 1 else 0
+                assertEquals(9 + padding, pdf.numberOfPages)
+                val bodyPage = 4 + padding
+                val body = PDFTextStripper().apply { startPage = bodyPage; endPage = bodyPage }.getText(pdf)
+                assertTrue(body.contains("H-FIRST"))
+                assertTrue(Regex("(?:Pagina|P)\\s+$expectedStart\\s*/\\s*S\\s+4\\s*/\\s*T\\s+${9 + padding}").containsMatchIn(body))
+                if (padding == 1) {
+                    val blank = PDFTextStripper().apply { startPage = 4; endPage = 4 }.getText(pdf)
+                    assertTrue(blank.isBlank())
+                    val nextPage = pdf.getPage(4).mediaBox
+                    val blankPage = pdf.getPage(3).mediaBox
+                    assertEquals(nextPage.width, blankPage.width)
+                    assertEquals(nextPage.height, blankPage.height)
+                }
+            }
+        }
+    }
+
     @Test fun `invalid starts unsupported page formats and out of range chapter settings reject`() {
         val changes=listOf<(String)->String>(
             { it.replace("w:start=\"25\"","w:start=\"-1\"") },

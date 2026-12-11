@@ -6,6 +6,8 @@ import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 
 class PdfLongWordBreaksTest {
     private val style = PdfTextStyle("regular", 10f)
@@ -159,8 +161,8 @@ class PdfLongWordBreaksTest {
     }
 
     @Test
-    fun `contextual shaping and unbounded pair kerned words still reject explicitly`() {
-        val shaped = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.OPENTYPE))
+    fun `ligatures and unbounded kerned words still reject explicitly`() {
+        val shaped = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.OPENTYPE, standardLigatures = true))
         val error = assertThrows(PdfRenderException::class.java) {
             lines(paragraph(PdfTextRun("ABCDEFG", shaped)).withLongWordBreaking(true))
         }
@@ -175,10 +177,11 @@ class PdfLongWordBreaksTest {
         }
     }
 
-    @Test
-    fun `real pair kerned lines draw the same glyphs as explicit breaks`() {
+    @ParameterizedTest
+    @EnumSource(value = PdfKerning::class, names = ["PAIRS", "OPENTYPE"])
+    fun `real kerned lines draw the same glyphs as explicit breaks`(kerning: PdfKerning) {
         val narrow = PdfPage(35f, 200f, PdfMargins(10f, 10f, 10f, 10f))
-        val font = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.PAIRS))
+        val font = style.withFontFeatures(PdfFontFeatures(kerning = kerning))
         val automatic = PdfParagraph(listOf(PdfTextRun("AVAVAV", font))).withLongWordBreaking(true)
         val explicit = PdfParagraph(listOf(PdfTextRun("AV", font), PdfLineBreak(font), PdfTextRun("AV", font),
             PdfLineBreak(font), PdfTextRun("AV", font)))

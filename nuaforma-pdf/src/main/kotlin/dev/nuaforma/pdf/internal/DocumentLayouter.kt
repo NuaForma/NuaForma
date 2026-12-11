@@ -43,8 +43,11 @@ internal object DocumentLayouter {
         var next = 1
         for ((sequenceIndex, sequence) in document.pageSequences.withIndex()) {
             control.checkActive()
-            val start = sequence.numbering.start ?: next
-            if (sequences.isNotEmpty() && sequence.numbering.alignParity && start % 2 != next % 2) {
+            val requestedParity = sequence.startingPageParity
+            val padContinuedNumbering = sequences.isNotEmpty() && requestedParity != null &&
+                (next % 2 == 0) != (requestedParity == PdfPageParity.EVEN)
+            val start = sequence.numbering.start ?: (next + if (padContinuedNumbering) 1 else 0)
+            if (padContinuedNumbering || sequences.isNotEmpty() && sequence.numbering.alignParity && start % 2 != next % 2) {
                 layouts += PageLayout(sequence.page, emptyList())
                 displayNumbers += 0
                 displayLabels += "0"
