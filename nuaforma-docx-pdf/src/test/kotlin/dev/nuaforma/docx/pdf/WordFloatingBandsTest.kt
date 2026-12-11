@@ -685,6 +685,18 @@ class WordFloatingBandsTest {
         val below = source.page.height - maxOf(logo.image.height + 2f, 20f)
         assertTrue(below > source.page.height - 60f)
         sameRenderedPages(standardPdf(input(below, false), provider), standardPdf(input(below, true), provider))
+        val withoutPicture = footer.replace(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL), "")
+        assertNotEquals(footer, withoutPicture)
+        val absent = zip(entries + (part to withoutPicture.toByteArray()))
+        sameRenderedPages(standardPdf(absent, provider), standardPdf(input(source.page.height + 10f, true), provider))
+        assertTrue(logo.image.height > 8f)
+        val nearEdge = source.page.height - 8f
+        val cropped = input(nearEdge, true)
+        sameRenderedPages(standardPdf(input(nearEdge, false), provider), standardPdf(cropped, provider))
+        val croppedFooter = requireNotNull(NativeDocxReader(context()) { _, _, _ -> "regular" }.read(cropped).flow?.footer)
+        val visible = croppedFooter.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(nearEdge, visible.top, .001f)
+        assertEquals(8f, visible.image.height, .001f)
         for (invalid in listOf(input(source.page.height - 66f, true), input(below, true, distance = 50))) {
             val failure = assertThrows(GenerationException::class.java) { standardPdf(invalid, provider) }
             assertTrue(failure.diagnostics.single().sourceContext?.explanation.orEmpty().contains("Wrapped floating images"))

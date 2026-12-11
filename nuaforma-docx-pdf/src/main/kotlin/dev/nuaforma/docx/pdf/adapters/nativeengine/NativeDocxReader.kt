@@ -1808,7 +1808,7 @@ internal class NativeDocxReader(
             footer: Boolean = false, trailingPicturePair: Boolean = false,
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
             isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
-            headerPictureOrigin: Float? = null): PdfAnchoredImage {
+            headerPictureOrigin: Float? = null): PdfAnchoredImage? {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -2117,6 +2117,13 @@ internal class NativeDocxReader(
             }
             val fitsWidth = horizontal >= 0f && horizontal + converted.width <= page.width + .001f
             val fitsHeight = !pageFixed || vertical.first >= 0f && vertical.first + converted.height <= page.height + .001f
+            // A shared footer can place its picture within a portrait page and below a shorter landscape page.
+            val footerClearanceTop = if (footerSquare && pageFixed && fitsWidth && link == null &&
+                one("positionV").attribute("", "relativeFrom") == "margin") {
+                vertical.first - number(anchor.attribute("", "distT") ?: "0") / 12_700f
+            } else null
+            if (footerClearanceTop != null && footerClearanceTop >= page.height) return null
+            val clipsAtFooterEdge = footerClearanceTop != null && footerClearanceTop >= page.height - page.margins.bottom
             val hiddenHeaderPicture = tightHeaderPicture && link == null && horizontal >= page.width && fitsHeight
             val bounds = if (fitsWidth && fitsHeight || hiddenHeaderPicture) {
                 Triple(converted, horizontal, vertical.first)
@@ -2128,7 +2135,8 @@ internal class NativeDocxReader(
                         position.attribute("", "relativeFrom") == "page" &&
                             position.elements().singleOrNull()?.name?.localPart == "posOffset"
                     }
-                val canClip = bottomContour || policy == PdfImageWrap.NONE && (pageBand || pageFixed && bodyBackdrop)
+                val canClip = bottomContour || clipsAtFooterEdge ||
+                    policy == PdfImageWrap.NONE && (pageBand || pageFixed && bodyBackdrop)
                 if (bottomContour) check(pageFixed && fitsHeight && horizontal in -.5f..0f,
                     "A bottom picture may only clip a small saved right-alignment effect")
                 check(canClip || fitsWidth, "Anchored image exceeds the physical page width")
@@ -2202,8 +2210,8 @@ internal class NativeDocxReader(
             check(!paragraphRelativePicture || drawings.size == 1 && unprintedBand(listOf(blank)) && text.background == null,
                 "A paragraph-relative cell picture requires a single unprinted anchor")
             return text.copy(anchoredImages = drawings.map {
-                readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true,
-                    paragraphRelativeBandCell = paragraphRelativePicture)
+                requireNotNull(readAnchoredImage(it, partRelations, pageBand = true, cellRelative = true,
+                    paragraphRelativeBandCell = paragraphRelativePicture))
             })
         }
 
@@ -2232,7 +2240,7 @@ internal class NativeDocxReader(
                     neighbors[plain] = neighbors[paragraph] ?: (null to null)
                     val text = readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false,
                         tableCell = true, lineGrid = lineGrid)
-                    val anchor = readAnchoredImage(picture, partRelations, cellRelative = true)
+                    val anchor = requireNotNull(readAnchoredImage(picture, partRelations, cellRelative = true))
                     return text.copy(anchoredImages = listOf(anchor))
                 }
             }
@@ -5263,7 +5271,7 @@ internal class NativeDocxReader(
                                     frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
                                 } == true && paragraph.endDestinations.isEmpty() &&
                                     (paragraph.spaceBefore == 0f || paragraph.spaceBefore <= 24f && block.one("pPr")?.one("spacing") == null))
-                                .takeUnless { image -> localHeaderOrigin != null && image.left >= page.width && image.link == null }
+                                ?.takeUnless { image -> localHeaderOrigin != null && image.left >= page.width && image.link == null }
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it
