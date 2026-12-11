@@ -27,12 +27,14 @@ class NativePageBandInlineObjectsTest {
     @TempDir lateinit var temporary: Path
 
     @Test
-    fun `fixed grouped header line renders like the equivalent page relative line`() {
+    fun `grouped header lines share coordinates and retain paint order at their crossing`() {
         val placement = "position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;z-index:-1"
-        val flat = """<v:line style="$placement" from="15pt,25pt" to="105pt,65pt" strokeweight="1.5pt" strokecolor="#204060"/>"""
+        val flat = """<v:line style="$placement" from="15pt,25pt" to="105pt,65pt" strokeweight="1.5pt" strokecolor="#204060"/>
+            </w:pict></w:r><w:r><w:pict><v:line style="$placement" from="15pt,45pt" to="105pt,45pt" strokeweight="1.5pt" strokecolor="#CA5624"/>"""
         val group = """<v:group coordorigin="-100,200" coordsize="2000,500"
             style="$placement;margin-left:10pt;margin-top:20pt;width:100pt;height:50pt">
             <v:line style="position:absolute" from="0,250" to="1800,650" strokeweight="1.5pt" strokecolor="#204060"/>
+            <v:line style="position:absolute" from="0,450" to="1800,450" strokeweight="1.5pt" strokecolor="#CA5624"/>
             </v:group>"""
         val support = NativeWordFeatureSupport(temporary)
 
@@ -45,6 +47,7 @@ class NativePageBandInlineObjectsTest {
         }
 
         val expected = render(flat, "standard")
+        assertEquals(Color(0xCA, 0x56, 0x24).rgb, expected.getRGB(120, 90))
         val origin = findInk(expected) { it.blue > it.green && it.green > it.red && it.red < 120 }
         assertEquals(15f, origin.first / 2f, 1f)
         assertEquals(25f, origin.second / 2f, 1f)

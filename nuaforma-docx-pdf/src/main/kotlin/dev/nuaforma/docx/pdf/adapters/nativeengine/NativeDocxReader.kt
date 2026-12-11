@@ -1319,8 +1319,9 @@ internal class NativeDocxReader(
                         }
                     } else if (lineReader.isLine(item)) {
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on drawn lines is not qualified")
-                        check(lineDrawings.size < 32, "Paragraph line budget exceeded")
-                        lineDrawings += lineReader.drawing(item, page, topLevelBody)
+                        val drawings = lineReader.drawing(item, page, topLevelBody)
+                        check(lineDrawings.size + drawings.size <= 32, "Paragraph line budget exceeded")
+                        lineDrawings += drawings
                         null
                     } else {
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough, "Navigation or text decorations on pictures are not qualified")

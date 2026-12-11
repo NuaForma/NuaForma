@@ -11,6 +11,10 @@ This unreleased source feature adds passive vector strokes to the shared `nuafor
 
 Unsupported effects reject explicitly: theme/style-reference drawing strokes, transparency, shadows, artistic border styles, arrows, custom geometry, inline or wrapping line shapes, arbitrary VML CSS and borders beside floating images. This is line support, not general vector-shape or WordArt support. The diagnostic inspector remains available for rejected input; it does not turn unsupported shapes into qualified PDF output.
 
+A fixed page-relative VML group can contain several lines. Each line uses the shared coordinate space and paints in source order. Crossing and separate line pairs matched their flat controls pixel for pixel in Word and in standard native PDF on A4 and Letter. The grouped candidate also passes the native PDF/A-1b, 2b and 3b controls.
+
+A VML line can retain a stored shadow color with the shadow flag absent or disabled. Those variants match the line without a shadow in Word and native PDF. An enabled shadow is rejected with a drawing-specific diagnostic.
+
 ## Model and output safety
 
 `PdfLineStroke`, `PdfParagraphEdge`, `PdfParagraphBorders` and `PdfLineDrawing` express points and RGB without DOCX/PDFBox types. `PdfParagraph` retains its original Java overloads and Kotlin default-constructor binary bridge; decorated constructors are additive. Collections are defensive immutable copies. Request-local layout retains decorations through normalization, fields, notes and page-band reconstruction. A paragraph accepts at most 32 drawn lines; PDF writing caps generated vector strokes at 20,000 and observes cancellation. Invalid/non-finite dimensions and drawing outside the physical canvas reject before any caller output is published.

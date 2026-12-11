@@ -44,12 +44,12 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return PdfParagraphBorders(edge("top", initial?.top), edge("right", initial?.right), edge("bottom", initial?.bottom), edge("left", initial?.left), edge("between", initial?.between))
     }
 
-    fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false): PdfLineDrawing {
+    fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false): List<PdfLineDrawing> {
         focus(node)
-        return if (node.name.localPart == "pict") vml(node, page) else drawingMl(node, page, topLevelBody)
+        return if (node.name.localPart == "pict") vml(node, page) else listOf(drawingMl(node, page, topLevelBody))
     }
 
-    private fun vml(node: XmlElement, page: PdfPage): PdfLineDrawing {
+    private fun vml(node: XmlElement, page: PdfPage): List<PdfLineDrawing> {
         requireThat(node.elements().size == 1, "A line container requires one line")
         val line = node.elements().single(); focus(line)
         if (line.name.namespaceURI == v && line.name.localPart == "group") return vmlGroup(line, page)
@@ -72,14 +72,15 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         }
         val from = point("from"); val to = point("to")
         val z = css["z-index"]?.toLongOrNull() ?: 0L
-        return PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(line), fixedX, fixedY, z < 0)
+        return listOf(PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(line), fixedX, fixedY, z < 0))
     }
 
-    private fun vmlGroup(group: XmlElement, page: PdfPage): PdfLineDrawing {
-        val line = group.elements().singleOrNull()
-        requireThat(line != null && line.name.namespaceURI == v && line.name.localPart == "line" &&
+    private fun vmlGroup(group: XmlElement, page: PdfPage): List<PdfLineDrawing> {
+        val lines = group.elements()
+        requireThat(lines.isNotEmpty() && lines.all { it.name.namespaceURI == v && it.name.localPart == "line" } &&
             group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() },
-            "Grouped VML line must be the only object in its group")
+            "VML line groups require line members only")
+        requireThat(lines.size <= 32, "Paragraph line budget exceeded")
         attrs(group, setOf("id", "style", "coordsize", "coordorigin"))
         val css = vmlStyle(group)
         requireThat(css.keys.all { it in vmlPlacement || it in setOf("width", "height") } && css["position"] == "absolute" &&
@@ -95,19 +96,21 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val (unitsWide, unitsHigh) = groupPoint(group.attribute("", "coordsize"))
         requireThat(unitsWide > 0 && unitsHigh > 0, "Invalid VML line group coordinate size")
         val (originX, originY) = groupPoint(group.attribute("", "coordorigin") ?: "0,0")
-        val child = requireNotNull(line)
-        attrs(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
-        requireThat(vmlStyle(child) == mapOf("position" to "absolute"), "Unsupported grouped VML line transform")
+        return lines.map { child ->
+            focus(child)
+            attrs(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
+            requireThat(vmlStyle(child) == mapOf("position" to "absolute"), "Unsupported grouped VML line transform")
 
-        fun point(name: String): Pair<Float, Float> {
-            val (x, y) = groupPoint(child.attribute("", name))
-            requireThat(x in originX..originX + unitsWide && y in originY..originY + unitsHigh, "VML line leaves its coordinate group")
-            return (left + (x - originX) * width / unitsWide) to (top + (y - originY) * height / unitsHigh)
+            fun point(name: String): Pair<Float, Float> {
+                val (x, y) = groupPoint(child.attribute("", name))
+                requireThat(x in originX..originX + unitsWide && y in originY..originY + unitsHigh, "VML line leaves its coordinate group")
+                return (left + (x - originX) * width / unitsWide) to (top + (y - originY) * height / unitsHigh)
+            }
+
+            val from = point("from")
+            val to = point("to")
+            PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(child), pageX = true, pageY = true, behindText = z < 0)
         }
-
-        val from = point("from")
-        val to = point("to")
-        return PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(child), pageX = true, pageY = true, behindText = z < 0)
     }
 
     private fun groupPoint(value: String?): Pair<Int, Int> {
@@ -128,8 +131,17 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     }
 
     private fun vmlStroke(line: XmlElement): PdfLineStroke {
-        requireThat(line.elements().size <= 1 && line.elements().all { it.name.namespaceURI == v && it.name.localPart == "stroke" }, "Unsupported line effect")
-        val stroke = line.elements().singleOrNull()
+        val effects = line.elements()
+        requireThat(effects.all { it.name.namespaceURI == v && it.name.localPart in setOf("stroke", "shadow") } &&
+            effects.map { it.name }.distinct().size == effects.size, "Unsupported line effect")
+        effects.singleOrNull { it.name.localPart == "shadow" }?.let { shadow ->
+            focus(shadow)
+            attrs(shadow, setOf("on", "color"))
+            requireThat(shadow.elements().isEmpty() && shadow.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                shadow.attribute("", "on") in setOf(null, "f", "false", "0"), "Unsupported active VML line shadow")
+            shadow.attribute("", "color")?.let(::color)
+        }
+        val stroke = effects.singleOrNull { it.name.localPart == "stroke" }
         stroke?.let { focus(it); attrs(it, setOf("dashstyle")); requireThat(it.elements().isEmpty(), "Unsupported line stroke") }
         val dash = when (stroke?.attribute("", "dashstyle")) {
             null, "solid" -> PdfLineStyle.SOLID; "dash", "shortDash" -> PdfLineStyle.DASHED; "shortDot" -> PdfLineStyle.DOTTED

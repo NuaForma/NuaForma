@@ -17,16 +17,16 @@ class NativeDocxLinesTest {
         xml("""<v:line from="$from" to="$to" style="$style" $extra>$child</v:line>""")
 
     @Test fun `VML physical units default anchors and explicit page or paragraph coordinates resolve`() {
-        val default = reader.drawing(vml(), page)
+        val default = reader.drawing(vml(), page).single()
         assertEquals(132f, default.fromX); assertEquals(72 / 2.54f * 2, default.fromY, .001f)
         assertTrue(default.pageX); assertFalse(default.pageY); assertEquals(.75f, default.stroke.width)
-        val fixed = reader.drawing(vml("position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:margin;z-index:-1", extra = "strokeweight=\"2pt\" strokecolor=\"white\""), page)
+        val fixed = reader.drawing(vml("position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:margin;z-index:-1", extra = "strokeweight=\"2pt\" strokecolor=\"white\""), page).single()
         assertEquals(72f, fixed.fromX); assertEquals(default.fromY + 60f, fixed.fromY)
         assertTrue(fixed.pageY); assertTrue(fixed.behindText); assertEquals(PdfColor(255, 255, 255), fixed.stroke.color)
-        val relative = reader.drawing(vml("position:absolute;margin-left:-2pt;margin-top:.5pt;mso-position-horizontal-relative:text", child = "<v:stroke dashstyle=\"shortDot\"/>"), page)
+        val relative = reader.drawing(vml("position:absolute;margin-left:-2pt;margin-top:.5pt;mso-position-horizontal-relative:text", child = "<v:stroke dashstyle=\"shortDot\"/>"), page).single()
         assertEquals(70f, relative.fromX); assertEquals(default.fromY + .5f, relative.fromY)
         assertFalse(relative.pageX); assertEquals(PdfLineStyle.DOTTED, relative.stroke.style)
-        val shortDash = reader.drawing(vml(extra = "strokeweight=\"1.5pt\"", child = "<v:stroke dashstyle=\"shortDash\"/>"), page).stroke
+        val shortDash = reader.drawing(vml(extra = "strokeweight=\"1.5pt\"", child = "<v:stroke dashstyle=\"shortDash\"/>"), page).single().stroke
         assertEquals(4.5f, shortDash.dashOn); assertEquals(1.5f, shortDash.dashOff)
         assertTrue(reader.isLine(vml())); assertFalse(reader.isLine(xml("<v:rect/>")))
     }
@@ -38,11 +38,20 @@ class NativeDocxLinesTest {
             vml("position:absolute;mso-position-horizontal-relative:char"), vml(from = "1pt"),
             vml(from = "1px,2pt"), vml(extra = "href=\"https://invalid.example/\""),
             vml(child = "<v:stroke endarrow=\"block\"/>"), vml(child = "<v:fill/>"),
+            vml(child = "<v:shadow on=\"t\" color=\"#509020\"/>"), vml(child = "<v:shadow/><v:shadow/>"),
             vml(child = "<v:stroke dashstyle=\"dashDot\"/>"), vml(extra = "strokecolor=\"not-a-color\""),
             xml("<v:rect from=\"0pt,0pt\"/>")
         )
         cases.forEach { value -> assertThrows(IllegalArgumentException::class.java) { reader.drawing(value, page) } }
         assertNotNull(current)
+    }
+
+    @Test fun `a stored VML line shadow color does not paint unless the shadow is enabled`() {
+        val style = "<v:stroke dashstyle=\"shortDash\"/>"
+        val plain = reader.drawing(vml(child = style), page).single()
+        for (shadow in listOf("<v:shadow color=\"#509020\"/>", "<v:shadow on=\"f\" color=\"#509020\"/>")) {
+            assertEquals(plain, reader.drawing(vml(child = style + shadow), page).single())
+        }
     }
 
     @Test fun `a line inside a VML group identifies the group as the unsupported object`() {
@@ -58,7 +67,7 @@ class NativeDocxLinesTest {
             style="position:absolute;margin-left:10pt;margin-top:20pt;width:100pt;height:50pt;z-index:-1;mso-position-horizontal-relative:page;mso-position-vertical-relative:page">
             <v:line style="position:absolute" from="0,250" to="1800,650" strokeweight="1.5pt" strokecolor="#204060"/>
             </v:group>""".trimIndent()
-        val line = reader.drawing(xml(saved), page)
+        val line = reader.drawing(xml(saved), page).single()
         assertEquals(PdfLineDrawing(15f, 25f, 105f, 65f, PdfLineStroke(1.5f, PdfColor(32, 64, 96)),
             pageX = true, pageY = true, behindText = true), line)
         for ((from, to) in listOf(
