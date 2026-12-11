@@ -57,9 +57,12 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
         val width = input.getShort(10).toInt() - left
         val height = input.getShort(12).toInt() - top
         val checksum = (0 until 20 step 2).fold(0) { value, offset -> value xor input.word(offset) }
-        verify(input.getInt(0) == 0x9ac6cdd7.toInt() && input.word(4) == 0 && input.word(14) in 1..14_400 &&
-            input.getInt(16) == 0 && checksum == input.word(20) && width in 1..32_767 && height in 1..32_767,
-            "Invalid placeable frame")
+        verify(input.getInt(0) == 0x9ac6cdd7.toInt() && input.word(4) == 0 && input.getInt(16) == 0,
+            "Invalid placeable header signature or reserved fields")
+        verify(checksum == input.word(20), "Placeable header checksum does not match")
+        verify(input.word(14) in 1..14_400, "Invalid placeable coordinate units")
+        verify(width in 1..32_767 && height in 1..32_767,
+            "Invalid placeable frame dimensions: width=$width, height=$height; each must be in 1..32767")
         return Frame(left, top, width, height)
     }
 

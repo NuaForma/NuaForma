@@ -25,7 +25,13 @@ internal object WordNumberingDisplayDefaults {
 
     fun normalize(properties: XmlElement): Boolean {
         val elements = properties.elements()
-        val scene = elements.any { it.name == QName(word14, "scene3d") }
+        val scene = elements.singleOrNull { it.name == QName(word14, "scene3d") }
+        val material = elements.singleOrNull { it.name == QName(word14, "props3d") }
+        val flatMaterial = material?.let {
+            leaf(it, "props3d", mapOf("extrusionH" to "0", "contourW" to "0", "prstMaterial" to "none"))
+        } == true
+        // Word paints this view as flat glyph outlines. Preserve the same label as searchable text.
+        val flatScene = flatMaterial && scene?.let(::isFlatFrontScene) == true
         val defaults = elements.filter { node ->
             if (node.name == QName(word, "specVanish")) {
                 node.attributes == mapOf(QName(word, "val") to "0") && node.elements().isEmpty() && noText(node)
@@ -33,8 +39,8 @@ internal object WordNumberingDisplayDefaults {
                 "glow" -> shape(node, "glow", mapOf("rad" to "0")) &&
                     node.elements().singleOrNull()?.let { leaf(it, "srgbClr", mapOf("val" to "000000")) } == true
                 "reflection" -> leaf(node, "reflection", transparentReflection)
-                "props3d" -> !scene && leaf(node, "props3d",
-                    mapOf("extrusionH" to "0", "contourW" to "0", "prstMaterial" to "none"))
+                "scene3d" -> flatScene && node === scene
+                "props3d" -> flatMaterial && node === material && (scene == null || flatScene)
                 "numForm", "numSpacing" -> leaf(node, node.name.localPart, mapOf("val" to "default"))
                 "stylisticSets" -> leaf(node, "stylisticSets")
                 "cntxtAlts" -> leaf(node, "cntxtAlts", mapOf("val" to "0"))
@@ -42,6 +48,14 @@ internal object WordNumberingDisplayDefaults {
             }
         }
         return properties.children.removeAll(defaults.toSet())
+    }
+
+    private fun isFlatFrontScene(scene: XmlElement): Boolean {
+        if (!shape(scene, "scene3d") || scene.elements().size != 2) return false
+        val (camera, lightRig) = scene.elements()
+        return leaf(camera, "camera", mapOf("prst" to "orthographicFront")) &&
+            shape(lightRig, "lightRig", mapOf("rig" to "threePt", "dir" to "t")) &&
+            lightRig.elements().singleOrNull()?.let { leaf(it, "rot", mapOf("lat" to "0", "lon" to "0", "rev" to "0")) } == true
     }
 
     private fun leaf(node: XmlElement, name: String, attributes: Map<String, String> = emptyMap()): Boolean =

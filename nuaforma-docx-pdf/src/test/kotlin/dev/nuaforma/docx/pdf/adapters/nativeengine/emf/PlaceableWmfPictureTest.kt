@@ -51,14 +51,24 @@ class PlaceableWmfPictureTest {
     @Test
     fun `header bounds and record sizes reject inconsistent metafile inventories`() {
         val picture = PlaceableWmfPicture(GenerationContext())
-        for ((offset, value) in listOf(4 to 1, 10 to -10, 12 to -20, 14 to 0, 16 to 1)) {
+        for ((offset, value, detail) in listOf(
+            Triple(4, 1, "Invalid placeable header signature or reserved fields"),
+            Triple(10, -10, "Invalid placeable frame dimensions: width=0, height=50; each must be in 1..32767"),
+            Triple(12, -20, "Invalid placeable frame dimensions: width=100, height=0; each must be in 1..32767"),
+            Triple(14, 0, "Invalid placeable coordinate units"),
+            Triple(16, 1, "Invalid placeable header signature or reserved fields"),
+        )) {
             val data = fixture()
             val header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             header.putShort(offset, value.toShort())
             header.putShort(20, checksum(header))
             val failure = assertThrows(WmfFailure::class.java) { picture.decode(data, 50f, 25f, inspect = true) }
-            assertEquals("WMF: Invalid placeable frame", failure.message)
+            assertEquals("WMF: $detail", failure.message)
         }
+        val checksumError = assertThrows(WmfFailure::class.java) {
+            picture.decode(fixture().also { it[20] = (it[20].toInt() xor 1).toByte() }, 50f, 25f, inspect = true)
+        }
+        assertEquals("WMF: Placeable header checksum does not match", checksumError.message)
         for ((offset, value) in listOf(22 to 2, 24 to 10, 26 to 0x100, 28 to 1, 32 to 0, 34 to 2, 38 to 1)) {
             val data = fixture()
             ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putShort(offset, value.toShort())

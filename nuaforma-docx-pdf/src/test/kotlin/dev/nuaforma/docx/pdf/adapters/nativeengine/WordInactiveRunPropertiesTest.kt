@@ -218,9 +218,15 @@ class WordInactiveRunPropertiesTest {
             material.replace("extrusionH=\"0\"", "extrusionH=\"100\"") + type + exposed)
         assertTrue(WordInactiveRunProperties.normalizeSource(active, ::reject))
         assertEquals(listOf("glow", "reflection", "scene3d", "props3d"), remaining(active))
-        val visibleScene = numbering(scene + material)
-        assertFalse(WordInactiveRunProperties.normalizeSource(visibleScene, ::reject))
-        assertEquals(listOf("scene3d", "props3d"), remaining(visibleScene))
+        val flatScene = numbering(scene + material)
+        assertTrue(WordInactiveRunProperties.normalizeSource(flatScene, ::reject))
+        assertTrue(remaining(flatScene).isEmpty())
+        for (visibleScene in listOf(scene, scene.replace("orthographicFront", "perspectiveFront") + material,
+            scene.replace("rev=\"0\"", "rev=\"60000\"") + material, scene + material.replace("none", "metal"))) {
+            val inputWithEffect = numbering(visibleScene)
+            assertFalse(WordInactiveRunProperties.normalizeSource(inputWithEffect, ::reject))
+            assertTrue("scene3d" in remaining(inputWithEffect))
+        }
         val outlineWithoutScene = numbering(material.replace("contourW=\"0\"", "contourW=\"25400\""))
         assertFalse(WordInactiveRunProperties.normalizeSource(outlineWithoutScene, ::reject))
         assertEquals(listOf("props3d"), remaining(outlineWithoutScene))
