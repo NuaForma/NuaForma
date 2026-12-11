@@ -1,14 +1,46 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 
 class NativeNumberedFootnoteTest {
     @TempDir lateinit var temporary: Path
+
+    @ParameterizedTest
+    @ValueSource(strings = ["word/document.xml", "word/footnotes.xml"])
+    fun `ordinary footnote calls and labels do not activate East Asian punctuation overflow`(part: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val original = PdfFixture.unzip(support.bytes("/note-separator-formatting/control/a4/source.docx"))
+        val flag = """<w:overflowPunct w:val="1"/>"""
+        val source = original.getValue(part).decodeToString()
+        val flagged = if (part == "word/document.xml") source.replaceFirst("<w:p><w:r><w:t>CALL01</w:t>",
+            "<w:p><w:pPr>$flag</w:pPr><w:r><w:t>CALL01</w:t>") else source.replaceFirst(
+            """<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="NoteText" />""",
+            """<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="NoteText" />$flag""")
+        assertTrue(flagged != source)
+        Loader.loadPDF(support.generate(PdfFixture.zip(original), "standard")).use { before ->
+            Loader.loadPDF(support.generate(PdfFixture.zip(original + (part to flagged.toByteArray())), "standard")).use { after ->
+                assertEquals(before.numberOfPages, after.numberOfPages)
+                val control = PDFRenderer(before)
+                val candidate = PDFRenderer(after)
+                for (page in 0 until before.numberOfPages) {
+                    assertImagesMatch(control.renderImageWithDPI(page, 96f), candidate.renderImageWithDPI(page, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun listNumberingAndFootnotesKeepTheirIndependentLabelsAndNavigation() {

@@ -98,11 +98,13 @@ internal class NativeDocxNotes(
         counts.remove(PdfNoteKind.FOOTNOTE)
     }
 
-    fun readDefinitions(read: (XmlElement, PdfNoteKind) -> List<PdfParagraph>): List<PdfNote> {
+    fun callLabel(call: PdfNoteCall): String = used.getValue(call.noteId).value.text
+
+    fun readDefinitions(read: (XmlElement, PdfNoteKind, String?) -> List<PdfParagraph>): List<PdfNote> {
         val notice = blankFootnoteNotice?.takeIf { used.values.any { it.definition.kind == PdfNoteKind.FOOTNOTE } }
-            ?.let { read(it, PdfNoteKind.FOOTNOTE).single() }
+            ?.let { read(it, PdfNoteKind.FOOTNOTE, null).single() }
         return used.values.map {
-            val note = PdfNote(it.definition.id, it.definition.kind, it.value, read(it.definition.node, it.definition.kind),
+            val note = PdfNote(it.definition.id, it.definition.kind, it.value, read(it.definition.node, it.definition.kind, it.value.text),
                 separators[it.definition.kind] ?: PdfNoteSeparator())
             if (note.kind == PdfNoteKind.FOOTNOTE) note.withBlankContinuationNotice(notice) else note
         }

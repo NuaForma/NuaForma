@@ -716,6 +716,7 @@ internal class NativeDocxReader(
             activePart = provenance[node] ?: activePart
         }
         var currentNoteKind: PdfNoteKind? = null
+        var currentNoteLabel: String? = null
         val openBookmarks = mutableSetOf<Pair<String, String>>()
         val seenBookmarks = mutableSetOf<Pair<String, String>>()
         val bookmarkNames = mutableMapOf<Pair<String, String>, String>()
@@ -1616,6 +1617,8 @@ internal class NativeDocxReader(
                 val normalText = content.all {
                     when (it) {
                         is PdfTextRun -> supportsOrdinaryPunctuation(it.text, it.style.languageTag)
+                        is PdfNoteCall -> supportsOrdinaryPunctuation(sourceNotes.callLabel(it), it.style.languageTag)
+                        is PdfNoteLabel -> currentNoteLabel?.let { noteLabel -> supportsOrdinaryPunctuation(noteLabel, it.style.languageTag) } == true
                         is PdfLineBreak, is PdfTab, is PdfPageBreak, is PdfImageRun, is PdfInlineVector -> true
                         else -> false
                     }
@@ -5480,15 +5483,19 @@ internal class NativeDocxReader(
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity))
         } else parsedSequences
-        val notes = sourceNotes.readDefinitions { node, kind ->
+        val notes = sourceNotes.readDefinitions { node, kind, label ->
             val name = NativeDocxNotes.kindName(kind) + "s.xml"
             activePart = "word/$name"
             children(node, setOf("p"))
             registerNeighbors(node)
             val ownRelations = parts["word/_rels/$name.rels"]?.let { readRelations(xml.read(it)) } ?: emptyMap()
             currentNoteKind = kind
+            currentNoteLabel = label
             try { node.elements().map { readParagraph(it, ownRelations) } }
-            finally { currentNoteKind = null }
+            finally {
+                currentNoteKind = null
+                currentNoteLabel = null
+            }
         }
         if (samePageTail && notes.isNotEmpty()) {
             source.current = finalSection

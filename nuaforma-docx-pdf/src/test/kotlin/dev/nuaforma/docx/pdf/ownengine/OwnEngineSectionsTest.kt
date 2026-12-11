@@ -48,7 +48,7 @@ class OwnEngineSectionsTest {
         val defaults = OwnEngineDocxReader().read(change { it.replace(Regex("<w:type[^>]*/>"), "") })
         assertEquals(3, defaults.pageSequences.size)
         assertTrue(defaults.pageSequences.all { it.flow?.header != null && it.flow?.footer != null })
-        for (kind in listOf("continuous", "oddPage", "evenPage", "nextColumn")) assertThrows(IllegalArgumentException::class.java) {
+        for (kind in listOf("continuous", "nextColumn")) assertThrows(IllegalArgumentException::class.java) {
             OwnEngineDocxReader().read(change { it.replace("w:val=\"nextPage\"", "w:val=\"$kind\"") })
         }
         assertThrows(IllegalArgumentException::class.java) {

@@ -28,7 +28,7 @@ class NativeDocxNotesTest {
             val source = notes("<w:footnote w:id=\"8\"><w:p/></w:footnote><w:footnote w:id=\"0\"><w:p/></w:footnote>", policy)
             assertEquals("source-footnote0", source.call(PdfNoteKind.FOOTNOTE, "0", style, null).noteId)
             source.call(PdfNoteKind.FOOTNOTE, "8", style, null)
-            val values = source.readDefinitions { _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style), PdfTextRun(" Note", style)))) }
+            val values = source.readDefinitions { _, _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style), PdfTextRun(" Note", style)))) }
             assertEquals(expected, values.map { it.number.text })
         }
         assertEquals(PdfNumberFormat.LOWER_ROMAN, NativeDocxNotes.defaults().getValue(PdfNoteKind.ENDNOTE).format)
@@ -46,7 +46,7 @@ class NativeDocxNotesTest {
             val source = NativeDocxNotes(mapOf(kind to root), mapOf(kind to policy), ::fail)
             for (id in 1..12) source.call(kind, id.toString(), style, null)
             assertEquals(listOf("*", "\u2020", "\u2021", "\u00a7", "**", "\u2020\u2020", "\u2021\u2021", "\u00a7\u00a7", "***", "\u2020\u2020\u2020", "\u2021\u2021\u2021", "\u00a7\u00a7\u00a7"),
-                source.readDefinitions { _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style)))) }.map { it.number.text })
+                source.readDefinitions { _, _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style)))) }.map { it.number.text })
             val override = NativeDocxNotes.properties(xml("<w:pr xmlns:w=\"$namespace\"><w:numFmt w:val=\"decimal\"/></w:pr>"), kind, policy, ::fail)
             assertFalse(override.chicago)
         }
@@ -55,7 +55,7 @@ class NativeDocxNotesTest {
             if (start == 129) assertThrows(IllegalArgumentException::class.java) { source.call(PdfNoteKind.FOOTNOTE, "1", style, null) }
             else {
                 source.call(PdfNoteKind.FOOTNOTE, "1", style, null)
-                assertEquals("\u00a7".repeat(32), source.readDefinitions { _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style)))) }.single().number.text)
+                assertEquals("\u00a7".repeat(32), source.readDefinitions { _, _, _ -> listOf(PdfParagraph(listOf(PdfNoteLabel(style)))) }.single().number.text)
             }
         }
     }
@@ -89,7 +89,7 @@ class NativeDocxNotesTest {
             val separator = separator("separator", -1, empty.repeat(2))
             val continuation = separator("continuationSeparator", 0, empty.repeat(4))
             val inactive = read(separator + continuation)
-            assertTrue(inactive.readDefinitions { _, _ -> error("A policy-only story cannot render notes") }.isEmpty())
+            assertTrue(inactive.readDefinitions { _, _, _ -> error("A policy-only story cannot render notes") }.isEmpty())
             assertThrows(IllegalArgumentException::class.java) {
                 read(separator + continuation + """<w:$name w:id="1"><w:p/></w:$name>""")
             }
@@ -147,7 +147,7 @@ class NativeDocxNotesTest {
             mapOf(kind to xml("""<w:endnotes xmlns:w="$namespace">$content</w:endnotes>""")), numbering, ::fail)
 
         val metadata = read(separator + continuation + notice)
-        assertTrue(metadata.readDefinitions { _, _ -> fail("This source contains no numbered endnotes") }.isEmpty())
+        assertTrue(metadata.readDefinitions { _, _, _ -> fail("This source contains no numbered endnotes") }.isEmpty())
         assertThrows(IllegalArgumentException::class.java) { metadata.call(kind, "1", style, null) }
         for (invalid in listOf(
             continuation.replace("> </w:t>", ">Continued</w:t>"),
@@ -180,7 +180,7 @@ class NativeDocxNotesTest {
             val policy = if (referenced) properties("""<w:footnote w:id="-19"/>""") else NativeDocxNotes.defaults().getValue(PdfNoteKind.FOOTNOTE)
             val source = notes(blank + regular, policy)
             source.call(PdfNoteKind.FOOTNOTE, "2", style, null)
-            val result = source.readDefinitions { node, _ ->
+            val result = source.readDefinitions { node, _, _ ->
                 listOf(if (node.attribute(namespace, "type") == "continuationNotice") notice else marker)
             }.single()
             if (referenced) assertSame(notice, result.blankContinuationNotice) else assertNull(result.blankContinuationNotice)
@@ -207,7 +207,7 @@ class NativeDocxNotesTest {
             )
 
             val both = policy(-1, "separator") + policy(0, "continuationSeparator")
-            assertTrue(read(both).readDefinitions { _, _ -> error("An unused separator must not be read as a note") }.isEmpty())
+            assertTrue(read(both).readDefinitions { _, _, _ -> error("An unused separator must not be read as a note") }.isEmpty())
             assertThrows(IllegalArgumentException::class.java) { read(both + """<w:$name w:id="1"><w:p/></w:$name>""") }
             assertThrows(IllegalArgumentException::class.java) { read(policy(-1, "separator", """<w:pStyle w:val="Missing"/>""")) }
             assertThrows(IllegalArgumentException::class.java) { read(policy(-1, "separator",
