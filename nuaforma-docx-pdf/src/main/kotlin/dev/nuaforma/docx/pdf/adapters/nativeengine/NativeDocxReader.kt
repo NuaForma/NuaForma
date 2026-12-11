@@ -260,9 +260,9 @@ internal class NativeDocxReader(
         }
         val proofingOverrides = if (modernTableAlignment && formatting.automaticHyphenation)
             java.util.IdentityHashMap<XmlElement, Boolean>() else null
-        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText, proofingOverrides) { node ->
+        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText, proofingOverrides) { node, message ->
             source.current = node
-            source.failure("Unsupported Word authoring or compatibility settings", name)
+            source.failure(message, name)
         } }
         parsed["word/webSettings.xml"]?.let { root -> WordWebSettings(context).normalize(root) { node ->
             source.current = node

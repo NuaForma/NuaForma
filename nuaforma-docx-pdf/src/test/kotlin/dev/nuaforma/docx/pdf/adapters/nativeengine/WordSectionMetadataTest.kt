@@ -1,6 +1,9 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.contracts.GenerationLogging
+import dev.nuaforma.contracts.LoggingMode
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -48,5 +51,32 @@ class WordSectionMetadataTest {
         for (content in listOf("<x:type w:val=\"continuous\"/>", "<w:type/>", "<w:type w:val=\"continuous\" extra=\"1\"/>", "<w:type x:val=\"continuous\"/>",
             "<w:type w:val=\"unknown\"/>", "<w:type w:val=\"continuous\">text</w:type>",
             "<w:type w:val=\"continuous\"/><w:type w:val=\"nextPage\"/>")) rejected(content)
+    }
+
+    @Test
+    fun `column diagnostics identify the column setting rather than the whole section`() {
+        fun read(columns: String) {
+            val parts = PdfFixture.parts()
+            val name = "word/document.xml"
+            parts[name] = parts.getValue(name).decodeToString().replace("</w:sectPr>", "$columns</w:sectPr>").toByteArray()
+            val context = GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT))
+            NativeDocxReader(context) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+        }
+
+        assertDoesNotThrow { read("""<w:cols w:num="1" w:sep="0"/>""") }
+        val cases = mapOf(
+            """<w:cols w:num="2"/>""" to "Multiple text columns in a Word section are not supported",
+            """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="4000"/><w:col w:w="5000"/></w:cols>""" to
+                "Multiple text columns in a Word section are not supported",
+            """<w:cols w:num="1" w:equalWidth="0"><w:col w:w="5000"/></w:cols>""" to
+                "Custom Word section column settings are not supported",
+            "<w:cols/><w:cols/>" to "Invalid Word section column settings"
+        )
+        for ((columns, message) in cases) {
+            val error = assertThrows(NativeDocxReadException::class.java) { read(columns) }
+            assertEquals(message, error.message)
+            assertEquals("word/document.xml", error.part)
+            assertEquals("cols", error.sourceRoute.last().first.localPart)
+        }
     }
 }

@@ -32,6 +32,25 @@ class PdfPageBandsTest {
     private fun sequence(policy: PdfFlow) = PdfPageSequence(page, List(24) { p("Body ${it + 1}") }, policy)
 
     @Test
+    fun `a sole compressed blank band reserves its actual height without adding ink`() {
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
+        val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(14f / 240f))
+        val blank = p(" ").copy(format = format)
+        fun content(vararg blocks: PdfParagraph) = FlowLayouter.bandContent(
+            PdfPageBand(8f, 20f, blocks.toList()).withContentReservation(), page, 1, 1, 1, metrics, footer = true)
+
+        val (elements, height) = content(blank)
+        assertTrue(elements.isEmpty())
+        assertEquals(.7f, height, .001f)
+        val visible = p("Visible").copy(format = format)
+        val painted = blank.withBackground(PdfColor(255, 255, 0))
+        for (blocks in listOf(arrayOf(visible), arrayOf(painted), arrayOf(blank, p("Footer")))) {
+            val error = assertThrows(PdfRenderException::class.java) { content(*blocks) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
+    @Test
     fun `a first-page header enlarges only the first page body margin`() {
         val tall = PdfPageBand(24f, 35f, listOf(p("Header 1"), p("Header 2"))).withContentReservation()
         val nextPage = PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = true)

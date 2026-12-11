@@ -703,6 +703,14 @@ internal object FlowLayouter {
     internal fun bandContent(band: PdfPageBand, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
         measurer: TextMeasurer, footer: Boolean = false, numbering: PdfPageNumbering = PdfPageNumbering()): Pair<List<PositionedElement>, Float> {
         val width = page.width - page.margins.left - page.margins.right
+        val onlyParagraph = band.blocks.singleOrNull() as? PdfParagraph
+        if (band.reserveContentSpace && onlyParagraph != null) {
+            val height = compressedEmptyBandHeight(onlyParagraph, measurer)
+            if (height != null) {
+                ParagraphBounds.check(onlyParagraph, page)
+                return emptyList<PositionedElement>() to height
+            }
+        }
         val elements = mutableListOf<PositionedElement>()
         var top = 0f
         var after = 0f
@@ -874,6 +882,19 @@ internal object FlowLayouter {
         elements += PageBandObjects.place(pictures, floatingBoxes, origin, page, measurer, header = !footer, cellPictures = cellPictures)
         if (!band.reserveContentSpace && PageBandObjects.occupied(band, footer, page, elements to top) > band.offset + band.maxHeight + .001f) overflow()
         return elements to top
+    }
+
+    private fun compressedEmptyBandHeight(paragraph: PdfParagraph, measurer: TextMeasurer): Float? {
+        val multiple = paragraph.format.automaticLineSpacing?.multiple ?: return null
+        if (multiple >= 1f || paragraph.format.pageBreakBefore || paragraph.format.textDirection != null ||
+            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f || paragraph.anchoredImages.isNotEmpty() ||
+            paragraph.lineGridPitch != null || paragraph.format.outlineLevel != null || !unprintedBandAnchor(paragraph)) return null
+        val run = paragraph.runs.singleOrNull() as? PdfTextRun ?: return null
+        if (run.semantics != null || paragraph.minimumLineStyle?.let { it != run.style } == true) return null
+        val metrics = measurer.measure("", run.style)
+        val height = (metrics.naturalAscent + metrics.naturalDescent + metrics.lineGap) * multiple
+        // The empty band still reserves its actual height, without emitting a visible line box.
+        return height.takeIf { it > 0f && it < 1f }
     }
 
     private fun unprintedBandAnchor(paragraph: PdfParagraph, allowNilBorders: Boolean = false): Boolean =

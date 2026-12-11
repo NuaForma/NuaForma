@@ -42,6 +42,12 @@ Unknown numeric-property attributes are reported individually so Playground clea
 
 Playground cleanup writes qualified numeric spellings back as canonical attributes in the returned template and reports the normalization. This keeps the cleaned DOCX reusable through both the DOCX binding and PDF routes. It preserves template instructions, valid review annotations and untouched package-part bytes; it does not replace the template with the metadata-stripped print copy. Orphan EMF package previews rejected by structural source inspection can be removed without treating their binary bytes as XML.
 
+## Compressed empty page bands and column diagnostics
+
+A page band consisting of one undecorated blank paragraph can reserve its measured automatic line height even below one point. Word exports of a blank compressed footer are pixel-identical to controls without that footer on A4 and Letter. The one-point minimum continues to apply to visible text and other line boxes.
+
+An ordinary single-column section can explicitly disable its column separator. Multi-column and custom-width layouts report their specific restriction at the column settings in the source XML.
+
 ## Qualification
 
 The normal full build passes with 1,655 tests and no failures, errors or skips. Libraries and output validation run on Java 17; the server and Playground run on Java 25. The six changes add no public model or dependency.

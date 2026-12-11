@@ -12,10 +12,11 @@ internal object WordAuthoringMetadata {
     private const val W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 
     fun normalize(root: XmlElement, part: String, complexText: Boolean, proofing: MutableMap<XmlElement, Boolean>? = null,
-        failure: ((XmlElement) -> NativeDocxReadException)? = null) {
+        failure: ((XmlElement, String) -> NativeDocxReadException)? = null) {
         var current = root
 
-        fun reject(): Nothing = throw (failure?.invoke(current) ?: NativeDocxReadException("Unsupported Word authoring or compatibility settings", part))
+        fun reject(message: String = "Unsupported Word authoring or compatibility settings"): Nothing =
+            throw (failure?.invoke(current, message) ?: NativeDocxReadException(message, part))
 
         fun XmlElement.value(name: String) = attribute(W, name)
 
@@ -96,10 +97,22 @@ internal object WordAuthoringMetadata {
                     }
                     node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart in setOf("uiPriority", "qFormat", "semiHidden", "unhideWhenUsed", "locked") }
                 }
-                "sectPr" -> for (columns in node.elements().filter { it.name.namespaceURI == W && it.name.localPart == "cols" }) {
-                    if (columns.elements().isNotEmpty() || columns.value("num") !in setOf(null, "1") || columns.value("equalWidth") !in setOf(null, "1", "true") ||
-                        columns.attributes.keys.any { it.namespaceURI != W || it.localPart !in setOf("num", "space", "equalWidth") }) reject()
-                    node.children.remove(columns)
+                "sectPr" -> {
+                    val definitions = node.elements().filter { it.name.localPart == "cols" }
+                    for (columns in definitions) {
+                        current = columns
+                        if (definitions.size != 1 || columns.name.namespaceURI != W ||
+                            columns.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() } ||
+                            columns.attributes.keys.any { it.namespaceURI != W || it.localPart !in setOf("num", "space", "equalWidth", "sep") })
+                            reject("Invalid Word section column settings")
+                        if (columns.value("num")?.toIntOrNull()?.let { it > 1 } == true || columns.elements().size > 1)
+                            reject("Multiple text columns in a Word section are not supported")
+                        if (columns.elements().isNotEmpty() || columns.value("num") !in setOf(null, "1") ||
+                            columns.value("equalWidth") !in setOf(null, "1", "true") ||
+                            columns.value("sep") !in setOf(null, "0", "false", "off"))
+                            reject("Custom Word section column settings are not supported")
+                        node.children.remove(columns)
+                    }
                 }
                 "tblPr" -> node.children.removeAll(tableAccessibility(node) { entry -> current = entry; reject() }.toSet())
                 "p", "hyperlink" -> for (child in node.elements().filter { it.name.namespaceURI == W && it.name.localPart == "proofErr" }) {
