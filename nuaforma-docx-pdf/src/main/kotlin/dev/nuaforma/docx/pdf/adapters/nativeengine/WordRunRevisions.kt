@@ -11,7 +11,8 @@ import javax.xml.namespace.QName
 /** Use the saved final text of simple tracked edits in the request-local print view. */
 internal object WordRunRevisions {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-    private val revisionAttributes = setOf("id", "author", "date").mapTo(hashSetOf()) { QName(word, it) }
+    private val utcDate = QName("http://schemas.microsoft.com/office/word/2023/wordml/word16du", "dateUtc")
+    private val revisionAttributes = setOf("id", "author", "date").mapTo(hashSetOf()) { QName(word, it) } + utcDate
     private val revisionNames = setOf(QName(word, "ins"), QName(word, "del"))
     private val runIds = setOf("rsidR", "rsidRPr", "rsidDel").mapTo(hashSetOf()) { QName(word, it) }
     private val hexadecimalId = Regex("[0-9A-Fa-f]{8}")
@@ -40,7 +41,7 @@ internal object WordRunRevisions {
                 if (!isRevision(revision)) continue
                 val inserted = revision.isWord("ins")
                 val runs = revision.elements()
-                if (runs.isEmpty() || runs.any { !textRun(it, inserted) }) continue
+                if (runs.isEmpty() || runs.any { !textRun(it, inserted) } && (!inserted || !completeLinkField(runs))) continue
                 val index = paragraph.children.indexOf(revision)
                 paragraph.children.removeAt(index)
                 if (inserted) paragraph.children.addAll(index, runs)
@@ -52,7 +53,12 @@ internal object WordRunRevisions {
         if (node.attributes.keys.any { it !in revisionAttributes } || !noDirectText(node) ||
             node.attribute(word, "id")?.toIntOrNull()?.let { it >= 0 } != true ||
             node.attribute(word, "author")?.length !in 1..255) return false
-        val date = node.attribute(word, "date") ?: return true
+        val date = node.attribute(word, "date")
+        val universal = node.attributes[utcDate]
+        return (date == null || isDate(date)) && (universal == null || universal.endsWith('Z') && isDate(universal))
+    }
+
+    private fun isDate(date: String): Boolean {
         if (date.length > 40) return false
         return try {
             DateTimeFormatter.ISO_DATE_TIME.parse(date)
@@ -62,15 +68,34 @@ internal object WordRunRevisions {
         }
     }
 
-    private fun textRun(run: XmlElement, inserted: Boolean): Boolean {
+    private fun runContent(run: XmlElement): List<XmlElement>? {
         if (!run.isWord("r") || !noDirectText(run) || run.attributes.any { (key, value) ->
                 key !in runIds || !hexadecimalId.matches(value)
-            }) return false
+            }) return null
+        val children = run.elements()
+        return if (children.firstOrNull()?.isWord("rPr") == true) children.drop(1) else children
+    }
+
+    private fun textRun(run: XmlElement, inserted: Boolean): Boolean {
+        val text = runContent(run) ?: return false
         val children = run.elements()
         val style = children.firstOrNull()?.takeIf { it.isWord("rPr") }
-        val text = if (style == null) children else children.drop(1)
         if (text.isEmpty() || text.any { !plainText(it, if (inserted) "t" else "delText") }) return false
         return inserted || style == null || simpleDeletedStyle(style)
+    }
+
+    private fun completeLinkField(runs: List<XmlElement>): Boolean {
+        val content = runs.flatMap { runContent(it) ?: return false }
+        val controls = content.withIndex().filter { it.value.isWord("fldChar") }
+        if (controls.map { it.value.attribute(word, "fldCharType") } != listOf("begin", "separate", "end") ||
+            controls.first().index != 0 || controls.last().index != content.lastIndex) return false
+        val separator = controls[1].index
+        val instruction = content.subList(1, separator)
+        if (instruction.any { !plainText(it, "instrText") } ||
+            content.subList(separator + 1, content.lastIndex).any { !plainText(it, "t") }) return false
+        val code = instruction.flatMap { it.children.filterIsInstance<XmlText>() }.joinToString("") { it.text }
+        // The normal field parser still validates every control, switch and cached run after unwrapping.
+        return code.trimStart().takeWhile { !it.isWhitespace() }.uppercase(java.util.Locale.ROOT) in setOf("REF", "HYPERLINK")
     }
 
     private fun simpleDeletedStyle(style: XmlElement): Boolean = style.attributes.isEmpty() && noDirectText(style) &&
