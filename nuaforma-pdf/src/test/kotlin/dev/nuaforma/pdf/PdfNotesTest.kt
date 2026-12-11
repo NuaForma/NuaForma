@@ -201,6 +201,39 @@ class PdfNotesTest {
         assertTrue(words.any { it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true })
     }
 
+    @Test fun `a kept heading can stay with a repeated table header before the first body row moves`() {
+        val note = note("kept-header", PdfNoteKind.FOOTNOTE)
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(p(listOf(PdfTextRun("ROW", style)), 46f, 0f)))), allowSplit = true)
+        val header = PdfTableRow(listOf(PdfTableCell(listOf(p(listOf(PdfTextRun("HEADER", style)), after = 0f)))))
+        val table = PdfTable(listOf(160f), listOf(header, row), repeatedHeaderRows = 1)
+        val pages = keptTablePages(table, note)
+        assertEquals(2, pages.size)
+        assertTrue(pages[0].containsAll(listOf("HEAD", "HEADER", "kept-header")), pages.toString())
+        assertFalse("ROW" in pages[0])
+        assertEquals(listOf("HEADER", "ROW"), pages[1])
+    }
+
+    @Test fun `a kept heading can start a splitting first row without moving the preceding footnote`() {
+        val note = note("kept-fragment", PdfNoteKind.FOOTNOTE)
+        val lines = (1..5).map { p(listOf(PdfTextRun("LINE$it", style)), after = 0f) }
+        val row = PdfTableRow(listOf(PdfTableCell(lines)), allowSplit = true)
+        val pages = keptTablePages(PdfTable(listOf(160f), listOf(row)), note)
+        assertEquals(2, pages.size)
+        assertTrue(pages[0].containsAll(listOf("HEAD", "LINE1", "kept-fragment")), pages.toString())
+        assertTrue("LINE5" in pages[1])
+        assertEquals((1..5).map { "LINE$it" }, pages.flatten().filter { it.startsWith("LINE") })
+    }
+
+    private fun keptTablePages(table: PdfTable, note: PdfNote): List<List<String>> {
+        val owner = p(listOf(PdfTextRun("OWNER", style), PdfNoteCall("owner", note.id, marker)), after = 0f)
+        val filler = p(listOf(PdfTextRun("FILLER", style)), 28f, 0f)
+        val heading = PdfParagraph(listOf(PdfTextRun("HEAD", style)), format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val document = PdfDocument(page.copy(height = 160f), listOf(owner, filler, heading, table), PdfFlow(), notes = listOf(note))
+        return ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.map { placed ->
+            DocumentLayouter.texts(placed.elements).map { it.text.trim() }.filter(String::isNotEmpty).toList()
+        }
+    }
+
     @Test fun `concurrent note plans and source numbers stay private to each render`() {
         val engine = PdfEngine()
         val pool = Executors.newFixedThreadPool(4)

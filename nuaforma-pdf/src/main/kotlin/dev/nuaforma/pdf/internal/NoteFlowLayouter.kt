@@ -85,6 +85,7 @@ internal object NoteFlowLayouter {
         val bodyBlocks = work.mapNotNull { it.block }
         var blockIndex = 0
         var protectedThrough = -1
+        var repeatHeaderBeforeBody = -1
         for (item in work) {
             control.checkActive()
             item.startNotes?.let { policy ->
@@ -132,7 +133,7 @@ internal object NoteFlowLayouter {
                                     val lines = if (index == group.lastIndex) protectedStart(part) else part.lines.size
                                     part.lines.take(lines).forEach { calls += NoteResolver.callIds(it) }
                                 }
-                                is PdfTable -> calls += NoteResolver.callIds(tablePrefix(member, measurer, width))
+                                is PdfTable -> calls += NoteResolver.callIds(tablePrefix(member, measurer, width, group.repeatHeaderBeforeBody))
                                 else -> Unit
                             }
                             if (group.minimum > physicalBottom - page.margins.top + .001f) overflow()
@@ -140,6 +141,7 @@ internal object NoteFlowLayouter {
                             // reserve already applies the paragraph's initial gap.
                             before = 0f
                             protectedThrough = group.lastIndex
+                            if (group.repeatHeaderBeforeBody) repeatHeaderBeforeBody = group.lastIndex
                         }
                     }
                     var consumed = 0
@@ -302,6 +304,13 @@ internal object NoteFlowLayouter {
                             }
                         }
 
+                        if (blockIndex == repeatHeaderBeforeBody) {
+                            // Word can keep the heading with the header even when the first body row moves on.
+                            if (!notes.accept(top + headerHeight + table.closing, emptySet())) overflow()
+                            printHeader()
+                            bodyItems++
+                        }
+
                         var index = block.repeatedHeaderRows
                         var unprotectedThrough = -1
                         while (index < block.rows.size) {
@@ -394,10 +403,14 @@ internal object NoteFlowLayouter {
         else -> minOf(2, p.lines.size)
     }
 
-    private fun tablePrefix(table: PdfTable, measurer: TextMeasurer, width: Float): List<PositionedElement> {
+    private fun tablePrefix(table: PdfTable, measurer: TextMeasurer, width: Float, headerOnly: Boolean): List<PositionedElement> {
         val measured = TableLayouter.measure(table, measurer, width)
         val target = mutableListOf<PositionedElement>()
-        val last = if (table.reserveAnchoredTableSpace) table.rows.lastIndex else measured.keepGroupEnds[table.repeatedHeaderRows]
+        val last = when {
+            headerOnly -> table.repeatedHeaderRows - 1
+            table.reserveAnchoredTableSpace -> table.rows.lastIndex
+            else -> measured.keepGroupEnds[table.repeatedHeaderRows]
+        }
         TableLayouter.slice(measured, 0f, measured.offsets[last + 1], 0f, 0f, target)
         return target
     }

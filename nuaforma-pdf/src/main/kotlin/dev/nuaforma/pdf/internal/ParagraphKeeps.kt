@@ -4,7 +4,7 @@ import dev.nuaforma.pdf.*
 
 /** Per-call bounded lookahead. The final paragraph may continue after its protected start. */
 internal object ParagraphKeeps {
-    data class Group(val minimum: Float, val lastIndex: Int)
+    data class Group(val minimum: Float, val lastIndex: Int, val repeatHeaderBeforeBody: Boolean = false)
 
     fun measure(blocks: List<PdfBlock>, start: Int, paragraph: (Int) -> FlowLayouter.MeasuredParagraph,
                 measurer: TextMeasurer, width: Float, allowSplitTableStart: Boolean = false,
@@ -46,6 +46,11 @@ internal object ParagraphKeeps {
                     if (block.requiresWholeNestedRow()) return Group(full + measured.height, index)
                     val first = block.repeatedHeaderRows
                     val row = block.rows[first]
+                    val flatTextTable = measured.cells.all { cell ->
+                        cell.placement.cell.rowSpan == 1 && cell.placement.cell.blocks.all { it is PdfParagraph }
+                    }
+                    if (!allowSplitTableStart && first == 1 && flatTextTable && measured.consistentBorders)
+                        return Group(full + measured.offsets[first] + measured.closing, index, repeatHeaderBeforeBody = true)
                     val groupEnd = measured.keepGroupEnds[first]
                     if (groupEnd > first) return Group(full + measured.rowsHeight(first, groupEnd) + measured.closing, index)
                     if (row.cells.any { it.rowSpan > 1 }) {
@@ -57,12 +62,16 @@ internal object ParagraphKeeps {
                     val height = if (row.allowSplit) {
                         if (!allowSplitTableStart) {
                             val whole = measured.offsets[first + 1] + measured.closing
-                            val ordinary = first == 0 && measured.cells.none { cell ->
-                                cell.placement.cell.rowSpan > 1 || cell.placement.cell.blocks.any { it !is PdfParagraph }
+                            if (first == 0 && flatTextTable && availableOnCurrentPage != null) {
+                                if (full + whole <= availableOnCurrentPage + .001f) return Group(full + whole, index)
+                                val rowElements = mutableListOf<PositionedElement>()
+                                TableLayouter.slice(measured, 0f, measured.offsets[1], 0f, 0f, rowElements)
+                                if (measured.consistentBorders && TableLayouter.canFragmentRow(measured, first) &&
+                                    NoteResolver.callIds(rowElements).isEmpty()) {
+                                    TableLayouter.firstFragmentHeight(measured, first)?.let { return Group(full + it, index) }
+                                }
                             }
-                            if (!ordinary || availableOnCurrentPage == null || full + whole > availableOnCurrentPage + .001f)
-                                unsupported("Keep-with-next at splitting table rows with notes is not qualified")
-                            return Group(full + whole, index)
+                            unsupported("Keep-with-next at splitting table rows with notes is not qualified")
                         }
                         if (first != 0) unsupported("Keep-with-next at a repeating table header is not qualified")
                         if (measured.cells.any { it.placement.cell.rowSpan > 1 })
