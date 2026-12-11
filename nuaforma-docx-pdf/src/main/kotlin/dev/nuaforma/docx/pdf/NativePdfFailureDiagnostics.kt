@@ -7,7 +7,7 @@ import dev.nuaforma.pdf.PdfRenderException
 /** Closed built-in renderer text; arbitrary validator/exception messages never become source details. */
 internal object NativePdfFailureDiagnostics {
 
-    fun diagnostic(error: PdfRenderException, mode: LoggingMode): Diagnostic {
+    fun diagnostic(error: PdfRenderException, mode: LoggingMode, font: NativePdfFont? = null): Diagnostic {
         val code = when (error.code) {
             PdfFailureCode.CANCELLED -> DiagnosticCodes.CANCELLED
             PdfFailureCode.RESOURCE_LIMIT -> DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED
@@ -24,10 +24,17 @@ internal object NativePdfFailureDiagnostics {
             PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message)
             else -> false
         }
-        val explanation = if (message.length <= 192 && (message in explanations || knownDetail)) message
+        val recognized = message.length <= 192 && (message in explanations || knownDetail)
+        val explanation = if (recognized) message
             else "No recognized renderer explanation is available"
-        return diagnostic.withSourceContext(DocumentSourceContext("${error.code}: $explanation", null, null, ""))
+        val faceDetail = if (recognized && error.code == PdfFailureCode.MISSING_GLYPH && font != null)
+            "; font family: ${safeFontName(font.family)}; variant: ${font.face}" else ""
+        return diagnostic.withSourceContext(DocumentSourceContext("${error.code}: $explanation$faceDetail", null, null, ""))
     }
+
+    fun safeFontName(family: String): String =
+        family.take(128).map { if (it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()) '\uFFFD' else it }.joinToString("") +
+            if (family.length > 128) "\u2026" else ""
 
     private val tableFragment = Regex("Conflicting borders in fragmented rows are not qualified; " +
         "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")

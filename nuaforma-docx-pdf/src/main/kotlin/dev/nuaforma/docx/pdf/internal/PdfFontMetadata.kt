@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets
 
 /** Bounded SFNT metadata only; native outline parsing belongs to the shared PDF engine. */
 internal class PdfFontMetadata(val families: Set<String>, val face: String, val permissions: Int, val version: Int,
-    val postScriptNames: Set<String>) {
+    val postScriptNames: Set<String>, val fullNames: Set<String>) {
 
     fun requirePrintEmbedding() {
         val usage = permissions and 15
@@ -57,7 +57,8 @@ internal class PdfFontMetadata(val families: Set<String>, val face: String, val 
             val (name, size) = tables["name"] ?: invalid(RejectionReason.FONT_NEEDS_A_NAME_TABLE)
             val names = bytes.copyOfRange(name, name + size)
             return PdfFontMetadata(OpenTypeFontNames.families(names), face, permissions, version,
-                if (face == "regular") OpenTypeFontNames.postScriptNames(names) else emptySet())
+                if (face == "regular") OpenTypeFontNames.postScriptNames(names) else emptySet(),
+                OpenTypeFontNames.fullNames(names))
         }
 
         private fun invalid(reason: RejectionReason): Nothing = PdfFailure.fail(DiagnosticCodes.INVALID_REQUEST, reason)

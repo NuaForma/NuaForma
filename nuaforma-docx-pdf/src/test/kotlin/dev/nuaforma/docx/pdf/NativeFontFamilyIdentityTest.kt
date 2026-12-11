@@ -107,6 +107,33 @@ class NativeFontFamilyIdentityTest {
     }
 
     @Test
+    fun `an explicit full name resolves only the requested bold face`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val name = "Liberation Sans Bold"
+        val source = PdfFixture.unzip(template("Liberation Sans")).mapValues { (part, bytes) ->
+            if (part == "word/document.xml") bytes.decodeToString().replace("<w:b/>",
+                """<w:rFonts w:ascii="$name" w:hAnsi="$name"/><w:b/>""").toByteArray() else bytes
+        }
+        Loader.loadPDF(support.generate(template("Liberation Sans"), "standard")).use { direct ->
+            Loader.loadPDF(support.generate(PdfFixture.zip(source), "standard")).use { alias ->
+                assertEquals(1, alias.numberOfPages)
+                assertImagesMatch(PDFRenderer(direct).renderImageWithDPI(0, 96f), PDFRenderer(alias).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
+        val wrongFace = source.mapValues { (part, bytes) ->
+            if (part == "word/document.xml") bytes.decodeToString().replace("<w:b/>", "<w:i/>").toByteArray() else bytes
+        }
+        val missing = assertThrows(GenerationException::class.java) {
+            support.generate(PdfFixture.zip(wrongFace), "standard")
+        }
+        assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE, missing.diagnostics.single().rejectionReason)
+    }
+
+    @Test
     fun `explicit Word alternate selection uses available faces and reports the chosen family in development`() {
         val support = NativeWordFeatureSupport(temporary)
         val events = mutableListOf<GenerationLogEvent>()

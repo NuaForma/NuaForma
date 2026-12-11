@@ -26,7 +26,8 @@ class NativeRenderFailureTest {
         val cases = listOf(
             Triple(source("Visible text", "<w:pPr><w:ind w:left=\"12000\"/></w:pPr>"), PdfFailureCode.CONTENT_OVERFLOW,
                 "Paragraph indentation exceeds the physical page"),
-            Triple(source("Visible text \uE000"), PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text"))
+            Triple(source("Visible text \uE000"), PdfFailureCode.MISSING_GLYPH,
+                "The supplied font cannot encode requested text; font family: Liberation Sans; variant: regular"))
         for ((bytes, failure, explanation) in cases) for (profile in listOf("standard", "pdfa-3b")) for (mode in LoggingMode.entries) {
             val output = ByteArrayOutputStream()
             val events = mutableListOf<GenerationLogEvent>()

@@ -5,7 +5,11 @@ import java.util.ArrayList
 
 enum class PdfFailureCode { INVALID_RESOURCE, UNSUPPORTED_TEXT, FONT_UNAVAILABLE, FONT_EMBEDDING_FORBIDDEN, MISSING_GLYPH, CONTENT_OVERFLOW, RESOURCE_LIMIT, CANCELLED, UNSUPPORTED_OUTPUT, VALIDATION_UNAVAILABLE, VALIDATION_FAILED }
 
-class PdfRenderException(val code: PdfFailureCode, message: String) : RuntimeException(message)
+class PdfRenderException @JvmOverloads constructor(
+    val code: PdfFailureCode, message: String,
+    /** Caller-supplied font identifier, when the failure can be traced to a particular face. */
+    val fontId: String? = null,
+) : RuntimeException(message)
 
 /** Source-only PDF writer. Archival delivery requires an independent exact-byte validator. */
 class PdfEngine @JvmOverloads constructor(private val validator: PdfConformanceValidator? = null) {

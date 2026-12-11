@@ -1102,7 +1102,7 @@ internal object PageLayouter {
             val point = text.singleOrNull()?.code
             if (error.code != PdfFailureCode.MISSING_GLYPH || point == null || point !in 0xE000..0xF8FF) throw error
             val hex = point.toString(16).uppercase(java.util.Locale.ROOT)
-            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode list marker U+$hex")
+            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode list marker U+$hex", label.style.fontId)
         }
     }
 

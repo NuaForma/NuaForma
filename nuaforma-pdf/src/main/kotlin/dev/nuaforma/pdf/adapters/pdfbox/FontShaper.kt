@@ -121,9 +121,9 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
 
     private fun trueType(id: String) = (font(id).descendantFont as PDCIDFontType2).trueTypeFont
 
-    private fun glyphId(font: PDType0Font, text: String): Int {
+    private fun glyphId(font: PDType0Font, fontId: String, text: String): Int {
         val code = try { font.encode(text) } catch (_: IllegalArgumentException) {
-            fail(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text")
+            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text", fontId)
         }
         if (code.size != 2) fail(PdfFailureCode.INVALID_RESOURCE, "Unsupported shaped font encoding")
         return ((code[0].toInt() and 255) shl 8) or (code[1].toInt() and 255)
@@ -141,7 +141,7 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
         val glyphs = text.codePoints().toArray().map { point ->
             control.checkActive()
             val logical = Character.toString(point)
-            val gid = glyphId(font, Character.toString(printed.nextInt()))
+            val gid = glyphId(font, style.fontId, Character.toString(printed.nextInt()))
             previous?.let { x += (kern?.getKerning(it, gid) ?: 0) * scale }
             Glyph(gid, x, 0f, logical).also { x += ttf.getAdvanceWidth(gid) * scale; previous = gid }
         }
@@ -169,7 +169,8 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
         val glyphs = indices.mapIndexed { index, start ->
             control.checkActive()
             val gid = vector.getGlyphCode(index)
-            if (gid == face.missingGlyphCode) fail(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot shape requested text")
+            if (gid == face.missingGlyphCode)
+                throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot shape requested text", style.fontId)
             previous?.let { adjustment += (kern?.getKerning(it, gid) ?: 0) * style.size / ttf.unitsPerEm }
             previous = gid
             val position = vector.getGlyphPosition(index)

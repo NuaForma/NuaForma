@@ -83,6 +83,7 @@ class PdfEngineTest {
         val error = assertThrows(PdfRenderException::class.java) { PdfEngine().render(document, FoundationLetter.fonts()) }
         assertEquals(PdfFailureCode.MISSING_GLYPH, error.code)
         assertEquals("The supplied font cannot encode list marker U+F0FF", error.message)
+        assertEquals(style.fontId, error.fontId)
     }
 
     @Test fun `embedding restrictions malformed resources and pixel budgets fail explicitly`() {

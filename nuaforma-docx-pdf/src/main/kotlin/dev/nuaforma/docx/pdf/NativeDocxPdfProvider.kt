@@ -187,6 +187,7 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
         if (assessment.status != AssessmentStatus.SUPPORTED) throw GenerationException(assessment.diagnostics)
         if (request.requirements.output.format == DocumentFormat.DOCX) return docx.generate(request, output, context)
         if (!configuration.admission.tryAcquire()) fail(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, RejectionReason.NATIVE_PDF_CAPACITY_EXHAUSTED)
+        val usedFonts = linkedMapOf<Pair<String, String>, NativePdfFont>()
         try {
             val options = PdfOptions.read(request.requirements.output.options)
             val fonts = suppliedFonts(request, context)
@@ -195,6 +196,11 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
             val postScriptFamilies by lazy {
                 availableFonts.asSequence().filter { it.key.second == "regular" }.flatMap { (key, font) ->
                     font.postScriptNames.asSequence().map { name -> name.lowercase(Locale.ROOT) to key.first }
+                }.groupBy({ it.first }, { it.second }).mapValues { (_, matches) -> matches.distinct().singleOrNull() }
+            }
+            val exactFaceNames by lazy {
+                availableFonts.values.flatMap { font ->
+                    font.fullNames.map { name -> (name.lowercase(Locale.ROOT) to font.face) to font }
                 }.groupBy({ it.first }, { it.second }).mapValues { (_, matches) -> matches.distinct().singleOrNull() }
             }
 
@@ -211,6 +217,8 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                     ?: if (bold) availableFonts[key to if (italic) "italic" else "regular"] else null
                 localFace(name)?.let { return it }
                 if (name !in registeredFamilies) {
+                    // A stored face name must identify a real font of the requested weight and slope.
+                    exactFaceNames[requestedName to face]?.let { return it }
                     val alternate = fontAlternates[requestedName]?.lowercase(Locale.ROOT)?.let(::localFace)
                     if (alternate != null) {
                         if (reportedAlternates.add(requestedName to face)) {
@@ -224,7 +232,6 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                 missingFont(context, family, face)
             }
 
-            val usedFonts = linkedMapOf<Pair<String, String>, NativePdfFont>()
             val filled = BoundedBuffer(minOf(8_388_608L, context.limits.maxExpandedBytes), context, NativeConversionBudget.PREPARED_PACKAGE)
             val source = printSource(request, context)
             onSourcePrepared?.invoke(source)
@@ -309,7 +316,10 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
         } catch (error: GenerationException) { throw error }
         catch (error: PdfRenderException) {
             context.checkActive()
-            throw GenerationException(listOf(NativePdfFailureDiagnostics.diagnostic(error, context.logging.mode)), error)
+            val font = error.fontId?.let { fontId ->
+                usedFonts.values.withIndex().firstOrNull { (index, _) -> "font$index" == fontId }?.value
+            }
+            throw GenerationException(listOf(NativePdfFailureDiagnostics.diagnostic(error, context.logging.mode, font)), error)
         } catch (error: NativeDocxReadException) {
             throw GenerationException(listOf(Diagnostic(DiagnosticCodes.UNSUPPORTED_INPUT,
                 RejectionReason.NATIVE_DOCX_PROFILE_UNSUPPORTED, location = error.location, part = error.part.takeIf { it != "package" })
@@ -383,8 +393,7 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
 private fun missingFont(context: GenerationContext, family: String, face: String): Nothing {
     val diagnostic = Diagnostic(DiagnosticCodes.INVALID_REQUEST, RejectionReason.USED_FONT_FACE_UNAVAILABLE)
     val detailed = if (context.logging.mode == LoggingMode.DEVELOPMENT) {
-        val name = family.take(128).map { if (it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()) '\uFFFD' else it }.joinToString("") +
-            if (family.length > 128) "\u2026" else ""
+        val name = NativePdfFailureDiagnostics.safeFontName(family)
         diagnostic.withSourceContext(DocumentSourceContext("Missing font family: $name; variant: $face", null, null, ""))
     } else diagnostic
     throw GenerationException(listOf(detailed))

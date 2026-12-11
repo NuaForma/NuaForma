@@ -78,7 +78,7 @@ internal object PdfBoxWriter {
                         font.getStringWidth(input) * style.size / 1000f * style.horizontalScale + text.codePointCount(0, text.length) * style.characterSpacing
                     }
                 } catch (_: IllegalArgumentException) {
-                    fail(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text")
+                    throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text", style.fontId)
                 }
                 val box = font.fontDescriptor.fontBoundingBox
                 val metricSize = style.lineMetricSize ?: style.size

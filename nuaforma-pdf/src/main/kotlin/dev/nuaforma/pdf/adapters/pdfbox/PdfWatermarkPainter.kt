@@ -33,7 +33,9 @@ internal class PdfWatermarkPainter(private val watermark: PdfWatermark, private 
         visualText = if (hebrew) BidiLine.visualRuns(Bidi(watermark.text, Bidi.DIRECTION_RIGHT_TO_LEFT),
             listOf(LogicalTextSlice(watermark.text, PdfTextStyle(watermark.fontId, 1f), 0))).joinToString("") { it.text } else watermark.text
         textWidth = try { font.getStringWidth(visualText) / 1000f }
-        catch (_: IllegalArgumentException) { throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied watermark font cannot encode the text") }
+        catch (_: IllegalArgumentException) {
+            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied watermark font cannot encode the text", watermark.fontId)
+        }
         textHeight = (font.fontDescriptor.ascent - font.fontDescriptor.descent) / 1000f
         textCenter = (font.fontDescriptor.ascent + font.fontDescriptor.descent) / 2000f
         if (!textWidth.isFinite() || textWidth <= 0 || !textHeight.isFinite() || textHeight <= 0)

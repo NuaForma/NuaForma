@@ -134,4 +134,15 @@ class OpenTypeFontNamesTest {
         assertThrows(UnsupportedOperationException::class.java) { (names as MutableSet<String>).add("Unregistered") }
         assertEquals(emptySet<String>(), OpenTypeFontNames.postScriptNames(table(Name(1, "Example Face"))))
     }
+
+    @Test
+    fun `full face names keep localized spellings separate from families and PostScript identifiers`() {
+        val input = table(Name(1, "Example Face"), Name(4, "Example Face Bold"),
+            Name(4, "Example Face Fett", language = 1031), Name(4, "Ignored", platform = 1),
+            Name(6, "ExampleFace-Bold"))
+        assertEquals(setOf("Example Face"), OpenTypeFontNames.families(input))
+        val names = OpenTypeFontNames.fullNames(input)
+        assertEquals(setOf("Example Face Bold", "Example Face Fett"), names)
+        assertThrows(UnsupportedOperationException::class.java) { (names as MutableSet<String>).add("Unregistered") }
+    }
 }

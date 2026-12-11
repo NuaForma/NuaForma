@@ -52,6 +52,16 @@ object OpenTypeFontNames {
         return Collections.unmodifiableSet(names)
     }
 
+    /** Return the full face names for callers that also check the requested weight and slope. */
+    @JvmStatic
+    fun fullNames(nameTable: ByteArray): Set<String> {
+        val names = linkedSetOf<String>()
+        forEachUnicodeName(nameTable, setOf(4)) { _, _, value ->
+            if (value != null) names += value
+        }
+        return Collections.unmodifiableSet(names)
+    }
+
     private fun forEachUnicodeName(
         nameTable: ByteArray, ids: Set<Int>, read: (Int, NamingKey, String?) -> Unit,
     ) {
