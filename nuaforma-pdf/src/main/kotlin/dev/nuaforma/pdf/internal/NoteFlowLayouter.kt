@@ -13,6 +13,7 @@ internal object NoteFlowLayouter {
         val width = page.width - page.margins.left - page.margins.right
         val physicalBottom = page.height - page.margins.bottom
         val notes = FootnoteFlow(document, measurer, control)
+        val leadingFullWidthFrames = document.blocks.takeWhile { it is PdfTextBox && it.wrap == PdfBoxWrap.TOP_BOTTOM }.size
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         var top = page.margins.top
         var after = 0f
@@ -198,8 +199,25 @@ internal object NoteFlowLayouter {
                 }
                 is PdfTextBox -> {
                     if (block.anchorParagraphId != null) unsupported("Owned text frames with notes are not qualified")
-                    if (block.wrap != PdfBoxWrap.NONE) unsupported("Wrapped frames with notes are not qualified")
+                    val leadingFrame = blockIndex < leadingFullWidthFrames && block.anchor == PdfBoxAnchor.PAGE &&
+                        block.inlineParagraph == null && block.autoFit == null && block.pageAlignment == null && block.rotation == 0f
+                    if (block.wrap != PdfBoxWrap.NONE && !leadingFrame) unsupported("Wrapped frames with notes are not qualified")
                     val placed = BoxLayouter.layout(block, page, top, measurer)
+                    if (leadingFrame) {
+                        val padding = block.wrapPadding
+                        val exclusionStart = placed.top - padding.top
+                        val previousFrame = pages.last().lastOrNull() as? PositionedBox
+                        if (placed.x - padding.left > page.margins.left + .001f ||
+                            placed.x + block.width + padding.right < page.width - page.margins.right - .001f ||
+                            exclusionStart > top + .001f ||
+                            previousFrame?.let { placed.top < it.top + maxOf(it.box.height, it.contentHeight) - .001f } == true)
+                            unsupported("Wrapped frames with notes are not qualified")
+                        val end = placed.top + maxOf(block.height, placed.contentHeight) + padding.bottom
+                        if (end > notes.bodyBottom + .001f) overflow()
+                        top = maxOf(top, end)
+                        after = 0f
+                        bodyItems++
+                    }
                     if (block.rotation != 0f && document.notes.any { it.kind == PdfNoteKind.FOOTNOTE } &&
                         placed.x + block.width > page.margins.left && placed.x < page.width - page.margins.right)
                         unsupported("Rotated frames inside the note text area are not qualified")

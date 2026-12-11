@@ -43,4 +43,30 @@ class PdfFrameWithFootnoteTest {
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
         assertEquals("Floating text frame overlaps the reserved footnote area", failure.message)
     }
+
+    @Test
+    fun `one or two fixed full width leading frames leave room for their following note call`() {
+        val source = document(100f)
+        val owning = source.blocks.last()
+        fun frame(top: Float, width: Float = 280f) = PdfTextBox(20f, top, width, 28f,
+            listOf(paragraph(PdfTextRun("Wrapped frame", style))), PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.TOP_BOTTOM)
+        fun layOut(vararg frames: PdfTextBox) = ReferenceLayouter.layout(
+            PdfDocument(page, frames.toList() + owning, PdfFlow(), notes = source.notes), measure, PdfRenderControl())
+
+        for (count in 1..2) {
+            val frames = List(count) { frame(20f + it * 28f) }
+            val layout = layOut(*frames.toTypedArray()).pages.single()
+            val boxes = layout.elements.filterIsInstance<PositionedBox>()
+            assertEquals(frames.map { it.top }, boxes.map { it.top })
+            val runs = DocumentLayouter.texts(layout.elements)
+            val call = runs.single { it.span?.id == "call" }
+            assertTrue(call.baseline > boxes.last().top + boxes.last().box.height)
+            assertTrue(runs.filter { it.baseline > call.baseline }.joinToString("") { it.text }.contains("note value"))
+        }
+
+        for (frames in listOf(arrayOf(frame(20f, 260f)), arrayOf(frame(32f)), arrayOf(frame(20f), frame(40f)))) {
+            val error = assertThrows(PdfRenderException::class.java) { layOut(*frames) }
+            assertEquals("Wrapped frames with notes are not qualified", error.message)
+        }
+    }
 }

@@ -41,6 +41,8 @@ A leading, unrotated fixed text frame centered on the Word text margins can rese
 
 A blank paragraph hosting a leading margin frame can retain its direct or style-inherited outline level. The outline level does not make the paragraph visible or end the leading frame group. Word and native PDF/A-3b exports matched their corresponding no-outline controls pixel for pixel in both cases.
 
+A fixed leading frame that excludes the full body width can precede text with footnotes. Consecutive frames can reserve space as long as their visible areas do not overlap and their combined exclusion fits above the note area. On A4 and Letter, adding a footnote preserved the measured frame and body marker positions in both Word and the native PDF/A-3b export, with one and two leading frames.
+
 ## Independent Word comparison
 
 Real references use Microsoft Word `ExportAsFixedFormat`, version 16.0, build 16.0.20527. The source copies and exporter provenance are retained locally under `build/203-qualification`. Engine test artifacts are written under the adapter's `build/word-floating-bands`. The source OPC entry bytes must match the Word reference inputs; ZIP timestamps are not document content.
