@@ -13,6 +13,7 @@ internal object WordPageNumberControls {
     private val hiddenBookmark = Regex("_[A-Za-z][A-Za-z0-9_]{0,38}")
     private val flags = setOf(null, "0", "1", "false", "true", "off", "on")
     private val hexColor = Regex("[0-9A-Fa-f]{6}")
+    private val hexByte = Regex("[0-9A-Fa-f]{2}")
     private val language = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,6}")
     private val themeColors = setOf("dark1", "light1", "dark2", "light2", "accent1", "accent2", "accent3",
         "accent4", "accent5", "accent6", "hyperlink", "followedHyperlink", "background1", "text1", "background2", "text2")
@@ -140,7 +141,7 @@ internal object WordPageNumberControls {
 
     private fun runMetadata(node: XmlElement, endMarker: Boolean = false) {
         val insertionProperties = setOf("rFonts", "rStyle", "sz", "szCs", "noProof", "lang")
-        children(node, insertionProperties + if (endMarker) setOf("color", "b") else setOf("color"))
+        children(node, insertionProperties + if (endMarker) setOf("color", "b", "spacing") else setOf("color"))
         for (property in node.elements()) when (property.name.localPart) {
             "rFonts" -> {
                 leaf(property, if (endMarker) setOf("ascii", "hAnsi", "eastAsiaTheme", "cstheme") else setOf("ascii", "hAnsi", "cstheme"))
@@ -156,10 +157,13 @@ internal object WordPageNumberControls {
                     throw Unqualified()
             }
             "color" -> {
-                leaf(property, setOf("val", "themeColor"))
+                leaf(property, if (endMarker) setOf("val", "themeColor", "themeTint", "themeShade") else setOf("val", "themeColor"))
                 val color = property.attribute(WORD, "val").orEmpty()
                 val theme = property.attribute(WORD, "themeColor")
                 if (endMarker) {
+                    val transforms = listOfNotNull(property.attribute(WORD, "themeTint"), property.attribute(WORD, "themeShade"))
+                    if (transforms.size > 1 || transforms.any { !hexByte.matches(it) } || transforms.isNotEmpty() && theme == null)
+                        throw Unqualified()
                     if (color != "auto" && !hexColor.matches(color) || theme != null && theme !in themeColors)
                         throw Unqualified()
                 } else if (!hexColor.matches(color) || theme != null) throw Unqualified()
@@ -171,6 +175,10 @@ internal object WordPageNumberControls {
             "noProof", "b" -> {
                 leaf(property, setOf("val"))
                 if (property.attribute(WORD, "val") !in flags) throw Unqualified()
+            }
+            "spacing" -> {
+                leaf(property, setOf("val"))
+                if (property.attribute(WORD, "val")?.toIntOrNull() !in -200..200) throw Unqualified()
             }
             "rStyle" -> {
                 leaf(property, setOf("val"))

@@ -8,11 +8,11 @@ Splitting retains each source run's font, size, color, decorations, navigation, 
 
 ## Bounds and diagnostics
 
-Oversized words support unshaped text and a bounded kerning case. A single run of up to 64 characters can use pair or OpenType kerning with ligatures disabled, for Latin letters, ASCII digits, hyphens and parentheses. The renderer measures each potential line fragment separately so kerning only applies between characters on the same line. Other oversized words requiring font shaping or bidi handling still produce an explicit diagnostic. Inline objects remain indivisible.
+Oversized words support unshaped text and bounded shaping. A single run of up to 64 characters can use pair or OpenType kerning and standard ligatures for Latin letters, ASCII digits, hyphens and parentheses. The renderer shapes each potential line fragment separately so kerning pairs and ligatures stay within their line. Other oversized words requiring font shaping or bidi handling still produce an explicit diagnostic. Inline objects remain indivisible.
 
 A cluster that cannot fit raises measured `CONTENT_OVERFLOW`, for example `Word cluster width exceeds line width; required=6.67 pt; available=1.5 pt`. The development diagnostic retains that closed engine explanation; production retains the existing disclosure policy. Physical page bounds, existing text/page/resource budgets, cancellation and independent PDF validation remain enforced.
 
-Unshaped cluster measurement and final fragment assembly are linear in source text length. Measurements of kerned fragments are bounded by the 64-character limit. The bounded model's existing 100,000-character limit remains unchanged.
+Unshaped cluster measurement and final fragment assembly are linear in source text length. Measurements of shaped fragments are bounded by the 64-character limit. The bounded model's existing 100,000-character limit remains unchanged.
 
 ## Qualification
 

@@ -50,6 +50,37 @@ class WordPageNumberControlsTest {
     }
 
     @Test
+    fun `page gallery end marker paint and tracking leave the saved field intact`() {
+        val paragraph = "<w:p>$field</w:p>"
+        val control = gallery(paragraph, "Page Numbers (Bottom of Page)")
+        val shade = """<w:color w:val="808080" w:themeColor="background1" w:themeShade="80"/>"""
+        val spacing = """<w:spacing w:val="60"/>"""
+
+        fun endProperties(properties: String): String = control.replace("<w:sdtEndPr>$metadata</w:sdtEndPr>",
+            "<w:sdtEndPr><w:rPr>$properties</w:rPr></w:sdtEndPr>")
+
+        for (transform in listOf(shade, shade.replace("themeShade", "themeTint"))) {
+            val footer = story(endProperties(transform + spacing), "ftr")
+            assertTrue(WordPageNumberControls.normalizeSource(footer))
+            assertArrayEquals(xml.write(story(paragraph, "ftr")), xml.write(footer))
+        }
+
+        val invalid = listOf(
+            endProperties(shade.replace("themeShade=\"80\"", "themeShade=\"XX\"")),
+            endProperties(shade.replace(" w:themeColor=\"background1\"", "")),
+            endProperties(shade.replace("themeShade=\"80\"", "themeShade=\"80\" w:themeTint=\"50\"")),
+            endProperties(spacing.replace("60", "201")),
+            control.replace("<w:sdtPr>$metadata", "<w:sdtPr><w:rPr>$spacing</w:rPr>"),
+        )
+        for (source in invalid) {
+            val footer = story(source, "ftr")
+            val before = xml.write(footer)
+            assertFalse(WordPageNumberControls.normalizeSource(footer))
+            assertArrayEquals(before, xml.write(footer))
+        }
+    }
+
+    @Test
     fun `unqualified control structures and editing properties are left intact for source diagnostics`() {
         val control = gallery("<w:p>$field</w:p>")
         val invalid = listOf(

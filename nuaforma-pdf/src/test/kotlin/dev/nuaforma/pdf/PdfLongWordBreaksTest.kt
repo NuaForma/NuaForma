@@ -161,10 +161,10 @@ class PdfLongWordBreaksTest {
     }
 
     @Test
-    fun `ligatures and unbounded kerned words still reject explicitly`() {
+    fun `unqualified scripts and unbounded shaped words still reject explicitly`() {
         val shaped = style.withFontFeatures(PdfFontFeatures(kerning = PdfKerning.OPENTYPE, standardLigatures = true))
         val error = assertThrows(PdfRenderException::class.java) {
-            lines(paragraph(PdfTextRun("ABCDEFG", shaped)).withLongWordBreaking(true))
+            lines(paragraph(PdfTextRun("АБВГДЕЁ", shaped)).withLongWordBreaking(true))
         }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
         assertTrue(error.message!!.contains("font shaping"))

@@ -89,6 +89,12 @@ The PDF adapter retains the stored paragraph, actual page fields and
 their printed formatting. Unfamiliar galleries, data bindings and
 malformed control properties retain source diagnostics.
 
+The saved end marker of a page-number control can also carry a theme tint
+or shade and character spacing. These properties can be consumed with the
+wrapper when their XML is valid. The stored page fields and their run
+formatting still determine the printed appearance. Word exports with and
+without the end-marker properties match on A4 and Letter.
+
 ## Physical page frames
 
 A Word section can draw a solid frame in front of the page content.

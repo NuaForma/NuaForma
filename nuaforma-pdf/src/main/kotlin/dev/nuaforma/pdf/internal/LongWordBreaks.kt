@@ -1,7 +1,6 @@
 package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.PdfFailureCode
-import dev.nuaforma.pdf.PdfKerning
 import dev.nuaforma.pdf.PdfRenderException
 import dev.nuaforma.pdf.PdfTextStyle
 import java.util.regex.Pattern
@@ -11,7 +10,7 @@ internal data class TextRunSlice(val run: Int, val from: Int, val until: Int, va
 /** Splits an oversized word without changing its source runs or grapheme clusters. */
 internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer, fillerRange: IntRange? = null) {
     private val clusters: List<List<TextRunSlice>>
-    private val kerned = runs.any { it.second.fontFeatures.active }
+    private val shaped = runs.any { it.second.fontFeatures.active }
     private var cursor = 0
 
     val maximumUnbreakableWidth: Float
@@ -24,7 +23,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
 
     init {
         require(runs.isNotEmpty() && runs.all { it.first.isNotEmpty() })
-        if (kerned && (runs.size != 1 || fillerRange != null || !supportsKernedWord(runs.single())))
+        if (shaped && (runs.size != 1 || fillerRange != null || !supportsShapedWord(runs.single())))
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with font shaping is not qualified")
         val text = runs.joinToString("") { it.first }
         val matcher = graphemes.matcher(text)
@@ -66,7 +65,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
     }
 
     fun next(available: Float, atLeastOne: Boolean = false): List<TextRunSlice> {
-        if (kerned) return nextKerned(available, atLeastOne)
+        if (shaped) return nextShaped(available, atLeastOne)
         val start = cursor
         var width = 0.0
         while (cursor < clusters.size) {
@@ -94,7 +93,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         return result.map { slice(it.run, it.from, it.until) }
     }
 
-    private fun nextKerned(available: Float, atLeastOne: Boolean): List<TextRunSlice> {
+    private fun nextShaped(available: Float, atLeastOne: Boolean): List<TextRunSlice> {
         val first = clusters[cursor].single()
         if (!atLeastOne && first.metrics.width > available + .001f)
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
@@ -103,7 +102,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         cursor++
         while (cursor < clusters.size) {
             PageLayouter.checkCancellation()
-            // Measure the actual substring so kerning at the line boundary disappears.
+            // Shape the actual fragment so no kerning pair or ligature crosses the line boundary.
             val candidate = slice(0, first.from, clusters[cursor].single().until)
             if (candidate.metrics.width > available + .001f) break
             accepted = candidate
@@ -112,10 +111,9 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         return listOf(accepted)
     }
 
-    private fun supportsKernedWord(run: Pair<String, PdfTextStyle>): Boolean {
+    private fun supportsShapedWord(run: Pair<String, PdfTextStyle>): Boolean {
         val (text, style) = run
-        val features = style.fontFeatures
-        return features.kerning != PdfKerning.NONE && !features.standardLigatures && text.length <= 64 &&
+        return style.fontFeatures.active && text.length <= 64 &&
             text.all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN || it in '0'..'9' || it in "()-" }
     }
 
