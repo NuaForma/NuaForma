@@ -63,15 +63,17 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
-    fun `empty overrides inherit and full modern overrides retain formatting and explicit start precedence`() {
+    fun `empty overrides inherit and Word uses the start stored with a full replacement level`() {
         val p = body(paragraph())
         val empty = NativeDocxNumbering(root(override = "<w:lvlOverride w:ilvl=\"0\"/>"), p) { emptyList() }
         assertEquals("1.", empty.entry(p.elements().single())!!.value.text)
         val custom = level(0, pattern = "[%1]", extra = "<w:pPr><w:ind w:left=\"720\"/></w:pPr>")
         val override = "<w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"5\"/>$custom</w:lvlOverride>"
         val changed = NativeDocxNumbering(root(override = override), p) { emptyList() }.entry(p.elements().single())!!
-        assertEquals("[5]", changed.value.text)
+        assertEquals("[1]", changed.value.text)
         assertEquals("720", changed.level.elements().single { it.name.localPart == "pPr" }.elements().single().attribute(word, "left"))
+        val noFullStart = override.replace("""<w:start w:val="1"/>""", "")
+        assertEquals("[5]", NativeDocxNumbering(root(override = noFullStart), p) { emptyList() }.entry(p.elements().single())!!.value.text)
         assertThrows(IllegalArgumentException::class.java) { NativeDocxNumbering(root(override = override.replace("<w:lvl w:ilvl=\"0\"", "<w:lvl w:ilvl=\"1\"")), p) { emptyList() } }
     }
 
@@ -223,6 +225,29 @@ class NativeNumberingCompatibilityTest {
             assertThrows(IllegalArgumentException::class.java) {
                 NativeDocxNumbering(root(invalid + instance), plain, isNumberingStyle = styles) { emptyList() }
             }
+        }
+    }
+
+    @Test
+    fun `numbering style links preserve base geometry and the referring instance overrides and counters`() {
+        val abstract = """<w:abstractNum w:abstractNumId="9"><w:numStyleLink w:val="NumberingStyle"/></w:abstractNum>"""
+        val override = """<w:lvlOverride w:ilvl="1"><w:startOverride w:val="7"/>${level(1, pattern = "[%2]")}</w:lvlOverride>"""
+        val referring = """<w:num w:numId="9"><w:abstractNumId w:val="9"/>$override</w:num>"""
+        val base = level(0, extra = """<w:pPr><w:ind w:left="360"/></w:pPr>""") + level(1, pattern = "%1.%2.")
+        val document = body(paragraph(9) + paragraph(1) + paragraph(9, 1) + paragraph(9, 1) + paragraph(1, 1))
+        fun resolve(numbering: XmlElement, target: String = "1") = NativeDocxNumbering(numbering, document,
+            isNumberingStyle = { it == "NumberingStyle" }, styleNumberingInstance = { target }) { emptyList() }
+
+        val applied = resolve(root(extra = abstract + referring, first = base))
+        val entries = document.elements().map { requireNotNull(applied.entry(it)) }
+        assertEquals(listOf("1.", "1.", "[1]", "[2]", "1.1."), entries.map { it.value.text })
+        assertEquals("360", entries.first().level.elements().single { it.name.localPart == "pPr" }
+            .elements().single().attribute(word, "left"))
+        for (invalidTarget in listOf("0", "9", "15")) {
+            assertThrows(IllegalArgumentException::class.java) { resolve(root(extra = abstract + referring, first = base), invalidTarget) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            resolve(root(extra = abstract + referring, first = base, override = """<w:lvlOverride w:ilvl="0"/>"""))
         }
     }
 

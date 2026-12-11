@@ -12,6 +12,7 @@ internal class NativeDocxNumbering(
     body: XmlElement,
     private val focus: (XmlElement) -> Unit = {},
     private val isNumberingStyle: (String) -> Boolean = { false },
+    private val styleNumberingInstance: (String) -> String? = { null },
     capturePositions: Boolean = false,
     styles: (XmlElement) -> List<XmlElement>,
 ) {
@@ -212,27 +213,53 @@ internal class NativeDocxNumbering(
             require(abstracts.put(id(abstract.value("abstractNumId")), AbstractList(levels, restart, styleLink)) == null) { "Duplicate abstract numbering" }
         }
         val result = linkedMapOf<String, Instance>()
+        val sourceInstances = nums.groupBy { instance ->
+            focus(instance)
+            id(instance.value("numId"))
+        }
         for (num in nums) {
             attrs(num, setOf("numId")); children(num, setOf("abstractNumId", "lvlOverride"))
             val identifier = id(num.value("numId")); require(identifier != "0") { "Reserved numbering instance" }
             val reference = requireNotNull(num.one("abstractNumId")); attrs(reference, setOf("val"))
             val abstractId = id(reference.value("val"))
             val definition = requireNotNull(abstracts[abstractId]) { "Unknown abstract numbering" }
-            val levels = definition.levels.toMutableList()
+            val linkedDefinition = definition.styleLink?.let { link ->
+                focus(link)
+                requireNotNull(link.value("val")).let(styleNumberingInstance)?.let { targetId ->
+                    val target = sourceInstances[id(targetId)]?.singleOrNull()
+                    require(target != null && target.elements().none { it.name.localPart == "lvlOverride" }) {
+                        "Numbering style links require one unoverridden target instance"
+                    }
+                    val targetDefinition = target.one("abstractNumId")?.let { abstracts[id(it.value("val"))] }
+                    require(targetDefinition != null && targetDefinition.styleLink == null) {
+                        "Numbering style links require a direct list definition"
+                    }
+                    targetDefinition
+                }
+            }
+            val levels = (linkedDefinition ?: definition).levels.toMutableList()
             val starts = mutableMapOf<Int, Int>()
             val seen = mutableSetOf<Int>()
             for (override in num.elements().filter { it.name.localPart == "lvlOverride" }) {
                 attrs(override, setOf("ilvl")); children(override, setOf("startOverride", "lvl"))
                 val index = integer(override.value("ilvl")); require(index in levels.indices && seen.add(index)) { "Invalid level override" }
-                override.one("lvl")?.let { level ->
+                val replacement = override.one("lvl")
+                replacement?.let { level ->
                     validateLevel(level)
                     require(integer(level.value("ilvl")) == index) { "Mismatched full level override" }
                     levels[index] = level
                 }
-                override.one("startOverride")?.let { attrs(it, setOf("val")); children(it, emptySet()); starts[index] = integer(it.value("val")) }
+                override.one("startOverride")?.let { start ->
+                    attrs(start, setOf("val")); children(start, emptySet())
+                    val explicitRestart = integer(start.value("val"))
+                    // Word uses the start in a complete replacement level when the file stores both values.
+                    starts[index] = replacement?.one("start")?.let { integer(it.value("val")) } ?: explicitRestart
+                }
             }
             focus(num)
-            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap(), definition.restartAfterSection, definition.styleLink)) == null) { "Duplicate numbering instance" }
+            val styleLink = definition.styleLink.takeIf { linkedDefinition == null }
+            val restart = definition.restartAfterSection || linkedDefinition?.restartAfterSection == true
+            require(result.put(identifier, Instance(levels.toList(), abstractId, starts.toMap(), restart, styleLink)) == null) { "Duplicate numbering instance" }
         }
         return result
     }
