@@ -1416,11 +1416,12 @@ internal class NativeDocxReader(
             val keepLines = geometry.keepLines && !emptyPageBoundary
             if (firstPageBreak != null && (markedPageBreak != null || keepWithNext || keepLines)) {
                 source.current = requireNotNull(firstPageBreak)
+                val ordinaryNoteCall = topLevelBody && markedPageBreak == null && (keepWithNext || keepLines)
                 check(runs.firstOrNull() is PdfPageBreak &&
                     (markedPageBreak == null || markedPageBreak === runs.first() &&
                         markedPageBreak.destinations.none { it.name == "_GoBack" }) &&
                     (runs.size > 1 || !keepWithNext && !keepLines) &&
-                    runs.drop(1).all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak } &&
+                    runs.drop(1).all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak || ordinaryNoteCall && it is PdfNoteCall } &&
                     (listEntry == null || markedPageBreak == null && (keepWithNext || keepLines)) &&
                     contents == null && !geometry.mirror && lineDrawings.isEmpty(),
                     if (markedPageBreak != null) "Bookmark destinations require an ordinary leading page break"

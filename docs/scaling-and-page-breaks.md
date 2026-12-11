@@ -16,6 +16,8 @@ Body paragraphs use the shared flow engine; owning footnotes remain on the page 
 
 A plain body paragraph containing only a hard page break can have compressed automatic line spacing of 0.05 lines or less. It advances the page without reserving an empty line or carrying its paragraph spacing forward. The minimum physical height still applies to visible text lines.
 
+An unmarked leading page break can also move an ordinary body paragraph with a note call and an active keep-with-next or keep-lines rule. The note stays with its call on the new page. Word exports that use a leading inline break and the corresponding paragraph-level page break have identical pages for both keep rules on A4 and Letter.
+
 ## Word controls and golden files
 
 `python3 tools/pdf-evaluation/create_scaling_break_fixtures.py <fresh-directory>` builds inert A4/Letter sources and refuses an existing output directory. Genuine Word exports retain unchanged source hashes. Fourteen controls cover natural/compressed/expanded widths, tracking, kerning, inheritance/reset, wrapping, decorations, leading/trailing/consecutive page boundaries and shaded paragraphs split across pages. All 28 Word/native page pairs were visually reviewed before initial native references were authored.

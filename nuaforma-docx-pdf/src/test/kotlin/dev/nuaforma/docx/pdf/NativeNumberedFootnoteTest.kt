@@ -26,8 +26,27 @@ class NativeNumberedFootnoteTest {
             """<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="NoteText" />""",
             """<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="NoteText" />$flag""")
         assertTrue(flagged != source)
-        Loader.loadPDF(support.generate(PdfFixture.zip(original), "standard")).use { before ->
-            Loader.loadPDF(support.generate(PdfFixture.zip(original + (part to flagged.toByteArray())), "standard")).use { after ->
+        assertSamePages(support, PdfFixture.zip(original), PdfFixture.zip(original + (part to flagged.toByteArray())))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["keepNext", "keepLines"])
+    fun `a leading inline page break preserves numbered note placement and paragraph keeps`(keep: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val original = PdfFixture.unzip(support.bytes("/note-separator-formatting/control/a4/source.docx"))
+        val source = original.getValue(part).decodeToString()
+        val before = "<w:p><w:r><w:t>Before the forced page change.</w:t></w:r></w:p>"
+        val target = "<w:p><w:r><w:t>CALL01</w:t>"
+        assertTrue(source.contains(target))
+        fun template(flag: String, inline: String) = PdfFixture.zip(original + (part to source.replaceFirst(target,
+            "$before<w:p><w:pPr><w:$keep/>$flag</w:pPr>$inline<w:r><w:t>CALL01</w:t>").toByteArray()))
+        assertSamePages(support, template("<w:pageBreakBefore/>", ""), template("", """<w:r><w:br w:type="page"/></w:r>"""))
+    }
+
+    private fun assertSamePages(support: NativeWordFeatureSupport, controlSource: ByteArray, candidateSource: ByteArray) {
+        Loader.loadPDF(support.generate(controlSource, "standard")).use { before ->
+            Loader.loadPDF(support.generate(candidateSource, "standard")).use { after ->
                 assertEquals(before.numberOfPages, after.numberOfPages)
                 val control = PDFRenderer(before)
                 val candidate = PDFRenderer(after)
