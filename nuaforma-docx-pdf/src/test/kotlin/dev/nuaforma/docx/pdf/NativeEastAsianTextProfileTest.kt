@@ -91,6 +91,29 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
+        val text = "東京都（資料）"
+        val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""
+        for (spacing in listOf("", exactLine)) {
+            val paragraph = read("SimSun", "left", text, paragraphProperties = spacing)
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            val run = paragraph.runs.single() as PdfTextRun
+            assertEquals(text, run.text)
+            assertEquals("SimSun", run.style.fontId)
+        }
+    }
+
+    @Test
+    fun `separate Chinese language remains scoped to East Asian text`() {
+        val properties = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/>
+            <w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
+        val paragraph = read("Arial", "left", "Ref01東京都（資料）End01", runProperties = properties)
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("Ref01", "東京都（資料）", "End01"), runs.map { it.text })
+        assertEquals(listOf("en-US", "zh-CN", "en-US"), runs.map { it.style.languageTag })
+    }
+
+    @Test
     fun `an unused East Asian default does not prevent an explicit supported run font`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""

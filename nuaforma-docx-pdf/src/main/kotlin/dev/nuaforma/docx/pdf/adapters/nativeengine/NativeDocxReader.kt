@@ -222,6 +222,14 @@ internal class NativeDocxReader(
         val modernTableAlignment = wordCompatibilityMode == "15"
         val forceLegacyTextBoxTop = formatting.ignoreTextBoxVerticalAlignment && wordCompatibilityMode != "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
+        val hasEastAsianScript = complexText && parsed.values.any { part ->
+            part.descendants().any { node ->
+                context.checkActive()
+                node.name == QName(word, "t") && node.children.filterIsInstance<XmlText>().any { text ->
+                    text.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
+                }
+            }
+        }
         val hasHebrew = complexText && parsed.values.any { part ->
             part.descendants().any { node ->
                 context.checkActive()
@@ -588,7 +596,7 @@ internal class NativeDocxReader(
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
             ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
             val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew,
-                allowVisibleBorder, formatting.eastAsianLineBreaks?.language)
+                allowVisibleBorder, formatting.eastAsianLineBreaks?.language, hasEastAsianScript)
             val noProof = proofingOverrides?.get(property) ?: return face
             return face.copy(noProof = noProof)
         }
@@ -972,14 +980,16 @@ internal class NativeDocxReader(
             var onlyRegularVerdana = true
             var onlyTwelvePointCalibri = true
             var onlyExpandedArial = true
-            var separateEastAsianFont = false
+            var qualifiedEastAsianFontSelection = false
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
                 val usesSmallCaps = face.smallCaps && !face.capitals
                 val mixed = !scriptFaceResolved && mixedFonts(face)
-                val eastAsianFamily = face.eastAsianFamily?.takeIf {
-                    !scriptFaceResolved && text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
+                val alternateEastAsianLanguage = face.eastAsianLanguageTag != null && face.eastAsianLanguageTag != face.languageTag
+                val eastAsianFamily = (face.eastAsianFamily ?: face.family).takeIf {
+                    !scriptFaceResolved && (face.eastAsianFamily != null || alternateEastAsianLanguage || it == "SimSun") &&
+                        text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                 }
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
                     face.rtl != true && geometry.direction == null && '\u25A2' in text) face.family?.let(roundedSquareFallback) else null
@@ -1007,17 +1017,19 @@ internal class NativeDocxReader(
                         "A separate East Asian face used by visible text is outside this profile")
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
                         geometry.textAlignment == null && lineGrid == null && !face.bold && !face.italic &&
-                        face.family.equals("Arial", ignoreCase = true) && run.style.size in 8f..14f
+                        (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun")) &&
+                        run.style.size in 8f..14f
                     check(topLevelBody && currentNoteKind == null && !fields && (geometry.line != null || singleLineSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
-                    separateEastAsianFont = true
-                    val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily)).let { style ->
+                    qualifiedEastAsianFontSelection = true
+                    val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
+                        languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
                         if (geometry.line == null && eastAsianFamily == "SimSun") {
-                            // Word centers the automatic line box for SimSun with Arial,
-                            // even though SimSun's metrics put its line gap above the baseline.
+                            // Word centers the automatic line box for SimSun even though
+                            // SimSun's metrics put its line gap above the baseline.
                             val metricScale = 184f / 220f
                             val centeredLeading = 2f * (220f / 256f + .148f - metricScale)
                             style.withLineMetricSize(style.size * metricScale)
@@ -1939,7 +1951,7 @@ internal class NativeDocxReader(
             val eastAsian = allowEastAsianText && alignment == PdfAlignment.LEFT && geometry.direction == null &&
                 (geometry.automatic?.multiple ?: 1f) == 1f && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
-                    run is PdfLineBreak || run is PdfTextRun && (separateEastAsianFont || run.style.additionalLineLeading > 0f) &&
+                    run is PdfLineBreak || run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         run.navigation == null &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
@@ -6335,7 +6347,8 @@ internal class NativeDocxReader(
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
         val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace(),
-        val runBorder: PdfRunBorder? = null, val noProof: Boolean = false, val eastAsianFamily: String? = null)
+        val runBorder: PdfRunBorder? = null, val noProof: Boolean = false, val eastAsianFamily: String? = null,
+        val eastAsianLanguageTag: String? = null)
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -6460,7 +6473,7 @@ internal class NativeDocxReader(
 
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
         themeColors: WordThemeColors, characterBase: Face?, ordinaryLatinOnly: Boolean, hasHebrew: Boolean,
-        allowVisibleBorder: Boolean, customEastAsianLanguage: String?): Face {
+        allowVisibleBorder: Boolean, customEastAsianLanguage: String?, hasEastAsianScript: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -6566,7 +6579,7 @@ internal class NativeDocxReader(
         property.one("lang")?.let {
             attributes(it, when {
                 hasHebrew -> setOf("val", "bidi", "eastAsia")
-                customEastAsianLanguage != null -> setOf("val", "eastAsia")
+                customEastAsianLanguage != null || hasEastAsianScript -> setOf("val", "eastAsia")
                 else -> setOf("val")
             })
             check(it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid run language")
@@ -6576,7 +6589,9 @@ internal class NativeDocxReader(
                 result = result.copy(hebrewLanguageTag = if (language.length == 2) "he" else "he-IL")
             }
             it.value("eastAsia")?.let { language ->
-                check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true) &&
+                val simplifiedChinese = hasEastAsianScript && language.equals("zh-CN", ignoreCase = true)
+                if (simplifiedChinese) result = result.copy(eastAsianLanguageTag = "zh-CN")
+                else check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true) &&
                     (hasHebrew || language.equals(customEastAsianLanguage, ignoreCase = true)),
                     "Separate East Asian run language metadata is outside this proof")
             }
