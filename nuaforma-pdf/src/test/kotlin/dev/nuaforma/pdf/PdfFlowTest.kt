@@ -226,7 +226,9 @@ class PdfFlowTest {
     fun `successive column regions reset their widths and resume below the preceding region`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         fun nextColumn(text: String) = paragraph(text).let { it.copy(runs = listOf(columnBreak) + it.runs) }
-        for (interlude in listOf(emptyList(), listOf(paragraph("G")))) {
+        val fullWidthTable = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("G")))))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        for (interlude in listOf(emptyList(), listOf(paragraph("G")), listOf(fullWidthTable))) {
             val middle = 3 + interlude.size
             val blocks = listOf(paragraph("A"), paragraph("B"), nextColumn("C")) + interlude +
                 listOf(paragraph("D"), nextColumn("E"), paragraph("F"))
@@ -247,9 +249,16 @@ class PdfFlowTest {
                 assertEquals(20f to secondLine, positions.getValue("D"))
                 assertEquals(140f to secondLine, positions.getValue("E"))
                 assertEquals(20f to secondLine + 14f, positions.getValue("F"))
+                if (interlude.isNotEmpty()) assertEquals(20f to firstLine + 14f, positions.getValue("G"))
             }
             assertThrows(IllegalArgumentException::class.java) {
                 sequence.withBodyColumnRegions(listOf(regions[0], regions[1].copy(firstBlockIndex = 2)))
+            }
+            if (interlude.singleOrNull() is PdfTable) {
+                val tableInColumns = sequence.withBodyColumnRegions(listOf(regions[0].copy(endBlockIndex = 4), regions[1]))
+                assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+                    PdfEngine().render(PdfDocument(listOf(tableInColumns)), FoundationLetter.fonts())
+                }.code)
             }
         }
     }

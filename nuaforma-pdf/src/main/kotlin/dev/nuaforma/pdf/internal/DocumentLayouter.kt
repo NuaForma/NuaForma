@@ -56,9 +56,15 @@ internal object DocumentLayouter {
             if (remaining <= 0) limit("Document page budget exceeded")
             val notes = NoteResolver.forPageSequence(document, sequence)
             val columnRegions = sequence.bodyColumnRegions
-            if (columnRegions.size > 1 && (notes.isNotEmpty() || sequence.blocks.any { block ->
-                    block !is PdfParagraph || block.pageOffset != null || block.lines.isNotEmpty() || block.anchoredImages.isNotEmpty() ||
-                        block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || block.runs.any { it is PdfImageRun }
+            if (columnRegions.size > 1 && (notes.isNotEmpty() || sequence.blocks.withIndex().any { (index, block) ->
+                    when (block) {
+                        is PdfParagraph -> block.pageOffset != null || block.lines.isNotEmpty() || block.anchoredImages.isNotEmpty() ||
+                            block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || block.runs.any { it is PdfImageRun }
+                        is PdfTable -> block.anchoredTopOffset != null || columnRegions.any { region ->
+                            index in region.firstBlockIndex until (region.endBlockIndex ?: sequence.blocks.size)
+                        }
+                        else -> true
+                    }
                 })) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Successive column regions require ordinary body text")
             val columns = sequence.bodyColumns
             if (columns != null) {
