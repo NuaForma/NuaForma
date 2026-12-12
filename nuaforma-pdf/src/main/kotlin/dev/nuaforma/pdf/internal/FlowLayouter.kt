@@ -785,10 +785,22 @@ internal object FlowLayouter {
                                 val firstLine = placedBodyLines.getOrNull(firstAffected)
                                 val precedingBody = pages.last()
                                 val stationaryPaint = pageAnchoredTablePaint[pages.lastIndex].orEmpty()
+                                val usesParagraphSpacing = canReserveBodySpace && firstLine == null &&
+                                    bodyLinePage == pages.lastIndex && after > 0f && offset >= top - after - .001f &&
+                                    offset + height <= bottom + .001f && placedBodyLines.lastOrNull()?.let { line ->
+                                        line.top + line.height <= offset + .001f &&
+                                            (line.firstElement until precedingBody.size).all { index ->
+                                                stationaryPaint.any { index in it } || plainBodyText(precedingBody[index])
+                                            }
+                                    } == true
                                 // The whole first line is displaced when a full-width table occupies the page top.
                                 if (reservesPageTop && top + intrusion > bottom + .001f) nextPage()
                                 else if (reservesPageTop && precedingBody.all(::plainBodyText)) {
                                     displaceBodyText(precedingBody, 0, intrusion)
+                                } else if (usesParagraphSpacing) {
+                                    // The fixed anchor occupies only the trailing gap, so preceding lines stay put.
+                                    top = maxOf(top, offset + height)
+                                    after = 0f
                                 } else if (firstLine != null &&
                                     (firstLine.firstElement until precedingBody.size).all { index ->
                                         stationaryPaint.any { index in it } || plainBodyText(precedingBody[index])

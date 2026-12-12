@@ -426,6 +426,27 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a page table can start in the spacing after an ordinary body paragraph`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val body = entries.getValue(part).decodeToString()
+        val host = paragraph("GAP_HOST").replace("w:after=\"0\"", "w:after=\"160\"")
+        val control = body.replace("<w:tbl>", "$host<w:tbl>")
+            .replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="2054"""")
+        val input = PdfFixture.zip(entries + (part to control.toByteArray()))
+
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+            val positions = support.positions(pdf, Regex("GAP_HOST|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(1, pdf.numberOfPages)
+            assertEquals(95.9f, positions.getValue("GAP_HOST").y, .2f)
+            assertEquals(113.9f, positions.getValue("FIRST_CELL").y, .2f)
+            assertTrue(positions.getValue("AFTER_TABLE").y > positions.getValue("FIRST_CELL").y)
+        }
+    }
+
+    @Test
     fun `a full-width table may start in a clear upper page margin`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
