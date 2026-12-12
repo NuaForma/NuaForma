@@ -371,11 +371,25 @@ class NativeEastAsianTextProfileTest {
         assertEquals("STXihei", (hidden.runs.single() as PdfTextRun).style.fontId)
     }
 
+    @Test
+    fun `a Chinese header retains its face when its cell spans part of the row`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
+            <w:b/><w:sz w:val="22"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        for (hideMark in listOf(false, true)) {
+            val span = read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility, runProperties = fonts,
+                inCell = true, cellColumns = 3, hideCellMark = hideMark, leadingCellColumns = 2)
+            assertTrue(span.eastAsianCharacterWrapping)
+            assertEquals("STXihei", (span.runs.single() as PdfTextRun).style.fontId)
+        }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
-        cellColumns: Int = 1, hideCellMark: Boolean = false): PdfParagraph {
+        cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -393,11 +407,14 @@ class NativeEastAsianTextProfileTest {
             $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
-        val span = if (cellColumns == 1) "" else """<w:gridSpan w:val="$cellColumns"/>"""
+        val span = if (leadingCellColumns == 1) "" else """<w:gridSpan w:val="$leadingCellColumns"/>"""
+        val leadingWidth = 4800 / cellColumns * leadingCellColumns
+        val remaining = if (leadingWidth == 4800) "" else
+            """<w:tc><w:tcPr><w:tcW w:w="${4800 - leadingWidth}" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
         val mark = if (hideCellMark) "<w:hideMark/>" else ""
         val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
             <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
-            <w:tr><w:tc><w:tcPr><w:tcW w:w="4800" w:type="dxa"/>$span$mark</w:tcPr>$paragraph</w:tc></w:tr></w:tbl>"""
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$mark</w:tcPr>$paragraph</w:tc>$remaining</w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
             .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
@@ -413,6 +430,6 @@ class NativeEastAsianTextProfileTest {
         }
         val result = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
             .read(PdfFixture.zip(parts)).blocks.single()
-        return if (!inCell) result as PdfParagraph else (result as PdfTable).rows.single().cells.single().blocks.single() as PdfParagraph
+        return if (!inCell) result as PdfParagraph else (result as PdfTable).rows.single().cells.first().blocks.single() as PdfParagraph
     }
 }

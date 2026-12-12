@@ -4022,9 +4022,9 @@ internal class NativeDocxReader(
                         val allowCellRectangle = !fields && depth == 0 && position == null && span == 1 && cp.one("vMerge") == null &&
                             alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
                         val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
-                        val hiddenMarkEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") &&
-                            position == null && span == 1 && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
-                            hideMark != null && cp.one("textDirection") == null &&
+                        val plainEastAsianCell = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") &&
+                            position == null && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
+                            (hideMark != null || span > 1) && cp.one("textDirection") == null &&
                             sourceBlocks.all { it.name == QName(word, "p") && it.descendants().none { descendant ->
                                 descendant.name.localPart in setOf("drawing", "pict", "object")
                             } }
@@ -4047,7 +4047,7 @@ internal class NativeDocxReader(
                                             cp.one("textDirection") == null },
                                         allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                         characterGrid = characterGrid,
-                                        allowEastAsianText = (allowCellRectangle || spanningEastAsianText || hiddenMarkEastAsianText) &&
+                                        allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell) &&
                                             cp.one("noWrap") == null,
                                         legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14")).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
