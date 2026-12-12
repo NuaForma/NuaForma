@@ -5811,8 +5811,19 @@ internal class NativeDocxReader(
             val prefix = first.blocks.dropLast(1)
             val body = middle.blocks.dropLast(1)
             val tail = last.blocks
+            val leadingArtwork = tail.takeWhile { block ->
+                block is PdfTextBox && block.anchorParagraphId == null && block.anchor == PdfBoxAnchor.PAGE &&
+                    block.wrap == PdfBoxWrap.NONE && block.autoFit == null && block.backgroundPath != null &&
+                    block.drawingOrder != null
+            }.filterIsInstance<PdfTextBox>()
+            val tailOwner = tail.getOrNull(leadingArtwork.size) as? PdfParagraph
+            val tailOwnerId = tailOwner?.semantics?.id
+            val ownedTail = if (leadingArtwork.isNotEmpty() && tailOwner != null && tailOwnerId != null &&
+                tailOwner.runs.none { it is PdfPageBreak }) {
+                leadingArtwork.map { it.withAnchorParagraph(tailOwnerId) } + tail.drop(leadingArtwork.size)
+            } else tail
             val columnOwners = body.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
-            val tailOwners = tail.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
+            val tailOwners = ownedTail.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
             val fixedColumnFrame: (PdfTextBox) -> Boolean = { frame ->
                 frame.anchorParagraphId in columnOwners && frame.anchor == PdfBoxAnchor.PARAGRAPH &&
                     frame.wrap == PdfBoxWrap.NONE && frame.autoFit == null && frame.drawingOrder != null
@@ -5828,7 +5839,7 @@ internal class NativeDocxReader(
                     }
                 } && prefix.filterIsInstance<PdfParagraph>().all { it.anchoredImages.isEmpty() } &&
                 prefix.none { it is PdfTextBox } &&
-                tail.all { block ->
+                ownedTail.all { block ->
                     when (block) {
                         is PdfParagraph -> block.pageOffset == null && block.contents == null
                         is PdfTextBox -> block.anchorParagraphId in tailOwners && block.wrap == PdfBoxWrap.NONE &&
@@ -5844,7 +5855,7 @@ internal class NativeDocxReader(
             val opening = initial.one("pgMar")
             val changesFollowingBands = (first.flow?.header != null && opening?.value("header") != closing?.value("header")) ||
                 (first.flow?.footer != null && opening?.value("footer") != closing?.value("footer"))
-            return PdfPageSequence(first.page, prefix + body + tail, first.flow, first.numbering)
+            return PdfPageSequence(first.page, prefix + body + ownedTail, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
                 .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size,

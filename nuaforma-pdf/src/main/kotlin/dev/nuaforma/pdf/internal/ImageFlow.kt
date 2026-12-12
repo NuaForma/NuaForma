@@ -39,7 +39,7 @@ internal object ImageFlow {
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
                   sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,
-                  sideTables: Map<Int, List<SideTable>> = emptyMap(), pictureLabel: PdfTextBox? = null): Float {
+                  sideTables: Map<Int, List<SideTable>> = emptyMap(), fixedFrame: PdfTextBox? = null): Float {
         val pictureOwner = sideFrames.isNotEmpty() && singlePictureOwner(p)
         val hasTabs = p.runs.any { it is PdfTab }
         val mayUseFullWidthTabs = hasTabs && p.runs.all { it is PdfTextRun || it is PdfTab && it.navigation == null }
@@ -76,7 +76,7 @@ internal object ImageFlow {
         val clearAbovePicture = p.anchoredImages.size == 1 && sideFrames.isEmpty() && sideTables[anchorPage].isNullOrEmpty() &&
             exclusions[anchorPage].orEmpty().none { it.bottom > start + .001f }
         // A picture sharing a vertical label's anchor uses the same origin before paragraph spacing.
-        fun beforeSpacing(image: PdfAnchoredImage) = pictureLabel != null || image.anchorBeforeParagraphSpacing
+        fun beforeSpacing(image: PdfAnchoredImage) = fixedFrame?.anchor == PdfBoxAnchor.PARAGRAPH || image.anchorBeforeParagraphSpacing
 
         fun required(leadingSpace: Float): Float = maxOf(minimumTextHeight, paragraphImages.maxOfOrNull { image ->
             val top = image.top - if (beforeSpacing(image)) leadingSpace else 0f
@@ -173,7 +173,7 @@ internal object ImageFlow {
             if (fitted != null && anchorGeometry == page && frameOrigin == page.margins.top) fitted
             else BoxLayouter.layout(box, anchorGeometry, frameOrigin, measurer)
         }
-        val fixedLabel = pictureLabel?.let { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
+        val fixedArtwork = fixedFrame?.let { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
         val frameExclusions = frames.map {
             val bounds = it.paintBounds()
             if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { previous ->
@@ -201,7 +201,7 @@ internal object ImageFlow {
             while (pages.lastIndex < finalPage) pages += mutableListOf<PositionedElement>()
             pages[anchorPage].addAll(placements.map { it.first })
             pages[anchorPage].addAll(frames)
-            if (fixedLabel != null) pages[anchorPage] += fixedLabel
+            if (fixedArtwork != null) pages[anchorPage] += fixedArtwork
             exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
         }
         if (pictureOwner) {
