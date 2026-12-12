@@ -171,9 +171,10 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 return
             }
             val paint = node.elements().singleOrNull()
+            val pathOptions = mapOf(QName("shadowok") to "f", QName("arrowok") to "t")
             if (node.name != QName(vml, "rect") || node.elements().size > 1 ||
                 paint != null && (paint.name != QName(vml, "path") || !blank(paint) || paint.elements().isNotEmpty() ||
-                    paint.attributes != mapOf(QName("shadowok") to "f")) ||
+                    paint.attributes.isEmpty() || paint.attributes.any { (key, value) -> pathOptions[key] != value }) ||
                 !bodyRectangleAttributes(node, setOf("id", "style", "fillcolor", "filled", "stroked", "strokecolor", "strokeweight"), flatRectangles)
             ) reject(node, "Unsupported paint in a VML body rectangle group")
             fun paintEnabled(name: String): Boolean = when (node.attribute("", name)) {

@@ -203,6 +203,23 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `numeric page fields cannot make the backslash display setting active`() {
+        val setting = "<w:compat><w:doNotLeaveBackslashAlone/></w:compat>"
+        for (field in listOf(
+            """<w:fldSimple w:instr="PAGE \* MERGEFORMAT"><w:r><w:t>2</w:t></w:r></w:fldSimple>""",
+            """<w:r><w:instrText>NUMPAGES \# 0</w:instrText></w:r>""",
+            """<w:r><w:instrText>SECTIONPAGES</w:instrText></w:r>""",
+        )) assertTrue(normalize(setting, "<w:p>$field</w:p>").elements().single().elements().isEmpty())
+
+        for (content in listOf(
+            """<w:p><w:r><w:t>Japanese \ Latin</w:t></w:r></w:p>""",
+            """<w:lvl><w:lvlText w:val="\%1"/></w:lvl>""",
+            """<w:p><w:r><w:instrText>DOCPROPERTY subject</w:instrText></w:r></w:p>""",
+            """<w:p><w:fldSimple w:instr="PAGE \# &quot;\&quot;"/></w:p>""",
+        )) assertThrows(NativeDocxReadException::class.java) { normalize(setting, content) }
+    }
+
+    @Test
     fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
         val flag = "useAltKinsokuLineBreakRules"
         val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""
@@ -362,7 +379,7 @@ class WordSettingsMetadataTest {
     fun `legacy switches remain qualified when the visible trigger is absent`() {
         val ordinary = "<w:p><w:r><w:t>Plain example</w:t></w:r></w:p>"
         val cases = mapOf(
-            "doNotLeaveBackslashAlone" to listOf("<w:r><w:t>Path\\File</w:t></w:r>", "<w:r><w:instrText>PAGE</w:instrText></w:r>"),
+            "doNotLeaveBackslashAlone" to listOf("<w:r><w:t>Path\\File</w:t></w:r>", "<w:r><w:instrText>DOCPROPERTY title</w:instrText></w:r>"),
         )
         for ((property, active) in cases) {
             val enabled = "<w:compat><w:$property/></w:compat>"

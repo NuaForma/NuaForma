@@ -109,6 +109,11 @@ class WordInlineVmlPolygonsTest {
             .replaceFirst("<v:group ", """<v:group $editing o:allowincell="f" w14:anchorId="07F9B012" """)
         assertEquals(read(flat).map { it.backgroundPath }, read(withEditing).map { it.backgroundPath })
         assertThrows(IllegalArgumentException::class.java) { read(withEditing.replace("UEsDB", "not-a-zip")) }
+        val arrowOption = flat.replace("strokecolor=\"#287823\"/>", "strokecolor=\"#287823\"><v:path arrowok=\"t\"/></v:rect>")
+        assertEquals(read(flat).map { it.backgroundPath }, read(arrowOption).map { it.backgroundPath })
+        assertThrows(IllegalArgumentException::class.java) {
+            read(arrowOption.replace("</v:rect>", "<v:stroke startarrow=\"open\"/></v:rect>"))
+        }
         assertThrows(IllegalArgumentException::class.java) {
             read(xml.replace("<w:pict ", "<w:pict $office ").replaceFirst("<v:group ", "<v:group $editing "))
         }

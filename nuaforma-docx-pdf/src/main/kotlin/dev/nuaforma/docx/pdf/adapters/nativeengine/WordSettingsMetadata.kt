@@ -279,8 +279,14 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
             }
             "doNotLeaveBackslashAlone" -> !containsWordNode { node ->
-                node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
-                    node.name.localPart == "t" && containsText(node) { it == '\\' }
+                when (node.name.localPart) {
+                    "t" -> containsText(node) { it == '\\' }
+                    "lvlText" -> node.attribute(word, "val")?.contains('\\') == true
+                    "fldSimple" -> !numericPageField(node.attribute(word, "instr").orEmpty())
+                    "instrText" -> !numericPageField(node.children.filterIsInstance<XmlText>().joinToString("") { it.text })
+                    "sym" -> true
+                    else -> false
+                }
             }
             "useAltKinsokuLineBreakRules" -> !complexText && !containsWordNode { node ->
                 when (node.name.localPart) {
@@ -521,6 +527,13 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             it.name.namespaceURI == wordDrawing && it.name.localPart.startsWith("wrap")
         }.singleOrNull()?.name?.localPart !in setOf("wrapNone", "wrapTopAndBottom")
         else -> false
+    }
+
+    private fun numericPageField(code: String): Boolean = try {
+        val instruction = NativeDocxFields.instruction(code) { message -> throw IllegalArgumentException(message) }
+        NativeDocxFields.isPageCount(instruction.kind)
+    } catch (_: IllegalArgumentException) {
+        false
     }
 
     private fun hasFixedTableLayout(table: XmlElement): Boolean =
