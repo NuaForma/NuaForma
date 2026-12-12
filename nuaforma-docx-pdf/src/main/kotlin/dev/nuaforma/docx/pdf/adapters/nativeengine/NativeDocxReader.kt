@@ -4011,6 +4011,9 @@ internal class NativeDocxReader(
                         val allowCellRectangle = !fields && depth == 0 && position == null && span == 1 && cp.one("vMerge") == null &&
                             alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
                         val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
+                        val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
+                            span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
+                            cp.one("textDirection") == null && sourceBlocks.all { it.name == QName(word, "p") }
                         val blocks = sourceBlocks.mapIndexed { blockIndex, child ->
                             when (child.name.localPart) {
                                 "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles,
@@ -4027,7 +4030,8 @@ internal class NativeDocxReader(
                                             cp.one("textDirection") == null },
                                         allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                         characterGrid = characterGrid,
-                                        allowEastAsianText = allowCellRectangle && cp.one("noWrap") == null)).let { paragraph ->
+                                        allowEastAsianText = (allowCellRectangle || spanningEastAsianText) &&
+                                            cp.one("noWrap") == null)).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {

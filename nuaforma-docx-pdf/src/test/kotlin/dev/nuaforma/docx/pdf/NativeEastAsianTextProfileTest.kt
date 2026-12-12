@@ -338,10 +338,25 @@ class NativeEastAsianTextProfileTest {
         assertTrue(adjacent.explicitLineBreaksOnly)
     }
 
+    @Test
+    fun `a full-row span wraps Chinese text with its own face`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
+            <w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        for ((mode, hideMark) in listOf(14 to false, 14 to true, 15 to false, 15 to true)) {
+            val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+                w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/></w:compat>"""
+            val cell = read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility,
+                runProperties = fonts, inCell = true, cellColumns = 3, hideCellMark = hideMark)
+            assertTrue(cell.eastAsianCharacterWrapping)
+            assertEquals("STXihei", (cell.runs.single() as PdfTextRun).style.fontId)
+        }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
-        defaultEastAsianLanguage: String? = null, bookmark: String? = null): PdfParagraph {
+        defaultEastAsianLanguage: String? = null, bookmark: String? = null,
+        cellColumns: Int = 1, hideCellMark: Boolean = false): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -358,9 +373,12 @@ class NativeEastAsianTextProfileTest {
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
+        val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
+        val span = if (cellColumns == 1) "" else """<w:gridSpan w:val="$cellColumns"/>"""
+        val mark = if (hideCellMark) "<w:hideMark/>" else ""
         val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
-            <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>
-            <w:tr><w:tc><w:tcPr><w:tcW w:w="4800" w:type="dxa"/></w:tcPr>$paragraph</w:tc></w:tr></w:tbl>"""
+            <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="4800" w:type="dxa"/>$span$mark</w:tcPr>$paragraph</w:tc></w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
             .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
