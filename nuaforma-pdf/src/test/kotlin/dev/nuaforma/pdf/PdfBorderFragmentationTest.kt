@@ -67,6 +67,27 @@ class PdfBorderFragmentationTest {
         inspect(engine.render(document(false, false, split = false), fonts))
     }
 
+    @Test fun `a heading stays with the first row of a mixed-border table when the whole row fits`() {
+        val color = PdfColor(0, 60, 110)
+        val thin = PdfEdgeStroke(PdfBorder(.5f, color))
+        val thick = PdfEdgeStroke(PdfBorder(1f, color))
+        fun cell(marker: String, edge: PdfEdgeStroke, columns: Int = 1) =
+            PdfTableCell(listOf(paragraph(marker)), columnSpan = columns, borders = PdfCellBorders(edge, null, edge, null))
+        val table = PdfTable(listOf(70f, 90f), listOf(
+            PdfTableRow(listOf(cell("First row", thin, 2)), allowSplit = true),
+            PdfTableRow(listOf(cell("Left", thick), cell("Right", thick))),
+        ), border = null)
+        val heading = paragraph("Heading")
+        val blocks = listOf(heading.copy(format = heading.format.copy(keepWithNext = true)), table)
+        val page = PdfPage(200f, 120f, PdfMargins(20f, 20f, 20f, 20f))
+
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val text = PDFTextStripper().getText(pdf)
+            assertTrue(text.indexOf("Heading") in 0 until text.indexOf("First row"))
+        }
+    }
+
     @Test fun `fixed tables keep vertical merges together and preserve each page edge`() {
         val color = PdfColor(0, 0, 0)
         val thin = PdfEdgeStroke(PdfBorder(.5f, color))

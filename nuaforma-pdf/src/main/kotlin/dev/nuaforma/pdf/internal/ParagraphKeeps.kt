@@ -79,6 +79,13 @@ internal object ParagraphKeeps {
                         if (measured.customBorders && !measured.consistentBorders) {
                             val offset = block.textRelativeTopOffset
                             val whole = measured.heights[first]
+                            if (offset == null && block.anchoredTopOffset == null && flatTextTable && availableOnCurrentPage != null) {
+                                val wholeStart = full + whole + measured.closing
+                                if (wholeStart <= availableOnCurrentPage + .001f) return Group(wholeStart, index)
+                                if (TableLayouter.canFragmentRow(measured, first)) {
+                                    TableLayouter.firstFragmentHeight(measured, first)?.let { return Group(full + it, index) }
+                                }
+                            }
                             val fullWidth = measured.table.leftIndent <= .001f &&
                                 measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
                             if (block.fullWidthAnchorWrap && offset != null && offset >= 0f && fullWidth && flatTextTable) {
