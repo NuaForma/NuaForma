@@ -81,9 +81,13 @@ internal object ParagraphKeeps {
                             val whole = measured.heights[first]
                             val fullWidth = measured.table.leftIndent <= .001f &&
                                 measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
-                            if (block.fullWidthAnchorWrap && offset != null && offset >= 0f && fullWidth && flatTextTable &&
-                                row.minimumHeight?.let { it >= whole - .001f } == true)
-                                return Group(full + offset + whole + measured.closing, index)
+                            if (block.fullWidthAnchorWrap && offset != null && offset >= 0f && fullWidth && flatTextTable) {
+                                val anchoredStart = full + offset + whole + measured.closing
+                                // With room for the whole first row, the preceding paragraph does not need a row fragment.
+                                if (row.minimumHeight?.let { it >= whole - .001f } == true ||
+                                    block.savedCenteredGrid.isNotEmpty() && availableOnCurrentPage != null &&
+                                    anchoredStart <= availableOnCurrentPage + .001f) return Group(anchoredStart, index)
+                            }
                             unsupported("Keep-with-next at a splitting row with conflicting table borders is not qualified")
                         }
                         TableLayouter.firstFragmentHeight(measured, first) ?: run {
