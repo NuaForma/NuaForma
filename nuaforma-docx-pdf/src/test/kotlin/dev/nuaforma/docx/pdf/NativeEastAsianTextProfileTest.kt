@@ -366,6 +366,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Chinese paragraphs keep their Latin abbreviations inside fullwidth parentheses`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
+
+        fun mixed(text: String) = read("Times New Roman", "both", text, runProperties = fonts,
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""", defaultEastAsian = "STKaiti")
+
+        val paragraph = mixed("甲乙（ABC）甲乙。")
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("甲乙（", "ABC", "）甲乙。"), runs.map { it.text })
+        assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun"), runs.map { it.style.fontId })
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertFalse(paragraph.explicitLineBreaksOnly)
+        assertEquals("（", paragraph.eastAsianLineBreakRules?.cannotEndLine)
+        assertThrows(NativeDocxReadException::class.java) { mixed("甲乙ABC甲乙。") }
+    }
+
+    @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""

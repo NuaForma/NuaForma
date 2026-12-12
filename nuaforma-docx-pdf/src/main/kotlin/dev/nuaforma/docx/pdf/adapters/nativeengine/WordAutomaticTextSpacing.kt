@@ -9,6 +9,7 @@ import java.util.IdentityHashMap
 internal class WordAutomaticTextSpacing(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val names = setOf("autoSpaceDE", "autoSpaceDN", "textAlignment")
+    private val parenthesizedLatinWord = Regex("（[A-Za-z0-9]+）")
     private val spacing = IdentityHashMap<XmlElement, MutableMap<String, Boolean>>()
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
@@ -58,6 +59,14 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
 
     fun explicitlyDisabled(properties: List<XmlElement>, name: String): Boolean =
         properties.asReversed().firstNotNullOfOrNull { spacing[it]?.get(name) } == false
+
+    // Fullwidth parentheses separate a Latin abbreviation from the adjacent Han text in Word.
+    fun hasParenthesizedLatinWords(text: String): Boolean {
+        val remaining = text.replace(parenthesizedLatinWord, "（）")
+        return remaining.length < text.length && remaining.all {
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN || it in "、。，；（）"
+        }
+    }
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
         eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {

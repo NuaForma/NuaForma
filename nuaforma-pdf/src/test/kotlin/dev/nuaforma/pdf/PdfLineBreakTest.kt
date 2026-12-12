@@ -181,6 +181,37 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `East Asian justification treats a Latin abbreviation as a single word`() {
+        val source = paragraph(PdfTextRun("東（", style), PdfTextRun("ABC", style), PdfTextRun("）京都", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 115f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（"))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(listOf("東（ABC）", "京都"), lines.map { line -> line.joinToString("") { it.text } })
+        assertTrue(lines.first().any { it.text == "ABC" })
+        assertEquals(55f, lines.first().last().x - lines.first().first().x, .01f)
+    }
+
+    @Test
+    fun `a closing parenthesis may hang in the right margin after a justified abbreviation`() {
+        val source = paragraph(PdfTextRun("東（", style), PdfTextRun("ABC", style), PdfTextRun("）京都", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（"))
+            .withHangingEastAsianPunctuation(true)
+
+        fun lines(p: PdfParagraph, margin: Float) = FlowLayouter.paragraph(p, 55f, measure,
+            permitMarginOverflow = true, rightMarginAllowance = margin, ordinaryBody = true).lines
+            .map { line -> line.filterIsInstance<PositionedText>() }
+
+        val hanging = lines(source, 10f)
+        assertEquals(listOf("東（ABC）", "京都"), hanging.map { line -> line.joinToString("") { it.text } })
+        assertEquals(55f, hanging.first().last().x, .01f)
+        assertEquals(lines(source.withHangingEastAsianPunctuation(false), 10f), lines(source, 5f))
+    }
+
+    @Test
     fun `Chinese justification keeps dotted numbers together and stretches the following space once`() {
         val source = paragraph(PdfTextRun("1.1. 中文文字", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 105f, exactLineHeight = 10f))

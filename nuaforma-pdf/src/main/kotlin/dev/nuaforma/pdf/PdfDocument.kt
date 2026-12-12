@@ -945,7 +945,7 @@ class PdfParagraph private constructor(
         val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
         val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null,
         val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
-        val inlineFrameMarginOverflow: Boolean = false)
+        val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -1019,6 +1019,12 @@ class PdfParagraph private constructor(
 
     fun withEastAsianNumberSpacing(value: PdfEastAsianNumberSpacing?): PdfParagraph =
         if (value == eastAsianNumberSpacing) this else withDecoration(decoration.copy(eastAsianNumberSpacing = value))
+
+    /** Permit a closing parenthesis to hang in the right margin at a wrapped East Asian line edge. */
+    val hangingEastAsianPunctuation: Boolean = decoration.hangingEastAsianPunctuation
+
+    fun withHangingEastAsianPunctuation(enabled: Boolean): PdfParagraph =
+        if (enabled == hangingEastAsianPunctuation) this else withDecoration(decoration.copy(hangingEastAsianPunctuation = enabled))
 
     /** Require each explicit line to fit without additional wrapping, including resolved fields. */
     val explicitLineBreaksOnly: Boolean = decoration.explicitLineBreaksOnly

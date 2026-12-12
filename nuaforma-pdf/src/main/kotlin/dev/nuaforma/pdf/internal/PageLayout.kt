@@ -278,10 +278,13 @@ internal object PageLayouter {
                         format.textDirection == null && !block.eastAsianCharacterWrapping &&
                         block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                     val numberSpacing = numberSpacing(block)
+                    val containsLatinWord = block.eastAsianCharacterWrapping && format.alignment == PdfAlignment.JUSTIFY &&
+                        block.runs.any { run -> run is PdfTextRun && run.text.any(EastAsianLineBreaks::isAsciiLetter) }
                     val justifyEastAsian = block.eastAsianCharacterWrapping && format.textDirection == null &&
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
                             run.text.all { !it.isSurrogate() && (EastAsianLineBreaks.canJustifyCharacter(it.code) ||
+                                containsLatinWord && (EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9') ||
                                 numberSpacing != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
@@ -289,6 +292,7 @@ internal object PageLayouter {
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
                         if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
+                            containsLatinWord && fragment.text.all { EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9' } ||
                             fragment.text.all { it == '…' }) listOf(fragment)
                         else fragment.text.mapIndexed { index, character ->
                             val text = character.toString()
@@ -938,6 +942,19 @@ internal object PageLayouter {
                             WebAddressBreaks.isExplicitAddress(word.map { it.text })
                         if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
+                        val closingParenthesis = word.lastOrNull()?.takeIf { it.text == "）" }
+                        if (block.hangingEastAsianPunctuation && justifyEastAsian && permitMarginOverflow && lineArea == null &&
+                            label == null && line.isNotEmpty() && spaces.isEmpty() && numberGap == 0f &&
+                            line.none { it.tab != null } && excess > .001f && closingParenthesis != null &&
+                            excess <= closingParenthesis.metrics.width + .001f &&
+                            closingParenthesis.metrics.width <= rightMarginAllowance + format.rightIndent + .001f) {
+                            // The rest of the grouped word must fit. Justification excludes its hanging glyph.
+                            line += word
+                            lineWidth += wordWidth - closingParenthesis.metrics.width
+                            val terminal = groupIndex == groups.lastIndex
+                            flush(justify = !terminal, terminal = terminal)
+                            continue
+                        }
                         // A small trailing glyph bearing can reach past the edge without painting outside it.
                         val finalWordFitsByInk = excess > .001f && excess <= .25f &&
                             permitMarginOverflow && lineArea == null && !lineContainsAnchoredTab &&
