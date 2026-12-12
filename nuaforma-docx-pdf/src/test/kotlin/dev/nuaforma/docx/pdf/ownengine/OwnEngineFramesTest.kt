@@ -2,6 +2,10 @@ package dev.nuaforma.docx.pdf.ownengine
 
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.pdfparser.PDFStreamParser
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.apache.pdfbox.text.PDFTextStripper
 import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
@@ -67,7 +71,13 @@ class OwnEngineFramesTest {
         assertEquals(listOf(90f, 270f, 90f, 270f, 45f), doc.blocks.filterIsInstance<PdfTextBox>().map { it.rotation })
         Loader.loadPDF(render(doc)).use { pdf ->
             assertEquals(1, pdf.numberOfPages)
-            assertEquals(3, pdf.getPage(0).resources.xObjectNames.count())
+            val page = pdf.getPage(0)
+            val imageNames = PDFStreamParser(page).parse().zipWithNext().mapNotNull { (operand, operator) ->
+                (operand as? COSName)?.takeIf {
+                    (operator as? Operator)?.name == "Do" && page.resources.getXObject(it) is PDImageXObject
+                }
+            }
+            assertEquals(listOf(1, 2), imageNames.groupingBy { it }.eachCount().values.sorted())
             val text = StringBuilder()
             object : PDFTextStripper() {
                 override fun processTextPosition(position: TextPosition) { text.append(position.unicode) }

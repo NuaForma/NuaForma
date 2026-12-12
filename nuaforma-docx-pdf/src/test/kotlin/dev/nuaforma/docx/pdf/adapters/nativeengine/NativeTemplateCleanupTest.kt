@@ -160,22 +160,30 @@ class NativeTemplateCleanupTest {
     }
 
     @Test
-    fun `unsupported columns are removed and final section ordering is repaired without evaluating markers`() {
-        val source = parts()
+    fun `cleanup retains supported columns and repairs section ordering without evaluating markers`() {
         val xml = ConversionXml(context())
-        val root = xml.read(source.getValue("word/document.xml"))
-        val section = root.descendants().last { it.name == javax.xml.namespace.QName(word, "sectPr") }
-        val columns = section.elements().firstOrNull { it.name == javax.xml.namespace.QName(word, "cols") }
-            ?: XmlElement(javax.xml.namespace.QName(word, "cols", "w")).also { section.children.add(it) }
-        columns.attributes[javax.xml.namespace.QName(word, "num", "w")] = "2"
-        val body = root.elements().single { it.name == javax.xml.namespace.QName(word, "body") }
-        body.children += xml.read("""<w:p xmlns:w="$word"><w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/></w:rPr><w:t>{literal}</w:t></w:r></w:p>""".toByteArray())
-        source["word/document.xml"] = xml.write(root)
-        val (actual, report) = clean(pack(source))
-        val document = unpack(actual).getValue("word/document.xml").decodeToString()
-        assertTrue(document.contains("{literal}"))
-        assertFalse(document.contains("w:num=\"2\""))
-        assertTrue(report.changes.any { it.action == TemplateCleanupAction.RESTORE_REQUIRED_STRUCTURE })
+        val sectionName = javax.xml.namespace.QName(word, "sectPr")
+        val columnsName = javax.xml.namespace.QName(word, "cols")
+        val bodyName = javax.xml.namespace.QName(word, "body")
+        for (count in listOf("2", "4")) {
+            val source = parts()
+            val root = xml.read(source.getValue("word/document.xml"))
+            val section = root.descendants().last { it.name == sectionName }
+            val columns = section.elements().firstOrNull { it.name == columnsName }
+                ?: XmlElement(javax.xml.namespace.QName(word, "cols", "w")).also { section.children.add(it) }
+            columns.attributes[javax.xml.namespace.QName(word, "num", "w")] = count
+            val body = root.elements().single { it.name == bodyName }
+            body.children += xml.read("""<w:p xmlns:w="$word"><w:r><w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/></w:rPr><w:t>{literal}</w:t></w:r></w:p>""".toByteArray())
+            source["word/document.xml"] = xml.write(root)
+            val (actual, report) = clean(pack(source))
+            val document = unpack(actual).getValue("word/document.xml")
+            val finalSection = xml.read(document).elements().single { it.name == bodyName }.elements().last()
+            assertEquals(sectionName, finalSection.name)
+            assertTrue(document.decodeToString().contains("{literal}"))
+            val savedCount = finalSection.elements().singleOrNull { it.name == columnsName }?.attribute(word, "num")
+            if (count == "2") assertEquals("2", savedCount) else assertNotEquals("4", savedCount)
+            assertTrue(report.changes.any { it.action == TemplateCleanupAction.RESTORE_REQUIRED_STRUCTURE })
+        }
     }
 
     @Test
