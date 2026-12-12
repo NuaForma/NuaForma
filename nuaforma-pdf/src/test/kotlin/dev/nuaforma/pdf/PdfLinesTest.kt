@@ -126,6 +126,14 @@ class PdfLinesTest {
         assertEquals(104.8f, text.getValue("Below").baseline, .001f)
         assertEquals(text.getValue("Left").baseline, text.getValue("Right").baseline, .001f)
         assertEquals(120f, text.getValue("Right").x, .001f)
+
+        val laterMark = mark.copy(fromY = 24f, toY = 24f, paragraphWrap = PdfLineWrap(23f, 25f))
+        val later = place(owner.copy(lines = listOf(laterMark)))
+        val laterText = later.filterIsInstance<PositionedText>().associateBy { it.text }
+        assertEquals(76f, later.filterIsInstance<PositionedStroke>().single().top, .001f)
+        assertEquals(89.8f, laterText.getValue("Below").baseline, .001f)
+        assertEquals(text.getValue("Right").baseline, laterText.getValue("Right").baseline, .001f)
+
         val crossing = owner.copy(lines = listOf(mark.copy(toX = 105f)))
         assertThrows(PdfRenderException::class.java) { place(crossing) }
     }

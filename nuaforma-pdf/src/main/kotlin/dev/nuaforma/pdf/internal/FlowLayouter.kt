@@ -310,9 +310,17 @@ internal object FlowLayouter {
                         val before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
                         val origin = top + before
                         val wrap = requireNotNull(line.paragraphWrap)
-                        val exclusion = (origin + wrap.top) to (origin + wrap.bottom)
-                        // Word clears the blank mark below the stroke in its own column.
-                        val textTop = if (columnRegion == null && before + height <= wrap.top + .001f) origin else exclusion.second
+                        val markFitsAbove = before + height <= wrap.top + .001f
+                        // When only the blank mark fits above the stroke, Word clears the following line in this column.
+                        val next = document.blocks.getOrNull(blockIndex + 1) as? PdfParagraph
+                        val clearAfterMark = columnRegion != null && columns.firstWidth != null && markFitsAbove &&
+                            block.spaceAfter == 0f && blockIndex + 1 < endColumnBlock && next != null &&
+                            !next.format.pageBreakBefore && next.lines.isEmpty() && next.anchoredImages.isEmpty() &&
+                            next.runs.all { it is PdfTextRun } &&
+                            before + height + measureParagraph(blockIndex + 1, columnRegion).heights.first() > wrap.top + .001f
+                        val wrapOrigin = if (clearAfterMark) top else origin
+                        val exclusion = (wrapOrigin + wrap.top) to (wrapOrigin + wrap.bottom)
+                        val textTop = if (markFitsAbove && (columnRegion == null || clearAfterMark)) origin else exclusion.second
                         val requiredBottom = maxOf(textTop + height, exclusion.second)
                         if (requiredBottom > bottom + .001f)
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped line and its anchor need to fit on one page; " +
@@ -321,7 +329,7 @@ internal object FlowLayouter {
                         pages.last() += translate(ParagraphLines.drawing(line, 0f), textLeft(), top)
                         placeBodyLine(measured.lines.single(), textTop, height)
                         if (columnRegion == null) exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
-                        top = textTop + height + block.spaceAfter
+                        top = if (clearAfterMark) requiredBottom else textTop + height + block.spaceAfter
                         after = block.spaceAfter
                         continue
                     }
