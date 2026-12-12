@@ -113,6 +113,35 @@ class WordAuthoringMetadataTest {
     }
 
     @Test
+    fun `ordinary East Asian text does not use a separately stored complex script face or style`() {
+        val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val saved = """<w:r><w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="MS Gothic" w:cs="Times New Roman"/>
+            <w:sz w:val="20"/><w:szCs w:val="28"/><w:bCs/><w:iCs/></w:rPr><w:t>東京都（資料）</w:t></w:r>"""
+        val root = paragraph(saved)
+        assertTrue(WordAuthoringMetadata.dormantComplexScript(listOf(root), GenerationContext()))
+        WordAuthoringMetadata.normalize(root, "word/document.xml", true, dormantComplexScript = true)
+        val properties = root.elements().single().elements().first().elements()
+        assertEquals(listOf("rFonts", "sz"), properties.map { it.name.localPart })
+        assertEquals("MS Gothic", properties.first().attribute(word, "eastAsia"))
+        assertNull(properties.first().attribute(word, "cs"))
+        val symbolMarker = """<w:lvl><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/>
+            <w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:lvl>"""
+        assertTrue(WordAuthoringMetadata.dormantComplexScript(listOf(root, paragraph(symbolMarker)), GenerationContext()))
+
+        for (changes in listOf(
+            saved.replace("東京都（資料）", "مرحبا"),
+            saved.replace("東京都（資料）", "漢字\u200F"),
+            saved.replace("<w:bCs/>", "<w:rtl/>"),
+            saved.replace("<w:bCs/>", "<w:cs/>"),
+            saved.replace("<w:t>東京都（資料）</w:t>", """<w:fldChar w:fldCharType="begin"/>"""),
+            saved.replace("w:cs=\"Times New Roman\"", """w:cs="Times New Roman" w:hint="cs""""),
+            symbolMarker.replace("Symbol", "Arial"),
+        )) {
+            assertFalse(WordAuthoringMetadata.dormantComplexScript(listOf(paragraph(changes)), GenerationContext()))
+        }
+    }
+
+    @Test
     fun `legacy styles with a zero size retain their ordinary face when complex formatting is inactive`() {
         fun styles() = ConversionXml(GenerationContext()).read("""
             <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">

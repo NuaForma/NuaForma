@@ -30,6 +30,7 @@ internal object WordAuthoringMetadata {
     }
 
     fun normalize(root: XmlElement, part: String, complexText: Boolean, proofing: MutableMap<XmlElement, Boolean>? = null,
+        dormantComplexScript: Boolean = false,
         failure: ((XmlElement, String) -> NativeDocxReadException)? = null) {
         var current = root
 
@@ -147,9 +148,17 @@ internal object WordAuthoringMetadata {
                 "rPr" -> {
                     val ordinaryStyle = node in styleRunProperties
                     if (ordinaryStyle) removeRedundantEastAsianHint(node)
-                    runMetadata(node, complexText, ordinaryStyle, proofing) { child -> current = child; reject() }
+                    runMetadata(node, complexText && !dormantComplexScript, ordinaryStyle, proofing) { child -> current = child; reject() }
                 }
-                "rFonts" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("cs", "eastAsia", "cstheme", "eastAsiaTheme") }
+                "rFonts" -> {
+                    if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("cs", "eastAsia", "cstheme", "eastAsiaTheme") }
+                    else if (dormantComplexScript) {
+                        if (node.value("cs")?.let { it.isBlank() || it.length > 128 || it.any(Char::isISOControl) } == true)
+                            reject("Invalid dormant complex-script font name")
+                        node.attributes.remove(QName(W, "cs"))
+                        node.attributes.remove(QName(W, "cstheme"))
+                    }
+                }
                 "lang" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
                 "r" -> node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "lastRenderedPageBreak" }
             }
@@ -319,6 +328,43 @@ internal object WordAuthoringMetadata {
                 setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC) }
         }
     } }
+
+    fun dormantComplexScript(roots: Collection<XmlElement>, context: GenerationContext): Boolean {
+        val ordinaryScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK,
+            Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL, Character.UnicodeScript.COMMON)
+        val complexDirections = setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC, Character.DIRECTIONALITY_ARABIC_NUMBER)
+
+        fun usesComplexScript(text: String): Boolean = text.codePoints().anyMatch { point ->
+            Character.UnicodeScript.of(point) !in ordinaryScripts || Character.getType(point) == Character.FORMAT.toInt() ||
+                Character.getDirectionality(point) in complexDirections
+        }
+
+        fun usesComplexScriptMarker(level: XmlElement): Boolean {
+            fun XmlElement.wordChild(name: String) = elements().singleOrNull { it.name == QName(W, name) }
+            val marker = level.wordChild("lvlText")?.attribute(W, "val") ?: return false
+            if (!usesComplexScript(marker)) return false
+            val fonts = level.wordChild("rPr")?.wordChild("rFonts") ?: return true
+            val family = fonts.attribute(W, "ascii")
+            return !(level.wordChild("numFmt")?.attribute(W, "val") == "bullet" &&
+                marker.length == 1 && marker[0] in '\uF020'..'\uF0FF' &&
+                family in setOf("Symbol", "Wingdings") && fonts.attribute(W, "hAnsi") == family &&
+                fonts.attribute(W, "asciiTheme") == null && fonts.attribute(W, "hAnsiTheme") == null)
+        }
+
+        return roots.none { root -> root.descendants().any { node ->
+            context.checkActive()
+            node.name.namespaceURI == W && when (node.name.localPart) {
+                "rtl", "bidi", "cs" -> node.attribute(W, "val") !in setOf("0", "false", "off")
+                "rFonts" -> node.attribute(W, "hint") == "cs"
+                "fldSimple", "fldChar", "instrText", "sym" -> true
+                "t" -> node.children.filterIsInstance<XmlText>().any { usesComplexScript(it.text) }
+                "lvl" -> usesComplexScriptMarker(node)
+                else -> false
+            }
+        } }
+    }
 
     fun supportsInertLeftToRightMarks(paragraph: XmlElement, context: GenerationContext): Boolean =
         paragraph.descendants().none { node ->

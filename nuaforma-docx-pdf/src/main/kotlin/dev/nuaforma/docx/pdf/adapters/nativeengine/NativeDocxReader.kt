@@ -261,7 +261,9 @@ internal class NativeDocxReader(
         }
         val proofingOverrides = if (modernTableAlignment && formatting.automaticHyphenation)
             java.util.IdentityHashMap<XmlElement, Boolean>() else null
-        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText, proofingOverrides) { node, message ->
+        val dormantComplexScript = complexText && WordAuthoringMetadata.dormantComplexScript(parsed.values, context)
+        parsed.forEach { (name, root) -> WordAuthoringMetadata.normalize(root, name, complexText, proofingOverrides,
+            dormantComplexScript) { node, message ->
             source.current = node
             source.failure(message, name)
         } }
