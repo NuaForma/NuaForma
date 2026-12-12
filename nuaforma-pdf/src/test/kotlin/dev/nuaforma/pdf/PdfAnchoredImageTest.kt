@@ -309,6 +309,25 @@ class PdfAnchoredImageTest {
         assertEquals("A side-wrapped frame overlaps a floating table", overlap.message)
     }
 
+    @Test fun `a text-relative table checks the actual page for earlier artwork`() {
+        val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Table")))))))
+            .withTextRelativeTopOffset(2f, true)
+        val picture = PdfAnchoredImage(image(), 30f, 20f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+        val line = PdfLineDrawing(25f, 39f, 130f, 39f, pageX = true, pageY = true)
+        val pictureOwner = paragraph("Picture", listOf(picture))
+        val lineOwner = paragraph("Line").copy(lines = listOf(line))
+        for (owner in listOf(pictureOwner, lineOwner)) {
+            val overlap = assertThrows(PdfRenderException::class.java) { layout(listOf(owner, table)) }
+            assertEquals("Overlapping floating body objects are not qualified", overlap.message)
+            val nextPage = paragraph("Next page", format = PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = true))
+            val result = layout(listOf(owner, nextPage, table))
+            assertEquals(2, result.size)
+            assertTrue(result.last().elements.filterIsInstance<PositionedText>().any { it.text == "Table" })
+        }
+        val below = paragraph("Picture", listOf(picture.copy(top = 110f)))
+        assertEquals(1, layout(listOf(below, table)).size)
+    }
+
     @Test fun `paired side frames retain page and paragraph coordinates independently`() {
         val fixed = PdfTextBox(20f, 50f, 50f, 38f, listOf(paragraph("Fixed")), anchor = PdfBoxAnchor.PAGE,
             wrap = PdfBoxWrap.BOTH).withAnchorParagraph("owner")

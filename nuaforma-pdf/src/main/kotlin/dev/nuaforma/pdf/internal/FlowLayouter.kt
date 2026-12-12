@@ -482,11 +482,21 @@ internal object FlowLayouter {
                         if (height > available + .001f && !block.reserveAnchoredTableSpace) {
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Floating table exceeds its anchor page; required=$height pt; available=$available pt")
                         }
-                        if (existing.isNotEmpty() && (!block.fullWidthAnchorWrap || existing.size != wrapping.size ||
-                                existing.any { (left, right) -> start < right - .001f && start + height > left + .001f }) ||
-                            pages.last().filterIsInstance<PositionedBox>().any {
-                                it.top < start + height && it.top + maxOf(it.box.height, it.contentHeight) > start
-                            }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
+                        fun intersects(top: Float, bottom: Float) = top < start + height - .001f && bottom > start + .001f
+                        val artworkOverlaps = pages.last().any { item ->
+                            when (item) {
+                                is PositionedBox -> intersects(item.top, item.top + maxOf(item.box.height, item.contentHeight))
+                                is PositionedImage -> intersects(maxOf(item.top, item.clip?.top ?: item.top),
+                                    minOf(item.top + item.image.height, item.clip?.bottom ?: item.top + item.image.height))
+                                is PositionedStroke -> item.layer != StrokeLayer.FLOW &&
+                                    intersects(minOf(item.top, item.endY) - item.stroke.extent / 2f,
+                                        maxOf(item.top, item.endY) + item.stroke.extent / 2f)
+                                else -> false
+                            }
+                        }
+                        if (artworkOverlaps || existing.isNotEmpty() && (!block.fullWidthAnchorWrap || existing.size != wrapping.size ||
+                                existing.any { (left, right) -> intersects(left, right) }))
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
                         if (height <= available + .001f) {
                             val left = page.margins.left + measured.table.leftIndent
                             TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pages.last())

@@ -60,6 +60,31 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `drawing on an earlier page does not disable sequential margin-anchored tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true))
+        val document = parts.getValue(part).decodeToString().replace("w:tblpY=\"1\"",
+            """w:horzAnchor="margin" w:tblpY="81"""")
+        val table = requireNotNull(Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val mark = """<w:p><w:r><w:pict><v:line xmlns:v="urn:schemas-microsoft-com:vml"
+            style="position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"
+            from="80pt,90pt" to="280pt,90pt" strokeweight="1pt" strokecolor="#204060"/></w:pict></w:r></w:p>"""
+        val pageBreakBefore = paragraph("BEFORE_TABLE").replace("<w:pPr>", "<w:pPr><w:pageBreakBefore/>")
+        val additional = table.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "LAST_CELL")
+        val layout = document.replace("<w:body>", "<w:body>$mark").replace(paragraph("BEFORE_TABLE"), pageBreakBefore)
+            .replace(table, table + paragraph("") + additional)
+        val input = PdfFixture.zip(parts + (part to layout.toByteArray()))
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+        assertEquals(2, model.blocks.filterIsInstance<PdfTable>().count { it.fullWidthAnchorWrap })
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val positions = support.positions(pdf, Regex("FIRST_CELL|NEXT_CELL"))
+            assertTrue(positions.getValue("2:FIRST_CELL").y < positions.getValue("2:NEXT_CELL").y)
+        }
+    }
+
+    @Test
     fun `text-relative tables preserve signed position bounds and identify incompatible overlap policies`() {
         val support = NativeWordFeatureSupport(temporary)
         val source = template(support, floating = true, full = true)

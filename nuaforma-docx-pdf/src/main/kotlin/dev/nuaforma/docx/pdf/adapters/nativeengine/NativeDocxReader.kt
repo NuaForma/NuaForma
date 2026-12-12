@@ -395,10 +395,13 @@ internal class NativeDocxReader(
             anchor.value("vertAnchor") in setOf("text", "page") && anchor.value("leftFromText") == "180" &&
             anchor.value("rightFromText") == "180"
         val sequentialMarginTables by lazy {
-            bodyTableAnchors.size in 2..16 && bodyTableAnchors.all(::marginTableAnchor) && body.descendants().none {
-                it.name.namespaceURI == wp && it.name.localPart == "anchor" ||
-                    it.name.namespaceURI == word && it.name.localPart in setOf("pict", "footnoteReference", "endnoteReference")
-            }
+            val textRelative = bodyTableAnchors.all { it.value("vertAnchor") == "text" }
+            bodyTableAnchors.size in 2..16 && bodyTableAnchors.all(::marginTableAnchor) &&
+                body.descendants().none {
+                    it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference") ||
+                        !textRelative && (it.name.namespaceURI == wp && it.name.localPart == "anchor" ||
+                            it.name.namespaceURI == word && it.name.localPart == "pict")
+                }
         }
         children(body, setOf("p", "tbl", "sectPr"))
         val finalSection = body.one("sectPr") ?: reject("Explicit section geometry is required")
@@ -4038,7 +4041,11 @@ internal class NativeDocxReader(
                     check(ordinaryBody && (fixedWidth || exactPercentage),
                         if (floatingOffset == null) "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
                         else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
-                    val otherObjects = !fixedBlankMarginTable && (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
+                    // The flow renderer checks the painted bounds of text-relative tables and drawings
+                    // on their actual page. Preserve the source restriction for the other anchor profiles.
+                    val checksArtworkInFlow = floatingOffset != null && !pageAnchored
+                    val otherObjects = !fixedBlankMarginTable && !checksArtworkInFlow &&
+                        (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
                         it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
                     }
                     val separateOffsets = floating.size > 1 && body.descendants().none {
