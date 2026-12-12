@@ -123,6 +123,7 @@ class WordSettingsMetadataTest {
         val off = """<w:compat><w:spaceForUL w:val="off"/></w:compat>"""
         assertTrue(normalize(setting, western).elements().single().elements().isEmpty())
         val asian = western.replace("Underlined text", "漢字").replace("single", "double")
+        assertTrue(normalize(setting, asian.replace("double", "none")).elements().single().elements().isEmpty())
         val forced = western.replace("<w:u ", """<w:rFonts w:hint="eastAsia"/><w:u """)
         val dynamicContent = "<w:fldSimple w:instr=\"DOCPROPERTY Example\"/>"
         for (content in listOf(asian, forced, dynamicContent)) {
@@ -162,6 +163,20 @@ class WordSettingsMetadataTest {
             assertThrows(NativeDocxReadException::class.java) {
                 normalize(flag, arabic.replace("</w:r>", "$extra</w:r>"))
             }
+        }
+    }
+
+    @Test
+    fun `modern compatibility modes resolve East Asian layout without the legacy force flag`() {
+        val text = "<w:p><w:r><w:t>中文（測試）ABC１２３</w:t></w:r></w:p>"
+        for (mode in listOf("14", "15")) {
+            val settings = "<w:compat>${compat("compatibilityMode", mode)}<w:useFELayout/></w:compat>"
+            val entries = normalize(settings, text).elements().single().elements()
+            assertEquals(listOf("compatSetting"), entries.map { it.name.localPart })
+        }
+        for (mode in listOf("11", "12")) {
+            val settings = "<w:compat>${compat("compatibilityMode", mode)}<w:useFELayout/></w:compat>"
+            assertThrows(NativeDocxReadException::class.java) { normalize(settings, text) }
         }
     }
 
