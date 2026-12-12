@@ -2290,7 +2290,7 @@ internal class NativeDocxReader(
                 !unscaledCompression -> 0f
                 onlyRegularVerdana -> .245f
                 onlyRegularTwelvePointTimes && leftIndent > 0f && geometry.first == 0f && label == null &&
-                    geometry.automatic?.multiple in setOf(1f, 1.15f) -> .245f
+                    geometry.automatic?.multiple?.let { it in 1f..1.15f } == true -> .245f
                 justifiedDecimalRuler || onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
                 else -> 0f
             }

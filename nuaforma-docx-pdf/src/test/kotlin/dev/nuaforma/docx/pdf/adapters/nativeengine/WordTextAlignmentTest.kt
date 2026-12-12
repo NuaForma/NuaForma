@@ -68,10 +68,13 @@ class WordTextAlignmentTest {
         val indented = """<w:ind w:left="720"/>"""
         val single = """<w:spacing w:line="240" w:lineRule="auto"/>"""
         val defaultLeading = single.replace("240", "276")
-        for (line in listOf(single, defaultLeading)) {
+        for (line in listOf(single, single.replace("240", "259"), defaultLeading)) {
             assertEquals(.245f, policy(15, "both", calibri12, "Times New Roman", indented + line))
             assertEquals(0f, policy(15, "left", calibri12, "Times New Roman", indented + line))
             assertEquals(0f, policy(14, "both", calibri12, "Times New Roman", indented + line))
+        }
+        for (unqualified in listOf("239", "277")) {
+            assertEquals(0f, policy(15, "both", calibri12, "Times New Roman", indented + single.replace("240", unqualified)))
         }
         assertEquals(0f, policy(15, "both", calibri12Bold, "Times New Roman", indented + defaultLeading))
 
