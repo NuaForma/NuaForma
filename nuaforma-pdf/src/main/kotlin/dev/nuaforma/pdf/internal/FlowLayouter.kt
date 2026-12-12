@@ -47,6 +47,7 @@ internal object FlowLayouter {
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val pageAnchoredTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val pageAnchoredTablePaint = mutableMapOf<Int, MutableList<IntRange>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
         val trackPageTableLines = document.blocks.any { it is PdfTable && it.pageRelativeTopOffset != null }
@@ -92,6 +93,20 @@ internal object FlowLayouter {
         fun plainBodyText(item: PositionedElement) = item is PositionedText && !item.decoration && item.navigation == null &&
             item.background == null && item.style.background == null && item.style.runBorder == null && item.pageOffset == null &&
             !item.style.underline && !item.style.strikethrough
+
+        fun displaceBodyText(elements: MutableList<PositionedElement>, firstElement: Int, displacement: Float,
+            stationaryPaint: List<IntRange> = emptyList()) {
+            for (index in firstElement until elements.size) {
+                if (stationaryPaint.any { index in it }) continue
+                val text = elements[index] as PositionedText
+                elements[index] = text.copy(baseline = text.baseline + displacement)
+            }
+            if (bodyLinePage == pages.lastIndex) for (index in placedBodyLines.indices) {
+                val line = placedBodyLines[index]
+                if (line.firstElement >= firstElement) placedBodyLines[index] = line.copy(top = line.top + displacement)
+            }
+            top += displacement
+        }
 
         fun measureParagraph(index: Int, textPage: PdfPage?, block: PdfParagraph = document.blocks[index] as PdfParagraph): MeasuredParagraph {
             val columns = regionFor(index)
@@ -722,8 +737,8 @@ internal object FlowLayouter {
                             if (offset < top - .001f && !clearPageStart) {
                                 val intrusion = offset + height - page.margins.top
                                 val canReserveBodySpace = offset >= 1f && spansFullWidth && policy.bands.isEmpty() && pageGeometry == null &&
-                                    activeColumns == null && floatingTables[pages.lastIndex].isNullOrEmpty() &&
-                                    exclusions[pages.lastIndex].isNullOrEmpty()
+                                    activeColumns == null && floatingTables[pages.lastIndex].orEmpty().all { (_, end) -> end <= offset + .001f } &&
+                                    exclusions[pages.lastIndex].orEmpty().all { it in wrapping }
                                 val reservesPageTop = canReserveBodySpace && offset <= page.margins.top + .001f && intrusion > 0f
                                 val firstAffected = if (canReserveBodySpace && offset > page.margins.top + .001f &&
                                     bodyLinePage == pages.lastIndex) placedBodyLines.indexOfFirst { line ->
@@ -731,24 +746,18 @@ internal object FlowLayouter {
                                 } else -1
                                 val firstLine = placedBodyLines.getOrNull(firstAffected)
                                 val precedingBody = pages.last()
+                                val stationaryPaint = pageAnchoredTablePaint[pages.lastIndex].orEmpty()
                                 // The whole first line is displaced when a full-width table occupies the page top.
                                 if (reservesPageTop && top + intrusion > bottom + .001f) nextPage()
                                 else if (reservesPageTop && precedingBody.all(::plainBodyText)) {
-                                    for (index in precedingBody.indices) {
-                                        val text = precedingBody[index] as PositionedText
-                                        precedingBody[index] = text.copy(baseline = text.baseline + intrusion)
-                                    }
-                                    top += intrusion
+                                    displaceBodyText(precedingBody, 0, intrusion)
                                 } else if (firstLine != null &&
-                                    precedingBody.subList(firstLine.firstElement, precedingBody.size).all(::plainBodyText)) {
+                                    (firstLine.firstElement until precedingBody.size).all { index ->
+                                        stationaryPaint.any { index in it } || plainBodyText(precedingBody[index])
+                                    }) {
                                     val displacement = offset + height - firstLine.top
-                                    if (top + displacement > bottom + .001f) nextPage() else {
-                                        for (index in firstLine.firstElement until precedingBody.size) {
-                                            val text = precedingBody[index] as PositionedText
-                                            precedingBody[index] = text.copy(baseline = text.baseline + displacement)
-                                        }
-                                        top += displacement
-                                    }
+                                    if (top + displacement > bottom + .001f) nextPage()
+                                    else displaceBodyText(precedingBody, firstLine.firstElement, displacement, stationaryPaint)
                                 } else fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
                             }
                             offset
@@ -802,11 +811,16 @@ internal object FlowLayouter {
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
                         if (height <= available + .001f) {
                             val left = page.margins.left + measured.table.leftIndent
-                            TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pages.last())
+                            val pageElements = pages.last()
+                            val firstPaint = pageElements.size
+                            TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pageElements)
                             val exclusion = start to start + height
                             floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
-                            if (block.pageRelativeTopOffset != null)
+                            if (block.pageRelativeTopOffset != null) {
                                 pageAnchoredTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                                if (block.fullWidthAnchorWrap)
+                                    pageAnchoredTablePaint.getOrPut(pages.lastIndex) { mutableListOf() } += firstPaint until pageElements.size
+                            }
                             block.sideAnchorClearance?.let { clearance ->
                                 val right = left + measured.table.columnWidths.sum()
                                 if (left - clearance <= page.margins.left + .001f || right + clearance < page.width - page.margins.right - .001f)

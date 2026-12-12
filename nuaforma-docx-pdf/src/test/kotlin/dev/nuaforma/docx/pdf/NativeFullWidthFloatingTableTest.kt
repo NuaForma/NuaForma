@@ -425,12 +425,14 @@ class NativeFullWidthFloatingTableTest {
         val original = entries.getValue(part).decodeToString()
         val first = requireNotNull(Regex("<w:tbl>.*?</w:tbl>", RegexOption.DOT_MATCHES_ALL).find(original)).value
         val row = requireNotNull(Regex("<w:tr>.*?</w:tr>", RegexOption.DOT_MATCHES_ALL).find(first)).value
-        fun input(lines: Int, withTable: Boolean = true, anchor: Int = 721): ByteArray {
+        fun input(lines: Int, withTable: Boolean = true, anchor: Int = 721, between: Int = 0): ByteArray {
             val table = first.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
                 """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$anchor"""")
                 .replace(row, row + row.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "OTHER_CELL").repeat(5))
             val text = (1..lines).joinToString("") { paragraph("BEFORE_$it") }
-            val body = original.substringBefore("<w:body>") + "<w:body>" + text + (if (withTable) table else "") +
+            val second = if (between == 0) "" else (1..between).joinToString("") { paragraph("BETWEEN_$it") } +
+                table.replace("""w:tblpY="$anchor"""", """w:tblpY="6307"""").replace("FIRST_CELL", "SECOND_TABLE")
+            val body = original.substringBefore("<w:body>") + "<w:body>" + text + (if (withTable) table else "") + second +
                 paragraph("AFTER_TABLE") + "<w:sectPr>" + original.substringAfter("<w:sectPr>")
             return PdfFixture.zip(entries + (part to body.toByteArray()))
         }
@@ -457,6 +459,13 @@ class NativeFullWidthFloatingTableTest {
             val placed = support.positions(pdf, Regex("BEFORE_1\\b|BEFORE_12\\b|FIRST_CELL"))
             assertEquals(baseline.getValue("BEFORE_1"), placed.getValue("BEFORE_1"))
             assertTrue(placed.getValue("BEFORE_12").y > placed.getValue("FIRST_CELL").y)
+        }
+        Loader.loadPDF(support.generate(input(10, between = 20), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val placed = support.positions(pdf, Regex("FIRST_CELL|BETWEEN_1\\b|SECOND_TABLE|BETWEEN_20\\b"))
+            assertTrue(placed.getValue("FIRST_CELL").y < placed.getValue("BETWEEN_1").y)
+            assertTrue(placed.getValue("BETWEEN_1").y < placed.getValue("SECOND_TABLE").y)
+            assertTrue(placed.getValue("SECOND_TABLE").y < placed.getValue("BETWEEN_20").y)
         }
     }
 
