@@ -682,6 +682,34 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a centered colored table uses physical cell widths shared by the rows`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1600))
+        val base = entries.getValue(part).decodeToString()
+        val grid = Regex("""<w:gridCol w:w="(\d+)"/>""").findAll(base).map { it.groupValues[1].toInt() }.toList()
+        val actual = listOf(grid[0] + 240, grid[1] - 240)
+        fun border(color: String) = """<w:tcBorders><w:top w:val="single" w:sz="4" w:color="$color"/>
+            <w:bottom w:val="nil"/><w:left w:val="single" w:sz="4" w:color="A6A6A5"/></w:tcBorders>"""
+        val cells = Regex("""<w:tcW w:type="dxa" w:w="\d+"/>""")
+        for (layout in listOf("fixed", "autofit")) {
+            var column = 0
+            val source = base.replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="732"""")
+                .replace("""w:tblLayout w:type="fixed"""", """w:tblLayout w:type="$layout"""")
+                .replace("""<w:gridCol w:w="${grid[1]}"/>""", """<w:gridCol w:w="${grid[1] + 150}"/>""")
+                .replace(cells) {
+                    val width = actual[column % actual.size]
+                    val paint = border(if (column++ % actual.size == 0) "1D4F2B" else "156082")
+                    """<w:tcW w:type="dxa" w:w="$width"/>$paint"""
+                }
+            val input = PdfFixture.zip(entries + (part to source.toByteArray()))
+            val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input).blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(actual.map { it / 20f }, table.columnWidths)
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf -> assertEquals(1, pdf.numberOfPages) }
+        }
+    }
+
+    @Test
     fun `centered anchored tables can occupy both margins while staying within the physical page`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

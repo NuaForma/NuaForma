@@ -129,10 +129,10 @@ internal object WordTableWidths {
             physical.withIndex().all { (index, width) -> width / 20f == widths[index] }
         }
 
-    /** Equal explicit rows can replace a saved distribution while retaining the same total grid width. */
-    fun commonPhysicalGrid(rows: List<XmlElement>, savedWidths: List<Float>): List<Float>? {
+    /** Equal explicit rows can replace a saved distribution if they match the expected table width. */
+    fun commonPhysicalGrid(rows: List<XmlElement>, savedWidths: List<Float>, expectedWidth: Float = savedWidths.sum()): List<Float>? {
         val first = rows.firstOrNull()?.let { physicalRowWidths(it, savedWidths.size) } ?: return null
-        if (kotlin.math.abs(first.sum() / 20f - savedWidths.sum()) >= .01f ||
+        if (kotlin.math.abs(first.sum() / 20f - expectedWidth) >= .01f ||
             rows.drop(1).any { physicalRowWidths(it, savedWidths.size) != first }) return null
         return first.map { it / 20f }
     }

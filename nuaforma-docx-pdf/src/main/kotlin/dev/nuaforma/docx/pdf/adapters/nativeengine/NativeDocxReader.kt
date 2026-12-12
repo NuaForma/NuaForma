@@ -3098,8 +3098,15 @@ internal class NativeDocxReader(
             val fixedPercentageWidths = fixedPercentageWidth?.let { target ->
                 savedWidths.map { it * target / savedGridWidth }
             }
+            // A centered floating table can use matching physical cell widths instead of the saved column distribution.
+            val centeredFloatingGrid = if (centeredFloating && horizontalAnchor == "margin" && floatingOffset != null &&
+                modernTableAlignment && !fields && depth == 0 && !naturalWidths &&
+                tableWidth?.value("type") == "dxa" && headerCount == 0) tableWidth.value("w")?.toIntOrNull()?.takeIf {
+                    it in 1..288_000
+                }?.let { WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths, it / 20f) }
+            else null
             val widths = fittedLegacyWidths ?: fixedPercentageWidths ?: explicitRows ?:
-                centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
+                centeredFloatingGrid ?: centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
 
             fun dimension(node: XmlElement): Float {
                 attributes(node, setOf("w", "type"))
@@ -4323,7 +4330,7 @@ internal class NativeDocxReader(
                     val savedMarginGrid = edgeAlignment == null || edgeAlignment == PdfTableAlignment.LEFT && sequentialMarginTables
                     floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
                         floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
-                        !regions.active && headerCount == 0 && cellMargins != null &&
+                        (!regions.active || centeredFloatingGrid != null) && headerCount == 0 && cellMargins != null &&
                         tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
                         position.value("tblpX") == null && savedMarginGrid &&
                         regions.indentation()?.value("w") in setOf(null, "0") &&
@@ -4525,9 +4532,14 @@ internal class NativeDocxReader(
                             next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
                     } == true
                 val centeredHalfOverhang = -spareWidth / 2f
+                val centeredCellEdge = if (centeredFloating && floatingCompleteColorGrid) rows.maxOf { row ->
+                    maxOf(row.cells.first().borders?.left?.border?.width ?: 0f,
+                        row.cells.last().borders?.right?.border?.width ?: 0f) / 2f
+                } else 0f
+                val centeredEdge = maxOf(halfBorder, centeredCellEdge)
                 val centeredOverhang = if (centeredFloating && centeredHalfOverhang > 0f && floatingOffset != null &&
-                    centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - halfBorder,
-                        page.margins.right - physicalIndent - halfBorder) && (!automaticLayout || savedAnchoredWidth))
+                    centeredHalfOverhang <= minOf(page.margins.left + physicalIndent - centeredEdge,
+                        page.margins.right - physicalIndent - centeredEdge) && (!automaticLayout || savedAnchoredWidth))
                     centeredHalfOverhang + physicalIndent else 0f
                 val legacyAnchorOverflow = if (legacyRightAnchor) padding.right else 0f
                 val edgeOffset = when (edgeAlignment) {
@@ -4567,7 +4579,7 @@ internal class NativeDocxReader(
                     val widthFits = when {
                         leftAnchorOverhang -> true
                         fixedBlankMarginTable -> spareWidth >= 24f
-                        floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
+                        floatingCompleteColorGrid && !centeredFloating -> spareWidth + page.margins.right >= halfBorder - .001f
                         edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
                         edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
                         centeredFloating && pageAnchored -> centeredOverhang > 0f || spareWidth in 0f..1f
