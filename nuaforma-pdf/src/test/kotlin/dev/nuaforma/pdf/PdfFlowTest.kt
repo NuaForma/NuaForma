@@ -61,6 +61,47 @@ class PdfFlowTest {
         }
     }
 
+    @Test
+    fun `unequal columns remeasure whole paragraphs after both automatic and explicit moves`() {
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+        for (explicit in listOf(false, true)) {
+            val first = if (explicit) listOf(paragraph("A")) else ('A'..'H').map { paragraph(it.toString()) }
+            val text = paragraph("One two three four five")
+            val right = if (explicit) text.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + text.runs) else text
+            val sequence = PdfPageSequence(page, first + right + paragraph("Z"), PdfFlow()).withBodyColumns(columns)
+            Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                val origins = mutableMapOf<String, Pair<Float, Float>>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        origins[text.unicode] = text.xDirAdj to text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                assertEquals(100f, origins.getValue("O").first, .001f)
+                assertEquals(100f, origins.getValue("Z").first, .001f)
+                assertEquals(origins.getValue("O").second + 14f, origins.getValue("Z").second, .001f)
+            }
+        }
+        val blocks = List(7) { paragraph("A") } + paragraph("A long passage ".repeat(20))
+        val partial = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(columns)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(PdfDocument(listOf(partial)), FoundationLetter.fonts())
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertEquals("A paragraph split across unequal columns is not qualified", failure.message)
+
+        val keepTogether = paragraph("One two three ".repeat(12)).copy(
+            format = PdfParagraphFormat(exactLineHeight = 14f, keepLines = true))
+        val wideFirst = PdfBodyColumns(2, 20f, firstWidth = 120f)
+        val delayed = PdfPageSequence(page, List(7) { paragraph("A") } + keepTogether, PdfFlow()).withBodyColumns(wideFirst)
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(delayed)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val secondPage = PDFTextStripper().apply { startPage = 2; endPage = 2 }.getText(pdf)
+            assertEquals(12, Regex("three").findAll(secondPage).count())
+        }
+    }
+
     @Test fun `shaped column text uses searchable adjusted text operations`() {
         val kerned = style.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS))
         val blocks = (1..16).map { index ->

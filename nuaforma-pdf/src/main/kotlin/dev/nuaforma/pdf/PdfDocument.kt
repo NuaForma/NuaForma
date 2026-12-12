@@ -93,7 +93,7 @@ class PdfPageSequence private constructor(
         require(startingPageParity == null || numbering.start == null) { "Starting parity requires continued page numbering" }
         if (bodyColumns != null) {
             require(flow != null) { "Body columns require paginated flow" }
-            require(bodyColumns.width(page) >= 1f) { "Column gaps leave no body width" }
+            require((0 until bodyColumns.count).all { bodyColumns.width(page, it) >= 1f }) { "Column gaps leave no body width" }
             require(bodyColumns.firstBlockIndex in this.blocks.indices) { "Columns must start at a body block" }
         }
         pageFrame?.let { frame ->
@@ -114,20 +114,35 @@ class PdfPageSequence private constructor(
     fun withStartingPageParity(parity: PdfPageParity?): PdfPageSequence =
         PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, parity, bodyColumns)
 
-    /** Flow ordinary body text down equal columns from left to right on each page. */
+    /** Flow ordinary body text down columns from left to right on each page. */
     fun withBodyColumns(columns: PdfBodyColumns?): PdfPageSequence =
         PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, columns)
 }
 
 enum class PdfPageParity { ODD, EVEN }
 
-/** Equal-width text columns with a gap in points, starting at the given body block. */
-data class PdfBodyColumns @JvmOverloads constructor(val count: Int, val gap: Float, val firstBlockIndex: Int = 0) {
+/** Body columns with a gap in points. Two columns may have an explicit first width. */
+data class PdfBodyColumns @JvmOverloads constructor(
+    val count: Int,
+    val gap: Float,
+    val firstBlockIndex: Int = 0,
+    val firstWidth: Float? = null,
+) {
     init {
         require(count in 2..3 && gap.isFinite() && gap >= 0f && firstBlockIndex >= 0) { "Invalid body columns" }
+        require(firstWidth == null || count == 2 && firstWidth.isFinite() && firstWidth >= 1f) { "Invalid first column width" }
     }
 
-    internal fun width(page: PdfPage): Float = (page.width - page.margins.left - page.margins.right - (count - 1) * gap) / count
+    @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
+    fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex): PdfBodyColumns =
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth)
+
+    internal fun width(page: PdfPage, index: Int): Float {
+        val content = page.width - page.margins.left - page.margins.right - (count - 1) * gap
+        return firstWidth?.let { if (index == 0) it else content - it } ?: content / count
+    }
+
+    internal fun offset(page: PdfPage, index: Int): Float = index * (width(page, 0) + gap)
 }
 
 /** Null start continues preceding display numbers. Optional padding matches the preceding numbering parity.

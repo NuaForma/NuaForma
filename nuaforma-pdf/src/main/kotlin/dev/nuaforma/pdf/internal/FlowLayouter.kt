@@ -21,7 +21,7 @@ internal object FlowLayouter {
         val policy = requireNotNull(document.flow)
         var page = document.page
         val fullWidth = page.width - page.margins.left - page.margins.right
-        val columnPage = columns?.let { PdfPage(it.width(page), page.height, page.margins.copy(left = 0f, right = 0f)) }
+        val columnPage = columns?.let { PdfPage(it.width(page, 0), page.height, page.margins.copy(left = 0f, right = 0f)) }
         val firstColumnBlock = columns?.firstBlockIndex ?: document.blocks.size
         var width = fullWidth
         var columnIndex = 0
@@ -49,7 +49,7 @@ internal object FlowLayouter {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame requires one owning body paragraph")
         }
 
-        fun textLeft(): Float = page.margins.left + columnIndex * (width + (columns?.gap ?: 0f))
+        fun textLeft(): Float = page.margins.left + (columns?.offset(page, columnIndex) ?: 0f)
 
         fun checkFloatingTableOverlap(y: Float, height: Float) {
             if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })
@@ -67,9 +67,8 @@ internal object FlowLayouter {
             placeLine(line, textLeft(), y, pages.last())
         }
 
-        fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
+        fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
             val block = document.blocks[index] as PdfParagraph
-            val textPage = columnPage.takeIf { index >= firstColumnBlock }
             ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
             val content = when {
                 block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
@@ -80,9 +79,13 @@ internal object FlowLayouter {
             val next = document.blocks.getOrNull(index + 1).takeUnless { index + 1 == firstColumnBlock } as? PdfParagraph
             val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
                 rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
-            if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
+            return if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
+        }
+
+        fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
+            measureParagraph(index, columnPage.takeIf { index >= firstColumnBlock })
         }
 
         var protectedThrough = -1
@@ -268,6 +271,39 @@ internal object FlowLayouter {
                         }
                         top = result
                         after = block.spaceAfter
+                        continue
+                    }
+                    if (inColumns && columns?.firstWidth != null) {
+                        if (format.keepWithNext || block.runs.drop(if (leadingPageBreak) 1 else 0).any { it is PdfPageBreak })
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Unequal columns require whole paragraphs without chained keep or internal breaks")
+                        var failedAtFreshFirstColumn = false
+                        while (true) {
+                            PageLayouter.checkCancellation()
+                            val region = PdfPage(columns.width(page, columnIndex), page.height, page.margins.copy(left = 0f, right = 0f))
+                            val measured = measureParagraph(blockIndex, region)
+                            val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
+                            val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
+                            if (fits(spacing + measured.height())) {
+                                top += spacing
+                                for ((index, line) in measured.lines.withIndex()) {
+                                    val height = measured.heights[index]
+                                    placeBodyLine(line, top, height)
+                                    top += height
+                                }
+                                top += block.spaceAfter
+                                after = block.spaceAfter
+                                break
+                            }
+                            if (!format.keepLines && fits(spacing + measured.heights.first()))
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A paragraph split across unequal columns is not qualified")
+                            if (top <= page.margins.top + .001f) {
+                                if (columnIndex == 1 && failedAtFreshFirstColumn)
+                                    fail(PdfFailureCode.CONTENT_OVERFLOW, "A whole paragraph exceeds the available unequal column height; " +
+                                        "required=${spacing + measured.height()} pt; available=${bottom - top} pt")
+                                if (columnIndex == 0) failedAtFreshFirstColumn = true
+                            }
+                            nextPage()
+                        }
                         continue
                     }
                     val measured = measuredAt(blockIndex)

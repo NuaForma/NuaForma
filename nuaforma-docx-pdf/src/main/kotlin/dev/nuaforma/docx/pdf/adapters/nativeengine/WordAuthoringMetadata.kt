@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import javax.xml.namespace.QName
 
 /** Discard only identified authoring/view metadata; effective print properties stay in the reader. */
 internal object WordAuthoringMetadata {
@@ -109,6 +110,18 @@ internal object WordAuthoringMetadata {
                             columns.value("equalWidth") in setOf(null, "1", "true", "on") &&
                             columns.value("sep") in setOf(null, "0", "false", "off") &&
                             columns.value("space")?.toIntOrNull() in 0..28_800) continue
+                        val savedWidths = columns.elements()
+                        if (columns.value("num") == "2" && columns.value("equalWidth") in setOf("0", "false", "off") &&
+                            columns.value("sep") in setOf(null, "0", "false", "off") &&
+                            (columns.value("space") == null || columns.value("space")?.toIntOrNull() in 0..28_800) &&
+                            savedWidths.size == 2 && savedWidths.withIndex().all { (index, column) ->
+                                column.name == QName(W, "col") &&
+                                    column.attributes.keys.all { it.namespaceURI == W && it.localPart in setOf("w", "space") } &&
+                                    column.elements().isEmpty() && column.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() } &&
+                                    column.value("w")?.toIntOrNull() in 20..288_000 &&
+                                    if (index == 0) column.value("space")?.toIntOrNull() in 0..28_800
+                                    else column.value("space") in setOf(null, "0")
+                            }) continue
                         if (columns.value("num")?.toIntOrNull()?.let { it > 1 } == true || columns.elements().size > 1)
                             reject("Multiple text columns in a Word section are not supported")
                         if (columns.elements().isNotEmpty() || columns.value("num") !in setOf(null, "1") ||

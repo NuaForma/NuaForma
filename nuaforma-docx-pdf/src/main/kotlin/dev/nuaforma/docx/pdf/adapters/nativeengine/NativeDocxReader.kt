@@ -5454,10 +5454,20 @@ internal class NativeDocxReader(
             val columns = section.one("cols")?.let { definition ->
                 source.current = definition
                 val count = number(definition.value("num")).toInt()
-                val gap = twips(definition.value("space"))
-                check(page.width - page.margins.left - page.margins.right - (count - 1) * gap >= count,
-                    "Column gaps leave no body width")
-                PdfBodyColumns(count, gap)
+                val saved = definition.elements()
+                val bodyWidth = page.width - page.margins.left - page.margins.right
+                if (saved.isEmpty()) {
+                    val gap = twips(definition.value("space"))
+                    check(bodyWidth - (count - 1) * gap >= count, "Column gaps leave no body width")
+                    PdfBodyColumns(count, gap)
+                } else {
+                    val left = twips(saved.first().value("w"))
+                    val right = twips(saved.last().value("w"))
+                    val gap = twips(saved.first().value("space"))
+                    check(kotlin.math.abs(left + gap + right - bodyWidth) <= .051f && bodyWidth - left - gap >= 1f,
+                        "Saved column widths and gap do not match the page body")
+                    PdfBodyColumns(count, gap, firstWidth = left)
+                }
             }
             sectionHasBodyColumns = columns != null
             fun readSectionBody(range: XmlElement): List<PdfBlock> {

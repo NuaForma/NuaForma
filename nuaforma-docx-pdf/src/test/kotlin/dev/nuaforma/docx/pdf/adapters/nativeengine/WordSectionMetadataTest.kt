@@ -69,7 +69,13 @@ class WordSectionMetadataTest {
         assertNull(read("""<w:cols w:num="1" w:sep="0"/>"""))
         assertEquals(PdfBodyColumns(2, 18f), read("""<w:cols w:num="2" w:space="360"/>"""))
         assertEquals(PdfBodyColumns(3, 0f), read("""<w:cols w:num="3" w:space="0" w:equalWidth="on"/>"""))
+        assertEquals(PdfBodyColumns(2, 20f, firstWidth = 150f),
+            read("""<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3000" w:space="400"/><w:col w:w="5960"/></w:cols>"""))
         val cases = mapOf(
+            """<w:cols w:num="2" w:sep="1" w:equalWidth="0"><w:col w:w="3000" w:space="400"/><w:col w:w="5960"/></w:cols>""" to
+                "Multiple text columns in a Word section are not supported",
+            """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3000" w:space="400"/><w:col w:w="4960"/></w:cols>""" to
+                "Saved column widths and gap do not match the page body",
             """<w:cols w:num="2"/>""" to "Multiple text columns in a Word section are not supported",
             """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="4000"/><w:col w:w="5000"/></w:cols>""" to
                 "Multiple text columns in a Word section are not supported",
