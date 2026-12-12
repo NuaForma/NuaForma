@@ -121,6 +121,10 @@ class NativeRenderFailureTest {
             PdfFailureCode.UNSUPPORTED_TEXT to "Tabs beside a floating image are not qualified",
             PdfFailureCode.UNSUPPORTED_TEXT to "A wrapped line requires a separate body paragraph without other floating content",
             PdfFailureCode.UNSUPPORTED_TEXT to "A wrapped line must clear the text of its owning paragraph",
+            PdfFailureCode.UNSUPPORTED_TEXT to "An upward floating table offset requires clear space in its blank anchor paragraph",
+            PdfFailureCode.UNSUPPORTED_TEXT to "An upward wrapping table requires one exact blank anchor line on the same page",
+            PdfFailureCode.UNSUPPORTED_TEXT to "A side-wrapped table must reach the right text margin",
+            PdfFailureCode.UNSUPPORTED_TEXT to "A full-width wrapping table must cover the text column",
         )
         for ((code, reason) in reasons) {
             val failure = PdfRenderException(code, reason)

@@ -762,7 +762,9 @@ internal object FlowLayouter {
                                 run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
                                     !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
                             }
-                        val reflowEarlierText = block.reflowEarlierText && !emptyAnchor
+                        // Only the single exact blank line can use the dedicated anchor relocation below.
+                        val reflowEarlierText = block.reflowEarlierText && (!emptyAnchor ||
+                            previous?.format?.exactLineHeight == null || -offset > measuredAt(blockIndex - 1).height() + .001f)
                         val start = if (block.pageRelativeTopOffset != null) {
                             val clearPageStart = offset >= 1f && policy.bands.isEmpty() &&
                                 (offset + height <= page.margins.top + .001f || pages.last().all { item ->

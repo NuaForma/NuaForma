@@ -236,6 +236,32 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a raised table can reflow more than one automatically measured blank line`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true))
+        val blank = paragraph("").replace("""w:line="280" w:lineRule="exact"""", """w:line="240" w:lineRule="auto"""")
+        val source = parts.getValue(part).decodeToString().replace(paragraph(""), blank.repeat(3))
+            .replace("""w:tblpY="1"""", """w:horzAnchor="margin" w:tblpXSpec="left" w:tblpY="1"""")
+
+        fun positions(offset: String): Map<String, NativeWordFeatureSupport.Position> {
+            val xml = source.replace("""w:tblpY="1"""", """w:tblpY="$offset"""")
+            val input = PdfFixture.zip(parts + (part to xml.toByteArray()))
+            return Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                support.positions(pdf, Regex("BEFORE_TABLE|FIRST_CELL|AFTER_TABLE"))
+            }
+        }
+
+        val baseline = positions("1")
+        val raised = positions("-460")
+        assertEquals(baseline.getValue("BEFORE_TABLE").y, raised.getValue("BEFORE_TABLE").y, .01f)
+        val firstCell = raised.getValue("FIRST_CELL").y
+        assertTrue(firstCell < baseline.getValue("FIRST_CELL").y)
+        assertTrue(firstCell < raised.getValue("AFTER_TABLE").y)
+    }
+
+    @Test
     fun `a fixed margin-relative table keeps its physical horizontal offset`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
