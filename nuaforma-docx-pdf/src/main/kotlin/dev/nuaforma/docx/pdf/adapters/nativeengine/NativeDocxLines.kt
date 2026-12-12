@@ -78,11 +78,13 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private fun vmlGroup(group: XmlElement, page: PdfPage): List<PdfLineDrawing> {
         attrs(group, setOf("id", "style", "coordsize", "coordorigin"))
         val css = vmlStyle(group)
+        val horizontal = css["mso-position-horizontal-relative"]
+        val vertical = css["mso-position-vertical-relative"]
         requireThat(css.keys.all { it in vmlPlacement || it in setOf("width", "height") } && css["position"] == "absolute" &&
-            css["mso-position-horizontal-relative"] == "page" && css["mso-position-vertical-relative"] == "page",
+            horizontal in setOf("page", "margin") && vertical in setOf("page", "margin"),
             "Grouped VML drawing with lines requires group geometry")
-        val left = length(css["margin-left"] ?: "0pt")
-        val top = length(css["margin-top"] ?: "0pt")
+        val left = length(css["margin-left"] ?: "0pt") + if (horizontal == "margin") page.margins.left else 0f
+        val top = length(css["margin-top"] ?: "0pt") + if (vertical == "margin") page.margins.top else 0f
         val width = length(css["width"] ?: reject("Missing VML group width"))
         val height = length(css["height"] ?: reject("Missing VML group height"))
         requireThat(width > 0 && height > 0 && left >= 0 && top >= 0 && left + width <= page.width && top + height <= page.height,

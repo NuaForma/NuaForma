@@ -110,6 +110,24 @@ class NativeDocxLinesTest {
         }
     }
 
+    @Test
+    fun `a VML group resolves each margin anchor against its own page axis`() {
+        fun group(horizontal: String, vertical: String, left: Int, top: Int) = xml("""
+            <v:group coordsize="300,400" style="position:absolute;margin-left:${left}pt;margin-top:${top}pt;width:80pt;height:110pt;
+                mso-position-horizontal-relative:$horizontal;mso-position-vertical-relative:$vertical">
+              <v:line style="position:absolute" from="0,10" to="280,350"/>
+            </v:group>""".trimIndent())
+
+        assertEquals(reader.drawing(group("page", "page", 100, 30), page),
+            reader.drawing(group("margin", "page", 40, 30), page))
+        assertEquals(reader.drawing(group("page", "page", 40, 30), page),
+            reader.drawing(group("page", "margin", 40, -30), page))
+        assertEquals(reader.drawing(group("page", "page", 100, 90), page),
+            reader.drawing(group("margin", "margin", 40, 30), page))
+        assertThrows(IllegalArgumentException::class.java) { reader.drawing(group("margin", "page", -61, 30), page) }
+        assertThrows(IllegalArgumentException::class.java) { reader.drawing(group("page", "margin", 40, 690), page) }
+    }
+
     @Test fun `border cascade replaces individual edges and nil clears inherited decoration`() {
         fun borders(content: String) = ConversionXml(GenerationContext()).read("""<w:pBdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">$content</w:pBdr>""".toByteArray())
         val top = reader.borders(borders("<w:top w:val=\"single\"/>"), null, noTheme)
