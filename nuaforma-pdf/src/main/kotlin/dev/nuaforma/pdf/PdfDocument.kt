@@ -100,9 +100,9 @@ class PdfPageSequence private constructor(
             }
         }
         continuationMargins?.let {
-            require(bodyColumns != null && bodyColumns.endBlockIndex == null &&
+            require(bodyColumns != null &&
                 it.left == page.margins.left && it.right == page.margins.right && it.top + it.bottom < page.height) {
-                "Continuation margins change only vertical geometry in a terminal column region"
+                "Continuation margins change only vertical geometry in a page sequence with columns"
             }
         }
         pageFrame?.let { frame ->
@@ -128,7 +128,7 @@ class PdfPageSequence private constructor(
         PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, columns,
             continuationMargins.takeIf { columns != null })
 
-    /** Use these vertical margins on physical pages after the one shared by full-width and column content. */
+    /** Use these vertical margins after the physical page shared by full-width and column content. */
     fun withContinuationMargins(margins: PdfMargins?): PdfPageSequence =
         PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, bodyColumns, margins)
 }

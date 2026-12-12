@@ -5785,7 +5785,9 @@ internal class NativeDocxReader(
                     section.elements().filter { it.name.localPart in references }.all { ref ->
                         initial.elements().any { it.name == ref.name && it.attributes == ref.attributes }
                     }
-            } && group.all { it.page == first.page && it.pageFrame == first.pageFrame &&
+            } && group.all { it.page.width == first.page.width && it.page.height == first.page.height &&
+                it.page.margins.left == first.page.margins.left && it.page.margins.right == first.page.margins.right &&
+                it.pageFrame == first.pageFrame &&
                 it.flow?.let { flow -> flow.firstPageBands == null && flow.evenPageBands == null } == true } &&
                 first.pageFrame?.display in setOf(null, PdfPageFrameDisplay.ALL) &&
                 group.drop(1).all { it.numbering == PdfPageNumbering() && it.startingPageParity == null },
@@ -5860,6 +5862,7 @@ internal class NativeDocxReader(
                 .withStartingPageParity(first.startingPageParity)
                 .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size,
                     keepFollowingBlocksOnSamePage = changesFollowingBands))
+                .withContinuationMargins(last.page.margins.takeIf { it != first.page.margins })
         }
 
         fun continuousTailSequence(start: Int): PdfPageSequence {
