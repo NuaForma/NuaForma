@@ -1059,7 +1059,8 @@ internal class NativeDocxReader(
                     val frameFont = inlineEastAsianFrame && eastAsianFamily == "SimSun" &&
                         face.family in setOf("SimSun", "Times New Roman") && !face.bold && !face.italic &&
                         (geometry.alignment == PdfAlignment.LEFT || geometry.alignment == PdfAlignment.JUSTIFY &&
-                            simSunFrame && text.all { WordEastAsianFontSelection.usesSimSunFrameSlot(it.code) }) &&
+                            text.all { WordEastAsianFontSelection.usesEastAsianSlot(it.code) ||
+                                simSunFrame && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) }) &&
                         run.style.size in 8f..14f &&
                         run.navigation == null && geometry.textAlignment == null
                     val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
