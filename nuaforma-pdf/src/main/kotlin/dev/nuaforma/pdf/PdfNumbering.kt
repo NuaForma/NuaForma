@@ -62,13 +62,29 @@ data class PdfListLabel @JvmOverloads constructor(
     val markerOutline: PdfRectangleRun? = null,
     /** Use the paragraph's left tab stops to position a tab suffix after measuring its marker. */
     val useParagraphTabStops: Boolean = false,
+    /** Optional bitmap in place of a glyph, with dimensions in points. */
+    val markerPicture: PdfImage? = null,
 ) {
     init {
         require(tabStop == null || tabStop.isFinite() && tabStop in 0f..14_400f) { "Invalid list tab stop" }
         require(defaultTabInterval.isFinite() && defaultTabInterval in 1f..14_400f) { "Invalid default list tab interval" }
         require(markerOutline == null || markerOutline.border != null && value.text.isNotEmpty() &&
             style.background == null && !highlightSuffix) { "An outline marker requires an unhighlighted list label" }
+        require(markerPicture == null || markerOutline == null && value.text.isNotEmpty() &&
+            alignment == PdfAlignment.LEFT && suffix == PdfListSuffix.TAB &&
+            style.background == null && !style.underline && !style.strikethrough && !highlightSuffix) {
+            "A picture marker requires an unhighlighted left-aligned list label with a tab suffix"
+        }
     }
+
+    @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
+    fun copy(value: PdfListValue = this.value, style: PdfTextStyle = this.style, alignment: PdfAlignment = this.alignment,
+        suffix: PdfListSuffix = this.suffix, tabStop: Float? = this.tabStop, defaultTabInterval: Float = this.defaultTabInterval,
+        highlightSuffix: Boolean = this.highlightSuffix, useIndentAsImplicitTab: Boolean = this.useIndentAsImplicitTab,
+        ignoreIndentTab: Boolean = this.ignoreIndentTab, markerOutline: PdfRectangleRun? = this.markerOutline,
+        useParagraphTabStops: Boolean = this.useParagraphTabStops): PdfListLabel =
+        PdfListLabel(value, style, alignment, suffix, tabStop, defaultTabInterval, highlightSuffix, useIndentAsImplicitTab,
+            ignoreIndentTab, markerOutline, useParagraphTabStops, markerPicture)
 }
 
 /** Pure, bounded batch resolution; every call owns its counters. Readers supply source order. */

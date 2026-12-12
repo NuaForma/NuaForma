@@ -7,6 +7,7 @@ import javax.xml.namespace.QName
 
 /** Validates saved image bullets as source metadata. The numbering reader qualifies visible levels separately. */
 internal class WordPictureBulletMetadata(private val context: GenerationContext) {
+    class Bitmap(val png: ByteArray, val width: Float, val height: Float)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val vml = "urn:schemas-microsoft-com:vml"
     private val office = "urn:schemas-microsoft-com:office:office"
@@ -23,18 +24,19 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
         "(?:;visibility:visible;mso-wrap-style:square)?")
 
     fun normalize(roots: Map<String, XmlElement>, parts: Map<String, ByteArray>,
-        reject: (String, XmlElement, String) -> Nothing) {
+        reject: (String, XmlElement, String) -> Nothing): Map<Int, Bitmap> {
         val numbering = roots[definitionsPart]
         val links = roots[relsPart]
         val bullets = numbering?.elements().orEmpty().filter { it.name.localPart == "numPicBullet" }
         if (bullets.isEmpty() && links == null) {
             val orphan = numbering?.descendants()?.firstOrNull { it.name.localPart == "lvlPicBulletId" }
             if (orphan != null) reject(definitionsPart, orphan, "Picture-bullet level reference requires a definition")
-            return
+            return emptyMap()
         }
         if (numbering == null || bullets.isEmpty()) reject(relsPart, requireNotNull(links), "Picture-bullet relationships require definitions")
-        val media = if (links == null) emptySet() else relationshipIds(links, parts, reject)
+        val media = if (links == null) emptyMap() else imageRelationships(links, parts, reject)
         val defined = mutableSetOf<Int>()
+        val bitmaps = mutableMapOf<Int, Bitmap>()
         val used = mutableSetOf<String>()
         for (bullet in bullets) {
             context.checkActive()
@@ -55,10 +57,14 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
                 continue
             }
             val relationship = shapeImage(shape) ?: reject(definitionsPart, shape, "Unsupported picture-bullet bitmap shape")
-            if (relationship !in media) reject(definitionsPart, shape, "Missing picture-bullet bitmap relationship")
+            val bytes = media[relationship] ?: reject(definitionsPart, shape, "Missing picture-bullet bitmap relationship")
             used += relationship
+            val style = requireNotNull(shape.attribute("", "style"))
+            val width = style.substringAfter("width:").substringBefore("pt").toFloat()
+            val height = style.substringAfter("height:").substringBefore("pt").toFloat()
+            bitmaps[requireNotNull(identifier)] = Bitmap(bytes, width, height)
         }
-        if (links != null && used != media) reject(relsPart, links, "Unexpected unowned numbering image relationships")
+        if (links != null && used != media.keys) reject(relsPart, links, "Unexpected unowned numbering image relationships")
         for (reference in numbering.descendants().filter { it.name.localPart == "lvlPicBulletId" }) {
             context.checkActive()
             if (reference.name != QName(word, "lvlPicBulletId") || reference.attributes.size != 1 || !leaf(reference) ||
@@ -67,21 +73,23 @@ internal class WordPictureBulletMetadata(private val context: GenerationContext)
             }
         }
         numbering.children.removeAll(bullets.toSet())
+        return bitmaps
     }
 
-    private fun relationshipIds(root: XmlElement, parts: Map<String, ByteArray>,
-        reject: (String, XmlElement, String) -> Nothing): Set<String> {
+    private fun imageRelationships(root: XmlElement, parts: Map<String, ByteArray>,
+        reject: (String, XmlElement, String) -> Nothing): Map<String, ByteArray> {
         if (root.name != QName(packageRel, "Relationships") || root.attributes.isNotEmpty() || !blank(root))
             reject(relsPart, root, "Invalid picture-bullet relationships")
-        val result = mutableSetOf<String>()
+        val result = mutableMapOf<String, ByteArray>()
         for (item in root.elements()) {
             context.checkActive()
             val id = item.attribute("", "Id")
             val path = item.attribute("", "Target")?.takeIf(imagePath::matches)
             val media = path?.let { parts["word/$it"] }
             if (item.name != QName(packageRel, "Relationship") || item.attributes.size != 3 || !leaf(item) ||
-                item.attribute("", "Type") != "$rel/image" || id == null || !idPattern.matches(id) || !result.add(id) ||
-                media == null || media.size < pngHeader.size || !media.copyOf(pngHeader.size).contentEquals(pngHeader)) {
+                item.attribute("", "Type") != "$rel/image" || id == null || !idPattern.matches(id) ||
+                media == null || media.size < pngHeader.size || !media.copyOf(pngHeader.size).contentEquals(pngHeader) ||
+                result.put(id, media) != null) {
                 reject(relsPart, item, "Picture-bullet relationships require existing internal PNG bitmaps")
             }
         }

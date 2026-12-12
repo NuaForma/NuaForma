@@ -1,6 +1,7 @@
 package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.PositionedVector
 import dev.nuaforma.pdf.internal.TableLayouter
@@ -82,6 +83,33 @@ class PdfNumberingTest {
         val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
         Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
             assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+        }
+    }
+
+    @Test
+    fun `a picture bullet paints at its raised baseline without a duplicate glyph`() {
+        val bodyStyle = PdfTextStyle("regular", 10f)
+        val markerStyle = PdfTextStyle("regular", 4.5f, baselineShift = 1f)
+        val png = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAYAAADgzO9IAAAAFUlEQVR4nGPUbrD4z4AFMGETpJcEABjGAe5vLJIJAAAAAElFTkSuQmCC",
+        )
+        val list = PdfListLabel(PdfListValue("list", 0, null, "\u2022"), markerStyle, tabStop = 36f,
+            markerPicture = PdfImage(png, 2.5f, 2.5f))
+        val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", bodyStyle)), 0f, 0f,
+            PdfParagraphFormat(leftIndent = 36f, firstLineIndent = -12f, exactLineHeight = 16f), list)
+        val measure = TextMeasurer { text, _ ->
+            assertFalse('\u2022' in text)
+            TextMetrics(text.length * 5f, 8f, 2f)
+        }
+        val line = FlowLayouter.paragraph(paragraph, 140f, measure).lines.single()
+        val marker = line.filterIsInstance<PositionedImage>().single()
+        val body = line.filterIsInstance<PositionedText>().single()
+        assertEquals(12f, body.x - marker.x, .001f)
+        assertEquals(body.baseline - 1f, marker.top + marker.image.height, .001f)
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals("BODY", PDFTextStripper().getText(pdf).trim())
+            assertEquals(1, pdf.getPage(0).resources.xObjectNames.count())
         }
     }
 

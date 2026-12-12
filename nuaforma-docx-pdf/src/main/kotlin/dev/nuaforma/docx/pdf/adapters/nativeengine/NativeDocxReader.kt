@@ -204,7 +204,7 @@ internal class NativeDocxReader(
             source.current = node
             source.failure("Unsupported Word document settings", name)
         }
-        WordPictureBulletMetadata(context).normalize(parsed, parts) { name, node, message ->
+        val pictureBullets = WordPictureBulletMetadata(context).normalize(parsed, parts) { name, node, message ->
             source.current = node
             throw source.failure(message, name)
         }
@@ -700,7 +700,8 @@ internal class NativeDocxReader(
                 context.checkActive(); source.current = node; activePart = provenance[node] ?: activePart
             }, isNumberingStyle = { id -> styles[id]?.value("type") == "numbering" }, styleNumberingInstance = { id ->
                 styles[id]?.one("pPr")?.one("numPr")?.one("numId")?.value("val")
-            }, capturePositions = hasNumberedReference, unusedSectionMark = blankColumnSectionMark) { paragraph ->
+            }, capturePositions = hasNumberedReference, unusedSectionMark = blankColumnSectionMark,
+                pictureBullets = pictureBullets.keys) { paragraph ->
                 chain(paragraph.one("pPr")?.one("pStyle")?.value("val") ?: normal, "paragraph")
             }
         } catch (error: NativeDocxReadException) {
@@ -1614,9 +1615,27 @@ internal class NativeDocxReader(
                     PdfRectangleRun(992 * unit, 1248 * unit, PdfBorder(32 * unit, markerStyle.color),
                         PdfMargins(0f, 118 * unit, 16 * unit, 119 * unit))
                 } else null
+                val markerPicture = entry.level.one("lvlPicBulletId")?.let { picture ->
+                    source.current = picture
+                    activePart = provenance[picture] ?: "word/numbering.xml"
+                    val bitmap = requireNotNull(pictureBullets[picture.value("val")?.toIntOrNull()])
+                    check(topLevelBody && !bodyCell && !fields && currentNoteKind == null && geometry.direction == null &&
+                        geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        entry.alignment == PdfAlignment.LEFT && entry.suffix == PdfListSuffix.TAB &&
+                        markerProperties?.one("sz") != null && markerStyle.size in 4.5f..18f &&
+                        markerStyle.horizontalScale == 1f && markerStyle.background == null && !markerStyle.underline &&
+                        !markerStyle.strikethrough && !selected.bold && !selected.italic && markerStyle.baselineShift in -2f..2f,
+                        "Picture bullets require an unadorned left-to-right body list and an explicit marker size")
+                    val image = wordBulletImage(bitmap, markerStyle.size) { message -> reject(message) }
+                    val stop = geometry.listTab ?: geometry.left
+                    check(!ignoreIndentTab && geometry.first < 0f && geometry.left + geometry.first + image.width < stop,
+                        "The picture bullet must fit before its list tab")
+                    image
+                }
                 PdfListLabel(entry.value, markerStyle, entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
-                    highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab,
-                    ignoreIndentTab = ignoreIndentTab, markerOutline = outline, useParagraphTabStops = useParagraphTabStops)
+                    highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab || markerPicture != null,
+                    ignoreIndentTab = ignoreIndentTab, markerOutline = outline, useParagraphTabStops = useParagraphTabStops,
+                    markerPicture = markerPicture)
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)

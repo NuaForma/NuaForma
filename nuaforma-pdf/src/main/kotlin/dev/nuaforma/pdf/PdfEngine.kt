@@ -36,7 +36,10 @@ class PdfEngine @JvmOverloads constructor(private val validator: PdfConformanceV
                 if (vectorPoints > 20_000) throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Inline vector geometry budget exceeded")
             }
         }
-        val images = document.allParagraphs().flatMap { it.runs.filterIsInstance<PdfImageRun>().map { run -> run.image } + it.anchoredImages.map { anchor -> anchor.image } } +
+        val images = document.allParagraphs().flatMap { paragraph ->
+            paragraph.runs.filterIsInstance<PdfImageRun>().map { it.image } +
+                paragraph.anchoredImages.map { it.image } + listOfNotNull(paragraph.listLabel?.markerPicture)
+        } +
             document.pageSequences.flatMap { sequence ->
                 sequence.blocks + sequence.flow?.bands.orEmpty().flatMap { it.blocks }
             }.filterIsInstance<PdfImage>()

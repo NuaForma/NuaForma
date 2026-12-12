@@ -15,6 +15,7 @@ internal class NativeDocxNumbering(
     private val styleNumberingInstance: (String) -> String? = { null },
     capturePositions: Boolean = false,
     unusedSectionMark: XmlElement? = null,
+    private val pictureBullets: Set<Int> = emptySet(),
     styles: (XmlElement) -> List<XmlElement>,
 ) {
     data class Entry(val level: XmlElement, val value: PdfListValue, val alignment: PdfAlignment, val suffix: PdfListSuffix)
@@ -292,7 +293,9 @@ internal class NativeDocxNumbering(
 
     private fun rule(level: XmlElement, start: Int?): PdfListLevel {
         focus(level)
-        require(level.one("lvlPicBulletId") == null) { "Visible picture bullets are outside the qualified profile" }
+        val picture = level.one("lvlPicBulletId")
+        require(picture == null || picture.value("val")?.toIntOrNull() in pictureBullets &&
+            level.one("numFmt")?.value("val") == "bullet") { "Visible picture bullets are outside the qualified profile" }
         require(level.one("legacy")?.let { flag(it, "legacy") } != true) { "Visible legacy list geometry is outside the qualified profile" }
         val format = when (level.one("numFmt")?.value("val") ?: "decimal") {
             "decimal" -> PdfNumberFormat.DECIMAL; "decimalZero" -> PdfNumberFormat.DECIMAL_ZERO
@@ -308,7 +311,7 @@ internal class NativeDocxNumbering(
             else throw IllegalArgumentException("Missing visible list pattern")
         val fonts = level.one("rPr")?.one("rFonts")
         // Word displays this legacy Times New Roman marker as a printable bullet.
-        val visiblePattern = if (format == PdfNumberFormat.BULLET && pattern == "\u007f" &&
+        val visiblePattern = if (picture != null) "\u2022" else if (format == PdfNumberFormat.BULLET && pattern == "\u007f" &&
             fonts != null && fonts.value("ascii").equals("Times New Roman", ignoreCase = true) &&
             fonts.value("hAnsi").equals("Times New Roman", ignoreCase = true) &&
             fonts.value("asciiTheme") == null && fonts.value("hAnsiTheme") == null

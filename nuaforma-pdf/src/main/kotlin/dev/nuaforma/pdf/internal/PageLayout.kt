@@ -412,7 +412,10 @@ internal object PageLayouter {
                         if (firstLine && label != null && !markerText.isNullOrEmpty() && !deferredListLabel) {
                             val markerX = page.margins.left + area().left + markerLeft + if (alignedList) alignmentOffset else 0f
                             val outline = label.markerOutline
-                            elements += if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
+                            val picture = label.markerPicture
+                            elements += if (picture != null)
+                                PositionedImage(picture, markerX, baseline - label.style.baselineShift - picture.height, requiresPhysicalBounds = true)
+                            else if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
                             else PositionedText(markerText, label.style, markerX, baseline, logicalOwner = block.semantics?.id,
                                 span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) },
                                 logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds,
@@ -1044,7 +1047,7 @@ internal object PageLayouter {
                 PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
             is PdfTextRun -> it.style; is PdfTab -> it.style; is PdfLineBreak -> it.style; is PdfPageBreak -> it.style; is PdfPageField -> it.style
             else -> throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
-        } } + listOfNotNull(p.listLabel?.style)
+        } } + listOfNotNull(p.listLabel?.takeIf { it.markerPicture == null }?.style)
         val metrics = styles.map { style ->
             val measured = measurer.measure("", style)
             style.runBorder?.let { border ->
@@ -1068,8 +1071,9 @@ internal object PageLayouter {
         val all = metrics + listOfNotNull(minimum)
         val vectorHeight = p.runs.filterIsInstance<PdfInlineVector>().maxOfOrNull { it.advanceHeight } ?: 0f
         val imageHeight = mixedImage?.let { it.image.height + it.padding.top + it.padding.bottom } ?: 0f
-        val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight)
-        val descent = all.maxOfOrNull { it.naturalDescent } ?: 0f
+        val pictureMarker = p.listLabel?.takeIf { it.markerPicture != null }?.let(::pictureMarkerMetrics)
+        val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight, pictureMarker?.ascent ?: 0f)
+        val descent = maxOf(all.maxOfOrNull { it.naturalDescent } ?: 0f, pictureMarker?.descent ?: 0f)
         val naturalHeight = ascent + descent
         val gridHeight = p.lineGridPitch?.let { pitch -> kotlin.math.ceil(naturalHeight / pitch - .0001f) * pitch } ?: naturalHeight
         val height = maxOf(gridHeight * multiple, minimumHeight ?: 0f)
@@ -1133,7 +1137,14 @@ internal object PageLayouter {
             else address.widestSegment()
     }
 
+    private fun pictureMarkerMetrics(label: PdfListLabel): TextMetrics {
+        val picture = requireNotNull(label.markerPicture)
+        return TextMetrics(picture.width, maxOf(0f, picture.height + label.style.baselineShift),
+            maxOf(0f, -label.style.baselineShift))
+    }
+
     private fun measureListMarker(label: PdfListLabel, text: String, measurer: TextMeasurer): TextMetrics {
+        if (label.markerPicture != null) return pictureMarkerMetrics(label)
         val outline = label.markerOutline
         if (outline != null) {
             val metrics = measurer.measure("", label.style)

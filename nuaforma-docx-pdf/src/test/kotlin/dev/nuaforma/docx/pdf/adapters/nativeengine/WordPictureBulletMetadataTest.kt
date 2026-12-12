@@ -75,6 +75,29 @@ class WordPictureBulletMetadataTest {
     }
 
     @Test
+    fun `an active square bitmap preserves its measured list geometry`() {
+        val image = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAYAAADgzO9IAAAAFUlEQVR4nGPUbrD4z4AFMGETpJcEABjGAe5vLJIJAAAAAElFTkSuQmCC",
+        )
+        val numbering = xml.read(source.replace("21.6pt", "4.5pt").toByteArray())
+        val links = xml.read("""<Relationships xmlns="$packageRelationships">$relation</Relationships>""".toByteArray())
+        val bitmaps = WordPictureBulletMetadata(context).normalize(mapOf(numberingPart to numbering, relsPart to links),
+            mapOf(imagePart to image)) { _, _, message -> error(message) }
+        val bitmap = bitmaps.getValue(20)
+        val marker = wordBulletImage(bitmap, 4.5f) { error(it) }
+        assertEquals(2.5f, marker.width, .001f)
+        assertEquals(2.5f, marker.height, .001f)
+        val active = xml.read("""<w:body xmlns:w="$w"><w:p><w:pPr><w:numPr><w:numId w:val="20"/></w:numPr></w:pPr>
+            <w:r><w:t>Item</w:t></w:r></w:p></w:body>""".toByteArray())
+        val resolved = NativeDocxNumbering(numbering, active, pictureBullets = bitmaps.keys) { emptyList() }
+        assertEquals("\u2022", resolved.entry(active.elements().single())?.value?.text)
+        val nonSquare = image.copyOf().apply { this[23] = 7 }
+        assertThrows(IllegalArgumentException::class.java) {
+            wordBulletImage(WordPictureBulletMetadata.Bitmap(nonSquare, 4.5f, 4.5f), 4.5f) { throw IllegalArgumentException(it) }
+        }
+    }
+
+    @Test
     fun `external duplicate missing or malformed image relationships fail before use`() {
         for (links in listOf(relation + relation, relation.replace("bullet.png", "missing.png"),
             relation.replace("/image", "/hyperlink"),
