@@ -43,6 +43,8 @@ internal object EastAsianLineBreaks {
         }
     }
 
-    fun eastAsian(point: Int): Boolean = isUnshapedScript(Character.UnicodeScript.of(point)) ||
+    fun canJustifyCharacter(point: Int): Boolean = eastAsian(point) || point in 0x201C..0x201D
+
+    private fun eastAsian(point: Int): Boolean = isUnshapedScript(Character.UnicodeScript.of(point)) ||
         point in 0x3000..0x303F || point in 0xFF00..0xFFEF || point == 0x30FC
 }

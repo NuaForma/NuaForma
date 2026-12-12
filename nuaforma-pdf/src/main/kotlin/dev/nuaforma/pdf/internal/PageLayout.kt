@@ -280,7 +280,7 @@ internal object PageLayouter {
                     val justifyEastAsian = block.eastAsianCharacterWrapping && format.textDirection == null &&
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
-                            run.text.all { !it.isSurrogate() && EastAsianLineBreaks.eastAsian(it.code) } &&
+                            run.text.all { !it.isSurrogate() && EastAsianLineBreaks.canJustifyCharacter(it.code) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules)

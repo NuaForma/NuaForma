@@ -322,6 +322,10 @@ class NativeTextFramePlacementTest {
         val printed = read(automatic).paragraphs.single()
         assertEquals(1.15f, printed.format.automaticLineSpacing?.multiple)
         assertEquals(text, printed.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        val quotedText = "中文标题\u201C示例\u201D"
+        val quoted = read(automatic.replace(text, quotedText)).paragraphs.single()
+        assertEquals(quotedText, quoted.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        assertEquals(PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C"), quoted.eastAsianLineBreakRules)
         rejected(source.replace("<a:spAutoFit/>", "<a:noAutofit/>"),
             "Non-default font hints require qualified horizontal text or an explicit Hebrew direction")
     }

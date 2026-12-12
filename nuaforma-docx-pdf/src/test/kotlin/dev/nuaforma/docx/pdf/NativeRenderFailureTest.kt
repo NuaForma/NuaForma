@@ -111,7 +111,7 @@ class NativeRenderFailureTest {
     }
 
     @Test
-    fun `contents tab Roman and floating image layout reasons reach the development diagnostic`() {
+    fun `qualified renderer explanations reach the development diagnostic`() {
         val reasons = listOf(
             PdfFailureCode.UNSUPPORTED_TEXT to "Contents entries require visible body paragraphs",
             PdfFailureCode.UNSUPPORTED_TEXT to "Centered tab fields require their explicit stops in order",
@@ -119,6 +119,8 @@ class NativeRenderFailureTest {
             PdfFailureCode.RESOURCE_LIMIT to "Decoded image budget exceeded; required=16000000 bytes; available=12345 bytes",
             PdfFailureCode.UNSUPPORTED_TEXT to "Keep with next beside a floating image is not qualified",
             PdfFailureCode.UNSUPPORTED_TEXT to "Tabs beside a floating image are not qualified",
+            PdfFailureCode.UNSUPPORTED_TEXT to "A wrapped line requires a separate body paragraph without other floating content",
+            PdfFailureCode.UNSUPPORTED_TEXT to "A wrapped line must clear the text of its owning paragraph",
         )
         for ((code, reason) in reasons) {
             val failure = PdfRenderException(code, reason)

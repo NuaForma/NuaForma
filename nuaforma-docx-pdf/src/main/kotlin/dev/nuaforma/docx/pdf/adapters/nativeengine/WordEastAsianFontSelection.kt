@@ -23,11 +23,17 @@ internal object WordEastAsianFontSelection {
     fun usesEastAsianSlot(point: Int): Boolean = Character.UnicodeScript.of(point) in scripts ||
         point in 0x3000..0x303F || point in 0xFF01..0xFF60 || point == 0x30FC
 
-    fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing): List<Segment> {
+    fun isSimSunFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D
+
+    fun usesSimSunFrameSlot(point: Int): Boolean = usesEastAsianSlot(point) || isSimSunFrameQuote(point)
+
+    fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing,
+                 simSunFrameQuotes: Boolean = false): List<Segment> {
+        fun eastAsian(point: Int) = if (simSunFrameQuotes) usesSimSunFrameSlot(point) else usesEastAsianSlot(point)
         val result = mutableListOf<Segment>()
         var start = 0
         var offset = 0
-        var selected = usesEastAsianSlot(text.codePointAt(0))
+        var selected = eastAsian(text.codePointAt(0))
 
         fun emit(end: Int) {
             if (result.size >= remaining) reject("Paragraph font-switch budget exceeded")
@@ -38,12 +44,12 @@ internal object WordEastAsianFontSelection {
         while (offset < text.length) {
             context.checkActive()
             val point = text.codePointAt(offset)
-            val eastAsian = usesEastAsianSlot(point)
-            if (point > 0xFFFF || !eastAsian && point !in 0x20..0x7E)
+            val asian = eastAsian(point)
+            if (point > 0xFFFF || !asian && point !in 0x20..0x7E)
                 reject("Only ASCII and ordinary East Asian characters can use separate East Asian fonts")
-            if (eastAsian != selected) {
+            if (asian != selected) {
                 emit(offset)
-                selected = eastAsian
+                selected = asian
             }
             offset += Character.charCount(point)
         }
