@@ -876,6 +876,9 @@ internal class NativeDocxReader(
             val levelIndent = levelProperties?.one("ind")
             val directIndent = direct?.one("ind")
             val characterIndent = directIndent?.takeIf { indent -> characterIndentAttributes.any { indent.value(it) != null } }
+            val cellFirstLineCharacters = ordinaryEastAsianCell && characterIndent?.value("firstLineChars") != null &&
+                characterIndent.value("leftChars") == null && characterIndent.value("hangingChars") == null
+            val ordinaryCharacterIndent = topLevelBody && !bodyCell || cellFirstLineCharacters
             val directLeft = directIndent?.value("left")?.toIntOrNull()
             val levelLeft = levelIndent?.value("left")?.toIntOrNull()
             val savedLeft = directLeft ?: levelLeft
@@ -923,7 +926,7 @@ internal class NativeDocxReader(
                 val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
-                    allowCharacterIndent = property === direct && characterIndent != null && topLevelBody && !bodyCell && !fields)
+                    allowCharacterIndent = property === direct && characterIndent != null && ordinaryCharacterIndent && !fields)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
             }
@@ -1999,8 +2002,9 @@ internal class NativeDocxReader(
             characterIndent?.let { indent ->
                 source.current = indent
                 val first = content.firstOrNull() as? PdfTextRun
-                check(topLevelBody && !bodyCell && !fields && currentNoteKind == null && listEntry == null &&
+                check(ordinaryCharacterIndent && !fields && currentNoteKind == null && listEntry == null &&
                     !geometry.mirror && geometry.direction == null && contents == null && lineDrawings.isEmpty() &&
+                    (!cellFirstLineCharacters || geometry.alignment == PdfAlignment.LEFT) &&
                     characterGrid == null && qualifiedEastAsianFontSelection && first != null &&
                     first.text.isNotEmpty() && WordEastAsianFontSelection.usesEastAsianSlot(first.text.codePointAt(0)) &&
                     first.style.horizontalScale == 1f && first.style.characterSpacing == 0f &&

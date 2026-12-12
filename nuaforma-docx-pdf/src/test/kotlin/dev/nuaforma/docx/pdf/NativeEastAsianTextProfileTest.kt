@@ -390,6 +390,23 @@ class NativeEastAsianTextProfileTest {
         }
     }
 
+    @Test
+    fun `a Chinese cell measures its first line indent from the printed font size`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        fun cell(indent: String, sample: String = "中文") = read("Times New Roman", "left", sample, settings = compatibility,
+            runProperties = fonts, paragraphProperties = indent, inCell = true, hideCellMark = true)
+
+        assertEquals(10f, cell("""<w:ind w:firstLineChars="100" w:firstLine="480"/>""").format.firstLineIndent)
+        assertEquals(20f, cell("""<w:ind w:firstLineChars="200" w:firstLine="200"/>""").format.firstLineIndent)
+        assertThrows(NativeDocxReadException::class.java) {
+            cell("""<w:ind w:firstLineChars="100" w:firstLine="200"/>""", "Latin")
+        }
+        assertThrows(NativeDocxReadException::class.java) { cell("""<w:ind w:leftChars="100"/>""") }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
