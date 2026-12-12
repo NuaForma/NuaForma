@@ -52,7 +52,7 @@ class RenderDiagnosticsHttpTest {
             val cases = listOf(
                 Triple(source("Visible text", "<w:pPr><w:ind w:left=\"12000\"/></w:pPr>"), "CONTENT_OVERFLOW", "Paragraph indentation exceeds the physical page"),
                 Triple(source("Visible text \uE000", ""), "MISSING_GLYPH",
-                    "The supplied font cannot encode requested text; font family: Liberation Sans; variant: regular"),
+                    "The supplied font cannot encode requested text U+E000; font family: Liberation Sans; variant: regular"),
                 Triple(source("W".repeat(200), ""), "CONTENT_OVERFLOW", "Word and leading spaces exceed line width"))
             for ((source, failure, explanation) in cases) {
                 val request = """{"input":{"format":"docx"},"output":{"format":"pdf","options":{"profile":"pdfa-3b"}}}"""

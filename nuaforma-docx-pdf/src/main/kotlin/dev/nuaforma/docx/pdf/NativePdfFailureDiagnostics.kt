@@ -20,7 +20,7 @@ internal object NativePdfFailureDiagnostics {
         val message = error.message.orEmpty()
         val knownDetail = message.length <= 192 && when (error.code) {
             PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
-            PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message)
+            PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message) || isPrivateGlyphDetail(message)
             PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message) || isUnicodeSpaceDetail(message)
             else -> false
         }
@@ -40,6 +40,13 @@ internal object NativePdfFailureDiagnostics {
         "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")
 
     private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
+
+    private val privateGlyph = Regex("The supplied font cannot (?:encode|shape) requested text U[+]([1-9A-F][0-9A-F]{3,5})")
+
+    private fun isPrivateGlyphDetail(message: String): Boolean {
+        val point = privateGlyph.matchEntire(message)?.groupValues?.get(1)?.toInt(16) ?: return false
+        return Character.isValidCodePoint(point) && Character.getType(point) == Character.PRIVATE_USE.toInt()
+    }
 
     private val unicodeSpaceDetail = Regex("Unsupported Unicode space U[+]([0-9A-F]{4}) \\([A-Z -]+\\)")
 

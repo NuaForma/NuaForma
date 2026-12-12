@@ -29,7 +29,7 @@ class NativeRenderFailureTest {
             Triple(source("Visible\u2003text"), PdfFailureCode.UNSUPPORTED_TEXT,
                 "Unsupported Unicode space U+2003 (EM SPACE)"),
             Triple(source("Visible text \uE000"), PdfFailureCode.MISSING_GLYPH,
-                "The supplied font cannot encode requested text; font family: Liberation Sans; variant: regular"))
+                "The supplied font cannot encode requested text U+E000; font family: Liberation Sans; variant: regular"))
         for ((bytes, failure, explanation) in cases) for (profile in listOf("standard", "pdfa-3b")) for (mode in LoggingMode.entries) {
             val output = ByteArrayOutputStream()
             val events = mutableListOf<GenerationLogEvent>()
@@ -94,18 +94,20 @@ class NativeRenderFailureTest {
     }
 
     @Test
-    fun `list glyph detail is limited to a private use code point in development`() {
-        val message = "The supplied font cannot encode list marker U+F0FF"
+    fun `glyph detail is limited to a private use code point in development`() {
         fun detail(code: PdfFailureCode, reason: String, mode: LoggingMode) =
             NativePdfFailureDiagnostics.diagnostic(PdfRenderException(code, reason), mode).sourceContext?.explanation
-        assertEquals("MISSING_GLYPH: $message", detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.DEVELOPMENT))
-        assertNull(detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.PRODUCTION))
-        assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available",
-            detail(PdfFailureCode.INVALID_RESOURCE, message, LoggingMode.DEVELOPMENT))
-        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
-            detail(PdfFailureCode.MISSING_GLYPH, "$message private text", LoggingMode.DEVELOPMENT))
-        assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
-            detail(PdfFailureCode.MISSING_GLYPH, message.replace("F0FF", "0041"), LoggingMode.DEVELOPMENT))
+        for (prefix in listOf("cannot encode list marker", "cannot encode requested text", "cannot shape requested text")) {
+            val message = "The supplied font $prefix U+F0FF"
+            assertEquals("MISSING_GLYPH: $message", detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.DEVELOPMENT))
+            assertNull(detail(PdfFailureCode.MISSING_GLYPH, message, LoggingMode.PRODUCTION))
+            assertEquals("INVALID_RESOURCE: No recognized renderer explanation is available",
+                detail(PdfFailureCode.INVALID_RESOURCE, message, LoggingMode.DEVELOPMENT))
+            assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+                detail(PdfFailureCode.MISSING_GLYPH, "$message private text", LoggingMode.DEVELOPMENT))
+            assertEquals("MISSING_GLYPH: No recognized renderer explanation is available",
+                detail(PdfFailureCode.MISSING_GLYPH, message.replace("F0FF", "0041"), LoggingMode.DEVELOPMENT))
+        }
     }
 
     @Test

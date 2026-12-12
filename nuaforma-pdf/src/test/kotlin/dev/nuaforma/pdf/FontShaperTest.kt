@@ -63,6 +63,19 @@ class FontShaperTest {
         }
     }
 
+    @Test fun `legacy pair and OpenType errors report a missing private use glyph`() {
+        withShaper("LiberationSans-Regular.ttf") { shaper ->
+            for ((kerning, operation) in listOf(PdfKerning.PAIRS to "encode", PdfKerning.OPENTYPE to "shape")) {
+                val error = assertThrows(PdfRenderException::class.java) {
+                    shaper.shape("Before \uF0B7 after", style(PdfFontFeatures(kerning)))
+                }
+                assertEquals(PdfFailureCode.MISSING_GLYPH, error.code)
+                assertEquals("regular", error.fontId)
+                assertEquals("The supplied font cannot $operation requested text U+F0B7", error.message)
+            }
+        }
+    }
+
     @Test fun `old style constructors copies equality and decorations retain additive feature settings`() {
         val original = PdfTextStyle("regular", 20f, languageTag = "nl-NL", underline = true).withStrikethrough(true)
         assertEquals(PdfFontFeatures(), original.fontFeatures)

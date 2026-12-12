@@ -41,6 +41,27 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
         trueType(fontId).unicodeCmapLookup.getGlyphId(enSpace.code) == 0
     }
 
+    fun missingEncoding(text: String, fontId: String): PdfRenderException {
+        val face = font(fontId)
+        val points = fontInput(text, fontId).codePoints().iterator()
+        while (points.hasNext()) {
+            control.checkActive()
+            val point = points.nextInt()
+            try {
+                face.encode(Character.toString(point))
+            } catch (_: IllegalArgumentException) {
+                return missingGlyph(fontId, "encode", point)
+            }
+        }
+        return missingGlyph(fontId, "encode")
+    }
+
+    private fun missingGlyph(fontId: String, operation: String, point: Int? = null): PdfRenderException {
+        val detail = point?.takeIf { Character.getType(it) == Character.PRIVATE_USE.toInt() }
+            ?.let { " U+" + it.toString(16).uppercase(java.util.Locale.ROOT) }.orEmpty()
+        return PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot $operation requested text$detail", fontId)
+    }
+
     private fun loadSymbolAliases(fontId: String): Map<Char, Char> {
         val font = font(fontId)
         val ttf = trueType(fontId)
@@ -130,7 +151,7 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
 
     private fun glyphId(font: PDType0Font, fontId: String, text: String): Int {
         val code = try { font.encode(text) } catch (_: IllegalArgumentException) {
-            throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text", fontId)
+            throw missingGlyph(fontId, "encode", text.codePointAt(0))
         }
         if (code.size != 2) fail(PdfFailureCode.INVALID_RESOURCE, "Unsupported shaped font encoding")
         return ((code[0].toInt() and 255) shl 8) or (code[1].toInt() and 255)
@@ -179,7 +200,7 @@ internal class FontShaper(resources: List<PdfFont>, private val fonts: Map<Strin
             control.checkActive()
             val gid = vector.getGlyphCode(index)
             if (gid == face.missingGlyphCode)
-                throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot shape requested text", style.fontId)
+                throw missingGlyph(style.fontId, "shape", text.codePointAt(start))
             previous?.let { adjustment += (kern?.getKerning(it, gid) ?: 0) * style.size / ttf.unitsPerEm }
             previous = gid
             val position = vector.getGlyphPosition(index)

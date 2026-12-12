@@ -82,7 +82,7 @@ internal object PdfBoxWriter {
                             text.codePointCount(0, text.length) * style.characterSpacing
                     }
                 } catch (_: IllegalArgumentException) {
-                    throw PdfRenderException(PdfFailureCode.MISSING_GLYPH, "The supplied font cannot encode requested text", style.fontId)
+                    throw shaper.missingEncoding(text, style.fontId)
                 }
                 val box = font.fontDescriptor.fontBoundingBox
                 val metricSize = style.lineMetricSize ?: style.size
