@@ -116,6 +116,32 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `continuous column tails are independent on either side of a next-page boundary`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val columns = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+            .replace("</w:sectPr>",
+                """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3000" w:space="400"/><w:col w:w="5960"/></w:cols></w:sectPr>""")
+        val nextPage = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="nextPage"/>""")
+
+        fun group(title: String, prefix: String): String = """
+            <w:p><w:r><w:t>$title</w:t></w:r></w:p><w:p><w:pPr>$prefix</w:pPr></w:p>
+            <w:p><w:r><w:t>Left</w:t></w:r></w:p>
+            <w:p><w:r><w:br w:type="column"/><w:t>Right</w:t></w:r></w:p>
+        """.trimIndent()
+
+        val body = "<w:body>${group("First", geometry)}<w:p><w:pPr>$columns</w:pPr></w:p>${group("Second", nextPage)}$columns</w:body>"
+        parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { body }.toByteArray()
+        val sequences = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences
+        assertEquals(2, sequences.size)
+        assertEquals(List(2) { PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 150f) },
+            sequences.map { it.bodyColumns })
+        assertEquals(listOf(4, 3), sequences.map { it.blocks.size })
+    }
+
+    @Test
     fun `a continuous two-column region can return to full-width text on its page`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"
