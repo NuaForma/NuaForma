@@ -86,6 +86,28 @@ class PdfReferencesTest {
         }
     }
 
+    @Test fun `Chinese contents entries retain the heading face and the contents page number style`() {
+        val title = "中文、文字"
+        val chinese = style.copy(fontId = "chinese", size = 18f, languageTag = "zh-CN").withSyntheticBold(true)
+        val entry = PdfContents(listOf(PdfContentsLevel(0, style, PdfParagraphFormat(exactLineHeight = 14f))))
+            .withEastAsianHeadingFaces(true).withEntryLevels(mapOf("chinese-heading" to 0))
+        val contents = p(listOf(PdfTextRun(" ", style)), PdfBlockSemantics("toc", PdfSemanticRole.CONTENTS))
+            .copy(contents = entry)
+        val heading = p(listOf(PdfTextRun(title, chinese)), PdfBlockSemantics("chinese-heading", PdfSemanticRole.HEADING, 0),
+            breakBefore = true, level = 0).withEastAsianCharacterWrapping(true)
+        val result = ReferenceLayouter.layout(PdfDocument(page, listOf(contents, heading), PdfFlow()), measure, PdfRenderControl())
+        val entryText = DocumentLayouter.texts(result.pages.first().elements)
+        assertEquals(title, entryText.filter { it.style.fontId == "chinese" }.joinToString("") { it.text })
+        assertTrue(entryText.filter { it.style.fontId == "chinese" }.all { it.style.size == style.size && !it.style.syntheticBold })
+        assertEquals(style, entryText.single { it.text == "2" }.style)
+        assertEquals("2", result.fieldValues.values.single())
+
+        val mixed = heading.copy(runs = listOf(PdfTextRun(title, chinese), PdfTextRun(" English", style)))
+        assertThrows(PdfRenderException::class.java) {
+            ReferenceLayouter.layout(PdfDocument(page, listOf(contents, mixed), PdfFlow()), measure, PdfRenderControl())
+        }
+    }
+
     @Test fun `image-only headings retain their images without creating an outline title`() {
         val image = PdfImageRun(PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 9f, 9f))
         val pictureHeading = p(listOf(image), PdfBlockSemantics("picture-heading", PdfSemanticRole.HEADING, 0), level = 0)

@@ -181,13 +181,31 @@ internal object ReferenceLayouter {
                     val tab = level.format.tabs ?: PdfTabSettings(listOf(PdfTabStop(
                         pagePolicy.width - pagePolicy.margins.left - pagePolicy.margins.right - level.format.rightIndent,
                         PdfTabAlignment.RIGHT, contents.leader)))
-                    PdfParagraph(listOf(PdfTextRun(heading.title, level.style, nav, span), PdfTab(level.style.copy(underline = false)), PdfTextRun(page, level.style, nav, span)),
+                    val headingFace = if (contents.eastAsianHeadingFaces) eastAsianHeadingFace(heading) else null
+                    val titleStyle = headingFace?.let { level.style.copy(fontId = it.fontId, languageTag = it.languageTag) } ?: level.style
+                    PdfParagraph(listOf(PdfTextRun(heading.title, titleStyle, nav, span), PdfTab(level.style.copy(underline = false)), PdfTextRun(page, level.style, nav, span)),
                         level.spaceBefore + if (index == 0) p.spaceBefore else 0f, level.spaceAfter + if (index == selected.lastIndex) p.spaceAfter else 0f,
                         level.format.copy(tabs = tab), semantics = PdfBlockSemantics(id, PdfSemanticRole.CONTENTS_ENTRY, heading.level, parent))
+                        .withEastAsianCharacterWrapping(headingFace != null)
                 }
             }
         }
         return Prepared(output, expanded.toMap())
+    }
+
+    private fun eastAsianHeadingFace(heading: Heading): PdfTextStyle? {
+        fun han(point: Int) = Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN
+        if (!heading.title.codePoints().anyMatch(::han)) return null
+        val paragraph = heading.paragraph
+        if (!paragraph.eastAsianCharacterWrapping || paragraph.listLabel != null || !heading.title.codePoints().allMatch {
+                han(it) || it in 0x3001..0x303F || it in 0xFF01..0xFF60 || it == ' '.code
+            } || paragraph.runs.any { it !is PdfTextRun })
+            unsupported("Generated East Asian contents require qualified single-face headings")
+        val styles = paragraph.runs.filterIsInstance<PdfTextRun>().filter { it.text.isNotBlank() }.map { it.style }
+        val first = styles.first()
+        if (styles.any { it.fontId != first.fontId || it.languageTag != first.languageTag || it.fontFeatures.active })
+            unsupported("Generated East Asian contents require qualified single-face headings")
+        return first
     }
 
     private fun unsupported(message: String): Nothing = throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)

@@ -1242,7 +1242,7 @@ internal class NativeDocxReader(
                         if (explicit.isNotEmpty() || distinguishDirectOutlines) {
                             customContents[logicalId] = ContentsSelection(run, explicit, outline, distinguishDirectOutlines, instruction.directOutlineLevels)
                         } else if (missing.isNotEmpty()) missingContentsStyles += run to missing
-                        contents = PdfContents(levels, instruction.linked)
+                        contents = PdfContents(levels, instruction.linked).withEastAsianHeadingFaces(hasEastAsianScript)
                         return emptyList()
                     }
                     val cached = run.elements()

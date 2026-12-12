@@ -52,10 +52,11 @@ data class PdfContentsLevel @JvmOverloads constructor(val level: Int, val style:
 /** A marker paragraph expands to these styled logical heading references before pagination. */
 class PdfContents private constructor(
     levels: List<PdfContentsLevel>, val linked: Boolean, val leader: PdfTabLeader, entryLevels: Map<String, Int>?,
+    internal val eastAsianHeadingFaces: Boolean,
 ) {
     @JvmOverloads
     constructor(levels: List<PdfContentsLevel>, linked: Boolean = true, leader: PdfTabLeader = PdfTabLeader.DOT) :
-        this(levels, linked, leader, null)
+        this(levels, linked, leader, null, false)
 
     val levels: List<PdfContentsLevel> = Collections.unmodifiableList(ArrayList(levels))
 
@@ -72,5 +73,8 @@ class PdfContents private constructor(
     }
 
     /** Use these paragraphs in document order with the levels assigned for this contents table. */
-    fun withEntryLevels(entries: Map<String, Int>): PdfContents = PdfContents(levels, linked, leader, entries)
+    fun withEntryLevels(entries: Map<String, Int>): PdfContents = PdfContents(levels, linked, leader, entries, eastAsianHeadingFaces)
+
+    /** Retain the heading face for qualified East Asian titles while using the contents style for page numbers. */
+    fun withEastAsianHeadingFaces(enabled: Boolean): PdfContents = PdfContents(levels, linked, leader, entryLevels, enabled)
 }

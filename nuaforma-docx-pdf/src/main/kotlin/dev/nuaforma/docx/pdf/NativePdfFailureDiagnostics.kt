@@ -339,6 +339,7 @@ internal object NativePdfFailureDiagnostics {
         "Natural widths in nested tables are not qualified",
         "Navigation in text frames is not qualified",
         "No headings match the contents levels",
+        "Generated East Asian contents require qualified single-face headings",
         "No usable wrapped line area",
         "Note calls require main document text",
         "Note document page budget exceeded",
