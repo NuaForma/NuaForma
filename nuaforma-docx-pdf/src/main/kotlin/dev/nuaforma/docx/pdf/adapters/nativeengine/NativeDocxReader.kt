@@ -5774,6 +5774,20 @@ internal class NativeDocxReader(
                 .withStartingPageParity(parity).withBodyColumns(columns)
         }
         val samePageTail = continuousTail && !coverForcesPageBoundary
+
+        fun withoutClosingMarkBeforeNextPage(blocks: List<PdfBlock>, sectionIndex: Int): List<PdfBlock> {
+            val next = ranges.getOrNull(sectionIndex + 1)?.first ?: return blocks
+            if (next.one("type")?.value("val") !in setOf(null, "nextPage")) return blocks
+            val saved = ranges[sectionIndex].second.last()
+            val mark = blocks.lastOrNull() as? PdfParagraph ?: return blocks
+            if (saved !in sectionEnds || saved.elements().singleOrNull()?.name != QName(word, "pPr") ||
+                !unprintedBand(listOf(mark), allowOutlineMetadata = true) || mark.endDestinations.isNotEmpty() ||
+                mark.background != null || mark.pageOffset != null || mark.format.pageBreakBefore ||
+                mark.runs.any { it is PdfTextRun && (it.style.background != null || it.style.runBorder != null) }) return blocks
+            // The following next-page section already consumes the break. Word does not lay out its closing mark.
+            return blocks.dropLast(1)
+        }
+
         fun returningColumnSequence(start: Int): PdfPageSequence {
             val sources = ranges.subList(start, start + 3)
             val group = parsedSequences.subList(start, start + 3)
@@ -5818,7 +5832,7 @@ internal class NativeDocxReader(
                 "A continuous column region requires unprinted section marks at both boundaries")
             val prefix = first.blocks.dropLast(1)
             val body = middle.blocks.dropLast(1)
-            val tail = last.blocks
+            val tail = withoutClosingMarkBeforeNextPage(last.blocks, start + 2)
             val leadingArtwork = tail.takeWhile { block ->
                 block is PdfTextBox && block.anchorParagraphId == null && block.anchor == PdfBoxAnchor.PAGE &&
                     block.wrap == PdfBoxWrap.NONE && block.autoFit == null && block.backgroundPath != null &&
@@ -5838,7 +5852,7 @@ internal class NativeDocxReader(
                     frame.wrap == PdfBoxWrap.NONE && frame.autoFit == null && frame.drawingOrder != null
             }
             check(unprintedBand(listOf(first.blocks.last(), middle.blocks.last()), allowOutlineMetadata = true) &&
-                prefix.isNotEmpty() && body.isNotEmpty() && tail.isNotEmpty() &&
+                prefix.isNotEmpty() && body.isNotEmpty() && last.blocks.isNotEmpty() &&
                 (prefix + body).all { block ->
                     when (block) {
                         is PdfParagraph -> !block.format.keepWithNext && block.background == null && block.borders == null &&
@@ -5867,8 +5881,9 @@ internal class NativeDocxReader(
             return PdfPageSequence(first.page, prefix + body + ownedTail, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
-                .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size,
-                    keepFollowingBlocksOnSamePage = changesFollowingBands))
+                .withBodyColumns(columns.copy(firstBlockIndex = prefix.size,
+                    endBlockIndex = (prefix.size + body.size).takeIf { ownedTail.isNotEmpty() },
+                    keepFollowingBlocksOnSamePage = ownedTail.isNotEmpty() && changesFollowingBands))
                 .withContinuationMargins(last.page.margins.takeIf { it != first.page.margins })
         }
 
@@ -5906,7 +5921,7 @@ internal class NativeDocxReader(
                     check(initialSection.elements().any { it.name == reference.name && it.attributes == reference.attributes },
                         "Continuous columns cannot change a page-band reference")
                 }
-                tail.blocks
+                withoutClosingMarkBeforeNextPage(tail.blocks, start + 1).ifEmpty { tail.blocks }
             } else tail.blocks.map { block ->
                 val paragraph = block as? PdfParagraph ?: reject("A terminal continuous section supports ordinary paragraphs only")
                 val ordinary = paragraph.runs.all { it is PdfTextRun || it is PdfLineBreak }

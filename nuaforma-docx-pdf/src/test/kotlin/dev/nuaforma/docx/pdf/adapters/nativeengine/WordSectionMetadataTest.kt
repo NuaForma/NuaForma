@@ -138,7 +138,7 @@ class WordSectionMetadataTest {
         assertEquals(2, sequences.size)
         assertEquals(List(2) { PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 150f) },
             sequences.map { it.bodyColumns })
-        assertEquals(listOf(4, 3), sequences.map { it.blocks.size })
+        assertEquals(listOf(3, 3), sequences.map { it.blocks.size })
     }
 
     @Test
@@ -168,6 +168,7 @@ class WordSectionMetadataTest {
         parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { surrounded }.toByteArray()
         val sequences = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences
         assertEquals(listOf(null, expectedColumns, null), sequences.map { it.bodyColumns })
+        assertEquals(4, sequences[1].blocks.size)
 
         val edges = listOf("top", "left", "bottom", "right").joinToString("") {
             """<w:$it w:val="single" w:sz="8" w:space="18" w:color="3692A6"/>"""
