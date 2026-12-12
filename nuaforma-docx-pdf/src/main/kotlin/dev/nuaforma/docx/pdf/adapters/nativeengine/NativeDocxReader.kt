@@ -419,6 +419,12 @@ internal class NativeDocxReader(
         ranges += finalSection to pending.toList()
         check(ranges.size <= 32, "Section budget exceeded")
         val continuousTail = ranges.size == 2 && finalSection.one("type")?.value("val") == "continuous"
+        val finalColumnCount = finalSection.one("cols")?.value("num")?.toIntOrNull()
+        val blankColumnSectionMark = if (continuousTail && finalColumnCount != null && finalColumnCount in 2..3) {
+            ranges.first().second.last().takeIf { trailing ->
+                trailing in sectionEnds && trailing.elements().singleOrNull()?.name?.localPart == "pPr"
+            }
+        } else null
 
         val chapterStyles by lazy {
             WordChapterPageMetadata.possibleLevels(parsed.values, context)
@@ -686,7 +692,7 @@ internal class NativeDocxReader(
                 context.checkActive(); source.current = node; activePart = provenance[node] ?: activePart
             }, isNumberingStyle = { id -> styles[id]?.value("type") == "numbering" }, styleNumberingInstance = { id ->
                 styles[id]?.one("pPr")?.one("numPr")?.one("numId")?.value("val")
-            }, capturePositions = hasNumberedReference) { paragraph ->
+            }, capturePositions = hasNumberedReference, unusedSectionMark = blankColumnSectionMark) { paragraph ->
                 chain(paragraph.one("pPr")?.one("pStyle")?.value("val") ?: normal, "paragraph")
             }
         } catch (error: NativeDocxReadException) {
@@ -749,6 +755,7 @@ internal class NativeDocxReader(
         fun readParagraph(paragraph: XmlElement, partRelations: Map<String, String>, fields: Boolean = false, tableStyles: List<XmlElement> = emptyList(), uniformFonts: Boolean = false, allowPageBreak: Boolean = true, measureMark: Boolean = true,
             tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
             lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
+            blankSectionMark: Boolean = false,
             frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             source.current = paragraph
@@ -770,7 +777,8 @@ internal class NativeDocxReader(
             }
             val listEntry = numbering.entry(paragraph)
             val sourceProperties = styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
-            if (listEntry == null && !numbering.hasInheritedLevelHint(paragraph) && sourceProperties.any { it.one("numPr") != null }) {
+            if (listEntry == null && !blankSectionMark && !numbering.hasInheritedLevelHint(paragraph) &&
+                sourceProperties.any { it.one("numPr") != null }) {
                 check(sourceProperties.mapNotNull { it.one("numPr")?.one("numId")?.value("val") }.lastOrNull() == "0", "Numbering outside body paragraphs is not qualified")
             }
             val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } + listOfNotNull(listEntry?.level?.one("pPr")) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
@@ -1571,6 +1579,15 @@ internal class NativeDocxReader(
                     bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
+                // Word uses reachable ruler stops in a hanging list whose text indent is an
+                // explicit left stop before the recorded numbering tab.
+                val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
+                    entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
+                    geometry.direction == null && geometry.left > 0f && geometry.first < 0f &&
+                    geometry.listTab?.let { it > geometry.left } == true && stops.size <= PdfTabSettings.MAX_STOPS &&
+                    stops.any { it.position == geometry.left } && stops.all {
+                        it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
+                    }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
                     entry.level.one("numFmt")?.value("val") == "bullet" &&
                     selected.family.equals("Symbol", ignoreCase = true) && selected.highAnsiFamily.equals("Symbol", ignoreCase = true) &&
@@ -1588,7 +1605,7 @@ internal class NativeDocxReader(
                 } else null
                 PdfListLabel(entry.value, markerStyle, entry.alignment, entry.suffix, geometry.listTab, defaultTabInterval,
                     highlightSuffix = markerFace.highlight != null, useIndentAsImplicitTab = implicitIndentTab,
-                    ignoreIndentTab = ignoreIndentTab, markerOutline = outline)
+                    ignoreIndentTab = ignoreIndentTab, markerOutline = outline, useParagraphTabStops = useParagraphTabStops)
             }
             val activeHyphenation = formatting.automaticHyphenation && !geometry.suppressAutoHyphens &&
                 couldRequireAutomaticHyphenation(content, label, contents)
@@ -5097,7 +5114,8 @@ internal class NativeDocxReader(
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
                         }
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
-                            lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(), topLevelBody = !fields)
+                            lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(),
+                            topLevelBody = !fields, blankSectionMark = block === blankColumnSectionMark)
                         val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
                         val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&
                             paragraph.background == null && paragraph.endDestinations.isEmpty() &&
@@ -5558,11 +5576,10 @@ internal class NativeDocxReader(
                 paragraph.copy(format = paragraph.format.copy(leftIndent = paragraph.format.leftIndent + left,
                     rightIndent = paragraph.format.rightIndent + right))
             }
-            val trailingSource = ranges.first().second.last()
             val trailingBlock = first.blocks.lastOrNull() as? PdfParagraph
-            val blankSectionMark = columnPolicy != null && trailingSource in sectionEnds &&
-                trailingSource.elements().all { it.name.localPart == "pPr" } && trailingBlock?.let { mark ->
-                    unprintedBand(listOf(mark)) && !mark.format.pageBreakBefore && mark.semantics?.role != PdfSemanticRole.HEADING &&
+            val blankSectionMark = columnPolicy != null && blankColumnSectionMark != null &&
+                trailingBlock?.let { mark ->
+                    unprintedBand(listOf(mark), allowOutlineMetadata = true) && !mark.format.pageBreakBefore &&
                         mark.background == null && mark.endDestinations.isEmpty() && mark.runs.none { run ->
                             run is PdfTextRun && (run.style.background != null || run.style.runBorder != null)
                         }

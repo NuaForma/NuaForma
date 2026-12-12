@@ -183,8 +183,12 @@ internal object PageLayouter {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
                         PdfListSuffix.TAB -> {
+                            val paragraphStop = if (label.useParagraphTabStops) format.tabs?.stops?.firstOrNull {
+                                it.position > markerEnd + .001f && it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
+                            }?.position else null
                             val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab && !label.ignoreIndentTab }
-                            if ((marginMarker || paddedMarker) && !label.ignoreIndentTab) format.leftIndent else stop?.takeIf { it > markerEnd + .001f }
+                            if ((marginMarker || paddedMarker) && !label.ignoreIndentTab) format.leftIndent
+                            else paragraphStop ?: stop?.takeIf { it > markerEnd + .001f }
                                 ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
                         }
                     }

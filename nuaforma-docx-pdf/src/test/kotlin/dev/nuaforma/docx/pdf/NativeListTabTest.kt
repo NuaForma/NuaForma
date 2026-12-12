@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
+import org.apache.pdfbox.Loader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -115,6 +116,45 @@ class NativeListTabTest {
         assertEquals(false, label("", indent = 455).useIndentAsImplicitTab)
         val legacy = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/>"""
         assertEquals(false, label("", mode = legacy).useIndentAsImplicitTab)
+    }
+
+    @Test
+    fun `hanging list text uses the first reachable ruler stop after its marker`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val base = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
+        val document = base.getValue("word/document.xml").decodeToString()
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val tabs = """<w:tabs><w:tab w:val="left" w:pos="851"/><w:tab w:val="num" w:pos="1134"/><w:tab w:val="left" w:pos="1701"/></w:tabs>"""
+        val cases = listOf("%1." to 42.55f, "WW%1." to 56.7f, "WWWW%1." to 85.05f)
+        val definitions = cases.mapIndexed { index, (marker, _) ->
+            val id = index + 1
+            """<w:abstractNum w:abstractNumId="$id"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
+                <w:lvlText w:val="$marker"/><w:lvlJc w:val="left"/><w:rPr><w:rFonts w:ascii="Liberation Sans"
+                w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr></w:lvl></w:abstractNum>"""
+        }.joinToString("")
+        val instances = cases.indices.joinToString("") { index ->
+            val id = index + 1
+            """<w:num w:numId="$id"><w:abstractNumId w:val="$id"/></w:num>"""
+        }
+        val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">$definitions$instances</w:numbering>"""
+        val paragraphs = cases.indices.joinToString("") { index ->
+            """<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${index + 1}"/></w:numPr>
+                $tabs<w:ind w:left="851" w:hanging="425"/></w:pPr><w:r><w:rPr>
+                <w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr>
+                <w:t>Probe$index</w:t></w:r></w:p>"""
+        }
+        val body = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
+            "<w:body>$paragraphs$section</w:body>"
+        }
+        val source = PdfFixture.zip(base + mapOf("word/document.xml" to body.toByteArray(),
+            "word/numbering.xml" to numbering.toByteArray()))
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source)
+        Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
+            val positions = support.positions(pdf, Regex("Probe[0-2]"))
+            for ((index, case) in cases.withIndex()) {
+                assertEquals(model.page.margins.left + case.second, positions.getValue("Probe$index").x, .1f)
+            }
+        }
     }
 
 }

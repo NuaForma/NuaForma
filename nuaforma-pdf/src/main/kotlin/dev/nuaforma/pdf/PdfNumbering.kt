@@ -60,6 +60,8 @@ data class PdfListLabel @JvmOverloads constructor(
     val ignoreIndentTab: Boolean = false,
     /** Optional painted outline with its own advance, instead of a text glyph. */
     val markerOutline: PdfRectangleRun? = null,
+    /** Use the paragraph's left tab stops to position a tab suffix after measuring its marker. */
+    val useParagraphTabStops: Boolean = false,
 ) {
     init {
         require(tabStop == null || tabStop.isFinite() && tabStop in 0f..14_400f) { "Invalid list tab stop" }

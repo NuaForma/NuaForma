@@ -101,6 +101,46 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `only text at a continuous column boundary counts as a numbered item`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val document = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val columns = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+            .replace("</w:sectPr>", """<w:cols w:num="2" w:space="360"/></w:sectPr>""")
+        val num = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"""
+        val styles = parts.getValue("word/styles.xml").decodeToString().replace("</w:styles>",
+            """<w:style w:type="paragraph" w:styleId="Probe"><w:name w:val="Probe"/>
+                <w:pPr>$num<w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>""")
+        parts["word/styles.xml"] = styles.toByteArray()
+        parts["word/numbering.xml"] = """<w:numbering xmlns:w="$word">
+          <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
+            <w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>
+          <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>""".toByteArray()
+        val relations = "word/_rels/document.xml.rels"
+        parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
+            """<Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>""").toByteArray()
+        val types = "[Content_Types].xml"
+        parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
+            """<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>""").toByteArray()
+        for (markerProperties in listOf(num, """<w:pStyle w:val="Probe"/>""")) {
+            for (visible in listOf(false, true)) {
+                val prefix = """<w:p><w:r><w:t>Opening</w:t></w:r></w:p>"""
+                val text = if (visible) """<w:r><w:t>Section item</w:t></w:r>""" else ""
+                val mark = """<w:p><w:pPr>$markerProperties$geometry</w:pPr>$text</w:p>"""
+                val item = """<w:p><w:pPr>$num</w:pPr><w:r><w:t>Column item</w:t></w:r></w:p>"""
+                parts[name] = document.replace(Regex("""<w:body>.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
+                    "<w:body>$prefix$mark$item$columns</w:body>"
+                }.toByteArray()
+                val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+                assertEquals(if (visible) 2 else 1, sequence.bodyColumns?.firstBlockIndex)
+                val labels = sequence.blocks.filterIsInstance<PdfParagraph>().mapNotNull { it.listLabel?.value?.text }
+                assertEquals(if (visible) listOf("1.", "2.") else listOf("1."), labels)
+            }
+        }
+    }
+
+    @Test
     fun `a blank final column paragraph retains its line without an unprinted right overhang`() {
         val name = "word/document.xml"
         fun read(content: String): List<PdfParagraph> {
