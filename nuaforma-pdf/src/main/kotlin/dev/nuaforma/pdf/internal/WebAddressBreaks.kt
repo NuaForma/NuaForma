@@ -73,6 +73,19 @@ internal class WebAddressBreaks private constructor(
         private val websiteLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
         private val websitePath = Regex("""[/#?][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*""")
 
+        fun isExplicitAddress(fragments: List<String>): Boolean {
+            if (fragments.sumOf(String::length) !in 1..2_048) return false
+            val text = fragments.joinToString("")
+            return address.matches(text) && !invalidEscape.containsMatchIn(text)
+        }
+
+        fun preferredBoundaries(address: String): Set<Int> {
+            val hostStart = address.indexOf("://") + 3
+            val path = address.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
+            if (path < 0) return emptySet()
+            return (path until address.lastIndex).filter { address[it] == '-' || address[it] == '#' }.map { it + 1 }.toSet()
+        }
+
         fun isSimplePath(fragments: List<String>): Boolean {
             if (fragments.sumOf(String::length) !in 1..2_048) return false
             val address = fragments.joinToString("")

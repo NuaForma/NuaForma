@@ -63,7 +63,7 @@ internal object PageLayouter {
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f,
-        fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false): PageLayout {
+        fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false, columnBody: Boolean = false): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -829,7 +829,11 @@ internal object PageLayouter {
                             } while (breaks.hasMore)
                             continue
                         }
-                        if (!block.breakLongWords && placeWebAddress(word, wordWidth, spaceWidth)) continue
+                        val addressTooWideForColumn = columnBody && format.textDirection == null &&
+                            wordWidth > width - format.leftIndent - format.rightIndent + .001f &&
+                            word.all { it.style != null && it.navigation?.destinations.isNullOrEmpty() } &&
+                            WebAddressBreaks.isExplicitAddress(word.map { it.text })
+                        if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
                         // A small trailing glyph bearing can reach past the edge without painting outside it.
                         val finalWordFitsByInk = excess > .001f && excess <= .25f &&
@@ -880,7 +884,7 @@ internal object PageLayouter {
                             ordinaryWebAddress(word) && (!movesToNextLine || displaysWebLink(word)) &&
                             WebAddressBreaks.isSimplePath(word.map { it.text })
                         val filler = if (oversizedWord) fillerRange(word, format.textDirection) else null
-                        if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath || filler != null)) {
+                        if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath || addressTooWideForColumn || filler != null)) {
                             if (format.textDirection != null || word.any { it.style == null || it.text.isEmpty() })
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with bidi or inline objects is not qualified")
                             val leadingWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
@@ -889,7 +893,8 @@ internal object PageLayouter {
                             line += spaces
                             lineWidth += leadingWidth
                             spaces.clear()
-                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, filler)
+                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, filler,
+                                columnAddress = addressTooWideForColumn)
                             while (breaks.hasMore) {
                                 checkCancellation()
                                 val parts = breaks.next(availableWidth() - lineWidth).map { slice -> word[slice.run].withSlice(slice) }

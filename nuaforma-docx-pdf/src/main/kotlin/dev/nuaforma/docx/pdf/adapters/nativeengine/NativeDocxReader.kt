@@ -5422,13 +5422,22 @@ internal class NativeDocxReader(
                     "Column gaps leave no body width")
                 PdfBodyColumns(count, gap)
             }
+            fun readSectionBody(range: XmlElement): List<PdfBlock> {
+                val blocks = readBlocks(range, relations, false)
+                val mark = blocks.lastOrNull() as? PdfParagraph
+                if (columns == null || section !== finalSection || mark == null || mark.format.rightIndent >= 0f ||
+                    !unprintedBand(listOf(mark)) || mark.background != null || mark.endDestinations.isNotEmpty() ||
+                    mark.runs.any { it is PdfTextRun && (it.style.background != null || it.style.runBorder != null) }) return blocks
+                // The saved overhang of an unpainted final paragraph cannot affect its occupied line height.
+                return blocks.dropLast(1) + mark.copy(format = mark.format.copy(rightIndent = 0f))
+            }
             if (continuousTail && !coverForcesPageBoundary && index == 1) {
                 for (reference in section.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
                     source.current = reference
                     pageBandTarget(reference.name.localPart.removeSuffix("Reference"), reference)
                 }
                 val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-                return@mapIndexed PdfPageSequence(page, readBlocks(range, relations, false), PdfFlow()).withBodyColumns(columns)
+                return@mapIndexed PdfPageSequence(page, readSectionBody(range), PdfFlow()).withBodyColumns(columns)
             }
             for ((name, references) in listOf("header" to headerReferences, "footer" to footerReferences)) {
                 for (reference in section.elements().filter { it.name.localPart == name + "Reference" }) {
@@ -5436,7 +5445,7 @@ internal class NativeDocxReader(
                 }
             }
             val range = XmlElement(body.name, body.attributes, body.namespaces).also { it.children += content }
-            val parsedBlocks = readBlocks(range, relations, false)
+            val parsedBlocks = readSectionBody(range)
             val firstParagraph = (parsedBlocks.firstOrNull() as? PdfParagraph)?.takeIf { paragraph ->
                 precedingSectionMarkAfter > 0f && paragraph.format.collapseSpacing && paragraph.spaceBefore > 0f &&
                     !paragraph.format.pageBreakBefore && paragraph.runs.firstOrNull() !is PdfPageBreak

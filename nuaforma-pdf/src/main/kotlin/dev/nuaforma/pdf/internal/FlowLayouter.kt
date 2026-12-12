@@ -78,7 +78,7 @@ internal object FlowLayouter {
             val previous = document.blocks.getOrNull(index - 1).takeUnless { index == firstColumnBlock } as? PdfParagraph
             val next = document.blocks.getOrNull(index + 1).takeUnless { index + 1 == firstColumnBlock } as? PdfParagraph
             val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
-                rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true)
+                rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
             if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
@@ -692,7 +692,7 @@ internal object FlowLayouter {
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
         leftMarkerAllowance: Float = 0f, fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false,
-        lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
+        columnBody: Boolean = false, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
@@ -700,7 +700,7 @@ internal object FlowLayouter {
         val local = PageLayouter.layout(PdfDocument(PdfPage(width, 14_400f, PdfMargins(0f, 0f, 0f, 0f)), listOf(normalized)),
             measurer, lineArea, measurement = true, permitMarginOverflow = permitMarginOverflow,
             rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = fixedBodyCell,
-            ordinaryBody = ordinaryBody)
+            ordinaryBody = ordinaryBody, columnBody = columnBody)
         val heights = local.lineBoxes.map { it.height }
         val height = heights.firstOrNull() ?: p.format.exactLineHeight ?: PageLayouter.automaticBox(p, measurer)?.first
             ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph line metrics are unavailable")

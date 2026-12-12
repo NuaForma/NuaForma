@@ -131,6 +131,29 @@ class PdfWebAddressWrappingTest {
     }
 
     @Test
+    fun `oversized addresses in columns retain the original characters and any existing hyperlink`() {
+        val address = "https://example.test/abcdefghijklmnopqrstuvwxyzabcdefghij-tail"
+        val linked = PdfTextNavigation(PdfLink.External(address), logicalId = "column-link")
+        fun columnLayout(value: String, link: PdfTextNavigation?, shaped: Boolean = false): List<PositionedText> {
+            val page = PdfPage(380f, 300f, PdfMargins(30f, 30f, 30f, 30f))
+            val first = if (shaped) linkStyle.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS)) else linkStyle
+            val body = PdfParagraph(listOf(PdfTextRun("Lead ", regular), PdfTextRun(value.take(32), first, link),
+                PdfTextRun(value.drop(32), tailStyle, link)), format = PdfParagraphFormat(exactLineHeight = 20f))
+            val sequence = PdfPageSequence(page, listOf(body), PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f))
+            return DocumentLayouter.plain(PdfDocument(listOf(sequence)), measurer, PdfRenderControl()).pages.single().elements
+                .filterIsInstance<PositionedText>()
+        }
+        for ((link, shaped) in listOf(null to false, linked to false, linked to true)) {
+            val result = columnLayout(address, link, shaped)
+            assertEquals(listOf("Lead") + address.chunked(25), lines(result))
+            assertTrue(result.drop(1).all { it.navigation == link })
+        }
+        val invalid = address.replace("abc", "ab%ZZc")
+        assertThrows(PdfRenderException::class.java) { columnLayout(invalid, null) }
+        assertThrows(PdfRenderException::class.java) { layout(150f, listOf(PdfTextRun(address, regular))) }
+    }
+
+    @Test
     fun `a saved borderless grid uses the same address breaks as its cells`() {
         fun measure(address: String, navigation: PdfTextNavigation? = null): List<PositionedText> {
             fun cell(run: PdfTextRun, width: Float, span: Int = 1) = PdfTableCell(

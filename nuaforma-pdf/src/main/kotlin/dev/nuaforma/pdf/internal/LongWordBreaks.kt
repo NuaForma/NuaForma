@@ -8,9 +8,11 @@ import java.util.regex.Pattern
 internal data class TextRunSlice(val run: Int, val from: Int, val until: Int, val metrics: TextMetrics)
 
 /** Splits an oversized word without changing its source runs or grapheme clusters. */
-internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer, fillerRange: IntRange? = null) {
+internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer,
+    fillerRange: IntRange? = null, columnAddress: Boolean = false) {
     private val clusters: List<List<TextRunSlice>>
     private val shaped = runs.any { it.second.fontFeatures.active }
+    private val preferredAddressBreaks: Set<Int>
     private var cursor = 0
 
     val maximumUnbreakableWidth: Float
@@ -23,9 +25,13 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
 
     init {
         require(runs.isNotEmpty() && runs.all { it.first.isNotEmpty() })
-        if (shaped && (runs.size != 1 || fillerRange != null || !supportsShapedWord(runs.single())))
+        val explicitAddress = columnAddress && WebAddressBreaks.isExplicitAddress(runs.map { it.first })
+        val qualifiedShape = fillerRange == null && (explicitAddress ||
+            runs.size == 1 && supportsShapedWord(runs.single()))
+        if (shaped && !qualifiedShape)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with font shaping is not qualified")
         val text = runs.joinToString("") { it.first }
+        preferredAddressBreaks = if (explicitAddress) WebAddressBreaks.preferredBoundaries(text) else emptySet()
         val matcher = graphemes.matcher(text)
         val result = mutableListOf<List<TextRunSlice>>()
         var run = 0
@@ -68,13 +74,16 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         if (shaped) return nextShaped(available, atLeastOne)
         val start = cursor
         var width = 0.0
+        var preferredEnd = start
         while (cursor < clusters.size) {
             PageLayouter.checkCancellation()
             val next = clusters[cursor].sumOf { it.metrics.width.toDouble() }
             if (width + next > available + .001f && !(atLeastOne && cursor == start)) break
             width += next
             cursor++
+            if (cursor in preferredAddressBreaks) preferredEnd = cursor
         }
+        if (hasMore && preferredEnd > start) cursor = preferredEnd
         if (cursor == start) {
             val required = clusters[cursor].sumOf { it.metrics.width.toDouble() }.toFloat()
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
@@ -98,17 +107,29 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         if (!atLeastOne && first.metrics.width > available + .001f)
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
                 "Word cluster width exceeds line width; required=${first.metrics.width} pt; available=$available pt")
-        var accepted = first
+        val accepted = mutableListOf(first)
+        var width = first.metrics.width
         cursor++
+        var preferred: Pair<Int, List<TextRunSlice>>? = if (cursor in preferredAddressBreaks) cursor to listOf(first) else null
         while (cursor < clusters.size) {
             PageLayouter.checkCancellation()
             // Shape the actual fragment so no kerning pair or ligature crosses the line boundary.
-            val candidate = slice(0, first.from, clusters[cursor].single().until)
-            if (candidate.metrics.width > available + .001f) break
-            accepted = candidate
+            val next = clusters[cursor].single()
+            val previous = accepted.last()
+            val sameRun = previous.run == next.run
+            val candidate = if (sameRun) slice(next.run, previous.from, next.until) else next
+            val nextWidth = (if (sameRun) width - previous.metrics.width else width) + candidate.metrics.width
+            if (nextWidth > available + .001f) break
+            if (sameRun) accepted[accepted.lastIndex] = candidate else accepted += candidate
+            width = nextWidth
             cursor++
+            if (cursor in preferredAddressBreaks) preferred = cursor to accepted.toList()
         }
-        return listOf(accepted)
+        if (hasMore && preferred != null) {
+            cursor = preferred.first
+            return preferred.second
+        }
+        return accepted
     }
 
     private fun supportsShapedWord(run: Pair<String, PdfTextStyle>): Boolean {

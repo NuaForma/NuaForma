@@ -6,6 +6,7 @@ import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBodyColumns
+import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -97,5 +98,24 @@ class WordSectionMetadataTest {
         val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
         assertEquals(2, sequence.blocks.size)
         assertEquals(PdfBodyColumns(2, 18f, firstBlockIndex = 1), sequence.bodyColumns)
+    }
+
+    @Test
+    fun `a blank final column paragraph retains its line without an unprinted right overhang`() {
+        val name = "word/document.xml"
+        fun read(content: String): List<PdfParagraph> {
+            val parts = PdfFixture.parts()
+            val source = parts.getValue(name).decodeToString()
+            val paragraph = """<w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/><w:ind w:right="-285"/></w:pPr>$content</w:p>"""
+            parts[name] = source.replaceFirst("<w:sectPr>", "$paragraph<w:sectPr>")
+                .replaceFirst("</w:sectPr>", """<w:cols w:num="2" w:space="360"/></w:sectPr>""").toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+                .pageSequences.single().blocks.filterIsInstance<PdfParagraph>()
+        }
+        val blank = read("")
+        assertEquals(2, blank.size)
+        assertEquals(14f, blank.last().format.exactLineHeight)
+        assertEquals(0f, blank.last().format.rightIndent)
+        assertEquals(-14.25f, read("<w:r><w:t>Visible</w:t></w:r>").last().format.rightIndent)
     }
 }
