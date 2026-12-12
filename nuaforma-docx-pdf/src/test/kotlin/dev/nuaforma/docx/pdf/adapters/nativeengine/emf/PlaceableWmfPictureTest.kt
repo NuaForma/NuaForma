@@ -31,6 +31,33 @@ class PlaceableWmfPictureTest {
     }
 
     @Test
+    fun `a saturated placement hint uses the bounded drawing window and saved null pen`() {
+        val picture = PlaceableWmfPicture(GenerationContext())
+        val preamble = listOf(record(0x020b, -2050, -10), record(0x020c, 50, 100))
+        val fill = record(0x0324, 4, -10, -20, 90, -20, 90, 30, -10, 30)
+        val drawing = records().take(6) + listOf(
+            record(0x02fa, 0, 1, 0, 0, 0), record(0x012d, 1),
+            record(0x0209, 0, 0), record(0x0201, 65535, 255), record(0x0102, 2), record(0x0104, 13),
+            record(0x001e), record(0x02fa, 5, 1, 0, 0, 0), record(0x012d, 2), fill, record(0x0127, -1), record(0),
+        )
+        fun data(records: List<ByteArray> = preamble + drawing, referenceTop: Short = Short.MAX_VALUE): ByteArray =
+            file(records).also {
+                val header = ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                header.putShort(8, referenceTop).putShort(12, referenceTop).putShort(32, 3)
+                header.putShort(20, checksum(header))
+            }
+        assertNull(picture.decode(data(), 50f, 25f, inspect = true))
+        val png = requireNotNull(picture.decode(data(), 50f, 25f, inspect = false))
+        assertEquals(0xff275425.toInt(), ImageIO.read(ByteArrayInputStream(png)).getRGB(100, 50))
+        for (invalid in listOf(
+            data(referenceTop = 500),
+            data(listOf(preamble.first(), record(0x020c, 50, 99)) + drawing),
+            data(preamble + drawing.map { if (it === fill) record(0x0324, 3, 91, -20, 20, 10, 0, 0) else it }),
+            data(preamble + drawing.map { if (it === fill) record(0x012d, 1) else it }.dropLast(2) + listOf(fill, record(0x0127, -1), record(0))),
+        )) assertThrows(WmfFailure::class.java) { picture.decode(invalid, 50f, 25f, inspect = true) }
+    }
+
+    @Test
     fun `invalid headers records and unsupported graphics commands fail during inspection`() {
         val picture = PlaceableWmfPicture(GenerationContext())
         val malformed = listOf(

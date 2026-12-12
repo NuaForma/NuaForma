@@ -7,6 +7,7 @@ import dev.nuaforma.template.TemplatePipes
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.WordMarkupCompatibility
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordVerdanaMissingSymbol
 import dev.nuaforma.docx.pdf.internal.PdfOptions
 import dev.nuaforma.docx.pdf.internal.PdfFontMetadata
 import dev.nuaforma.pdf.*
@@ -268,6 +269,13 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                 return covers
             }
 
+            val verdanaMissingSymbol by lazy {
+                try {
+                    resolvedFont("Verdana", false, false).source().openStream().use {
+                        WordVerdanaMissingSymbol.matches(java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, it))
+                    }
+                } catch (_: java.awt.FontFormatException) { false }
+            }
             val reader = NativeDocxReader(context, ::fontReference,
                 syntheticBold = { family, bold, italic ->
                     bold && resolvedFont(family, bold, italic).face == if (italic) "italic" else "regular"
@@ -275,7 +283,8 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                     val alternate = availableFonts["cambria math" to "regular"]
                     if (alternate != null && coversRoundedSquare(resolvedFont(family, false, false)) == false &&
                         coversRoundedSquare(alternate) == true) fontReference(alternate.family, false, false) else null
-                }, registerAlternates = if (options.wordFontAlternates) { alternates -> fontAlternates = alternates } else null)
+                }, registerAlternates = if (options.wordFontAlternates) { alternates -> fontAlternates = alternates } else null,
+                verdanaMissingSymbol = { verdanaMissingSymbol })
             val imageFonts = mutableMapOf<Triple<String, Boolean, Boolean>, java.awt.Font>()
             val document = reader.read(filled.toByteArray(), { family, bold, italic ->
                 imageFonts.getOrPut(Triple(family.lowercase(Locale.ROOT), bold, italic)) {

@@ -22,6 +22,7 @@ internal class NativeDocxReader(
     private val syntheticBold: (String, Boolean, Boolean) -> Boolean,
     private val roundedSquareFallback: (String) -> String?,
     private val registerAlternates: ((Map<String, String>) -> Unit)?,
+    private val verdanaMissingSymbol: () -> Boolean = { false },
 ) {
     constructor(context: GenerationContext, fontId: (String, Boolean, Boolean) -> String,
                 syntheticBold: (String, Boolean, Boolean) -> Boolean,
@@ -1543,9 +1544,20 @@ internal class NativeDocxReader(
                     else -> reject("Unsupported run content")
                 } }.flatMap { inline ->
                     // Plain RTL text has already selected the validated complex-script face.
-                    if (inline is PdfTextRun) textRuns(inline, face,
+                    if (inline !is PdfTextRun) return@flatMap listOf(inline)
+                    val spans = textRuns(inline, face,
                         scriptFaceResolved = face.rtl == true && contents.all { it.name.localPart == "t" })
-                    else listOf(inline)
+                    if (WordVerdanaMissingSymbol.character !in inline.text || !topLevelBody || bodyCell || fields ||
+                        face.rtl == true || geometry.direction != null || !face.family.equals("Verdana", ignoreCase = true) ||
+                        !face.highAnsiFamily.equals("Verdana", ignoreCase = true) || face.bold || face.italic ||
+                        face.capitals || face.smallCaps || inline.navigation != null || inline.semantics != null ||
+                        inline.style.runBorder != null || inline.style.baselineShift != 0f || inline.style.background != null ||
+                        inline.style.underline || inline.style.strikethrough || inline.style.size !in 8f..16f ||
+                        inline.style.characterSpacing != 0f || inline.style.horizontalScale != 1f || !verdanaMissingSymbol()) return@flatMap spans
+                    val qualified = spans.flatMap { WordVerdanaMissingSymbol.inline(it) }
+                    fontRunsBound(emittedTextRuns + qualified.size - spans.size <= 1_000)
+                    emittedTextRuns += qualified.size - spans.size
+                    qualified
                 }
             }
 

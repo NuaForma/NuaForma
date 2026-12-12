@@ -18,16 +18,17 @@ internal class WmfFailure(message: String) : IllegalArgumentException("WMF: $mes
 
 /** Bounded playback of filled polygons from a placeable Windows metafile. */
 internal class PlaceableWmfPicture(private val context: GenerationContext) {
-    private enum class ObjectType { BRUSH, NULL_PEN }
+    private enum class ObjectType { BRUSH, NULL_PEN, OTHER_PEN }
     private data class DrawingObject(val type: ObjectType, val color: Color? = null)
-    private data class Frame(val left: Int, val top: Int, val width: Int, val height: Int)
+    private data class Frame(val left: Int, val top: Int, val width: Int, val height: Int, val dataOffset: Int = 40)
+    private data class Selection(val brush: Int, val pen: Int, val winding: Int)
 
     fun decode(bytes: ByteArray, width: Float, height: Float, inspect: Boolean): ByteArray? {
         verify(bytes.size in 46..4_194_304 && bytes.size % 2 == 0, "Invalid file size")
         val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val frame = readFrame(input)
         val objectCount = input.word(32)
         val maxRecord = input.getInt(34)
+        val frame = readFrame(input, maxRecord)
         verify(input.word(22) == 1 && input.word(24) == 9 && input.word(26) == 0x300 &&
             input.getInt(28).toLong() * 2 + 22 == bytes.size.toLong() && objectCount in 1..32 &&
             maxRecord in 3..(bytes.size - 40) / 2 && input.word(38) == 0, "Invalid standard header")
@@ -51,7 +52,7 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
         }
     }
 
-    private fun readFrame(input: ByteBuffer): Frame {
+    private fun readFrame(input: ByteBuffer, maxRecord: Int): Frame {
         val left = input.getShort(6).toInt()
         val top = input.getShort(8).toInt()
         val width = input.getShort(10).toInt() - left
@@ -61,9 +62,26 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
             "Invalid placeable header signature or reserved fields")
         verify(checksum == input.word(20), "Placeable header checksum does not match")
         verify(input.word(14) in 1..14_400, "Invalid placeable coordinate units")
+        if (height == 0 && top == Short.MAX_VALUE.toInt() && width in 1..32_767) {
+            clippedPlaceableFrame(input, left, width, maxRecord)?.let { return it }
+        }
         verify(width in 1..32_767 && height in 1..32_767,
             "Invalid placeable frame dimensions: width=$width, height=$height; each must be in 1..32767")
         return Frame(left, top, width, height)
+    }
+
+    private fun clippedPlaceableFrame(input: ByteBuffer, left: Int, width: Int, maxRecord: Int): Frame? {
+        // A clipped placement hint can precede a complete anisotropic window that governs the actual polygons.
+        if (input.limit() < 90 || maxRecord < 5 || input.getInt(40) != 5 || input.word(44) != 0x020b ||
+            input.getShort(48).toInt() != left || input.getInt(50) != 5 || input.word(54) != 0x020c ||
+            input.getShort(56) <= 0 || input.getShort(58).toInt() != width ||
+            input.getInt(60) != 4 || input.word(64) != 0x0103 || input.word(66) != 8 ||
+            input.getInt(68) != 5 || input.word(72) != 0x020b ||
+            input.getInt(78) != 5 || input.word(82) != 0x020c) return null
+        val drawingWidth = input.getShort(86).toInt()
+        val drawingHeight = input.getShort(84).toInt()
+        return if (drawingWidth > 0 && drawingHeight > 0)
+            Frame(input.getShort(76).toInt(), input.getShort(74).toInt(), drawingWidth, drawingHeight, 60) else null
     }
 
     private fun play(input: ByteBuffer, frame: Frame, objectCount: Int, maxRecord: Int, graphics: Graphics2D?): Boolean {
@@ -74,8 +92,10 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
         var origin = false
         var extent = false
         var winding = Path2D.WIND_EVEN_ODD
-        var offset = 40
-        var records = 0
+        val recoveredFrame = frame.dataOffset != 40
+        var saved: Selection? = null
+        var offset = frame.dataOffset
+        var records = if (recoveredFrame) 2 else 0
         var points = 0
         while (offset < input.limit()) {
             context.checkActive()
@@ -90,7 +110,7 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
             val next = offset + words * 2
             when (code) {
                 0x0000 -> {
-                    check(words == 3 && next == input.limit(), "Invalid end record")
+                    check(words == 3 && next == input.limit() && saved == null, "Invalid end record")
                     return points > 0
                 }
                 0x0103 -> {
@@ -116,8 +136,12 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
                         check(words == 7 && param(0) == 0 && param(3) == 0 && param(2) <= 255, "Only solid brushes are qualified")
                         DrawingObject(ObjectType.BRUSH, Color(param(1) and 255, param(1) ushr 8, param(2)))
                     } else {
-                        check(words == 8 && param(0) == 5 && (1..4).all { param(it) == 0 }, "Only null pens are qualified")
-                        DrawingObject(ObjectType.NULL_PEN)
+                        val nullPen = words == 8 && param(0) == 5 && (param(1) == 0 || recoveredFrame && param(1) == 1) &&
+                            (2..4).all { param(it) == 0 }
+                        val solidPen = recoveredFrame && words == 8 && param(0) == 0 && param(1) == 1 &&
+                            param(2) == 0 && param(4) <= 255
+                        check(nullPen || solidPen, "Only null pens are qualified for drawing")
+                        DrawingObject(if (nullPen) ObjectType.NULL_PEN else ObjectType.OTHER_PEN)
                     }
                 }
                 0x012d, 0x01f0 -> {
@@ -125,21 +149,44 @@ internal class PlaceableWmfPicture(private val context: GenerationContext) {
                     val index = param(0)
                     val selected = objects[index] ?: throw WmfFailure("Unknown graphics object (record $code at $offset)")
                     if (code == 0x01f0) {
+                        check(saved?.brush != index && saved?.pen != index, "Cannot delete a saved graphics object")
                         objects[index] = null
                         if (brush == index) brush = -1
                         if (pen == index) pen = -1
                     } else if (selected.type == ObjectType.BRUSH) brush = index else pen = index
                 }
-                0x0538 -> {
-                    check(words >= 5 && origin && extent && brush >= 0 && pen >= 0, "Incomplete filled-polygon state")
+                0x001e -> {
+                    check(recoveredFrame && words == 3 && saved == null, "Unsupported graphics state save")
+                    saved = Selection(brush, pen, winding)
+                }
+                0x0127 -> {
+                    val previous = saved
+                    check(recoveredFrame && words == 4 && point(0) == -1 && previous != null, "Unsupported graphics state restore")
+                    if (previous != null) {
+                        brush = previous.brush
+                        pen = previous.pen
+                        winding = previous.winding
+                    }
+                    saved = null
+                }
+                0x0209, 0x0201 -> check(recoveredFrame && words == 5 && param(1) <= 255, "Unsupported graphics state color")
+                0x0102 -> check(recoveredFrame && words == 4 && param(0) == 2, "Unsupported background mode")
+                0x0104 -> check(recoveredFrame && words == 4 && param(0) == 13, "Unsupported raster operation")
+                0x0324, 0x0538 -> {
+                    val single = code == 0x0324
+                    check(!single || recoveredFrame, "Unsupported drawing or state command")
+                    check(words >= 5 && origin && extent && brush >= 0 && pen >= 0 &&
+                        objects[brush]?.type == ObjectType.BRUSH && objects[pen]?.type == ObjectType.NULL_PEN,
+                        "Incomplete filled-polygon state")
                     val polygons = param(0)
-                    check(polygons in 1..256 && polygons < words - 3, "Invalid polygon count")
-                    val lengths = (1..polygons).map(::param)
+                    if (!single) check(polygons in 1..256 && polygons < words - 3, "Invalid polygon count")
+                    val lengths = if (single) listOf(polygons) else (1..polygons).map(::param)
                     val count = lengths.sum()
-                    check(lengths.all { it >= 3 } && words == 4 + polygons + count * 2, "Invalid polygon point inventory")
+                    val header = if (single) 1 else 1 + polygons
+                    check(lengths.all { it >= 3 } && words == 3 + header + count * 2, "Invalid polygon point inventory")
                     points += count
                     resource(points <= 32_000)
-                    var index = 1 + polygons
+                    var index = header
                     val path = graphics?.let { Path2D.Double(winding) }
                     for (length in lengths) {
                         context.checkActive()
