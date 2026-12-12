@@ -319,8 +319,18 @@ internal object PdfBoxWriter {
                                     command("cm", number(c), number(-s), number(s), number(c),
                                         number(element.x + cx - c * cx - s * cy),
                                         number(canvasHeight - element.top - cy + s * cx - c * cy - extension))
-                                    paint(element.elements, element.contentHeight, element.box.width,
-                                        originX + element.x, originTop + element.top)
+                                    val clipTop = element.textClipTop
+                                    val boxOriginX = originX + element.x
+                                    val boxOriginTop = originTop + element.top
+                                    if (clipTop == null) {
+                                        paint(element.elements, element.contentHeight, element.box.width, boxOriginX, boxOriginTop)
+                                    } else {
+                                        // Paint the frame outline before clipping at the fixed text inset.
+                                        paint(element.elements.take(1), element.contentHeight, element.box.width, boxOriginX, boxOriginTop)
+                                        command("re", number(-element.x), number(0f), number(canvasWidth), number(element.contentHeight - clipTop))
+                                        command("W"); command("n")
+                                        paint(element.elements.drop(1), element.contentHeight, element.box.width, boxOriginX, boxOriginTop)
+                                    }
                                     command("Q")
                                 }
                                 is PositionedRectangle -> {

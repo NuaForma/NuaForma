@@ -39,7 +39,7 @@ internal object PageBandObjects {
             PageLayouter.checkCancellation()
             if (box.wrap != PdfBoxWrap.NONE) unsupported("Wrapped text frames in page bands are not qualified")
             result += if (entry === backdrop) paintHeaderBackdrop(box, origin, page)
-                else BoxLayouter.layout(box, page, origin + paragraphTop, measurer).copy(pageY = true)
+                else BoxLayouter.layout(box, page, origin + paragraphTop, measurer, pageBand = true).copy(pageY = true)
         }
         // In Word a full-page header picture stays within its story's stack, underneath body content.
         val cover = if (header && boxes.isEmpty() && images.all { (image, _) ->

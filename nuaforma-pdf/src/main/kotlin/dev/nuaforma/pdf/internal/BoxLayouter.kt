@@ -6,7 +6,7 @@ import kotlin.math.*
 internal object BoxLayouter {
 
     fun layout(box: PdfTextBox, page: PdfPage, paragraphTop: Float, measurer: TextMeasurer,
-        inlineBodyNavigation: Boolean = false): PositionedBox {
+        inlineBodyNavigation: Boolean = false, pageBand: Boolean = false): PositionedBox {
         if (box.inlineParagraph != null)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frames require ordinary body flow")
         val sideFrameLinks = box.anchor == PdfBoxAnchor.PARAGRAPH && box.wrap == PdfBoxWrap.BOTH &&
@@ -105,15 +105,31 @@ internal object BoxLayouter {
         val exactLabel = resolved.isQuarterTurnParagraphLabel && resolved.paragraphs.singleOrNull()?.let { label ->
             label.format.exactLineHeight != null && label.runs.all { it is PdfTextRun }
         } == true
+        val exactBandText = pageBand && resolved.anchor == PdfBoxAnchor.PAGE && resolved.wrap == PdfBoxWrap.NONE &&
+            resolved.rotation == 0f && resolved.autoFit == null && resolved.verticalAlignment == PdfVerticalAlignment.TOP &&
+            resolved.paragraphs.any { it.format.exactLineHeight != null } && resolved.paragraphs.all { paragraph ->
+                paragraph.listLabel == null && paragraph.format.textDirection == null && !paragraph.hasVisualDecorations() &&
+                    paragraph.runs.all { run -> run is PdfTextRun || run is PdfTab || run is PdfLineBreak }
+            }
         if (exactLabel) ParagraphBounds.check(resolved.paragraphs.single(), localPage)
-        val local = PageLayouter.layout(PdfDocument(localPage, resolved.paragraphs), measurer, measurement = exactLabel)
+        if (exactBandText) resolved.paragraphs.forEach { ParagraphBounds.check(it, localPage) }
+        val local = PageLayouter.layout(PdfDocument(localPage, resolved.paragraphs), measurer, measurement = exactLabel || exactBandText)
         if (exactLabel) PhysicalTextBounds.check(local, measurer)
+        val textClipTop = if (exactBandText) {
+            val textTop = localPage.margins.top
+            val clipped = local.elements.filterIsInstance<PositionedText>().any { text ->
+                text.requiresPhysicalBounds && text.text.isNotBlank() &&
+                    text.baseline - measurer.ink(text.text, text.style).ascent < textTop - .001f
+            }
+            PhysicalTextBounds.check(local, measurer, clippedAtTop = clipped)
+            textTop.takeIf { clipped }
+        } else null
         if (checkFinalInk && (FlowLayouter.textInkBottom(local.elements, measurer) ?: Float.POSITIVE_INFINITY) > padding.top + available + .001f)
             overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
             cornerRadius = resolved.cornerRadius, fillPath = resolved.backgroundPath)
         val elements = listOf(outline) + local.elements
-        return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight)
+        return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight, textClipTop = textClipTop)
     }
 
     fun placeAtParagraph(frame: PositionedBox, page: PdfPage, paragraphTop: Float): PositionedBox {

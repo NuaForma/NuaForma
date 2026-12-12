@@ -3,6 +3,7 @@ package dev.nuaforma.pdf
 import dev.nuaforma.pdf.internal.BoxLayouter
 import dev.nuaforma.pdf.internal.FlowLayouter
 import dev.nuaforma.pdf.internal.PositionedImage
+import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
@@ -68,6 +69,20 @@ class PdfFloatingBandsTest {
         assertEquals(17.5f, BoxLayouter.layout(frame(17.5f), page, 40f, measurer).contentHeight, .001f)
         val overflow = assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(frame(16.9f), page, 40f, measurer) }
         assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+    }
+
+    @Test
+    fun `fixed page band frames clip exact line ink above the text inset`() {
+        val short = p("Égypt").copy(format = PdfParagraphFormat(exactLineHeight = 7.5f))
+        val frame = PdfTextBox(20f, 160f, 90f, 50f, listOf(short, p("Following")),
+            PdfBoxAnchor.PAGE, padding = PdfMargins(3f, 2f, 2f, 2f))
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 2f) }
+        val placed = BoxLayouter.layout(frame, page, 0f, measurer, pageBand = true)
+        assertEquals(3f, placed.textClipTop)
+        val labels = placed.elements.filterIsInstance<PositionedText>()
+        assertEquals(9f, labels.first().baseline, .001f)
+        assertEquals(21.7f, labels.last().baseline, .001f)
+        assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(frame, page, 0f, measurer) }
     }
 
     @Test

@@ -5,7 +5,7 @@ import dev.nuaforma.pdf.*
 /** Bounds that depend on flow placement are checked in physical page coordinates. */
 internal object PhysicalTextBounds {
 
-    fun check(page: PageLayout, measurer: TextMeasurer) {
+    fun check(page: PageLayout, measurer: TextMeasurer, clippedAtTop: Boolean = false) {
         for (text in page.elements.filterIsInstance<PositionedText>()) {
             val overhang = text.physicalLeftOverhang
             if (!text.requiresPhysicalBounds && !text.checkHorizontalInk && overhang == null) continue
@@ -29,7 +29,7 @@ internal object PhysicalTextBounds {
             val bottom = text.baseline + metrics.descent
             if (!top.isFinite() || !bottom.isFinite())
                 throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Text ink bounds are not finite")
-            if (top < -.01f)
+            if (top < -.01f && !clippedAtTop)
                 throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
                     "Text ascent exceeds physical page top; required=${metrics.ascent} pt; available=${text.baseline} pt")
             if (bottom > page.page.height + .01f)
