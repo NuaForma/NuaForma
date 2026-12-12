@@ -416,7 +416,7 @@ internal class NativeDocxReader(
         fun pageMarginTableAnchor(anchor: XmlElement): Boolean {
             val clearance = anchor.value("leftFromText")?.toIntOrNull()
             return anchor.value("vertAnchor") == "page" && anchor.value("horzAnchor") == "margin" &&
-                anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
+                anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left", "center") &&
                 clearance in 20..180 && anchor.value("rightFromText")?.toIntOrNull() == clearance &&
                 anchor.value("tblpY")?.toIntOrNull() in 0..32767
         }
@@ -2609,7 +2609,8 @@ internal class NativeDocxReader(
 
         fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
-                                  allowPicture: Boolean, allowWrappedPicture: Boolean, characterGrid: XmlElement?,
+                                  allowPicture: Boolean, cellContentPictureAnchors: MutableSet<XmlElement>?,
+                                  allowWrappedPicture: Boolean, characterGrid: XmlElement?,
                                   allowEastAsianText: Boolean): PdfParagraph {
             val plainText = allowEastAsianText && paragraph.elements().all { node ->
                 node.name == QName(word, "pPr") || node.name == QName(word, "r") && node.elements().all { child ->
@@ -2622,12 +2623,16 @@ internal class NativeDocxReader(
             }
             if (plainText) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
                 tableCell = true, lineGrid = lineGrid, characterGrid = characterGrid, allowEastAsianText = true)
-            if (allowPicture) {
+            if (allowPicture || cellContentPictureAnchors != null) {
                 val drawings = paragraph.elements().mapNotNull { candidate ->
                     if (candidate.name != QName(word, "r")) return@mapNotNull null
                     val drawing = candidate.elements().filterNot { it.name == QName(word, "rPr") }.singleOrNull() ?: return@mapNotNull null
                     val anchor = drawing.elements().singleOrNull()
                     if (drawing.name != QName(word, "drawing") || anchor?.name != QName(wp, "anchor")) return@mapNotNull null
+                    if (!allowPicture && (anchor.attribute("", "layoutInCell") !in setOf("1", "true") ||
+                        anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }?.attribute("", "relativeFrom") != "page" ||
+                        anchor.elements().none { it.name == QName(wp, "wrapSquare") && it.attribute("", "wrapText") == "bothSides" }))
+                        return@mapNotNull null
                     val arrow = WordCellArrow.matches(drawing)
                     val inactiveStyles = setOf("rFonts", "noProof", "sz", "szCs") + if (arrow) setOf("i", "lang") else emptySet()
                     if (candidate.one("rPr")?.elements()?.all { it.name.namespaceURI == word && it.name.localPart in inactiveStyles } == false)
@@ -2654,6 +2659,10 @@ internal class NativeDocxReader(
                             source.current = drawing
                             check(image.wrap == PdfImageWrap.NONE || (allowWrappedPicture || image.anchorAtCellContentTop) && drawings.size == 1,
                                 "Wrapped cell pictures require a single anchor in the first paragraph of the leading cell")
+                            if (cellContentPictureAnchors != null) {
+                                check(image.anchorAtCellContentTop, "Only content-top cell pictures are qualified in a floating table")
+                                cellContentPictureAnchors.add(drawing.elements().single())
+                            }
                             images += image
                         }
                     }
@@ -2724,6 +2733,7 @@ internal class NativeDocxReader(
                 body.elements().takeWhile { it !== table }.lastOrNull()?.let { previous ->
                     previous.name == javax.xml.namespace.QName(word, "p") && previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
                 } == true && blankFlowToPageBreak(table)
+            val cellContentPictureAnchors = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<XmlElement, Boolean>())
             val pageAnchored = position?.let(::pageMarginTableAnchor) == true
             val upwardWrappingTable = position != null && !fields && depth == 0 && modernTableAlignment && ranges.size == 1 &&
                 position.value("tblpY")?.toIntOrNull() in -1439..-1 &&
@@ -3864,6 +3874,9 @@ internal class NativeDocxReader(
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
                                         allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
                                             cp.one("textDirection") == null,
+                                        cellContentPictureAnchors = cellContentPictureAnchors.takeIf { depth == 0 && position != null &&
+                                            horizontalAnchor == null && floatingOffset == null && cp.one("vMerge") == null &&
+                                            cp.one("textDirection") == null },
                                         allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                         characterGrid = characterGrid,
                                         allowEastAsianText = allowCellRectangle && cp.one("noWrap") == null)).let { paragraph ->
@@ -4421,8 +4434,10 @@ internal class NativeDocxReader(
                         floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
                         edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
                         edgeAlignment == PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow <= 0f
+                        centeredFloating && pageAnchored -> centeredOverhang > 0f || spareWidth in 0f..1f
                         centeredFloating -> centeredOverhang > 0f || spareWidth in 0f..24f || centeredBeforeBreak || centeredBesideBlankFlow
                         floatingMarginOffset != null -> floatingMarginOffset + halfBorder <= spareWidth + page.margins.right + .001f
+                        cellContentPictureAnchors.isNotEmpty() -> spareWidth in -.001f..0.25f
                         floatingOffset == null -> spareWidth in 0f..0.25f
                         else -> spareWidth >= 0f
                     }
@@ -4442,10 +4457,8 @@ internal class NativeDocxReader(
                         else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
                     // The flow renderer checks the painted bounds of text-relative tables and drawings
                     // on their actual page. Preserve the source restriction for the other anchor profiles.
-                    val checksArtworkInFlow = floatingOffset != null
-                    val otherObjects = !fixedBlankMarginTable && !checksArtworkInFlow &&
-                        (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
-                        it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
+                    val otherObjects = !fixedBlankMarginTable && floatingOffset == null && body.descendants().any {
+                        it.name == QName(wp, "anchor") && it !in cellContentPictureAnchors || it.name == QName(word, "pict")
                     }
                     val separateOffsets = floating.size > 1 && body.descendants().none {
                         it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")

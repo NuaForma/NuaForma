@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTableWidthPolicy
 import org.apache.pdfbox.Loader
@@ -20,8 +21,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.awt.Color
+import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
+import javax.imageio.ImageIO
 
 class NativeFullWidthFloatingTableTest {
     @TempDir lateinit var temporary: Path
@@ -44,6 +47,57 @@ class NativeFullWidthFloatingTableTest {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `full-width floating tables keep square pictures inside their owning cells`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val relationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val drawing = """<w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="$relationship">
+            <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" layoutInCell="1" behindDoc="0" locked="0" allowOverlap="1" relativeHeight="0">
+              <wp:simplePos x="0" y="0"/>
+              <wp:positionH relativeFrom="column"><wp:posOffset>1905000</wp:posOffset></wp:positionH>
+              <wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>
+              <wp:extent cx="254000" cy="63500"/><wp:wrapSquare wrapText="bothSides"/>
+              <wp:docPr id="50" name="Test logo"/>
+              <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>
+                <pic:nvPicPr><pic:cNvPr id="50" name="Test logo"/><pic:cNvPicPr/></pic:nvPicPr>
+                <pic:blipFill><a:blip r:embed="cellLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="63500"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+              </pic:pic></a:graphicData></a:graphic>
+            </wp:anchor></w:drawing></w:r>"""
+        fun input(floating: Boolean): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating, full = true, spareTwips = 0)).toMutableMap()
+            parts[part] = parts.getValue(part).decodeToString()
+                .replace("<w:r><w:t>FIRST_CELL", "$drawing<w:r><w:t>FIRST_CELL").toByteArray()
+            val rels = "word/_rels/document.xml.rels"
+            parts[rels] = parts.getValue(rels).decodeToString().replace("</Relationships>",
+                """<Relationship Id="cellLogo" Type="$relationship/image" Target="media/cell-logo.png"/></Relationships>""").toByteArray()
+            val types = "[Content_Types].xml"
+            val declarations = parts.getValue(types).decodeToString()
+            if ("image/png" !in declarations) parts[types] = declarations.replace("</Types>",
+                """<Default Extension="png" ContentType="image/png"/></Types>""").toByteArray()
+            val logo = BufferedImage(4, 1, BufferedImage.TYPE_INT_RGB)
+            parts["word/media/cell-logo.png"] = ByteArrayOutputStream().also { ImageIO.write(logo, "png", it) }.toByteArray()
+            return PdfFixture.zip(parts)
+        }
+
+        val anchored = input(floating = true)
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(anchored)
+            .blocks.filterIsInstance<PdfTable>().single()
+        val cell = table.rows.single().cells.first().blocks.single() as PdfParagraph
+        assertTrue(cell.anchoredImages.single().anchorAtCellContentTop)
+        Loader.loadPDF(support.generate(input(floating = false), "standard")).use { expected ->
+            Loader.loadPDF(support.generate(anchored, "standard")).use { actual ->
+                val markers = Regex("FIRST_CELL|SECOND_CELL|AFTER_TABLE")
+                assertEquals(support.positions(expected, markers), support.positions(actual, markers))
+                assertTrue(actual.getPage(0).resources.xObjectNames.any { actual.getPage(0).resources.isImageXObject(it) })
             }
         }
     }
@@ -256,9 +310,11 @@ class NativeFullWidthFloatingTableTest {
         val part = "word/document.xml"
         val entries = PdfFixture.unzip(template(support, floating = true, full = true))
         val body = entries.getValue(part).decodeToString()
-        fun input(y: Int, prefix: String = "", clearance: Int = 180, right: Int = clearance): ByteArray {
+        fun input(y: Int, prefix: String = "", clearance: Int = 180, right: Int = clearance,
+                  centered: Boolean = false): ByteArray {
+            val alignment = if (centered) """ w:tblpXSpec="center"""" else ""
             val modified = body.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
-                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"""")
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$y"$alignment""")
                 .replace("""w:leftFromText="180" w:rightFromText="180"""",
                     """w:leftFromText="$clearance" w:rightFromText="$right"""")
                 .replace("<w:body>", "<w:body>$prefix")
@@ -268,7 +324,7 @@ class NativeFullWidthFloatingTableTest {
         val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(3000))
         assertEquals(150f, model.blocks.filterIsInstance<PdfTable>().single().pageRelativeTopOffset)
         val positions = listOf(input(3000), input(3000, paragraph("ADDED")), input(3400),
-            input(3000, clearance = 141)).map { source ->
+            input(3000, clearance = 141), input(3000, centered = true)).map { source ->
             Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
                 val markers = support.positions(pdf, Regex("FIRST_CELL|AFTER_TABLE"))
                 val table = markers.getValue("FIRST_CELL").y
@@ -279,6 +335,7 @@ class NativeFullWidthFloatingTableTest {
         assertEquals(positions[0], positions[1], .001f)
         assertEquals(20f, positions[2] - positions[0], .001f)
         assertEquals(positions[0], positions[3], .001f)
+        assertEquals(positions[0], positions[4], .001f)
         fun drawing(top: Int) = """<w:p><w:r><w:pict><v:line xmlns:v="urn:schemas-microsoft-com:vml"
             style="position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"
             from="80pt,${top}pt" to="280pt,${top}pt" strokeweight="1pt" strokecolor="#204060"/></w:pict></w:r></w:p>"""

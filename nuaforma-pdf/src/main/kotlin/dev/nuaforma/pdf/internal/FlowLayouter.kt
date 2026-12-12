@@ -711,7 +711,8 @@ internal object FlowLayouter {
                             } else 0f
                         } else 0f
                         val available = bottom - start
-                        val spansFullWidth = measured.table.leftIndent <= .001f &&
+                        val anchorLeftAllowance = if (block.pageRelativeTopOffset != null) .501f else .001f
+                        val spansFullWidth = measured.table.leftIndent <= anchorLeftAllowance &&
                             measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
                         // A nonoverlapping text-relative table that fills the column uses ordinary row
                         // pagination at the page edge. Its saved offset applies only to its first fragment.
