@@ -4033,7 +4033,9 @@ internal class NativeDocxReader(
                             alignment == PdfVerticalAlignment.TOP && hideMark == null && cp.one("textDirection") == null
                         val sourceBlocks = cell.elements().filter { it.name.localPart != "tcPr" }
                         val plainEastAsianCell = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") &&
-                            position == null && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
+                            position == null && cp.one("vMerge") == null &&
+                            (alignment == PdfVerticalAlignment.TOP ||
+                                alignment == PdfVerticalAlignment.CENTER && span == 1 && hideMark != null) &&
                             (hideMark != null || span > 1) && cp.one("textDirection") == null &&
                             sourceBlocks.all { it.name == QName(word, "p") && it.descendants().none { descendant ->
                                 descendant.name.localPart in setOf("drawing", "pict", "object")

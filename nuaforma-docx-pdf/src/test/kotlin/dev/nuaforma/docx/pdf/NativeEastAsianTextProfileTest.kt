@@ -361,14 +361,19 @@ class NativeEastAsianTextProfileTest {
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
         val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
             <w:b/><w:sz w:val="22"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
-        fun header(hideMark: Boolean) = read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility,
-            runProperties = fonts, inCell = true, hideCellMark = hideMark)
+        fun header(hideMark: Boolean, vertical: String? = null) =
+            read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility,
+                runProperties = fonts, inCell = true, hideCellMark = hideMark, cellVerticalAlignment = vertical)
 
         val visible = header(false)
         val hidden = header(true)
         assertTrue(hidden.eastAsianCharacterWrapping)
         assertEquals(visible.runs, hidden.runs)
         assertEquals("STXihei", (hidden.runs.single() as PdfTextRun).style.fontId)
+        val centered = header(true, "center")
+        assertTrue(centered.eastAsianCharacterWrapping)
+        assertEquals(hidden.runs, centered.runs)
+        assertThrows(NativeDocxReadException::class.java) { header(true, "bottom") }
     }
 
     @Test
@@ -389,7 +394,8 @@ class NativeEastAsianTextProfileTest {
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
-        cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns): PdfParagraph {
+        cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
+        cellVerticalAlignment: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -412,9 +418,10 @@ class NativeEastAsianTextProfileTest {
         val remaining = if (leadingWidth == 4800) "" else
             """<w:tc><w:tcPr><w:tcW w:w="${4800 - leadingWidth}" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
         val mark = if (hideCellMark) "<w:hideMark/>" else ""
+        val vertical = cellVerticalAlignment?.let { """<w:vAlign w:val="$it"/>""" }.orEmpty()
         val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
             <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
-            <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$mark</w:tcPr>$paragraph</w:tc>$remaining</w:tr></w:tbl>"""
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$vertical$mark</w:tcPr>$paragraph</w:tc>$remaining</w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
             .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
