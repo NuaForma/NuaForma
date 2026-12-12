@@ -351,6 +351,34 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a fixed left page table keeps the saved grid through the right text margin`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+
+        fun input(spareTwips: Int): ByteArray {
+            val entries = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val body = entries.getValue(part).decodeToString().replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="3000"""")
+            return PdfFixture.zip(entries + (part to body.toByteArray()))
+        }
+
+        val valid = input(-720)
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(valid)
+        val table = model.blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(36f, table.rightOverflow, .001f)
+        assertEquals(150f, table.pageRelativeTopOffset)
+        Loader.loadPDF(support.generate(valid, "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL"))
+            assertEquals(table.columnWidths.first(), markers.getValue("SECOND_CELL").x - markers.getValue("FIRST_CELL").x, .01f)
+        }
+        val invalid = assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(-2000))
+        }
+        assertTrue(invalid.message.orEmpty().contains("Page-relative table exceeds the right page edge"))
+        assertTrue(invalid.message.orEmpty().contains("required=") && invalid.message.orEmpty().contains("available="))
+    }
+
+    @Test
     fun `a full-width table may start in a clear upper page margin`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

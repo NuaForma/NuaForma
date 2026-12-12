@@ -4424,6 +4424,7 @@ internal class NativeDocxReader(
                     PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow
                     else -> null
                 }
+                val leftPageOverhang = pageAnchored && !centeredFloating && !automaticLayout && spareWidth < 0f
                 if (position != null) {
                     source.current = position
                     val floating = bodyTableAnchors
@@ -4443,7 +4444,14 @@ internal class NativeDocxReader(
                             page.margins.right >= legacyAnchorOverflow + maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
                             "A margin-aligned floating table cannot extend beyond the physical page")
                     }
+                    if (leftPageOverhang) {
+                        val largestRightEdge = rows.maxOf { row -> row.cells.lastOrNull()?.borders?.right?.border?.width ?: 0f } / 2f
+                        val availablePageWidth = contentWidth + page.margins.right - requireNotNull(edgeOffset) - maxOf(halfBorder, largestRightEdge)
+                        check(savedWidth <= availablePageWidth + .001f,
+                            "Page-relative table exceeds the right page edge; required=$savedWidth pt; available=$availablePageWidth pt")
+                    }
                     val widthFits = when {
+                        leftPageOverhang -> true
                         fixedBlankMarginTable -> spareWidth >= 24f
                         floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
                         edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
@@ -4466,9 +4474,12 @@ internal class NativeDocxReader(
                     } == true
                     val exactPercentage = automaticLayout && floatingOffset == null && preferredTableWidth?.percent == 100f &&
                         spareWidth in 0f..1.001f && (flatRows || singleMerge)
-                    check(ordinaryBody && (fixedWidth || exactPercentage),
-                        if (floatingOffset == null) "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
-                        else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
+                    val anchorFailure = when {
+                        pageAnchored -> "Page-relative tables require a resolved grid in ordinary body flow"
+                        floatingOffset == null -> "Only a full-width table in ordinary body flow can use the qualified text-relative anchor"
+                        else -> "Text-relative tables require a fixed left-aligned table inside ordinary body flow"
+                    }
+                    check(ordinaryBody && (fixedWidth || exactPercentage), anchorFailure)
                     // The flow renderer checks the painted bounds of text-relative tables and drawings
                     // on their actual page. Preserve the source restriction for the other anchor profiles.
                     val otherObjects = !fixedBlankMarginTable && floatingOffset == null && body.descendants().any {
@@ -4496,6 +4507,7 @@ internal class NativeDocxReader(
                 }
                 val fixedOverflow = when {
                     centeredOverhang > 0f -> centeredOverhang
+                    leftPageOverhang -> -spareWidth
                     edgeOffset != null && floatingCompleteColorGrid ->
                         maxOf(legacyAnchorOverflow, edgeOffset + widths.sum() - contentWidth)
                     edgeOffset != null -> legacyAnchorOverflow
