@@ -148,6 +148,8 @@ internal object NativePdfFailureDiagnostics {
         "Centered tab fields require their explicit stops in order",
         "Changing page-band offsets after continuous columns requires the remaining body to fit on that page",
         "A wrapped line requires a separate, otherwise empty body paragraph",
+        "A wrapped line in columns must stay within its anchor column",
+        "Body columns require ordinary text or qualified drawings",
         "Wrapped lines require one blank host line",
         "Wrapped lines require ordinary body flow",
         "Contents entries require visible body paragraphs",

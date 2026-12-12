@@ -60,14 +60,15 @@ internal object DocumentLayouter {
                 val end = columns.endBlockIndex ?: sequence.blocks.size
                 val open = sequence.blocks.subList(0, end)
                 val eligible = open.withIndex().all { (index, block) ->
-                    block is PdfParagraph && block.lines.isEmpty() && block.pageOffset == null &&
+                    block is PdfParagraph && block.pageOffset == null &&
+                        (block.lines.isEmpty() || index >= columns.firstBlockIndex && block.lines.singleOrNull()?.paragraphWrap != null) &&
                         block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
                         (block.anchoredImages.isEmpty() ||
                             columns.endBlockIndex != null && columns.firstWidth != null && index >= columns.firstBlockIndex &&
                             ImageFlow.fixedColumnPicture(block) != null)
                 }
                 if (notes.isNotEmpty() || !eligible)
-                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or a qualified fixed picture")
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or qualified drawings")
             }
             val specific = notes.isEmpty() && sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }

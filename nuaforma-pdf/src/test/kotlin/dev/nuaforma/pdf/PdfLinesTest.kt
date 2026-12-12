@@ -95,6 +95,35 @@ class PdfLinesTest {
         }
     }
 
+    @Test
+    fun `a wrapped line clears its blank mark without shifting the neighboring column`() {
+        val page = PdfPage(240f, 160f, PdfMargins(20f, 20f, 20f, 20f))
+        val mark = PdfLineDrawing(40f, 18f, 85f, 18f, pageX = true)
+            .copy(paragraphWrap = PdfLineWrap(17f, 19f))
+        val owner = paragraph(null, " ", after = 0f).copy(spaceBefore = 5f, lines = listOf(mark))
+        val prefix = paragraph(null, "Prefix", after = 0f)
+        val left = paragraph(null, "Left", after = 0f)
+        val below = paragraph(null, "Below", after = 0f)
+        val right = paragraph(null, "Right", after = 0f).copy(runs =
+            listOf(PdfPageBreak(style).withColumnAdvance(), PdfTextRun("Right", style)))
+        val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 80f)
+
+        fun place(anchor: PdfParagraph) = FlowLayouter.layout(
+            PdfDocument(page, listOf(prefix, left, anchor, below, right), PdfFlow()), measurer, columns = columns)
+                .single().elements
+
+        val items = place(owner)
+        val stroke = items.filterIsInstance<PositionedStroke>().single()
+        assertEquals(40f, stroke.x, .001f)
+        assertEquals(70f, stroke.top, .001f)
+        val text = items.filterIsInstance<PositionedText>().associateBy { it.text }
+        assertEquals(104.8f, text.getValue("Below").baseline, .001f)
+        assertEquals(text.getValue("Left").baseline, text.getValue("Right").baseline, .001f)
+        assertEquals(120f, text.getValue("Right").x, .001f)
+        val crossing = owner.copy(lines = listOf(mark.copy(toX = 105f)))
+        assertThrows(PdfRenderException::class.java) { place(crossing) }
+    }
+
     @Test fun `invalid unbounded and empty vector geometry rejects immediately`() {
         for (width in listOf(Float.NaN, Float.POSITIVE_INFINITY, 0f, 5f))
             assertThrows(IllegalArgumentException::class.java) { PdfLineStroke(width) }
