@@ -414,7 +414,9 @@ internal object FlowLayouter {
                                     fail(PdfFailureCode.UNSUPPORTED_TEXT, "A terminal column break requires one following paragraph mark")
                                 measured.lines.lastIndex
                             }
-                            val required = spacing + measured.height(0, end)
+                            val standaloneBreak = terminal != null && interior.isEmpty()
+                            val sourceSpacing = if (standaloneBreak) 0f else spacing
+                            val required = sourceSpacing + measured.height(0, end)
                             if (fits(required)) {
                                 for (image in columnPictures) {
                                     pages.last() += ImageFlow.placeFixedColumnPicture(image, page, top)
@@ -424,7 +426,7 @@ internal object FlowLayouter {
                                     checkFloatingTableOverlap(placed.top, maxOf(frame.height, placed.contentHeight))
                                     pages.last() += placed
                                 }
-                                top += spacing
+                                top += sourceSpacing
                                 for (i in 0 until end) {
                                     val height = measured.heights[i]
                                     placeBodyLine(measured.lines[i], top, height)
@@ -432,8 +434,9 @@ internal object FlowLayouter {
                                 }
                                 if (terminal != null) {
                                     nextPage(explicitBreak = true, advanceColumn = true)
-                                    // Word keeps the empty paragraph mark at the top of the new column.
-                                    val markHeight = measured.heights[end]
+                                    // The before-spacing of a break-only paragraph follows its mark.
+                                    val markSpacing = if (standaloneBreak) ParagraphSpacing.before(block, 0f, atStart = true) else 0f
+                                    val markHeight = markSpacing + measured.heights[end]
                                     if (!fits(markHeight))
                                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Column break paragraph mark does not fit; " +
                                             "required=${markHeight} pt; available=${bottom - top} pt")

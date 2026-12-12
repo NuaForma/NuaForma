@@ -195,6 +195,34 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `space before a break-only paragraph belongs to the destination column`() {
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+        val columnBreak = PdfPageBreak(style).withColumnAdvance().withFollowingParagraphMark(style)
+        fun positions(before: Float, sourceText: String): Map<String, Float> {
+            val breaks = (if (sourceText.isEmpty()) emptyList() else paragraph(sourceText).runs) + columnBreak
+            val boundary = paragraph(" ").copy(runs = breaks, spaceBefore = before)
+            val sequence = PdfPageSequence(page, listOf(paragraph("A"), boundary, paragraph("B")), PdfFlow()).withBodyColumns(columns)
+            return Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val found = mutableMapOf<String, Float>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        found[text.unicode] = text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                found
+            }
+        }
+
+        assertEquals(10.55f, positions(10.55f, "").getValue("B") - positions(0f, "").getValue("B"), .001f)
+        val original = positions(0f, "C")
+        val padded = positions(10.55f, "C")
+        assertEquals(10.55f, padded.getValue("C") - original.getValue("C"), .001f)
+        assertEquals(original.getValue("B"), padded.getValue("B"), .001f)
+    }
+
+    @Test
     fun `full width resumes below the tallest column of a bounded region`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         for ((leftCount, rightCount) in listOf(3 to 1, 1 to 3)) {
