@@ -4803,6 +4803,27 @@ internal class NativeDocxReader(
                 "Grouped DrawingML shapes in a text frame are not supported")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
+            if (!fields && bodyOwner != null && WordBodyEllipse.matches(shape)) {
+                val vertical = one(anchor, wp, "positionV")
+                val sizes = anchor.elements().filter { it.name.namespaceURI == wp14 }
+                source.current = anchor
+                check(wrapPolicy?.name == QName(wp, "wrapNone") &&
+                    wrapPolicy.attributes.isEmpty() && wrapPolicy.elements().isEmpty() &&
+                    wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                    order?.layer == PdfDrawingLayer.FOREGROUND && !leavesOtherObjects &&
+                    maxOf(exterior.top, exterior.right, exterior.bottom, exterior.left) <= 4f &&
+                    vertical.attributes == mapOf(QName("relativeFrom") to "paragraph") && vertical.elements().size == 1 &&
+                    sizes.map { it.name }.toSet().size == sizes.size &&
+                    sizes.all { size -> WordAnchorMetadata.read(size) { message -> source.current = size; reject(message) } == null },
+                    "Body ellipses require fixed foreground coordinates without text wrapping")
+                val width = numeric(extent.attribute("", "cx")) / 12_700f
+                val (left, alignment) = horizontal(width)
+                check(alignment == null, "Body ellipses require a physical horizontal offset")
+                val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, allowPageBreak = false)
+                val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
+                return WordBodyEllipse.read(shape, extent, left, offset(vertical), page, requireNotNull(order),
+                    bodyOwner, style, theme, themeColors) { origin, message -> source.current = origin; reject(message) }
+            }
             val pageHeader = fields && (provenance[node] ?: activePart).matches(Regex("word/header[0-9]+[.]xml"))
             if ((pageHeader || footer) && order?.layer == PdfDrawingLayer.BACKGROUND &&
                 WordClosedFillPath.isPageBandArtwork(shape)) {
@@ -5655,7 +5676,7 @@ internal class NativeDocxReader(
                                 } == true } }
                         } else null
                         val pictureWithLabel = !fields && (index > 0 || sequenceIndex > 0) && images.size == 1 && boxes.size == 1 &&
-                            paragraph.lines.isEmpty() && paragraph.background == null && !paragraph.format.pageBreakBefore &&
+                            boxes.none(WordBodyEllipse::matchesDrawing) && paragraph.lines.isEmpty() && paragraph.background == null && !paragraph.format.pageBreakBefore &&
                             drawings.all { node ->
                                 anchorWithWrap(node, "wrapNone")?.let { anchor ->
                                     verticalReference(anchor) == "paragraph" &&
@@ -5666,6 +5687,11 @@ internal class NativeDocxReader(
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
                             !fields && (index > 0 && frames.size == 1 || squareBodyFrames || contourFrame != null || pictureWithLabel) &&
                                 (images.isEmpty() || firstMarginPicture && contourFrame != null || pictureWithLabel) && paragraph.contents == null &&
+                                paragraph.runs.none { it is PdfPageBreak }
+                        }
+                        val ellipseOwner = paragraph.semantics?.id?.takeIf {
+                            !fields && paragraph.lines.isEmpty() && paragraph.format.textDirection == null &&
+                                !paragraph.format.pageBreakBefore && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val isolatedCoverFrame = !fields && sequenceIndex == 0 && index == 0 && root.elements().singleOrNull() === block &&
@@ -5769,7 +5795,8 @@ internal class NativeDocxReader(
                                     paragraph.runs.none { it is PdfPageBreak } && !paragraph.format.pageBreakBefore,
                                 bodySpaceBefore = paragraph.spaceBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop,
-                                laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame, bodyOwner = bodyOwner,
+                                laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame,
+                                bodyOwner = bodyOwner ?: ellipseOwner?.takeIf { WordBodyEllipse.matchesDrawing(drawing) },
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
                                 isolatedCoverFrame = isolatedCoverFrame, emptyHeaderHost = emptyHeaderHost)
                         } + vmlBodyGroup?.let { drawing ->

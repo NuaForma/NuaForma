@@ -71,6 +71,10 @@ internal object WordInlineRectangle {
 }
 
 internal fun fixedWordRectangleSize(properties: XmlElement, extent: XmlElement, kind: String,
+    reject: (XmlElement, String) -> Nothing): Pair<Float, Float> =
+    fixedWordPresetSize(properties, extent, kind, "rect", reject)
+
+internal fun fixedWordPresetSize(properties: XmlElement, extent: XmlElement, kind: String, preset: String,
     reject: (XmlElement, String) -> Nothing): Pair<Float, Float> {
     val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
     fun one(parent: XmlElement, local: String) = parent.elements().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == local }
@@ -81,15 +85,24 @@ internal fun fixedWordRectangleSize(properties: XmlElement, extent: XmlElement, 
     val transform = one(properties, "xfrm")
     val origin = one(transform, "off")
     val size = one(transform, "ext")
+    val savedEllipseRounding = preset == "ellipse" && listOf("cx", "cy").all { name ->
+        val internal = size.attribute("", name)?.toLongOrNull() ?: return@all false
+        val external = extent.attribute("", name)?.toLongOrNull() ?: return@all false
+        internal in 1_270L..12_700_000L && external in internal..internal + 635
+    }
     if (transform.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart != "rot" } ||
         transform.attribute("", "rot") !in setOf(null, "0") || transform.elements().size != 2 || hasText(transform) ||
         origin.attributes.size != 2 || origin.attribute("", "x") != "0" || origin.attribute("", "y") != "0" || !emptyBody(origin) ||
-        !emptyBody(size) || !emptyBody(extent) || size.attributes != extent.attributes || extent.attributes.size != 2)
+        !emptyBody(size) || !emptyBody(extent) || (size.attributes != extent.attributes && !savedEllipseRounding) ||
+        size.attributes.size != 2 || extent.attributes.size != 2)
         reject(transform, "Unsupported $kind transformation")
     val geometry = one(properties, "prstGeom")
     val adjustment = one(geometry, "avLst")
-    if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != "rect" || hasText(geometry) || geometry.elements().size != 1 ||
-        adjustment.attributes.isNotEmpty() || !emptyBody(adjustment)) reject(geometry, "Expected the unadjusted rectangle preset")
+    if (geometry.attributes.size != 1 || geometry.attribute("", "prst") != preset || hasText(geometry) || geometry.elements().size != 1 ||
+        adjustment.attributes.isNotEmpty() || !emptyBody(adjustment)) {
+        val shape = if (preset == "rect") "rectangle" else preset
+        reject(geometry, "Expected the unadjusted $shape preset")
+    }
 
     fun points(side: String): Float = (extent.attribute("", side)?.toLongOrNull()?.takeIf { it in 1_270L..12_700_000L }
         ?: reject(extent, "Invalid $kind size")) / 12_700f

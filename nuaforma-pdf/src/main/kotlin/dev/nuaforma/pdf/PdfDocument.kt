@@ -729,9 +729,19 @@ class PdfTextBox private constructor(
             (cornerRadius == 0f || wrap == PdfBoxWrap.NONE && autoFit == null && rotation == 0f)) {
             "Rounded frames require fixed unrotated geometry with no text wrapping around the frame"
         }
-        require(backgroundPath == null || fill != null && border == null && wrap == PdfBoxWrap.NONE &&
+        require(backgroundPath == null || fill != null && wrap == PdfBoxWrap.NONE &&
             autoFit == null && rotation == 0f && cornerRadius == 0f) {
-            "A filled path requires a fixed unrotated frame with no border, corner radius or wrapping"
+            "A filled path requires a fixed unrotated frame with no corner radius or wrapping"
+        }
+        if (backgroundPath != null && border != null) {
+            val inset = border.width / 2f
+            fun withinStrokeBounds(point: PdfPathPoint): Boolean =
+                point.x >= inset - .001f && point.x <= width - inset + .001f &&
+                    point.y >= inset - .001f && point.y <= height - inset + .001f
+            require(withinStrokeBounds(backgroundPath.start) && backgroundPath.segments.all { segment ->
+                withinStrokeBounds(segment.end) && (segment !is PdfFillPathSegment.CubicTo ||
+                    withinStrokeBounds(segment.firstControl) && withinStrokeBounds(segment.secondControl))
+            }) { "A path stroke must fit inside the frame bounds" }
         }
         require(inlineParagraph == null || anchor == PdfBoxAnchor.PARAGRAPH && left == 0f && top == 0f &&
             wrap == PdfBoxWrap.NONE && rotation == 0f && autoFit == null && pageAlignment == null &&
