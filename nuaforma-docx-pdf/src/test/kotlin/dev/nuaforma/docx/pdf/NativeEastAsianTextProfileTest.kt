@@ -70,6 +70,22 @@ class NativeEastAsianTextProfileTest {
         }
     }
 
+    @Test
+    fun `separate East Asian font slots split a mixed text run on an exact body line`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
+        val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""
+        val text = "Ref01東京都（資料）End01"
+        val body = read("Arial", "left", text, runProperties = fonts, paragraphProperties = exactLine)
+        assertTrue(body.eastAsianCharacterWrapping)
+        val runs = body.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("Ref01", "東京都（資料）", "End01"), runs.map { it.text })
+        assertEquals(listOf("Arial", "MS-Gothic", "Arial"), runs.map { it.style.fontId })
+        assertEquals("Arial", (read("Arial", "left", "Reference", runProperties = fonts).runs.single() as PdfTextRun).style.fontId)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("Arial", "left", text, runProperties = fonts)
+        }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = ""): PdfParagraph {
         val parts = PdfFixture.parts()
@@ -90,6 +106,7 @@ class NativeEastAsianTextProfileTest {
             val compatibility = if (balance) "<w:compat><w:balanceSingleByteDoubleByteWidth/></w:compat>" else ""
             parts["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}">$settings$compatibility</w:settings>""".toByteArray()
         }
-        return NativeDocxReader(GenerationContext()) { _, _, _ -> "test" }.read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+        return NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
+            .read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
     }
 }

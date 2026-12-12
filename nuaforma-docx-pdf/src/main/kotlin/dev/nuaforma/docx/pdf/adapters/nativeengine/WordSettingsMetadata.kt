@@ -29,6 +29,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
         "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
         "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign",
+        "doNotEmbedSmartTags",
         "printPostScriptOverText")
     private val drawingMeasures = setOf("drawingGridHorizontalSpacing", "drawingGridVerticalSpacing",
         "drawingGridHorizontalOrigin", "drawingGridVerticalOrigin", "displayHorizontalDrawingGridEvery", "displayVerticalDrawingGridEvery")

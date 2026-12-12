@@ -965,22 +965,26 @@ internal class NativeDocxReader(
             var onlyRegularVerdana = true
             var onlyTwelvePointCalibri = true
             var onlyExpandedArial = true
+            var separateEastAsianFont = false
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
                 val usesSmallCaps = face.smallCaps && !face.capitals
                 val mixed = !scriptFaceResolved && mixedFonts(face)
+                val eastAsianFamily = face.eastAsianFamily?.takeIf {
+                    !scriptFaceResolved && text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
+                }
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
                     face.rtl != true && geometry.direction == null && '\u25A2' in text) face.family?.let(roundedSquareFallback) else null
                 onlyRegularVerdana = onlyRegularVerdana && face.family.equals("Verdana", true) &&
-                    !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && symbolFont == null
+                    !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null
                 onlyTwelvePointCalibri = onlyTwelvePointCalibri && face.family.equals("Calibri", true) && run.style.size == 12f &&
-                    !face.smallCaps && !face.capitals && !mixed && symbolFont == null
+                    !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null
                 onlyExpandedArial = onlyExpandedArial && face.family.equals("Arial", true) && run.style.size == 10f &&
-                    !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && symbolFont == null &&
+                    !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null &&
                     run.style.horizontalScale in 1.05f..1.1f &&
                     run.style.characterSpacing in if (text.isNotEmpty() && text.all { it == ' ' }) -.8f..2f else -.1f..0f
-                if (!usesSmallCaps && !mixed && symbolFont == null) {
+                if (!usesSmallCaps && !mixed && eastAsianFamily == null && symbolFont == null) {
                     fontRunsBound(++emittedTextRuns <= 1_000)
                     return listOf(if (text == run.text) run else run.copy(text = text))
                 }
@@ -991,7 +995,17 @@ internal class NativeDocxReader(
                 fun selectedStyle(segment: WordLatinFontSelection.Segment) =
                     if (segment.highAnsi) textStyle(face.copy(family = face.highAnsiFamily)) else run.style
 
-                val visible = if (symbolFont != null) {
+                val visible = if (eastAsianFamily != null) {
+                    check(topLevelBody && currentNoteKind == null && !fields && geometry.line != null &&
+                        geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
+                        run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
+                        run.style.runBorder == null && run.style.baselineShift == 0f,
+                        "A separate East Asian font requires simple horizontal body text on an exact line")
+                    separateEastAsianFont = true
+                    val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily))
+                    WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject)
+                        .map { it.text to if (it.eastAsian) eastAsianStyle else run.style }
+                } else if (symbolFont != null) {
                     roundedSquareRuns(text, run.style, symbolFont, 1_000 - emittedTextRuns)
                 } else if (usesSmallCaps) buildList {
                     for (segment in segments) {
@@ -1892,7 +1906,8 @@ internal class NativeDocxReader(
             val eastAsian = allowEastAsianText && alignment == PdfAlignment.LEFT && geometry.direction == null &&
                 (geometry.automatic?.multiple ?: 1f) == 1f && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
-                    run is PdfLineBreak || run is PdfTextRun && run.style.additionalLineLeading > 0f && run.navigation == null &&
+                    run is PdfLineBreak || run is PdfTextRun && (separateEastAsianFont || run.style.additionalLineLeading > 0f) &&
+                        run.navigation == null &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
                     run.text.codePoints().anyMatch { Character.UnicodeScript.of(it) in horizontalEastAsianScripts }
@@ -6287,7 +6302,7 @@ internal class NativeDocxReader(
         val underlineColor: PdfColor? = null, val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID, val verticalPosition: Float = 0f,
         val hebrewLanguageTag: String? = null, val hebrewFace: HebrewFace = HebrewFace(),
-        val runBorder: PdfRunBorder? = null, val noProof: Boolean = false)
+        val runBorder: PdfRunBorder? = null, val noProof: Boolean = false, val eastAsianFamily: String? = null)
 
     private fun externalHyperlink(address: String, anchor: String?): PdfLink.External {
         if (anchor.isNullOrEmpty() || '#' in address) return PdfLink.External(address)
@@ -6506,7 +6521,10 @@ internal class NativeDocxReader(
                 val scriptFamily = it.value("cs")
                 check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
                     "Separate complex-script font faces are outside this proof")
-                check(it.value("eastAsia") == null || it.value("eastAsia") == family, "Separate East Asian font faces are outside this profile")
+                val eastAsian = it.value("eastAsia")
+                check(eastAsian == null || eastAsian == family || eastAsian in setOf("MS Gothic", "SimSun"),
+                    "Separate East Asian font faces are outside this profile")
+                if (eastAsian != null) result = result.copy(eastAsianFamily = eastAsian.takeUnless { name -> name == family })
             }
             result = result.copy(family = family, highAnsiFamily = highAnsi)
             it.value("cs")?.takeIf { scriptFamily -> hasHebrew && isValidScriptFont(scriptFamily) }?.let { scriptFamily ->

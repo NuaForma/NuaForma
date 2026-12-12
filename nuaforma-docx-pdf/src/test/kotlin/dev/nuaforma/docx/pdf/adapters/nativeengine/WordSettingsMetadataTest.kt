@@ -73,6 +73,17 @@ class WordSettingsMetadataTest {
         }
     }
 
+    @Test
+    fun `the smart tag save preference preserves the saved content and is validated as an editor toggle`() {
+        val name = "doNotEmbedSmartTags"
+        for (value in listOf("", """ w:val="on"""", """ w:val="off"""")) {
+            assertTrue(normalize("<w:$name$value/>").elements().isEmpty())
+        }
+        for (bad in listOf("""<w:$name w:val="unknown"/>""", "<w:$name/><w:$name/>", "<w:$name><w:p/></w:$name>")) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(bad) }
+        }
+    }
+
     private fun xml(content: String) = ConversionXml(context).read(content.toByteArray())
 
     private fun normalize(content: String, document: String = "") = xml("""<w:settings xmlns:w="$word" xmlns:w15="$word15">$content</w:settings>""").also { root ->
