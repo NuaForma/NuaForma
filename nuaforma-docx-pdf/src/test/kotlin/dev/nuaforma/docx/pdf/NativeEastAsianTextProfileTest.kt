@@ -321,14 +321,21 @@ class NativeEastAsianTextProfileTest {
         val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
             <w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
         val spacing = """<w:spacing w:line="240" w:lineRule="auto"/>"""
-        fun mixed(text: String) = read("Times New Roman", "left", text, runProperties = fonts,
-            paragraphProperties = spacing, settings = rules, defaultEastAsian = "STKaiti")
+        fun mixed(text: String, properties: String = spacing) = read("Times New Roman", "left", text, runProperties = fonts,
+            paragraphProperties = properties, settings = rules, defaultEastAsian = "STKaiti")
         val paragraph = mixed("甲乙 Latin 甲乙")
         val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
         assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun"), runs.map { it.style.fontId })
         assertTrue(paragraph.eastAsianCharacterWrapping)
         assertEquals("）", paragraph.eastAsianLineBreakRules?.cannotStartLine)
         assertThrows(NativeDocxReadException::class.java) { mixed("甲乙Latin甲乙") }
+        val defaultLeading = mixed("甲乙 Latin 甲乙", spacing.replace("240", "276"))
+        assertEquals(1.15f, defaultLeading.format.automaticLineSpacing?.multiple)
+        assertTrue(defaultLeading.eastAsianCharacterWrapping)
+        val noAutomaticSpacing = """<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>"""
+        val adjacent = mixed("甲乙Latin甲乙", spacing + noAutomaticSpacing)
+        assertEquals(listOf("甲乙", "Latin", "甲乙"), adjacent.runs.filterIsInstance<PdfTextRun>().map { it.text })
+        assertTrue(adjacent.explicitLineBreaksOnly)
     }
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,

@@ -3,11 +3,13 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import java.util.IdentityHashMap
 
 /** Qualify inactive spacing and baseline alignment without inventing script-specific metrics. */
 internal class WordAutomaticTextSpacing(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val names = setOf("autoSpaceDE", "autoSpaceDN", "textAlignment")
+    private val spacing = IdentityHashMap<XmlElement, MutableMap<String, Boolean>>()
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
     fun normalize(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String? = { null },
@@ -42,9 +44,16 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
         }
         for (entry in switches) {
             context.checkActive()
+            if (entry.node.name.localPart != "textAlignment") {
+                spacing.getOrPut(entry.parent) { mutableMapOf() }[entry.node.name.localPart] = entry.enabled
+            }
             // Keep explicit defaults when a child style can cancel an inherited vertical alignment.
             if (!hasExplicitPosition || entry.node.name.localPart != "textAlignment") entry.parent.children.remove(entry.node)
         }
+    }
+
+    fun explicitlyDisabled(properties: List<XmlElement>): Boolean = listOf("autoSpaceDE", "autoSpaceDN").all { name ->
+        properties.asReversed().firstNotNullOfOrNull { spacing[it]?.get(name) } == false
     }
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,

@@ -1006,6 +1006,7 @@ internal class NativeDocxReader(
             var onlyExpandedArial = true
             var qualifiedEastAsianFontSelection = false
             var officeChineseFontSelection = false
+            var mixedSimSunLineSpacing = false
 
             fun preservesEastAsianDestinations(navigation: PdfTextNavigation?): Boolean =
                 navigation == null || topLevelBody && navigation.link == null && navigation.logicalId == null && navigation.destinations.isNotEmpty()
@@ -1050,10 +1051,11 @@ internal class NativeDocxReader(
                         geometry.textAlignment == null && !face.italic &&
                         (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
                         run.style.size in 8f..16f
-                    val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
+                    val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
+                    val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
+                        simSunAndTimes && geometry.automatic?.multiple == 1.15f) && geometry.minimum == null &&
                         geometry.textAlignment == null && !face.bold && !face.italic &&
-                        (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") ||
-                            eastAsianFamily == "SimSun" && face.family == "Times New Roman") &&
+                        (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") || simSunAndTimes) &&
                         run.style.size in 8f..14f
                     check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields &&
                         (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
@@ -1063,6 +1065,7 @@ internal class NativeDocxReader(
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
+                    mixedSimSunLineSpacing = mixedSimSunLineSpacing || simSunAndTimes && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
                         if (officeChineseSpacing) {
@@ -2034,29 +2037,34 @@ internal class NativeDocxReader(
                     "Document line grid requires ordinary single-spaced body text")
                 twips(grid.value("linePitch"))
             }
-            if (defaultEastAsianSpacing != null) {
+            val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null) {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
                     Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39
                 } }
-                val spacedFontSlots = defaultEastAsianSpacing.value("eastAsia") == "STKaiti" && qualifiedEastAsianFontSelection &&
-                    topLevelBody && alignment == PdfAlignment.LEFT && geometry.automatic?.multiple == 1f && runs.size == content.size &&
-                    runs.zipWithNext().all { (left, right) ->
+                val ordinarySpacedFontSlots = defaultEastAsianSpacing.value("eastAsia") == "STKaiti" && qualifiedEastAsianFontSelection &&
+                    topLevelBody && alignment == PdfAlignment.LEFT && runs.size == content.size &&
+                    (geometry.automatic?.multiple == 1f || mixedSimSunLineSpacing && geometry.automatic?.multiple == 1.15f)
+                val spacedFontSlots = ordinarySpacedFontSlots && runs.zipWithNext().all { (left, right) ->
                         val before = left.text.last()
                         val after = right.text.first()
                         before.isWhitespace() || after.isWhitespace() ||
                             WordEastAsianFontSelection.usesEastAsianSlot(before.code) == WordEastAsianFontSelection.usesEastAsianSlot(after.code)
                     }
-                if (hasEastAsianText && hasLatinText && !spacedFontSlots) {
+                val needsSpacingDecision = hasEastAsianText && hasLatinText && !spacedFontSlots
+                val disabled = ordinarySpacedFontSlots && automaticTextSpacing.explicitlyDisabled(paragraphChain)
+                if (needsSpacingDecision && !disabled) {
                     source.current = defaultEastAsianSpacing
                     throw source.failure("Automatic spacing from the default East Asian font is not qualified for mixed text",
                         "word/styles.xml")
                 }
-            }
+                needsSpacingDecision && disabled
+            } else false
             val wrappingOfficeChinese = officeChineseFontSelection && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER) &&
                 (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
-            val ordinaryEastAsianWrapping = alignment == PdfAlignment.LEFT && (geometry.automatic?.multiple ?: 1f) == 1f
+            val ordinaryEastAsianWrapping = alignment == PdfAlignment.LEFT &&
+                ((geometry.automatic?.multiple ?: 1f) == 1f || mixedSimSunLineSpacing && geometry.automatic?.multiple == 1.15f)
             val eastAsian = allowEastAsianText && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
@@ -2255,7 +2263,7 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
-                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly)
+                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
