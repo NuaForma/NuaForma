@@ -806,9 +806,22 @@ internal class NativeDocxReader(
                 check(sourceProperties.mapNotNull { it.one("numPr")?.one("numId")?.value("val") }.lastOrNull() == "0", "Numbering outside body paragraphs is not qualified")
             }
             val levelProperties = listEntry?.level?.one("pPr")
-            val explicitBodyBullet = topLevelBody && !bodyCell && !fields &&
-                direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true &&
-                listEntry?.level?.one("numFmt")?.value("val") == "bullet"
+            val explicitBodyList = topLevelBody && !bodyCell && !fields &&
+                direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true
+            val numberFormat = listEntry?.level?.one("numFmt")?.value("val")
+            val explicitBodyBullet = explicitBodyList && numberFormat == "bullet"
+            val levelIndent = levelProperties?.one("ind")
+            val directIndent = direct?.one("ind")
+            val savedLeft = (directIndent?.value("left") ?: levelIndent?.value("left"))?.toIntOrNull()
+            val savedHanging = (directIndent?.value("hanging") ?: levelIndent?.value("hanging"))?.toIntOrNull()
+            val savedTab = direct?.one("tabs")?.elements()?.singleOrNull()
+            val explicitBodyDecimal = explicitBodyList && numberFormat == "decimal" &&
+                listEntry?.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
+                levelProperties?.one("tabs") == null && direct?.one("jc")?.value("val") == "left" &&
+                savedLeft != null && savedLeft > 0 && savedHanging != null && savedHanging > 0 &&
+                savedTab?.name == QName(word, "tab") && savedTab.value("val") == "left" &&
+                savedTab.value("leader") in setOf(null, "none") &&
+                savedTab.value("pos")?.toIntOrNull()?.let { kotlin.math.abs(it.toLong() - savedLeft) <= 1 } == true
             val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } +
                 listOfNotNull(levelProperties) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
             WordInlineCellFrame.validate(paragraphChain, direct, bodyCell) { origin, message ->
@@ -826,8 +839,8 @@ internal class NativeDocxReader(
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
                 // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
-                val numbered = if (property === direct && explicitBodyBullet)
-                    levelProperties?.one("ind")?.let { paragraphIndentation(it, result) } ?: result else result
+                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal))
+                    levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
@@ -1574,7 +1587,6 @@ internal class NativeDocxReader(
                 val directMark = direct?.one("rPr")
                 val markFonts = directMark?.one("rFonts")
                 val markLatinFamily = markFonts?.value("ascii")
-                val numberFormat = entry.level.one("numFmt")?.value("val")
                 val alphabeticOrDecimalMarker = numberFormat in setOf("decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter")
                 val markerFonts = markerProperties?.one("rFonts")
                 val markerFontIsImplicit = markerFonts?.attributes.orEmpty().keys.all { it.namespaceURI == word && it.localPart == "hint" }
@@ -1600,7 +1612,6 @@ internal class NativeDocxReader(
                 check(!(markerFace.capitals || markerFace.smallCaps) || entry.value.text.none(Char::isLowerCase), "Capitalized list markers are not qualified")
                 check(markerFace.highlight == null || entry.suffix != PdfListSuffix.SPACE || entry.alignment == PdfAlignment.LEFT,
                     "A highlighted space suffix with centered or right-aligned numbering is not qualified")
-                val levelIndent = entry.level.one("pPr")?.one("ind")
                 val stops = geometry.tabStops
                 val roundedIndentStops = stops.size == 2 && stops.all {
                     it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
@@ -1624,14 +1635,14 @@ internal class NativeDocxReader(
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 // Word uses reachable ruler stops in a hanging list whose text indent is an
                 // explicit left stop before the recorded numbering tab.
-                val matchingBulletTab = explicitBodyBullet && geometry.listTab == null && stops.size == 1 &&
+                val matchingIndentTab = (explicitBodyBullet || explicitBodyDecimal) && geometry.listTab == null && stops.size == 1 &&
                     kotlin.math.abs(stops.single().position - geometry.left) <= .051f
                 val qualifiedNumberedTab = geometry.listTab?.let { it > geometry.left } == true &&
                     stops.any { it.position == geometry.left }
                 val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f &&
-                    (qualifiedNumberedTab || matchingBulletTab) && stops.size <= PdfTabSettings.MAX_STOPS &&
+                    (qualifiedNumberedTab || matchingIndentTab) && stops.size <= PdfTabSettings.MAX_STOPS &&
                     stops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
                     numberFormat == "bullet" &&

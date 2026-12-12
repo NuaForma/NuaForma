@@ -77,7 +77,8 @@ class NativeNumberingStylesTest {
         val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
         val document = parts.getValue("word/document.xml").decodeToString()
         val originalStyles = parts.getValue("word/styles.xml").decodeToString()
-        val inheritedIndent = if (format == "bullet") """<w:pPr><w:ind w:left="627" w:hanging="361"/></w:pPr>""" else ""
+        val inheritedIndent = if (format in setOf("bullet", "decimal"))
+            """<w:pPr><w:ind w:left="627" w:hanging="361"/></w:pPr>""" else ""
         val styles = originalStyles.replace("</w:styles>", """
             <w:style w:type="paragraph" w:styleId="MarkerTitle">
               <w:name w:val="MarkerTitle"/>$inheritedIndent
@@ -145,6 +146,18 @@ class NativeNumberingStylesTest {
         val faceOverride = marker(mark, """<w:rPr><w:rFonts w:ascii="Verdana" w:hAnsi="Verdana"/></w:rPr>""")
         assertEquals(11f, faceOverride.size)
         assertEquals("verdana-regular", faceOverride.fontId)
+        if (format == "decimal") {
+            val saved = paragraph("""<w:tabs><w:tab w:val="left" w:pos="568"/></w:tabs>
+                <w:ind w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
+            assertEquals(28.35f, saved.format.leftIndent, .001f)
+            assertEquals(-18.05f, saved.format.firstLineIndent, .001f)
+            assertTrue(requireNotNull(saved.listLabel).useParagraphTabStops)
+
+            val manual = paragraph("""<w:tabs><w:tab w:val="left" w:pos="680"/></w:tabs>
+                <w:ind w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
+            assertEquals(31.35f, manual.format.leftIndent, .001f)
+            assertFalse(requireNotNull(manual.listLabel).useParagraphTabStops)
+        }
     }
 
     @Test
