@@ -2,10 +2,10 @@ package dev.nuaforma.pdf
 
 import java.util.Collections
 
-/** In-paragraph hard page break. Optional destinations identify the caret before the break. */
+/** In-paragraph hard break. Optional destinations identify the caret before the break. */
 class PdfPageBreak private constructor(val style: PdfTextStyle, destinations: List<PdfDestination>,
-                                       val followingParagraphMark: PdfTextStyle?) : PdfInline {
-    constructor(style: PdfTextStyle) : this(style, emptyList(), null)
+                                       val followingParagraphMark: PdfTextStyle?, val advancesColumn: Boolean) : PdfInline {
+    constructor(style: PdfTextStyle) : this(style, emptyList(), null, false)
 
     val destinations: List<PdfDestination> = Collections.unmodifiableList(ArrayList(destinations))
 
@@ -18,20 +18,28 @@ class PdfPageBreak private constructor(val style: PdfTextStyle, destinations: Li
         }
     }
 
-    fun withDestinations(destinations: List<PdfDestination>): PdfPageBreak = PdfPageBreak(style, destinations, followingParagraphMark)
+    fun withDestinations(destinations: List<PdfDestination>): PdfPageBreak =
+        PdfPageBreak(style, destinations, followingParagraphMark, advancesColumn)
 
-    /** The terminal break leaves a blank line for this paragraph mark on the next page. */
-    fun withFollowingParagraphMark(style: PdfTextStyle?): PdfPageBreak = PdfPageBreak(this.style, destinations, style)
+    /** The terminal break leaves a blank line for this paragraph mark in the next region. */
+    fun withFollowingParagraphMark(style: PdfTextStyle?): PdfPageBreak =
+        PdfPageBreak(this.style, destinations, style, advancesColumn)
+
+    /** Advance to the next body column when one remains on the current page. */
+    fun withColumnAdvance(): PdfPageBreak = PdfPageBreak(style, destinations, followingParagraphMark, true)
 
     operator fun component1(): PdfTextStyle = style
 
-    fun copy(style: PdfTextStyle = this.style): PdfPageBreak = PdfPageBreak(style, destinations, followingParagraphMark)
+    fun copy(style: PdfTextStyle = this.style): PdfPageBreak =
+        PdfPageBreak(style, destinations, followingParagraphMark, advancesColumn)
 
     override fun equals(other: Any?): Boolean =
         other is PdfPageBreak && other.style == style && other.destinations == destinations &&
-            other.followingParagraphMark == followingParagraphMark
+            other.followingParagraphMark == followingParagraphMark && other.advancesColumn == advancesColumn
 
-    override fun hashCode(): Int = 31 * (31 * style.hashCode() + destinations.hashCode()) + followingParagraphMark.hashCode()
+    override fun hashCode(): Int =
+        31 * (31 * (31 * style.hashCode() + destinations.hashCode()) + followingParagraphMark.hashCode()) + advancesColumn.hashCode()
 
-    override fun toString(): String = "PdfPageBreak(style=$style, destinations=$destinations, followingParagraphMark=$followingParagraphMark)"
+    override fun toString(): String =
+        "PdfPageBreak(style=$style, destinations=$destinations, followingParagraphMark=$followingParagraphMark, advancesColumn=$advancesColumn)"
 }

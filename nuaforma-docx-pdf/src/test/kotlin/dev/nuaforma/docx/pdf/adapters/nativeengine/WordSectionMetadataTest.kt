@@ -6,6 +6,7 @@ import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBodyColumns
+import dev.nuaforma.pdf.PdfPageBreak
 import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -157,5 +158,25 @@ class WordSectionMetadataTest {
         assertEquals(14f, blank.last().format.exactLineHeight)
         assertEquals(0f, blank.last().format.rightIndent)
         assertEquals(-14.25f, read("<w:r><w:t>Visible</w:t></w:r>").last().format.rightIndent)
+    }
+
+    @Test
+    fun `Word column breaks use a column region and keep the terminal paragraph mark`() {
+        fun read(columns: String): List<PdfPageBreak> {
+            val parts = PdfFixture.parts()
+            val name = "word/document.xml"
+            val document = parts.getValue(name).decodeToString()
+            val input = """<w:p><w:r><w:t>Starting text</w:t><w:br w:type="column"/><w:t>Across</w:t>
+                <w:br w:type="page"/><w:t>Next page</w:t><w:br w:type="column"/></w:r></w:p>"""
+            parts[name] = document.replaceFirst("<w:sectPr>", "$input<w:sectPr>")
+                .replaceFirst("</w:sectPr>", "$columns</w:sectPr>").toByteArray()
+            val result = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            return (result.blocks.last() as PdfParagraph).runs.filterIsInstance<PdfPageBreak>()
+        }
+
+        assertEquals(listOf(false, false, false), read("").map { it.advancesColumn })
+        val breaks = read("""<w:cols w:num="2" w:space="360"/>""")
+        assertEquals(listOf(true, false, true), breaks.map { it.advancesColumn })
+        assertEquals(listOf(false, false, true), breaks.map { it.followingParagraphMark != null })
     }
 }

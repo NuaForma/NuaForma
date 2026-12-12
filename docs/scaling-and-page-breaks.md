@@ -12,6 +12,8 @@ The DOCX adapter resolves `w:w` through ordinary run/paragraph-style inheritance
 
 `PdfPageBreak(style)` keeps a physical boundary inside one logical paragraph, preserving identity, indentation, text styles and source offsets. DOCX `w:br w:type="page"` maps to that control. Consecutive controls deliberately retain blank pages; an ending control does not invent another paragraph-mark line before the next paragraph. Page bands and page fields follow the resulting physical pages. Ordinary wrapping breaks keep their existing behavior.
 
+In equal-width body columns, `PdfPageBreak(style).withColumnAdvance()` moves text into the next column. From the last column, it moves to the first column on the next page. A DOCX column break at the end of a paragraph also moves the paragraph mark into the destination column, using one line of space there.
+
 Body paragraphs use the shared flow engine; owning footnotes remain on the page containing their call. Page-count, text, cancellation and control budgets remain active. Word ignores saved inline page and column break markers in ordinary body table cells. NuaForma follows that behavior for those cells and retains their surrounding text and soft line breaks. Frame, page band, note and linked or directed text restrictions still apply to inline page boundaries. Wrapping around body frames remains separate. Single-page foundation rendering requires a paginated flow to use this control.
 
 A plain body paragraph containing only a hard page break can have compressed automatic line spacing of 0.05 lines or less. It advances the page without reserving an empty line or carrying its paragraph spacing forward. The minimum physical height still applies to visible text lines.

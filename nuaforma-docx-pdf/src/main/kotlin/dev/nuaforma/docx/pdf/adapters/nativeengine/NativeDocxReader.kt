@@ -485,6 +485,7 @@ internal class NativeDocxReader(
 
         var (page, margins) = readGeometry(ranges.first().first)
         var sectionGrid: XmlElement? = null
+        var sectionHasBodyColumns = false
         fun readRelations(root: XmlElement): Map<String, String> {
             requireRelationships(root)
             val result = root.elements().associate { element ->
@@ -1285,7 +1286,6 @@ internal class NativeDocxReader(
                             // Word lays out the cell as though its saved in-run pagination marker were absent.
                             return@mapNotNull null
                         }
-                        // The source profile has one body column, so the next column is on the next page.
                         val pageBreak = type == "page" || type == "column" && topLevelBody
                         check((type in setOf(null, "textWrapping") || pageBreak) && clear in setOf(null, "none"),
                             "Only ordinary text-wrapping and page breaks are qualified")
@@ -1296,7 +1296,9 @@ internal class NativeDocxReader(
                             if (firstPageBreak == null) firstPageBreak = item
                             val destinations = pendingDestinations.toList()
                             pendingDestinations.clear()
-                            val pageBreak = PdfPageBreak(textStyle(face))
+                            val pageBreak = PdfPageBreak(textStyle(face)).let {
+                                if (type == "column" && sectionHasBodyColumns) it.withColumnAdvance() else it
+                            }
                             if (destinations.isEmpty()) pageBreak else pageBreak.withDestinations(destinations)
                         } else PdfLineBreak(textStyle(face))
                     }
@@ -1762,8 +1764,9 @@ internal class NativeDocxReader(
                 reject("Legacy ANSI kerning requires Windows-1252 text in runs with active classic kerning")
             }
             val terminalPageBreak = content.lastOrNull() as? PdfPageBreak
-            val splitTerminalMark = formatting.splitPageBreakAndParagraphMark && wordCompatibilityMode != "15" &&
+            val splitLegacyPageMark = formatting.splitPageBreakAndParagraphMark && wordCompatibilityMode != "15" &&
                 terminalPageBreak != null
+            val splitTerminalMark = splitLegacyPageMark || terminalPageBreak?.advancesColumn == true
             val outputRuns = if (splitTerminalMark) {
                 source.current = requireNotNull(firstPageBreak)
                 val pageBreak = requireNotNull(terminalPageBreak)
@@ -1775,7 +1778,7 @@ internal class NativeDocxReader(
             } else content
             // In legacy Word modes a split mark inherits the default single-and-a-bit spacing
             // when the document, styles and paragraph do not specify a line measurement.
-            val automaticLineSpacing = if (splitTerminalMark && geometry.automatic != null &&
+            val automaticLineSpacing = if (splitLegacyPageMark && geometry.automatic != null &&
                 paragraphChain.none { it.one("spacing")?.value("line") != null }) {
                 PdfAutomaticLineSpacing(278f / 240f)
             } else geometry.automatic
@@ -5440,6 +5443,7 @@ internal class NativeDocxReader(
                     "Column gaps leave no body width")
                 PdfBodyColumns(count, gap)
             }
+            sectionHasBodyColumns = columns != null
             fun readSectionBody(range: XmlElement): List<PdfBlock> {
                 val blocks = readBlocks(range, relations, false)
                 val mark = blocks.lastOrNull() as? PdfParagraph

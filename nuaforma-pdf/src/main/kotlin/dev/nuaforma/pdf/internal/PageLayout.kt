@@ -46,7 +46,7 @@ internal data class PositionedBox(val box: PdfTextBox, val x: Float, val top: Fl
     val contentHeight: Float = box.height, val headerBackdrop: Boolean = false) : PositionedElement
 internal data class ParagraphLineArea(val left: Float, val width: Float, val continuesLine: Boolean = false)
 internal data class MeasuredLineBox(val from: Int, val until: Int, val top: Float, val height: Float,
-    val pageBreakAfter: Boolean = false, val regionIndex: Int = 0)
+    val pageBreakAfter: Boolean = false, val regionIndex: Int = 0, val columnBreakAfter: Boolean = false)
 internal data class PageLayout(
     val page: PdfPage,
     val elements: List<PositionedElement>,
@@ -504,7 +504,9 @@ internal object PageLayouter {
                                 x += space.metrics.width
                             }
                         }
-                        lineBoxes += MeasuredLineBox(lineStart, elements.size, top, height, line.any { it.pageBreak }, lineIndex)
+                        val hardBreak = line.firstNotNullOfOrNull(Fragment::hardBreak)
+                        lineBoxes += MeasuredLineBox(lineStart, elements.size, top, height, hardBreak != null, lineIndex,
+                            hardBreak?.advancesColumn == true)
                         top += height
                         line = mutableListOf()
                         lineWidth = 0f
@@ -1286,7 +1288,8 @@ internal object PageLayouter {
         return maxOf(widest, line)
     }
 
-    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val pageBreak: Boolean = false, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false) {
+    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val hardBreak: PdfPageBreak? = null, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false) {
+        val pageBreak: Boolean get() = hardBreak != null
         val discretionaryHyphen: Boolean get() = text.length == 1 && text[0] == softHyphen
 
         fun withSlice(slice: TextRunSlice) = copy(
@@ -1317,7 +1320,7 @@ internal object PageLayouter {
                 val style = if (run is PdfLineBreak) run.style else (run as PdfPageBreak).style
                 measurer.measure("", style)
                 groups += mutableListOf(Fragment("\n", style, TextMetrics(0f, 0f, 0f), sourceStart = sourceOffset,
-                    lineBreak = PdfLineBreak(style), pageBreak = run is PdfPageBreak))
+                    lineBreak = PdfLineBreak(style), hardBreak = run as? PdfPageBreak))
                 previousSpace = null
                 sourceOffset++
                 continue

@@ -75,6 +75,27 @@ class PdfFlowTest {
         }
     }
 
+    @Test fun `a manual column break preserves the paragraph and advances by one region`() {
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        val first = paragraph("A").copy(runs = listOf(PdfTextRun("A", style), columnBreak, PdfTextRun("B", style)))
+        val second = paragraph("C").copy(runs = listOf(PdfTextRun("C", style), columnBreak, PdfTextRun("D", style)))
+        val sequence = PdfPageSequence(page, listOf(first, second), PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            val positions = mutableMapOf<String, Triple<Int, Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = Triple(currentPageNo, text.xDirAdj, text.yDirAdj)
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(2, pdf.numberOfPages)
+            val (_, left, top) = positions.getValue("A")
+            assertEquals(Triple(1, 130f, top), positions.getValue("B"))
+            assertEquals(Triple(1, 130f, top + 14f), positions.getValue("C"))
+            assertEquals(Triple(2, left, top), positions.getValue("D"))
+        }
+    }
+
     @Test fun `columns following a full-width paragraph share its page and reset at the next page`() {
         val blocks = listOf(paragraph("A")) + ('B'..'P').map { paragraph(it.toString()) }
         val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f, firstBlockIndex = 1))

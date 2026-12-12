@@ -5,7 +5,8 @@ import dev.nuaforma.pdf.*
 /** Exact-line experimental flow with bounded table spans, nesting and row fragmentation. */
 internal object FlowLayouter {
     internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float,
-        val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null) {
+        val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null,
+        val columnBreakAfter: Set<Int> = emptySet()) {
         private val offsets = heights.runningFold(0f) { sum, value -> sum + value }
 
         fun height(from: Int = 0, until: Int = lines.size): Float = offsets[until] - offsets[from]
@@ -86,8 +87,8 @@ internal object FlowLayouter {
 
         var protectedThrough = -1
 
-        fun nextPage(explicitBreak: Boolean = false) {
-            if (!explicitBreak && inColumns && columns != null && columnIndex + 1 < columns.count) {
+        fun nextPage(explicitBreak: Boolean = false, advanceColumn: Boolean = false) {
+            if ((!explicitBreak || advanceColumn) && inColumns && columns != null && columnIndex + 1 < columns.count) {
                 columnIndex++
                 top = columnTop
                 after = 0f
@@ -222,17 +223,18 @@ internal object FlowLayouter {
                     if (leadingPageBreak) {
                         if (exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f })
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks with wrapped frames are not qualified")
-                        val destinations = (block.runs.first() as PdfPageBreak).destinations
+                        val firstBreak = block.runs.first() as PdfPageBreak
+                        val destinations = firstBreak.destinations
                         if (destinations.isNotEmpty()) {
                             val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, format.pageBreakBefore)
                             val x = textLeft() + format.leftIndent + format.firstLineIndent
                             pages.last() += PositionedDestination(destinations, x, minOf(bottom, top + spacing))
                         }
                         if (block.runs.size == 1) {
-                            if (blockIndex < document.blocks.lastIndex) nextPage(explicitBreak = true)
+                            if (blockIndex < document.blocks.lastIndex) nextPage(explicitBreak = true, advanceColumn = firstBreak.advancesColumn)
                             continue
                         }
-                        nextPage(explicitBreak = true)
+                        nextPage(explicitBreak = true, advanceColumn = firstBreak.advancesColumn)
                     } else if (format.pageBreakBefore && (columnIndex > 0 || top > page.margins.top + .001f)) nextPage(explicitBreak = true)
                     if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
@@ -323,7 +325,8 @@ internal object FlowLayouter {
                                 if (consumed < boundary) nextPage()
                             }
                             if (consumed - 1 in measured.breakAfter &&
-                                (consumed < measured.lines.size || blockIndex < document.blocks.lastIndex)) nextPage(explicitBreak = true)
+                                (consumed < measured.lines.size || blockIndex < document.blocks.lastIndex))
+                                nextPage(explicitBreak = true, advanceColumn = consumed - 1 in measured.columnBreakAfter)
                         }
                         after = if (measured.lines.lastIndex in measured.breakAfter) 0f else block.spaceAfter
                         top += after
@@ -711,7 +714,8 @@ internal object FlowLayouter {
         }
         return ParagraphLines.decorate(p, lines, height, width, previous, next, owner, heights)
             .copy(breakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].pageBreakAfter }.toSet(),
-                regionIndices = lineArea?.let { local.lineBoxes.map(MeasuredLineBox::regionIndex) })
+                regionIndices = lineArea?.let { local.lineBoxes.map(MeasuredLineBox::regionIndex) },
+                columnBreakAfter = local.lineBoxes.indices.filter { local.lineBoxes[it].columnBreakAfter }.toSet())
     }
 
     private fun band(band: PdfPageBand, footer: Boolean, page: PdfPage, number: Int, totalPages: Int, sequencePages: Int,
