@@ -61,7 +61,7 @@ class WordClosedFillPathTest {
         val order = PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 9L)
 
         fun art(source: String = part, top: Float = 30f): PdfTextBox =
-            WordClosedFillPath.headerArtwork(xml.read(source.toByteArray()), extent, 68f, top, page, order,
+            WordClosedFillPath.pageBandArtwork(xml.read(source.toByteArray()), extent, 68f, top, page, order,
                 PdfTextStyle("regular", 10f), WordThemeColors(null, ::reject), ::reject)
 
         val box = art()

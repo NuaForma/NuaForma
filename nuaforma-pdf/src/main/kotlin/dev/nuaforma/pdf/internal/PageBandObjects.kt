@@ -51,9 +51,11 @@ internal object PageBandObjects {
             if (cover != null && (result[index] === cover || result[other] === cover) ||
                 (result[index] as? PositionedBox)?.headerBackdrop == true ||
                 (result[other] as? PositionedBox)?.headerBackdrop == true) continue
-            if (a[0] < b[2] - .001f && a[2] > b[0] + .001f && a[1] < b[3] - .001f && a[3] > b[1] + .001f &&
-                !(header && explicitHeaderStack(result[index], result[other])))
-                unsupported("Overlapping floating page-band objects are not qualified")
+            if (a[0] < b[2] - .001f && a[2] > b[0] + .001f && a[1] < b[3] - .001f && a[3] > b[1] + .001f) {
+                val supported = if (header) explicitHeaderStack(result[index], result[other])
+                    else explicitFooterArtworkStack(result[index], result[other])
+                if (!supported) unsupported("Overlapping floating page-band objects are not qualified")
+            }
         }
         return if (cover == null) result else result.map { (it as PositionedImage).copy(headerUnderlay = true) }
     }
@@ -67,6 +69,23 @@ internal object PageBandObjects {
         val a = order(first) ?: return false
         val b = order(second) ?: return false
         return a.layer != b.layer || a.stackingOrder != b.stackingOrder
+    }
+
+    private fun explicitFooterArtworkStack(first: PositionedElement, second: PositionedElement): Boolean {
+        val firstBox = first as? PositionedBox ?: return false
+        val secondBox = second as? PositionedBox ?: return false
+        val (artwork, label) = if (firstBox.box.backgroundPath != null) firstBox to secondBox else secondBox to firstBox
+        val below = artwork.box.drawingOrder ?: return false
+        val above = label.box.drawingOrder ?: return false
+        if (artwork.box.backgroundPath == null || label.box.fill != null || label.box.border != null ||
+            artwork.box.anchor != PdfBoxAnchor.PAGE || label.box.anchor != PdfBoxAnchor.PAGE ||
+            label.box.rotation != 0f || label.box.autoFit != null ||
+            below.layer != PdfDrawingLayer.BACKGROUND || above.layer != below.layer || above.stackingOrder <= below.stackingOrder)
+            return false
+        val outer = bounds(artwork)
+        val inner = bounds(label)
+        return inner[0] >= outer[0] - .001f && inner[1] >= outer[1] - .001f &&
+            inner[2] <= outer[2] + .001f && inner[3] <= outer[3] + .001f
     }
 
     /** A saved full-page-width, horizontal-rule table may print beyond the paper, as Word does. */

@@ -84,6 +84,39 @@ class PdfPageBandsTest {
     }
 
     @Test
+    fun `fixed footer artwork allows a contained transparent label in its saved stacking order`() {
+        val padding = PdfMargins(0f, 0f, 0f, 0f)
+        val path = PdfFillPath(PdfPathPoint(0f, 0f), listOf(
+            PdfFillPathSegment.LineTo(PdfPathPoint(100f, 0f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(100f, 28f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 28f)),
+        ))
+        val artwork = PdfTextBox(20f, 149f, 100f, 28f, listOf(p(" ")), PdfBoxAnchor.PAGE,
+            padding = padding, fill = PdfColor(234, 166, 43)).withBackgroundPath(path)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 2))
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
+
+        fun label(left: Float, order: Long) = PdfTextBox(left, 154f, 70f, 17f, listOf(p("Label")),
+            PdfBoxAnchor.PAGE, padding = padding).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, order))
+
+        fun content(label: PdfTextBox) = FlowLayouter.bandContent(
+            PdfPageBand(2f, 25f, listOf(label, artwork)).withContentReservation(),
+            page, 1, 1, 1, metrics, footer = true,
+        )
+
+        val (items, height) = content(label(28f, 3))
+        val boxes = items.filterIsInstance<PositionedBox>()
+        assertEquals(2, boxes.size)
+        assertEquals(0f, height)
+        assertTrue(boxes.all { it.pageY })
+        assertEquals(listOf(3L, 2L), boxes.map { it.box.drawingOrder?.stackingOrder })
+        for (invalid in listOf(label(28f, 1), label(100f, 3))) {
+            val error = assertThrows(PdfRenderException::class.java) { content(invalid) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        }
+    }
+
+    @Test
     fun `a first-page header enlarges only the first page body margin`() {
         val tall = PdfPageBand(24f, 35f, listOf(p("Header 1"), p("Header 2"))).withContentReservation()
         val nextPage = PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = true)

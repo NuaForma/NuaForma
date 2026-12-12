@@ -4452,8 +4452,8 @@ internal class NativeDocxReader(
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
             val pageHeader = fields && (provenance[node] ?: activePart).matches(Regex("word/header[0-9]+[.]xml"))
-            if (pageHeader && order?.layer == PdfDrawingLayer.BACKGROUND &&
-                WordClosedFillPath.isHeaderArtwork(shape)) {
+            if ((pageHeader || footer) && order?.layer == PdfDrawingLayer.BACKGROUND &&
+                WordClosedFillPath.isPageBandArtwork(shape)) {
                 val horizontal = one(anchor, wp, "positionH")
                 val vertical = one(anchor, wp, "positionV")
                 source.current = anchor
@@ -4464,10 +4464,10 @@ internal class NativeDocxReader(
                     anchor.elements().none { it.name.namespaceURI == wp14 } &&
                     listOf(horizontal, vertical).all { it.attributes == mapOf(QName("relativeFrom") to "page") &&
                         it.elements().singleOrNull()?.name == QName(wp, "posOffset") },
-                    "Filled header artwork requires fixed unwrapped page offsets without effects")
+                    "Filled page-band artwork requires fixed unwrapped page offsets without effects")
                 val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, fields, allowPageBreak = false)
                 val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
-                return WordClosedFillPath.headerArtwork(shape, extent, offset(horizontal), offset(vertical), page, order,
+                return WordClosedFillPath.pageBandArtwork(shape, extent, offset(horizontal), offset(vertical), page, order,
                     style, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
             val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)

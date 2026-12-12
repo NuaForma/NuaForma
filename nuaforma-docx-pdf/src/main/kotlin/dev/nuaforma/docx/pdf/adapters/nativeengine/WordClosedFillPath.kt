@@ -12,17 +12,17 @@ internal object WordClosedFillPath {
     private val savedGuide = Regex("\\*/ [0-9]{1,9} [wh] [1-9][0-9]{0,8}")
     private val connectionGuide = Regex("connsite[XY][0-9]{1,2}")
 
-    fun isHeaderArtwork(shape: XmlElement): Boolean =
+    fun isPageBandArtwork(shape: XmlElement): Boolean =
         shape.elements().none { it.name == QName(wps, "txbx") } &&
             shape.elements().singleOrNull { it.name == QName(wps, "spPr") }?.elements()
                 ?.any { it.name == QName(drawing, "custGeom") } == true
 
-    fun headerArtwork(shape: XmlElement, extent: XmlElement, left: Float, top: Float, page: PdfPage,
+    fun pageBandArtwork(shape: XmlElement, extent: XmlElement, left: Float, top: Float, page: PdfPage,
         order: PdfDrawingOrder, style: PdfTextStyle, colors: WordThemeColors,
         reject: (XmlElement, String) -> Nothing): PdfTextBox {
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
-                reject(node, "Unsupported filled header artwork: ${node.name.localPart}")
+                reject(node, "Unsupported filled page-band artwork: ${node.name.localPart}")
         }
 
         fun children(node: XmlElement, vararg names: QName, allowZeroRotation: Boolean = false): List<XmlElement> {
@@ -50,7 +50,7 @@ internal object WordClosedFillPath {
             size.elements().isEmpty())
         fun dimension(axis: String): Float =
             size.attribute("", axis)?.toLongOrNull()?.takeIf { it in 38_100..182_880_000 }?.div(12_700f)
-                ?: reject(size, "Invalid filled header artwork extent")
+                ?: reject(size, "Invalid filled page-band artwork extent")
 
         val width = dimension("cx")
         val height = dimension("cy")
@@ -66,7 +66,7 @@ internal object WordClosedFillPath {
         valid(adjustment, adjustment.name == QName(drawing, "avLst") && adjustment.attributes.isEmpty() && adjustment.elements().isEmpty())
         valid(fit, fit.attributes.isEmpty() && fit.elements().isEmpty())
 
-        val fill = WordFramePaint.fill(paint, colors, reject) ?: reject(paint, "Filled header artwork requires an opaque color")
+        val fill = WordFramePaint.fill(paint, colors, reject) ?: reject(paint, "Filled page-band artwork requires an opaque color")
         val path = read(geometry, width, height, false, reject)
         val blank = PdfParagraph(listOf(PdfTextRun(" ", style.copy(size = 1f))), borders = null,
             format = PdfParagraphFormat(exactLineHeight = 3f))
