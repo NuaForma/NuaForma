@@ -390,10 +390,14 @@ internal class NativeDocxReader(
         val bodyTableAnchors by lazy {
             body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
         }
-        fun marginTableAnchor(anchor: XmlElement): Boolean = anchor.value("horzAnchor") == "margin" &&
-            anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
-            anchor.value("vertAnchor") in setOf("text", "page") && anchor.value("leftFromText") == "180" &&
-            anchor.value("rightFromText") == "180"
+        fun marginTableAnchor(anchor: XmlElement): Boolean {
+            val vertical = anchor.value("vertAnchor")
+            val horizontal = anchor.value("tblpXSpec")
+            return anchor.value("horzAnchor") == "margin" && anchor.value("tblpX") == null &&
+                (horizontal in setOf(null, "left") || horizontal == "center" && vertical == "text") &&
+                vertical in setOf("text", "page") && anchor.value("leftFromText") == "180" &&
+                anchor.value("rightFromText") == "180"
+        }
         val sequentialMarginTables by lazy {
             val textRelative = bodyTableAnchors.all { it.value("vertAnchor") == "text" }
             bodyTableAnchors.size in 2..16 && bodyTableAnchors.all(::marginTableAnchor) &&
@@ -3784,11 +3788,12 @@ internal class NativeDocxReader(
                     val flatUniformColor = flatBodyEdges && (!automaticLayout || modernTableAlignment) && styles.map { it.color }.distinct().size == 1
                     val floatingColorEdges = legacyOmittedAnchorBorders && uniformEdgeWidth &&
                         cellEdges.all { it.lineStyle == PdfLineStyle.SOLID }
+                    val savedMarginGrid = edgeAlignment == null || edgeAlignment == PdfTableAlignment.LEFT && sequentialMarginTables
                     floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
                         floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
                         !regions.active && headerCount == 0 && cellMargins != null &&
                         tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
-                        position.value("tblpX") == null && edgeAlignment == null &&
+                        position.value("tblpX") == null && savedMarginGrid &&
                         regions.indentation()?.value("w") in setOf(null, "0") &&
                         rowNodes.none { it.one("tblPrEx") != null } && cellEdges.all { it.lineStyle == PdfLineStyle.SOLID } &&
                         rows.all { it.exactHeight == null } && (exactPhysicalGrid || automaticLayout &&

@@ -85,6 +85,59 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `left and centered margin anchors retain their separate table positions`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 12))
+        val document = parts.getValue(part).decodeToString().replace("w:tblpY=\"1\"",
+            """w:horzAnchor="margin" w:tblpY="81"""")
+        val table = requireNotNull(Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val centered = table.replace("w:tblpY=\"81\"", """w:tblpXSpec="center" w:tblpY="81"""")
+            .replace("FIRST_CELL", "CENTER_CELL")
+        val newPage = paragraph("NEXT_PAGE").replace("<w:pPr>", "<w:pPr><w:pageBreakBefore/>")
+        val input = PdfFixture.zip(parts + (part to document.replace(table, table + newPage + centered).toByteArray()))
+        val layout = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+        val tables = layout.blocks.filterIsInstance<PdfTable>()
+        assertTrue(tables[0].fullWidthAnchorWrap)
+        assertEquals(4f, tables[1].textRelativeTopOffset)
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val positions = support.positions(pdf, Regex("FIRST_CELL|CENTER_CELL"))
+            assertEquals(1, positions.getValue("1:FIRST_CELL").page)
+            assertEquals(2, positions.getValue("2:CENTER_CELL").page)
+        }
+    }
+
+    @Test
+    fun `equal width colored rules are retained across consecutive margin tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true))
+        val document = parts.getValue(part).decodeToString().replace("w:tblpY=\"1\"",
+            """w:horzAnchor="margin" w:tblpY="81"""")
+        val table = requireNotNull(Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val red = "801020"
+        val green = "306040"
+        fun border(color: String) = """<w:tcBorders><w:bottom w:val="single" w:sz="4" w:color="$color"/></w:tcBorders>"""
+        val colored = table.replaceFirst("</w:tcPr>", border(red) + "</w:tcPr>").let {
+            val end = it.lastIndexOf("</w:tcPr>")
+            it.substring(0, end) + border(green) + it.substring(end)
+        }.replaceFirst("<w:tr>", """<w:tr><w:trPr><w:trHeight w:val="340"/></w:trPr>""")
+        val combined = document.replace(table, colored + paragraph("") + colored.replace("FIRST_CELL", "NEXT_CELL"))
+        val input = PdfFixture.zip(parts + (part to combined.toByteArray()))
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input)
+        val colors = listOf(PdfColor(128, 16, 32), PdfColor(48, 96, 64))
+        model.blocks.filterIsInstance<PdfTable>().let { tables ->
+            assertEquals(2, tables.size)
+            for (positioned in tables) {
+                assertEquals(17f, positioned.rows.single().minimumHeight)
+                assertEquals(colors, positioned.rows.single().cells.map { it.borders?.bottom?.border?.color })
+            }
+        }
+        Loader.loadPDF(support.generate(input, "standard")).use { pdf -> assertEquals(1, pdf.numberOfPages) }
+    }
+
+    @Test
     fun `text-relative tables preserve signed position bounds and identify incompatible overlap policies`() {
         val support = NativeWordFeatureSupport(temporary)
         val source = template(support, floating = true, full = true)
