@@ -969,7 +969,7 @@ internal object FlowLayouter {
         val floatingImages = mutableListOf<Pair<PdfAnchoredImage, Float>>()
         val cellPictures = mutableListOf<PageBandObjects.CellPicture>()
         val floatingBoxes = mutableListOf<Pair<PdfTextBox, Float>>()
-        val compressedHostHeight = if (!footer && band.reserveContentSpace) compressedHeaderArtHeight(band, measurer) else null
+        val compressedHostHeight = if (band.reserveContentSpace) compressedFixedArtworkHeight(band, measurer) else null
         val wrappedFooterPicture = if (footer && band.reserveContentSpace && band.blocks.size == 2) {
             val owner = band.blocks.first() as? PdfParagraph
             val following = band.blocks.last() as? PdfParagraph
@@ -1104,7 +1104,7 @@ internal object FlowLayouter {
         return elements to top
     }
 
-    private fun compressedHeaderArtHeight(band: PdfPageBand, measurer: TextMeasurer): Float? {
+    private fun compressedFixedArtworkHeight(band: PdfPageBand, measurer: TextMeasurer): Float? {
         val owner = band.blocks.lastOrNull() as? PdfParagraph ?: return null
         val frames = band.blocks.dropLast(1)
         if (owner.minimumLineHeight != null || frames.isEmpty() && owner.anchoredImages.isEmpty()) return null

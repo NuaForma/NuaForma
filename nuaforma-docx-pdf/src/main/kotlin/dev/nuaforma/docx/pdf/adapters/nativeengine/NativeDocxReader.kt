@@ -5302,7 +5302,7 @@ internal class NativeDocxReader(
                                     verticalReference(anchor) == "page" && anchor.attribute("", "behindDoc") in setOf("1", "true")
                                 } == true } }
                         } else null
-                        val pictureWithLabel = !fields && index > 0 && images.size == 1 && boxes.size == 1 &&
+                        val pictureWithLabel = !fields && (index > 0 || sequenceIndex > 0) && images.size == 1 && boxes.size == 1 &&
                             paragraph.lines.isEmpty() && paragraph.background == null && !paragraph.format.pageBreakBefore &&
                             drawings.all { node ->
                                 anchorWithWrap(node, "wrapNone")?.let { anchor ->
@@ -5496,7 +5496,12 @@ internal class NativeDocxReader(
                         val clippedCover = isolatedCoverFrame && anchoredImages.singleOrNull()?.wrap == PdfImageWrap.NONE
                         val format = if (clippedCover) paragraph.format.copy(keepWithNext = false, keepLines = false) else paragraph.format
                         val placedParagraph = paragraph.copy(anchoredImages = anchoredImages + headerMarks, borders = borders, format = format)
-                        val output = if (trailingPicturePair) placedParagraph.withUnderlineTrailingSpaces(false) else placedParagraph
+                        val output = when {
+                            trailingPicturePair -> placedParagraph.withUnderlineTrailingSpaces(false)
+                            pictureWithLabel && initialBody && sequenceIndex > 0 && unprintedBand(listOf(paragraph)) ->
+                                placedParagraph.withSpacing(placedParagraph.spacing.copy(suppressBeforeAtAreaStart = true))
+                            else -> placedParagraph
+                        }
                         if (trailingPicturePair) {
                             val (left, right) = anchoredImages.sortedBy { it.left }
                             source.current = images.first()
