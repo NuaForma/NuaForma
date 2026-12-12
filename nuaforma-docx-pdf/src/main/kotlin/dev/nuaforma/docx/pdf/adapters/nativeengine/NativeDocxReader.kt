@@ -613,10 +613,11 @@ internal class NativeDocxReader(
         }
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
-            ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false, allowEastAsianHint: Boolean = false): Face {
+            ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false, allowEastAsianHint: Boolean = false,
+            dormantTableEastAsianAlias: Boolean = false): Face {
             val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew,
                 allowVisibleBorder, formatting.eastAsianLineBreaks?.language, hasEastAsianScript, allowEastAsianHint,
-                allowRedundantEastAsianLanguage = !hasEastAsianScript)
+                allowRedundantEastAsianLanguage = !hasEastAsianScript, dormantTableEastAsianAlias = dormantTableEastAsianAlias)
             val noProof = proofingOverrides?.get(property) ?: return face
             return face.copy(noProof = noProof)
         }
@@ -938,9 +939,14 @@ internal class NativeDocxReader(
                 geometry = geometry.copy(before = if (same(previous)) 0f else geometry.before, after = if (same(next)) 0f else geometry.after)
             }
             val tableSize = tableStyles.any { it.one("rPr")?.one("sz") != null }
+            val eastAsianTableAliasUnused by lazy { WordThemeScriptFonts.tableEastAsianAliasIsOverridden(paragraph, context) }
             val base = (tableStyles + styleChain).fold(resolveRun(defaultRun, Face(family = implicitFontFamily, size = if (minimalPackage) 12f else 10f,
                 openType = modernTableAlignment || formatting.openTypeFeatures, paragraphBackground = geometry.background))) { result, style ->
-                val resolved = resolveRun(style.one("rPr"), result)
+                val properties = style.one("rPr")
+                val alias = properties?.one("rFonts")?.value("eastAsiaTheme")
+                val dormantAlias = tableCell && alias in WordThemeScriptFonts.latinAliases &&
+                    style in tableStyles && eastAsianTableAliasUnused
+                val resolved = resolveRun(properties, result, dormantTableEastAsianAlias = dormantAlias)
                 if (legacyTableHierarchy && tableSize && style === normalStyle && style.one("rPr")?.one("sz") != null &&
                     resolved.size in setOf(11f, 12f)) resolved.copy(size = result.size) else resolved
             }
@@ -6833,7 +6839,7 @@ internal class NativeDocxReader(
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
         themeColors: WordThemeColors, characterBase: Face?, ordinaryLatinOnly: Boolean, hasHebrew: Boolean,
         allowVisibleBorder: Boolean, customEastAsianLanguage: String?, hasEastAsianScript: Boolean,
-        allowEastAsianHint: Boolean, allowRedundantEastAsianLanguage: Boolean): Face {
+        allowEastAsianHint: Boolean, allowRedundantEastAsianLanguage: Boolean, dormantTableEastAsianAlias: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -6930,7 +6936,7 @@ internal class NativeDocxReader(
                 val scriptFamily = it.value("cs")
                 check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
                     "Separate complex-script font faces are outside this proof")
-                val eastAsian = it.value("eastAsiaTheme")?.let { role ->
+                val eastAsian = it.value("eastAsiaTheme")?.takeUnless { dormantTableEastAsianAlias }?.let { role ->
                     check(role in setOf("majorEastAsia", "minorEastAsia"), "Unsupported East Asian theme font role")
                     themeFonts[role] ?: reject("Unresolved East Asian theme font")
                 } ?: it.value("eastAsia")

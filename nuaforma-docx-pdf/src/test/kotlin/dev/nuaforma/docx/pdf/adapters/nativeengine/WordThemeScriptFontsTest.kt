@@ -130,6 +130,19 @@ class WordThemeScriptFontsTest {
     }
 
     @Test
+    fun `a table font alias remains active when any printed run can inherit it`() {
+        fun overridden(runs: String) = WordThemeScriptFonts.tableEastAsianAliasIsOverridden(
+            parse("""<w:p xmlns:w="$word">$runs</w:p>"""), GenerationContext())
+        val direct = """<w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/></w:rPr><w:t>中文</w:t></w:r>"""
+        val latin = """<w:r><w:t>Latin content</w:t></w:r>"""
+        assertTrue(overridden(direct + latin))
+        assertTrue(overridden(direct.replace("""w:eastAsia="SimSun"""", """w:eastAsiaTheme="minorEastAsia"""")))
+        assertFalse(overridden(direct + """<w:r><w:t>追加</w:t></w:r>"""))
+        assertFalse(overridden(direct.replace("""w:eastAsia="SimSun"""", """w:eastAsiaTheme="minorHAnsi"""")))
+        assertFalse(overridden(direct + """<w:r><w:sym w:font="Symbol" w:char="F041"/></w:r>"""))
+    }
+
+    @Test
     fun `missing and mismatched locales do not select a script or override explicit defaults`() {
         val family = parse("""<a:minorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface="Explicit"/>
             <a:ea typeface=""/><a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/>

@@ -12,6 +12,7 @@ internal object WordThemeScriptFonts {
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private val localeTag = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
     private val scriptRoles = setOf("majorBidi", "minorBidi", "majorEastAsia", "minorEastAsia")
+    val latinAliases = setOf("majorHAnsi", "minorHAnsi", "majorAscii", "minorAscii")
     private val themeSlots = setOf("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme")
     private val complexSlots = setOf(QName(word, "eastAsiaTheme"), QName(word, "cstheme"))
     private val explicitTextSlots = setOf("ascii", "hAnsi", "cs")
@@ -65,6 +66,25 @@ internal object WordThemeScriptFonts {
     fun removeDormantComplexSlots(defaults: List<XmlElement>) {
         for (font in defaults) font.attributes.keys.removeAll(complexSlots)
     }
+
+    fun tableEastAsianAliasIsOverridden(paragraph: XmlElement, context: GenerationContext): Boolean =
+        paragraph.descendants().none { node ->
+            context.checkActive()
+            node.name.namespaceURI == word && when (node.name.localPart) {
+                "fldSimple", "fldChar", "instrText", "sym", "footnoteReference", "endnoteReference" -> true
+                "r" -> {
+                    val text = node.elements().filter { it.name == QName(word, "t") }
+                        .flatMap { it.children.filterIsInstance<XmlText>() }
+                    val mayUseEastAsian = text.any { run -> run.text.any { it.code > 0x7f } }
+                    val fonts = node.child("rPr")?.child("rFonts")
+                    val directRole = fonts?.attribute(word, "eastAsiaTheme")
+                    val directFace = fonts?.attribute(word, "eastAsia")
+                    mayUseEastAsian && (if (directRole == null) directFace.isNullOrBlank()
+                        else directRole !in setOf("majorEastAsia", "minorEastAsia"))
+                }
+                else -> false
+            }
+        }
 
     private fun requiresOtherDefaultFont(node: XmlElement): Boolean {
         val properties = node.child("rPr")
