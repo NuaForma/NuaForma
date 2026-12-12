@@ -769,17 +769,22 @@ class NativeFullWidthFloatingTableTest {
             <w:bottom w:val="nil"/><w:left w:val="single" w:sz="4" w:color="A6A6A5"/></w:tcBorders>"""
         val columns = Regex("""<w:gridCol w:w="\d+"/>""")
         val cells = Regex("""<w:tcW w:type="dxa" w:w="\d+"/>""")
-        fun source(layout: String, word: String, keepHeading: Boolean = false): ByteArray {
+        fun source(layout: String, word: String, keepHeading: Boolean = false, nearPageEnd: Boolean = false): ByteArray {
             var column = 0
             var cell = 0
             val heading = if (keepHeading) paragraph("KEEP_HEADING").replace("<w:pPr>", "<w:pPr><w:keepNext/>") else ""
+            val earlierText = if (nearPageEnd) paragraph("EARLIER").repeat(43) else ""
+            val rowContent = if (nearPageEnd) paragraph("VISIBLE").repeat(16) else ""
+            val rowMinimum = if (nearPageEnd) """<w:trPr><w:trHeight w:val="2400" w:hRule="atLeast"/></w:trPr>""" else ""
             val xml = base.replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="732"""")
                 .replace("""w:tblLayout w:type="fixed"""", """w:tblLayout w:type="$layout"""")
+                .replace("<w:body>", "<w:body>$earlierText")
                 .replace("<w:tbl>", "$heading<w:tbl>")
+                .replace("<w:tr>", "<w:tr>$rowMinimum")
                 .replace(columns) { """<w:gridCol w:w="${saved[column++]}"/>""" }
                 .replace(cells) { """<w:tcW w:type="dxa" w:w="${preferred[cell++]}"/>$borders""" }
                 .replace("FIRST_CELL", "ORIGIN")
-                .replaceFirst("</w:tc>", paragraph(word) + "</w:tc>")
+                .replaceFirst("</w:tc>", paragraph(word) + rowContent + "</w:tc>")
             return PdfFixture.zip(entries + (part to xml.toByteArray()))
         }
         fun secondColumnOffset(input: ByteArray): Float =
@@ -792,6 +797,12 @@ class NativeFullWidthFloatingTableTest {
         assertEquals(100f, secondColumnOffset(source("autofit", "WWWWWWWW")), .1f)
         assertEquals(100f, secondColumnOffset(source("autofit", "WWWWWWWW", keepHeading = true)), .1f)
         assertEquals(60f, secondColumnOffset(source("autofit", "W".repeat(40))), .1f)
+        val laterPage = source("autofit", "WWWWWWWW", keepHeading = true, nearPageEnd = true)
+        Loader.loadPDF(support.generate(laterPage, "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val positions = support.positions(pdf, Regex("KEEP_HEADING|ORIGIN"))
+            assertTrue(positions.getValue("2:KEEP_HEADING").y < positions.getValue("2:ORIGIN").y)
+        }
     }
 
     @Test

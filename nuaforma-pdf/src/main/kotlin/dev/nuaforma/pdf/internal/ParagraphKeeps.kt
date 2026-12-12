@@ -87,6 +87,14 @@ internal object ParagraphKeeps {
                                 if (row.minimumHeight?.let { it >= whole - .001f } == true ||
                                     block.savedCenteredGrid.isNotEmpty() && availableOnCurrentPage != null &&
                                     anchoredStart <= availableOnCurrentPage + .001f) return Group(anchoredStart, index)
+                                if (block.savedCenteredGrid.isNotEmpty() && row.minimumHeight != null &&
+                                    availableOnCurrentPage != null) {
+                                    val minimumStart = full + offset + row.minimumHeight + measured.closing
+                                    if (minimumStart > availableOnCurrentPage + .001f) {
+                                        // The heading and table move together when even the saved row minimum cannot fit.
+                                        return Group(minimumStart, index)
+                                    }
+                                }
                             }
                             unsupported("Keep-with-next at a splitting row with conflicting table borders is not qualified")
                         }
