@@ -45,6 +45,7 @@ internal class NativeDocxReader(
         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
     private val dottedDate = Regex("[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{4}")
     private val hebrewNumberSeparator = Regex("[0-9](?: +–)?")
+    private val characterIndentAttributes = setOf("leftChars", "firstLineChars", "hangingChars")
 
     private val provenance = java.util.IdentityHashMap<XmlElement, String>()
     private var activePart = "package"
@@ -871,6 +872,7 @@ internal class NativeDocxReader(
             val numberFormat = listEntry?.level?.one("numFmt")?.value("val")
             val levelIndent = levelProperties?.one("ind")
             val directIndent = direct?.one("ind")
+            val characterIndent = directIndent?.takeIf { indent -> characterIndentAttributes.any { indent.value(it) != null } }
             val directLeft = directIndent?.value("left")?.toIntOrNull()
             val levelLeft = levelIndent?.value("left")?.toIntOrNull()
             val savedLeft = directLeft ?: levelLeft
@@ -917,7 +919,8 @@ internal class NativeDocxReader(
                 // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
                 val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
-                val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline)
+                val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
+                    allowCharacterIndent = property === direct && characterIndent != null && topLevelBody && !bodyCell && !fields)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
             }
@@ -1938,6 +1941,33 @@ internal class NativeDocxReader(
                     activePart = provenance[property] ?: activePart
                     reject("Active punctuation overflow is not yet qualified for this text")
                 }
+            }
+            characterIndent?.let { indent ->
+                source.current = indent
+                val first = content.firstOrNull() as? PdfTextRun
+                check(topLevelBody && !bodyCell && !fields && currentNoteKind == null && listEntry == null &&
+                    !geometry.mirror && geometry.direction == null && contents == null && lineDrawings.isEmpty() &&
+                    characterGrid == null && qualifiedEastAsianFontSelection && first != null &&
+                    first.text.isNotEmpty() && WordEastAsianFontSelection.usesEastAsianSlot(first.text.codePointAt(0)) &&
+                    first.style.horizontalScale == 1f && first.style.characterSpacing == 0f &&
+                    content.all { it is PdfTextRun && it.navigation == null },
+                    "Character indentation requires ordinary horizontal East Asian body text")
+                val printedSize = requireNotNull(first).style.size
+                fun characters(name: String, pointSize: Float): Float? {
+                    val raw = indent.value(name) ?: return null
+                    val count = raw.toIntOrNull()?.takeIf { it in 0..4_000 }
+                        ?: reject("Character indentation is outside the qualified range")
+                    return count * pointSize / 100f
+                }
+
+                // Word measures the paragraph edge with its inherited size and line offsets with the first printed size.
+                val left = characters("leftChars", base.size ?: 10f)
+                val firstLine = characters("firstLineChars", printedSize)
+                val hanging = characters("hangingChars", printedSize)
+                check(firstLine == null || hanging == null && indent.value("hanging") == null,
+                    "Character first-line and hanging indentation conflict")
+                geometry = if (hanging == null) geometry.copy(left = left ?: geometry.left, first = firstLine ?: geometry.first)
+                    else geometry.copy(left = (left ?: 0f) + hanging, first = -hanging)
             }
             val alignment = if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT) when (geometry.alignment) {
                 PdfAlignment.LEFT -> PdfAlignment.RIGHT; PdfAlignment.RIGHT -> PdfAlignment.LEFT; PdfAlignment.CENTER -> PdfAlignment.CENTER; PdfAlignment.JUSTIFY -> PdfAlignment.JUSTIFY
@@ -6908,7 +6938,7 @@ internal class NativeDocxReader(
         val snapToGrid: Boolean = true, val kinsoku: Boolean? = null)
 
     private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors,
-        allowsBodyOutline: Boolean): Geometry {
+        allowsBodyOutline: Boolean, allowCharacterIndent: Boolean = false): Geometry {
         NativeCellPagination.validateProperties(property) { node, message ->
             source.current = node
             activePart = provenance[node] ?: activePart
@@ -7026,11 +7056,12 @@ internal class NativeDocxReader(
         property.one("jc")?.let { result = result.copy(alignment = when (it.value("val")) {
             "left" -> PdfAlignment.LEFT; "center" -> PdfAlignment.CENTER; "right" -> PdfAlignment.RIGHT; "both" -> PdfAlignment.JUSTIFY; else -> reject("Unsupported alignment")
         }) }
-        return property.one("ind")?.let { paragraphIndentation(it, result) } ?: result
+        return property.one("ind")?.let { paragraphIndentation(it, result, allowCharacterIndent) } ?: result
     }
 
-    private fun paragraphIndentation(node: XmlElement, initial: Geometry): Geometry {
-        attributes(node, setOf("left", "right", "firstLine", "hanging"))
+    private fun paragraphIndentation(node: XmlElement, initial: Geometry, allowCharacterIndent: Boolean = false): Geometry {
+        val physical = setOf("left", "right", "firstLine", "hanging")
+        attributes(node, if (allowCharacterIndent) physical + characterIndentAttributes else physical)
         return initial.copy(left = node.value("left")?.let { indentation(node, "left", true) } ?: initial.left,
             right = node.value("right")?.let { indentation(node, "right", true) } ?: initial.right,
             first = node.value("hanging")?.let { -indentation(node, "hanging", false) }

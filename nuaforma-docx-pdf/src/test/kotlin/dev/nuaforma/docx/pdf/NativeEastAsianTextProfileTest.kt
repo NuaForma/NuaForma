@@ -135,6 +135,33 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Chinese character indents use inherited and printed sizes instead of their saved fallback`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun"/>
+            <w:sz w:val="24"/></w:rPr>"""
+        val exact = """<w:spacing w:line="360" w:lineRule="exact"/>"""
+        val sample = "甲乙丙丁资料附录甲乙丙丁"
+        fun format(indent: String, run: String = fonts) = read("SimSun", "left", sample, runProperties = run,
+            paragraphProperties = "$exact<w:ind $indent/>").format
+
+        val first = format("""w:left="960" w:firstLineChars="100" w:firstLine="480"""")
+        assertEquals(48f, first.leftIndent)
+        assertEquals(12f, first.firstLineIndent)
+        val hanging = format("""w:left="960" w:hangingChars="200" w:hanging="480"""")
+        assertEquals(24f, hanging.leftIndent)
+        assertEquals(-24f, hanging.firstLineIndent)
+        val left = format("""w:leftChars="400" w:left="960" w:hangingChars="200"""")
+        assertEquals(68f, left.leftIndent)
+        assertEquals(-24f, left.firstLineIndent)
+        val differentSize = format("""w:leftChars="400" w:firstLineChars="200"""",
+            fonts.replace("w:val=\"24\"", "w:val=\"32\""))
+        assertEquals(44f, differentSize.leftIndent)
+        assertEquals(32f, differentSize.firstLineIndent)
+        assertThrows(NativeDocxReadException::class.java) {
+            format("""w:firstLineChars="100" w:hangingChars="200"""")
+        }
+    }
+
+    @Test
     fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
         val text = "東京都（資料）"
         val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""
