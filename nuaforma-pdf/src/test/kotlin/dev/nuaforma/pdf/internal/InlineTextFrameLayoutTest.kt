@@ -63,7 +63,7 @@ class InlineTextFrameLayoutTest {
             PdfTextBox(0f, 1f, 60f, 24f, listOf(text)),
             PdfTextBox(0f, 0f, 60f, 24f, listOf(text), rotation = 25f),
             PdfTextBox(0f, 0f, 60f, 24f, listOf(text), wrap = PdfBoxWrap.TOP_BOTTOM),
-            frame.withAutoFit(PdfTextBoxAutoFit.HEIGHT),
+            frame.withAutoFit(PdfTextBoxAutoFit.WIDTH_AND_HEIGHT),
             PdfTextBox(0f, 0f, 60f, 24f, listOf(text), verticalAlignment = PdfVerticalAlignment.CENTER)
                 .withVisibleTextOverflow(true),
         )) assertEquals("Inline text frames require fixed unrotated geometry", assertThrows(IllegalArgumentException::class.java) {
@@ -75,6 +75,20 @@ class InlineTextFrameLayoutTest {
                 frame.withInlineParagraph(content)
             }.message)
         }
+    }
+
+    @Test
+    fun `inline autofit reserves the measured height instead of the saved rectangle`() {
+        val host = paragraph()
+        val fitted = frame.withAutoFit(PdfTextBoxAutoFit.HEIGHT).withInlineParagraph(host)
+        val line = InlineTextFrameLayout.measure(fitted, host, page, metrics)
+        val content = frame.paragraphs.single()
+        val expectedHeight = requireNotNull(content.format.exactLineHeight) + content.spaceAfter
+        assertEquals(expectedHeight, line.height, .01f)
+        val flow = FlowLayouter.layout(PdfDocument(page, listOf(fitted), PdfFlow()), metrics)
+        val placed = flow.single().elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(expectedHeight, placed.box.height, .01f)
+        assertEquals(frame.width, placed.box.width)
     }
 
     @Test

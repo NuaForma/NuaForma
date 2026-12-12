@@ -693,7 +693,7 @@ class PdfTextBox private constructor(
         val noInlinePadding = PdfMargins(0f, 0f, 0f, 0f)
     }
 
-    /** A fixed body text frame occupying the only inline position in its paragraph. */
+    /** A fixed-width body text frame occupying the only inline position in its paragraph. */
     @JvmOverloads
     fun withInlineParagraph(paragraph: PdfParagraph?, padding: PdfMargins = noInlinePadding): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, this.padding, fill, border, verticalAlignment,
@@ -744,7 +744,9 @@ class PdfTextBox private constructor(
             }) { "A path stroke must fit inside the frame bounds" }
         }
         require(inlineParagraph == null || anchor == PdfBoxAnchor.PARAGRAPH && left == 0f && top == 0f &&
-            wrap == PdfBoxWrap.NONE && rotation == 0f && autoFit == null && pageAlignment == null &&
+            wrap == PdfBoxWrap.NONE && rotation == 0f && pageAlignment == null &&
+            (autoFit == null || autoFit == PdfTextBoxAutoFit.HEIGHT && border == null && cornerRadius == 0f &&
+                backgroundPath == null && verticalAlignment == PdfVerticalAlignment.TOP) &&
             (!visibleTextOverflow || verticalAlignment == PdfVerticalAlignment.TOP)) {
             "Inline text frames require fixed unrotated geometry"
         }

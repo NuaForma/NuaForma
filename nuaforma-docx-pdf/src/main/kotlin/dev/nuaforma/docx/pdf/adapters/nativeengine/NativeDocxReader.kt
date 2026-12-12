@@ -5034,7 +5034,14 @@ internal class NativeDocxReader(
                     val external = extent.attribute("", name)?.toDoubleOrNull()
                     internal != null && external != null && kotlin.math.abs(internal - external) <= 127.0
                 }
-            check((size.attributes == extent.attributes || roundedExtent) && (geometry.attribute("", "prst") == "rect" || rounding != null),
+            val bodyProps = one(shape, wps, "bodyPr")
+            val cachedInlineAutofitHeight = inline && transform.attribute("", "rot") in setOf(null, "0") &&
+                bodyProps.elements().any { it.name == QName(drawing, "spAutoFit") } && bodyProps.attribute("", "wrap") == "square" &&
+                size.attributes.size == 2 && extent.attributes.size == 2 && size.elements().isEmpty() && extent.elements().isEmpty() &&
+                size.attribute("", "cx") == extent.attribute("", "cx") &&
+                listOf(size, extent).all { it.attribute("", "cy")?.toLongOrNull()?.let { height -> height in 1L..182_880_000L } == true }
+            check((size.attributes == extent.attributes || roundedExtent || cachedInlineAutofitHeight) &&
+                (geometry.attribute("", "prst") == "rect" || rounding != null),
                 "Inconsistent frame geometry")
             if (outlinedRectangle) {
                 source.current = geometry
@@ -5045,7 +5052,6 @@ internal class NativeDocxReader(
             }
             val rotation = (transform.attribute("", "rot")?.let(::numeric) ?: 0f) / 60000
 
-            val bodyProps = one(shape, wps, "bodyPr")
             val autoFit = if (plainBackdrop) null else WordFrameTextMetadata.validate(bodyProps, rotation == 0f) { origin, message ->
                 source.current = origin
                 reject(message)
@@ -5232,10 +5238,16 @@ internal class NativeDocxReader(
 
             if (inlineHost != null) {
                 source.current = anchor
-                check(!fields && rotation == 0f && autoFit == null && bodyProps.attribute("", "vertOverflow") == null,
+                check(!fields && rotation == 0f && autoFit in setOf(null, PdfTextBoxAutoFit.HEIGHT) &&
+                    bodyProps.attribute("", "vertOverflow") == null,
                     "Inline text frames require fixed unrotated body geometry")
                 val inlineFrame = frame(0f, 0f, PdfBoxAnchor.PARAGRAPH)
                 val host = if (inlineHost.borders == PdfParagraphBorders()) inlineHost.copy(borders = null) else inlineHost
+                if (autoFit == PdfTextBoxAutoFit.HEIGHT) {
+                    check(inlineFrame.border == null && inlineFrame.verticalAlignment == PdfVerticalAlignment.TOP,
+                        "Inline autofit requires a borderless top-aligned frame")
+                    return inlineFrame.withAutoFit(autoFit).withInlineParagraph(host, exterior)
+                }
                 return inlineFrame.withVisibleTextOverflow(inlineFrame.verticalAlignment == PdfVerticalAlignment.TOP &&
                     bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(host, exterior)
             }

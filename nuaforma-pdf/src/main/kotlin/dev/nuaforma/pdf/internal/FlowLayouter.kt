@@ -217,7 +217,8 @@ internal object FlowLayouter {
                         if (exclusions[pages.lastIndex].orEmpty().isNotEmpty() || floating[pages.lastIndex].orEmpty().isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline frames combined with other wrapping objects are not qualified")
                         if (format.pageBreakBefore && top > page.margins.top + .001f) nextPage()
-                        val line = InlineTextFrameLayout.measure(block, inline, page, measurer)
+                        val fitted = InlineTextFrameLayout.fit(block, page, measurer)
+                        val line = InlineTextFrameLayout.measure(fitted, inline, page, measurer)
                         if (line.height > freshHeight(line.height) + .001f) overflow()
                         var before = ParagraphSpacing.before(inline, after, top <= page.margins.top + .001f, format.pageBreakBefore)
                         if (format.keepWithNext) before = keepBefore(blockIndex, before)
@@ -227,7 +228,7 @@ internal object FlowLayouter {
                             if (!fits(before + line.height)) overflow()
                         }
                         top += before
-                        val atLine = block.positionedInline(line.left, top + line.top)
+                        val atLine = fitted.positionedInline(line.left, top + line.top)
                         val placed = BoxLayouter.layout(atLine, page, top, measurer, inlineBodyNavigation = true)
                         checkFloatingTableOverlap(top, maxOf(line.height, placed.top - top + placed.contentHeight))
                         pages.last() += placed

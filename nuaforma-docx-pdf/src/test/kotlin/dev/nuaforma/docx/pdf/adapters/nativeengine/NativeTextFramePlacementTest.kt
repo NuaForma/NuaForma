@@ -291,9 +291,17 @@ class NativeTextFramePlacementTest {
             inline.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr txBox=\"1\" extra=\"0\"/>") to "Unsupported nonvisual inline frame properties",
             inline.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr txBox=\"1\"><a:spLocks noChangeArrowheads=\"0\"/></wps:cNvSpPr>") to "Unsupported nonvisual inline frame properties",
             inline.replace("<a:xfrm rot=\"0\">", "<a:xfrm rot=\"60000\">") to "Inline text frames require fixed unrotated body geometry",
-            inline.replace("<a:noAutofit/>", "<a:spAutoFit/>") to "Inline text frames require fixed unrotated body geometry",
+            inline.replace("<a:noAutofit/>", "<a:spAutoFit/>").replace("wrap=\"square\"", "wrap=\"none\"") to
+                "Inline text frames require fixed unrotated body geometry",
         )
         for ((shape, reason) in cases) rejected(body.replace(inline, shape), reason)
+        val cachedHeight = inline.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+            .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2286000" cy="127000"/>""")
+            .replace(Regex("<a:ln\\b[^>]*>.*?</a:ln>", RegexOption.DOT_MATCHES_ALL), "<a:ln><a:noFill/></a:ln>")
+        val measured = read(body.replace(inline, cachedHeight))
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, measured.autoFit)
+        assertEquals(180f, measured.width)
+        assertNotNull(measured.inlineParagraph)
     }
 
     @Test

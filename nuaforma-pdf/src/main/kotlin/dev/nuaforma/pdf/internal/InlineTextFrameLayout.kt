@@ -6,6 +6,12 @@ import dev.nuaforma.pdf.*
 internal object InlineTextFrameLayout {
     data class Line(val left: Float, val top: Float, val height: Float)
 
+    fun fit(frame: PdfTextBox, page: PdfPage, measurer: TextMeasurer): PdfTextBox {
+        if (frame.autoFit == null) return frame
+        val measured = BoxLayouter.layout(frame.withInlineParagraph(null), page, 0f, measurer, inlineBodyNavigation = true).box
+        return measured.withInlineParagraph(frame.inlineParagraph, frame.inlinePadding)
+    }
+
     fun measure(frame: PdfTextBox, paragraph: PdfParagraph, page: PdfPage, measurer: TextMeasurer): Line {
         val format = paragraph.format
         val multiple = format.automaticLineSpacing?.multiple ?: 1f
@@ -16,20 +22,21 @@ internal object InlineTextFrameLayout {
             format = format.copy(automaticLineSpacing = PdfAutomaticLineSpacing(1f)))
         val natural = PageLayouter.automaticBox(nominal, measurer)?.first
             ?: throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline text frame line metrics unavailable")
-        val pad = frame.inlinePadding
-        val inlineHeight = frame.height + pad.top + pad.bottom
+        val resolved = fit(frame, page, measurer)
+        val pad = resolved.inlinePadding
+        val inlineHeight = resolved.height + pad.top + pad.bottom
         val advance = maxOf(inlineHeight, natural, paragraph.minimumLineHeight ?: 0f)
         val left = page.margins.left + format.leftIndent + format.firstLineIndent
         val available = page.width - page.margins.right - format.rightIndent - left
-        val remaining = available - frame.width - pad.left - pad.right
+        val remaining = available - resolved.width - pad.left - pad.right
         if (remaining < -.001f) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
-            "Inline text frame exceeds the line width; required=${frame.width + pad.left + pad.right} pt; available=$available pt")
+            "Inline text frame exceeds the line width; required=${resolved.width + pad.left + pad.right} pt; available=$available pt")
         val offset = when (format.alignment) {
             // A single frame has no gaps to expand on its line.
             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
             PdfAlignment.CENTER -> remaining / 2f
             PdfAlignment.RIGHT -> remaining
         }
-        return Line(left + offset + pad.left, advance - frame.height - pad.bottom, advance + (multiple - 1f) * natural)
+        return Line(left + offset + pad.left, advance - resolved.height - pad.bottom, advance + (multiple - 1f) * natural)
     }
 }
