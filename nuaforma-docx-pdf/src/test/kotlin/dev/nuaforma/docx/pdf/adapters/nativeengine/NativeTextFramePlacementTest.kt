@@ -334,6 +334,19 @@ class NativeTextFramePlacementTest {
         assertEquals(PdfAlignment.JUSTIFY, justified.format.alignment)
         assertTrue(justified.eastAsianCharacterWrapping)
         assertEquals(han, justified.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        val mixedQuotes = "中文标题\u201C示例\u201D"
+        val sourceWithQuotes = separateLatinFace.replace(han, mixedQuotes)
+        for (explicitHint in listOf(false, true)) {
+            val input = if (explicitHint) sourceWithQuotes else sourceWithQuotes.replace(" w:hint=\"eastAsia\"", "")
+            val mixedDocument = NativeDocxReader(GenerationContext()) { family, _, _ -> family.replace(' ', '-') }
+                .read(PdfFixture.zip(this.source + (part to input.toByteArray())))
+            val mixed = mixedDocument.blocks.filterIsInstance<PdfTextBox>().single().paragraphs.single()
+            val quoteRuns = mixed.runs.filterIsInstance<PdfTextRun>()
+            assertEquals(mixedQuotes, quoteRuns.joinToString("") { it.text })
+            assertEquals(if (explicitHint) listOf("SimSun") else listOf("SimSun", "Times-New-Roman", "SimSun", "Times-New-Roman"),
+                quoteRuns.map { it.style.fontId })
+            assertEquals(quoted.eastAsianLineBreakRules, mixed.eastAsianLineBreakRules)
+        }
         rejected(source.replace("<a:spAutoFit/>", "<a:noAutofit/>"),
             "Non-default font hints require qualified horizontal text or an explicit Hebrew direction")
     }
