@@ -97,6 +97,7 @@ internal object DocumentTransforms {
                 .withStartingPageParity(sequence.startingPageParity)
                 .withBodyColumns(columns?.copy(firstBlockIndex = prefix.size,
                     endBlockIndex = columns.endBlockIndex?.let { prefix.size + body.size }))
+                .withContinuationMargins(sequence.continuationMargins)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

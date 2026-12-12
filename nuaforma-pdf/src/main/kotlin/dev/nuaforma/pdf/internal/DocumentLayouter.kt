@@ -81,7 +81,7 @@ internal object DocumentLayouter {
             val specific = notes.isEmpty() && sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }
             } == true
-            val geometry: ((Int) -> PdfPage)? = if (specific) {
+            val geometry: ((Int) -> PdfPage)? = if (specific || sequence.continuationMargins != null) {
                 val measured = mutableMapOf<Int, PdfPage>()
                 val forPage: (Int) -> PdfPage = { local -> measured.getOrPut(local) {
                     PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer, local)
@@ -102,7 +102,7 @@ internal object DocumentLayouter {
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
-            pageSpecificBands += specific
+            pageSpecificBands += specific || sequence.continuationMargins != null
             layouts += pages
             displayNumbers += pages.indices.map { start + it }
             displayLabels += pages.indices.map { sequence.numbering.label(start + it) }

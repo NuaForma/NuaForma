@@ -62,6 +62,39 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `terminal columns use continuation margins only on later physical pages`() {
+        val laterMargins = page.margins.copy(top = 16f, bottom = 10f)
+        val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 60f)
+        val right = paragraph("C").let { it.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + it.runs) }
+        val secondPage = paragraph("D").let { it.copy(runs = listOf(PdfPageBreak(style)) + it.runs) }
+        val blocks = listOf(paragraph("A"), paragraph("B"), right, secondPage) + ('E'..'M').map { paragraph(it.toString()) }
+        val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(columns)
+            .withContinuationMargins(laterMargins)
+
+        assertEquals(laterMargins, sequence.withStartingPageParity(PdfPageParity.ODD).continuationMargins)
+        assertThrows(IllegalArgumentException::class.java) {
+            sequence.withContinuationMargins(laterMargins.copy(left = 21f))
+        }
+        val origin = mutableMapOf<String, Triple<Int, Float, Float>>()
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    origin[text.unicode] = Triple(currentPageNo, text.xDirAdj, text.yDirAdj)
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+        }
+        assertEquals(41.2f, origin.getValue("A").third, .01f)
+        assertEquals(55.2f, origin.getValue("B").third, .01f)
+        assertEquals(55.2f, origin.getValue("C").third, .01f)
+        assertEquals(2, origin.getValue("D").first)
+        assertEquals(27.2f, origin.getValue("D").third, .01f)
+        assertEquals(20f, origin.getValue("M").second, .01f)
+        assertEquals(153.2f, origin.getValue("M").third, .01f)
+    }
+
+    @Test
     fun `unequal columns remeasure whole paragraphs after both automatic and explicit moves`() {
         val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
         for (explicit in listOf(false, true)) {
