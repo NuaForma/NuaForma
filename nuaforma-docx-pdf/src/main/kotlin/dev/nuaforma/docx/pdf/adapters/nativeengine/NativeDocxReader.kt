@@ -948,6 +948,7 @@ internal class NativeDocxReader(
             var emittedTextRuns = 0
             var onlyRegularVerdana = true
             var onlyTwelvePointCalibri = true
+            var onlyExpandedArial = true
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
@@ -959,6 +960,10 @@ internal class NativeDocxReader(
                     !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && symbolFont == null
                 onlyTwelvePointCalibri = onlyTwelvePointCalibri && face.family.equals("Calibri", true) && run.style.size == 12f &&
                     !face.smallCaps && !face.capitals && !mixed && symbolFont == null
+                onlyExpandedArial = onlyExpandedArial && face.family.equals("Arial", true) && run.style.size == 10f &&
+                    !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && symbolFont == null &&
+                    run.style.horizontalScale in 1.05f..1.1f &&
+                    run.style.characterSpacing in if (text.isNotEmpty() && text.all { it == ' ' }) -.8f..2f else -.1f..0f
                 if (!usesSmallCaps && !mixed && symbolFont == null) {
                     fontRunsBound(++emittedTextRuns <= 1_000)
                     return listOf(if (text == run.text) run else run.copy(text = text))
@@ -1920,15 +1925,21 @@ internal class NativeDocxReader(
             }
             val justifiedDecimalRuler = label?.useParagraphTabStops == true && numberFormat == "decimal" &&
                 onlyTwelvePointCalibri && geometry.automatic?.multiple?.let { it in .9f..1.1f } == true
-            val usesWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY &&
+            val eligibleForWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY &&
                 topLevelBody && !fields && currentNoteKind == null && !complexText && !activeHyphenation &&
                 geometry.direction == null && gridPitch == null && (label == null || justifiedDecimalRuler) && contents == null &&
                 printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.baselineShift == 0f &&
-                    (run.style.characterSpacing == 0f || justifiedDecimalRuler && run.text.all { it == ' ' }) &&
-                    run.style.horizontalScale == 1f && run.style.runBorder == null &&
+                    run.style.runBorder == null &&
                     !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.fontFeatures == PdfFontFeatures() }
+            val expandedArialCompression = eligibleForWordSpaceCompression && onlyExpandedArial && label == null &&
+                emittedTextRuns > 0 && geometry.automatic != null
+            val unscaledCompression = eligibleForWordSpaceCompression && printableRuns.all { run ->
+                run is PdfTextRun && run.style.horizontalScale == 1f &&
+                    (run.style.characterSpacing == 0f || justifiedDecimalRuler && run.text.all { it == ' ' })
+            }
             val wordSpaceCompression = when {
-                !usesWordSpaceCompression -> 0f
+                expandedArialCompression -> .235f
+                !unscaledCompression -> 0f
                 onlyRegularVerdana -> .245f
                 justifiedDecimalRuler || onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
                 else -> 0f

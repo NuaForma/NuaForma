@@ -64,6 +64,11 @@ class WordTextAlignmentTest {
         assertEquals(.235f, policy(15, "both", calibri12Bold, "Calibri", oneAndHalfLines))
         assertEquals(0f, policy(15, "both", calibri12, "Calibri"))
         assertEquals(0f, policy(15, "both", calibri12.replace("24", "22"), "Calibri", oneAndHalfLines))
+
+        val expandedArial = """<w:rPr><w:sz w:val="20"/><w:w w:val="110"/><w:spacing w:val="-2"/></w:rPr>"""
+        assertEquals(.235f, policy(15, "both", expandedArial, "Arial", oneAndHalfLines))
+        assertEquals(0f, policy(15, "left", expandedArial, "Arial", oneAndHalfLines))
+        assertEquals(0f, policy(15, "both", expandedArial.replace("110", "115"), "Arial", oneAndHalfLines))
     }
 
     @Test
