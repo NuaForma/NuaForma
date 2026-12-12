@@ -23,6 +23,7 @@ internal object WordHeaderDrawingGroup {
                      val fill: PdfColor?, val content: XmlElement, val visibleTextOverflow: Boolean)
     data class Rule(val left: Float, val right: Float, val top: Float, val stroke: PdfLineStroke)
     private data class Point(val x: Double, val y: Double)
+    private data class Segment(val start: Point, val width: Double, val stroke: PdfLineStroke)
 
     fun matches(drawing: XmlElement): Boolean {
         val group = drawing.group() ?: return false
@@ -33,10 +34,18 @@ internal object WordHeaderDrawingGroup {
 
     fun matchesBodyStroke(drawing: XmlElement): Boolean {
         val group = drawing.group() ?: return false
+        if (hasJoinedHorizontalRules(group)) return true
         val shape = group.child(wsp, "wsp") ?: return false
         val properties = shape.child(wsp, "spPr") ?: return false
         return shape.child(wsp, "txbx") == null && properties.child(a, "custGeom") != null &&
             properties.child(a, "ln") != null
+    }
+
+    private fun hasJoinedHorizontalRules(group: XmlElement): Boolean {
+        val members = group.elements().filter { it.name == QName(wsp, "wsp") }
+        return members.size == 2 && members.all { shape ->
+            shape.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "line"
+        }
     }
 
     fun bodyStroke(drawing: XmlElement, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfHorizontalRuleRun {
@@ -44,7 +53,8 @@ internal object WordHeaderDrawingGroup {
         val rule = group.rule ?: reject(drawing, "Inline stroke group requires one horizontal stroke")
         val width = group.width + group.effect.left + group.effect.right
         // Word reserves the left effect in flow and includes it in the group's paint offset.
-        val ink = PdfHorizontalRuleInk(2f * group.effect.left + rule.left, rule.right - rule.left,
+        val effectOffset = if (drawing.group()?.let(::hasJoinedHorizontalRules) == true) group.effect.left else 2f * group.effect.left
+        val ink = PdfHorizontalRuleInk(effectOffset + rule.left, rule.right - rule.left,
             group.height + group.effect.bottom - rule.top)
         return PdfHorizontalRuleRun(width, rule.stroke, ink)
     }
@@ -84,6 +94,7 @@ internal object WordHeaderDrawingGroup {
         }
         val inline = child(drawing, wp, "inline")
         val group = drawing.group() ?: reject(drawing, "Invalid inline header drawing group")
+        val joined = bodyStroke && hasJoinedHorizontalRules(group)
         valid(drawing, drawing.attributes.isEmpty() && drawing.elements() == listOf(inline), "Invalid inline header group container")
         valid(inline, inline.attributes.all { (key, value) ->
             key.namespaceURI.isEmpty() && key.localPart in setOf("distT", "distR", "distB", "distL") && value == "0" ||
@@ -102,7 +113,7 @@ internal object WordHeaderDrawingGroup {
         val extent = point(child(inline, wp, "extent"), "cx", "cy")
         val zero = Point(0.0, 0.0)
         val effect = inline.child(wp, "effectExtent")?.let { WordInlineImagePadding.read(it, reject) } ?: PdfMargins(0f, 0f, 0f, 0f)
-        valid(inline, effect.top == 0f && effect.right <= 4f && effect.bottom <= 4f &&
+        valid(inline, (effect.top == 0f || joined && effect.top <= 1f) && effect.right <= 4f && effect.bottom <= 4f &&
             (if (bodyStroke) effect.left <= 4f else effect.left == 0f), "Inline group effect extent exceeds its print allowance")
         val children = group.elements()
         val shapes = children.filter { it.name == QName(wsp, "wsp") }
@@ -114,12 +125,68 @@ internal object WordHeaderDrawingGroup {
         val transform = child(groupProperties, a, "xfrm")
         outline(transform, a, setOf("off", "ext", "chOff", "chExt"))
         val childSize = point(child(transform, a, "chExt"), "cx", "cy")
-        valid(transform, transform.attributes.isEmpty() && groupProperties.attributes.isEmpty() &&
+        valid(transform, transform.attributes.isEmpty() &&
+            (groupProperties.attributes.isEmpty() || joined && groupProperties.attributes == mapOf(QName("bwMode") to "auto")) &&
             extent.x > 0 && extent.y > 0 && childSize.x > 0 && childSize.y > 0 &&
             point(child(transform, a, "off"), "x", "y") == zero && point(child(transform, a, "chOff"), "x", "y") == zero &&
             point(child(transform, a, "ext"), "cx", "cy") == extent, "Unsupported inline header group transform")
         fun x(value: Double) = (value * extent.x / childSize.x / 12700).toFloat()
         fun y(value: Double) = (value * extent.y / childSize.y / 12700).toFloat()
+        if (joined) {
+            valid(transform, x(childSize.x) in .1f..1000f && x(childSize.x) + effect.left + effect.right <= 1000f &&
+                y(childSize.y) + effect.bottom <= 8f,
+                "The joined inline rule must fit the line box")
+            val segments = shapes.map { shape ->
+                outline(shape, wsp, setOf("cNvPr", "cNvCnPr", "spPr", "bodyPr"))
+                valid(shape, shape.attributes.isEmpty(), "Unsupported joined rule shape")
+                shape.child(wsp, "cNvPr")?.let { properties ->
+                    valid(properties, properties.elements().isEmpty() && properties.attributes.all { (key, _) ->
+                        key.namespaceURI.isEmpty() && key.localPart in setOf("id", "name", "descr", "title")
+                    }, "Unsupported joined rule identity")
+                }
+                val connection = child(shape, wsp, "cNvCnPr")
+                valid(connection, connection.attributes.isEmpty() && connection.elements().singleOrNull()?.let { lock ->
+                    lock.name == QName(a, "cxnSpLocks") &&
+                        lock.attributes.keys == setOf(QName("noChangeShapeType")) &&
+                        lock.attribute("", "noChangeShapeType") in setOf("1", "true") && lock.children.isEmpty()
+                } == true, "Unsupported joined rule connector")
+                val body = child(shape, wsp, "bodyPr")
+                valid(body, body.attributes.isEmpty() && body.elements().isEmpty(), "Unsupported joined rule text")
+                val paint = child(shape, wsp, "spPr")
+                outline(paint, a, setOf("xfrm", "prstGeom", "noFill", "ln", "extLst"))
+                valid(paint, paint.attributes in setOf(emptyMap(), mapOf(QName("bwMode") to "auto")), "Unsupported joined rule paint mode")
+                val geometry = child(paint, a, "prstGeom")
+                plainPreset(geometry)
+                val noFill = child(paint, a, "noFill")
+                valid(noFill, noFill.attributes.isEmpty() && noFill.elements().isEmpty(), "Unsupported joined rule fill")
+                val saved = WordFramePaint.passivePaintMetadata(paint, allowSavedNoFill = true, reject)
+                paint.child(a, "extLst")?.let { valid(it, it in saved, "Unsupported joined rule effects") }
+                val local = child(paint, a, "xfrm")
+                outline(local, a, setOf("off", "ext"))
+                val position = point(child(local, a, "off"), "x", "y")
+                val size = point(child(local, a, "ext"), "cx", "cy")
+                valid(local, local.attributes.isEmpty() && position.x >= 0.0 && position.y in 0.0..childSize.y &&
+                    size.x > 0.0 && position.x + size.x <= childSize.x && size.y == 0.0, "Invalid horizontal segment")
+                val line = child(paint, a, "ln")
+                outline(line, a, setOf("solidFill", "prstDash", "round", "headEnd", "tailEnd"))
+                valid(line, line.attributes.keys == setOf(QName("w")) && line.elements().filter { it.name.localPart != "solidFill" }.all {
+                    it.elements().isEmpty() && it.attributes == if (it.name.localPart == "prstDash") mapOf(QName("val") to "solid") else emptyMap()
+                }, "Unsupported joined rule stroke")
+                val solid = XmlElement(line.name, line.attributes, line.namespaces).also {
+                    it.children.add(child(line, a, "solidFill"))
+                }
+                val stroke = WordFramePaint.stroke(solid, theme) { _, message -> reject(line, message) }
+                    ?: reject(line, "Missing joined rule stroke")
+                Segment(position, size.x, PdfLineStroke(stroke.width, stroke.color))
+            }.sortedBy { it.start.x }
+            val (first, second) = segments
+            valid(group, first.start.x == 0.0 && first.start.x + first.width == second.start.x &&
+                second.start.x + second.width == childSize.x && first.start.y == second.start.y &&
+                first.stroke == second.stroke, "Inline rule segments must be contiguous and share one stroke")
+            val width = x(childSize.x)
+            val rule = Rule(0f, width, y(first.start.y), first.stroke)
+            return Group(width, y(childSize.y), effect, null, rule)
+        }
         if (bodyStroke) {
             val shape = shapes.singleOrNull() ?: reject(group, "An inline stroke group requires exactly one shape")
             if (childSize != extent || x(extent.x) + effect.left + effect.right > 1000f || y(extent.y) + effect.bottom > 8f)

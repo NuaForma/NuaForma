@@ -142,6 +142,21 @@ class WordAuthoringMetadataTest {
     }
 
     @Test
+    fun `East Asian page fields do not activate the stored complex script theme`() {
+        val page = """<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>"""
+        val contents = """<w:r><w:fldChar w:fldCharType="begin"/></w:r>
+            <w:r><w:instrText>TOC \o "1-3" \h</w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r>"""
+        val text = """<w:r><w:t>測試目錄</w:t></w:r>"""
+
+        assertTrue(WordAuthoringMetadata.dormantComplexScript(listOf(paragraph(text + page + contents)), GenerationContext()))
+        for (fields in listOf(page.replace("PAGE", "DOCPROPERTY Title"), page.replace("PAGE", """PAGE \* ROMAN"""),
+                contents.replace("1-3", "3-1"), page.replace("<w:t>1", "<w:t>ع"))) {
+            assertFalse(WordAuthoringMetadata.dormantComplexScript(listOf(paragraph(text + fields)), GenerationContext()))
+        }
+    }
+
+    @Test
     fun `dormant bidi proofing preserves the ordinary and East Asian language settings`() {
         val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         fun settings(tag: String) = paragraph("""<w:r><w:rPr><w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="$tag"/>

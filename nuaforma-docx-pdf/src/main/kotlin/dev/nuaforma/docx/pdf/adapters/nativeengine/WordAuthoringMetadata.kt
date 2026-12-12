@@ -157,6 +157,8 @@ internal object WordAuthoringMetadata {
                         if (node.value("cs")?.let { it.isBlank() || it.length > 128 || it.any(Char::isISOControl) } == true)
                             reject("Invalid dormant complex-script font name")
                         node.attributes.remove(QName(W, "cs"))
+                        if (node.value("cstheme") !in setOf(null, "majorBidi", "minorBidi", "majorHAnsi", "minorHAnsi"))
+                            reject("Invalid dormant complex-script theme role")
                         node.attributes.remove(QName(W, "cstheme"))
                     }
                 }
@@ -361,12 +363,30 @@ internal object WordAuthoringMetadata {
                 fonts.attribute(W, "asciiTheme") == null && fonts.attribute(W, "hAnsiTheme") == null)
         }
 
+        val unqualifiedFields by lazy {
+            val instructions = roots.asSequence().flatMap { it.descendants().asSequence() }.filter { node ->
+                context.checkActive()
+                node.name == QName(W, "fldSimple") || node.name == QName(W, "instrText")
+            }.iterator()
+            !instructions.hasNext() || instructions.asSequence().any { field ->
+                val code = if (field.name.localPart == "fldSimple") field.attribute(W, "instr").orEmpty()
+                    else field.children.filterIsInstance<XmlText>().joinToString("") { it.text }
+                val instruction = try {
+                    NativeDocxFields.instruction(code) { message -> throw IllegalArgumentException(message) }
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                instruction?.kind !in setOf("PAGE", "NUMPAGES", "SECTIONPAGES", "PAGEREF", "TOC")
+            }
+        }
+
         return roots.none { root -> root.descendants().any { node ->
             context.checkActive()
             node.name.namespaceURI == W && when (node.name.localPart) {
                 "rtl", "bidi", "cs" -> node.attribute(W, "val") !in setOf("0", "false", "off")
                 "rFonts" -> node.attribute(W, "hint") == "cs"
-                "fldSimple", "fldChar", "instrText", "sym" -> true
+                "fldSimple", "fldChar", "instrText" -> unqualifiedFields
+                "sym" -> true
                 "t" -> node.children.filterIsInstance<XmlText>().any { usesComplexScript(it.text) }
                 "lvl" -> usesComplexScriptMarker(node)
                 else -> false

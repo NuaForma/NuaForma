@@ -99,6 +99,53 @@ class WordInlineHorizontalRuleTest {
     }
 
     @Test
+    fun `contiguous horizontal connectors keep the group's actual stroke and scale`() {
+        val group = WordHeaderDrawingGroup.namespace
+
+        fun segment(x: Int, width: Int, color: String = "00AEEF", y: Int = 10) = """
+            <wps:wsp><wps:cNvCnPr><a:cxnSpLocks noChangeShapeType="1"/></wps:cNvCnPr>
+              <wps:spPr bwMode="auto">
+                <a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$width" cy="0"/></a:xfrm>
+                <a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/>
+                <a:ln w="12700"><a:solidFill><a:srgbClr val="$color"/></a:solidFill>
+                  <a:prstDash val="solid"/><a:round/><a:headEnd/><a:tailEnd/>
+                </a:ln>
+              </wps:spPr><wps:bodyPr/>
+            </wps:wsp>""".trimIndent()
+
+        fun source(first: String, second: String) = """
+            <w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="$drawing" xmlns:wps="$wps" xmlns:wpg="$group">
+              <wp:inline><wp:extent cx="635000" cy="12700"/>
+                <wp:effectExtent l="12700" t="635" r="12700" b="6350"/>
+                <a:graphic><a:graphicData uri="$group"><wpg:wgp>
+                  <wpg:cNvGrpSpPr><a:grpSpLocks/></wpg:cNvGrpSpPr>
+                  <wpg:grpSpPr bwMode="auto"><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="12700"/>
+                    <a:chOff x="0" y="0"/><a:chExt cx="1000" cy="20"/></a:xfrm></wpg:grpSpPr>
+                  $first$second
+                </wpg:wgp></a:graphicData></a:graphic>
+              </wp:inline>
+            </w:drawing>""".trimIndent()
+
+        fun readGroup(markup: String) = WordHeaderDrawingGroup.bodyStroke(xml(markup), WordThemeColors(null, ::reject), ::reject)
+
+        val first = segment(0, 400)
+        val second = segment(400, 600)
+        val document = source(first, second)
+        assertTrue(WordHeaderDrawingGroup.matchesBodyStroke(xml(document)))
+        val rule = readGroup(document)
+        assertEquals(52f, rule.advanceWidth, .001f)
+        assertEquals(PdfHorizontalRuleInk(1f, 50f, 1f), rule.ink)
+        assertEquals(PdfColor(0, 174, 239), rule.stroke.color)
+        assertEquals(1f, rule.stroke.width)
+        assertEquals(PdfLineStyle.SOLID, rule.stroke.style)
+        for (invalid in listOf(segment(401, 599), segment(400, 600, color = "EFAA00"), segment(400, 600, y = 9))) {
+            assertThrows(IllegalStateException::class.java) { readGroup(source(first, invalid)) }
+        }
+    }
+
+    @Test
     fun `active connector placement geometry and effects fail explicitly`() {
         val invalid = listOf(
             inline.replace("<wp:inline ", "<wp:anchor ").replace("</wp:inline>", "</wp:anchor>"),
