@@ -101,8 +101,13 @@ internal object BoxLayouter {
             PdfVerticalAlignment.BOTTOM -> available - used
         }
         val measurementHeight = if (checkFinalInk) maxOf(layoutHeight, contentBottom) else layoutHeight
-        val local = PageLayouter.layout(PdfDocument(PdfPage(resolved.width, measurementHeight,
-            padding.copy(top = padding.top + extra, bottom = 0f)), resolved.paragraphs), measurer)
+        val localPage = PdfPage(resolved.width, measurementHeight, padding.copy(top = padding.top + extra, bottom = 0f))
+        val exactLabel = resolved.isQuarterTurnParagraphLabel && resolved.paragraphs.singleOrNull()?.let { label ->
+            label.format.exactLineHeight != null && label.runs.all { it is PdfTextRun }
+        } == true
+        if (exactLabel) ParagraphBounds.check(resolved.paragraphs.single(), localPage)
+        val local = PageLayouter.layout(PdfDocument(localPage, resolved.paragraphs), measurer, measurement = exactLabel)
+        if (exactLabel) PhysicalTextBounds.check(local, measurer)
         if (checkFinalInk && (FlowLayouter.textInkBottom(local.elements, measurer) ?: Float.POSITIVE_INFINITY) > padding.top + available + .001f)
             overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,

@@ -4544,12 +4544,17 @@ internal class NativeDocxReader(
                 check(!inline && !plainBackdrop && !outlinedRectangle && wrapped == null && autoFit == null && rotation == 0f,
                     "Rounded rectangles require a fixed anchored frame without wrap")
             }
+            val textAxisRotation = when (bodyProps.attribute("", "vert")) {
+                "vert270" -> -90f
+                "vert" -> 90f
+                else -> 0f
+            }
             if (autoFit == null && !plainBackdrop) {
                 source.current = bodyProps
                 val textRotation = bodyProps.attribute("", "rot") ?: "0".takeIf { rotation == 0f }
                 val textDirection = bodyProps.attribute("", "vert") ?: "horz".takeIf { rotation == 0f }
-                check(textRotation == "0" && textDirection == "horz" && bodyProps.attribute("", "wrap") == "square",
-                    "Unsupported text direction")
+                check(textRotation == "0" && (textDirection == "horz" || textAxisRotation != 0f) &&
+                    bodyProps.attribute("", "wrap") == "square", "Unsupported text direction")
                 check(bodyProps.attribute("", "vertOverflow") in setOf(null, "overflow"), "Unsupported fixed frame overflow policy")
                 WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f) { origin, message ->
                     source.current = origin
@@ -4663,6 +4668,22 @@ internal class NativeDocxReader(
                 return null
             }
 
+            if (textAxisRotation != 0f) {
+                source.current = bodyProps
+                val ordinaryLabel = paragraphs.singleOrNull()?.let { label ->
+                    label.borders == null && label.background == null && label.anchoredImages.isEmpty() &&
+                        label.lines.isEmpty() && label.listLabel == null && label.endDestinations.isEmpty() &&
+                        label.format.textDirection == null && label.runs.all { run -> run is PdfTextRun && run.navigation == null }
+                } == true
+                check(!inline && !fields && !plainBackdrop && !outlinedRectangle && rotation == 0f && rounding == null &&
+                    autoFit == null && wrapped == null && relativeSizes.isEmpty() && border == null && ordinaryLabel &&
+                    listOf("lIns", "rIns", "tIns", "bIns").all { bodyProps.attribute("", it) == "0" } &&
+                    bodyProps.attribute("", "anchor") in setOf(null, "t") &&
+                    one(anchor, wp, "positionH").attribute("", "relativeFrom") == "page" &&
+                    one(anchor, wp, "positionV").attribute("", "relativeFrom") == "paragraph",
+                    "Vertical text requires a transparent fixed body frame with ordinary text and zero insets")
+            }
+
             val cornerRadius = (rounding ?: 0f) * minOf(width, height)
             // The preset text rectangle follows the diagonal tangent inside each corner.
             val cornerInset = cornerRadius * 0.29289f
@@ -4685,6 +4706,13 @@ internal class NativeDocxReader(
                 check(!forceLegacyTextBoxTop || vertical == PdfVerticalAlignment.TOP,
                     "Ignoring vertical alignment is qualified only for ordinary VML text frames")
                 val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
+                if (textAxisRotation != 0f) {
+                    source.current = bodyProps
+                    check(fill == null, "Vertical text requires a transparent frame")
+                    // Keep the frame's physical center while measuring along its rotated text axis.
+                    return PdfTextBox(left + (width - height) / 2, top + (height - width) / 2,
+                        height, width, paragraphs, placement, textAxisRotation, padding)
+                }
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
                 return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
@@ -4845,7 +4873,7 @@ internal class NativeDocxReader(
                     "Header backdrop requires a fixed solid rectangle spanning the page")
             }
             return frame.withVisibleTextOverflow((!fields || isolatedFooterFrames && placement == PdfBoxAnchor.PAGE) &&
-                    autoFit == null && rotation == 0f && bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
+                    autoFit == null && frame.rotation == 0f && bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
                 .withAnchorParagraph(owner)
         }
 

@@ -666,6 +666,10 @@ class PdfTextBox private constructor(
             cornerRadius = cornerRadius, backgroundPath = backgroundPath)
 
     val paragraphs: List<PdfParagraph> = Collections.unmodifiableList(ArrayList(paragraphs))
+    internal val isQuarterTurnParagraphLabel: Boolean
+        get() = anchor == PdfBoxAnchor.PARAGRAPH && wrap == PdfBoxWrap.NONE && autoFit == null &&
+            rotation in setOf(-90f, 90f) && fill == null && border == null && backgroundPath == null
+
     init {
         require(listOf(left, top, width, height, rotation).all { it.isFinite() }) { "Invalid frame geometry" }
         require(left in -14_400f..14_400f && top in -14_400f..14_400f && width in 1f..14_400f && height in 1f..14_400f && rotation in -360f..360f) { "Invalid frame bounds" }
@@ -708,9 +712,10 @@ class PdfTextBox private constructor(
         }
         anchorParagraphId?.let {
             requireSemanticId(it)
-            require((anchor == PdfBoxAnchor.PARAGRAPH || wrap == PdfBoxWrap.BOTH && autoFit == null) && rotation == 0f &&
+            require((anchor == PdfBoxAnchor.PARAGRAPH || wrap == PdfBoxWrap.BOTH && autoFit == null) &&
+                (rotation == 0f || isQuarterTurnParagraphLabel) &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && inlineParagraph == null) {
-                "A body paragraph anchor requires an unrotated text frame with a fixed width"
+                "A body paragraph anchor requires a supported text frame with a fixed width"
             }
         }
         require(pageAlignment == null || anchor == PdfBoxAnchor.PAGE && wrap == PdfBoxWrap.NONE && rotation == 0f) {

@@ -163,4 +163,55 @@ class WordFrameTextMetadataTest {
         assertEquals(explicit.padding, implicit.padding)
         assertThrows(NativeDocxReadException::class.java) { read(node.replace("""vert="horz"""", """vert="vert270"""")) }
     }
+    @Test
+    fun `fixed vertical labels keep their physical rectangle and rotate only their text layout`() {
+        val drawing = """
+            <w:drawing xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0"
+                locked="0" layoutInCell="1" allowOverlap="1">
+                <wp:simplePos x="0" y="0"/>
+                <wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="paragraph"><wp:posOffset>254000</wp:posOffset></wp:positionV>
+                <wp:extent cx="101600" cy="825500"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="Label"/>
+                <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                  <wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr>
+                    <a:xfrm><a:off x="0" y="0"/><a:ext cx="101600" cy="825500"/></a:xfrm>
+                    <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>
+                  </wps:spPr>
+                  <wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:lineRule="exact" w:line="132"/></w:pPr>
+                    <w:r><w:rPr><w:sz w:val="12"/></w:rPr><w:t>Vertical label</w:t></w:r>
+                  </w:p></w:txbxContent></wps:txbx>
+                  <wps:bodyPr vert="vert270" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" rtlCol="0">
+                    <a:noAutofit/>
+                  </wps:bodyPr></wps:wsp>
+                </a:graphicData></a:graphic>
+              </wp:anchor>
+            </w:drawing>
+        """.trimIndent()
+        fun model(shape: String): PdfTextBox {
+            val parts = PdfFixture.parts()
+            val document = "word/document.xml"
+            parts[document] = parts.getValue(document).decodeToString().replace("<w:body>",
+                "<w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r>$shape</w:r></w:p>").toByteArray()
+            return NativeDocxReader(context) { _, _, _ -> "font" }.read(PdfFixture.zip(parts), inspectImages = true)
+                .blocks.filterIsInstance<PdfTextBox>().single()
+        }
+        val rev = model(drawing)
+        assertEquals(-90f, rev.rotation)
+        assertEquals(65f, rev.width)
+        assertEquals(8f, rev.height)
+        assertEquals(76f, rev.left + rev.width / 2)
+        assertEquals(52.5f, rev.top + rev.height / 2)
+        assertNotNull(rev.anchorParagraphId)
+        assertEquals(90f, model(drawing.replace("vert270", "vert")).rotation)
+        assertThrows(NativeDocxReadException::class.java) {
+            model(drawing.replace("<a:noFill/>", """<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"""))
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            model(drawing.replace("""lIns="0"""", """lIns="12700""""))
+        }
+    }
+
 }
