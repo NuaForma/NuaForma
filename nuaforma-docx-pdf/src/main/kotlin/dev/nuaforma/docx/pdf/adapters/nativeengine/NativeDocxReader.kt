@@ -805,7 +805,12 @@ internal class NativeDocxReader(
                 sourceProperties.any { it.one("numPr") != null }) {
                 check(sourceProperties.mapNotNull { it.one("numPr")?.one("numId")?.value("val") }.lastOrNull() == "0", "Numbering outside body paragraphs is not qualified")
             }
-            val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } + listOfNotNull(listEntry?.level?.one("pPr")) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
+            val levelProperties = listEntry?.level?.one("pPr")
+            val explicitBodyBullet = topLevelBody && !bodyCell && !fields &&
+                direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true &&
+                listEntry?.level?.one("numFmt")?.value("val") == "bullet"
+            val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } +
+                listOfNotNull(levelProperties) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
             WordInlineCellFrame.validate(paragraphChain, direct, bodyCell) { origin, message ->
                 source.current = origin
                 activePart = provenance[origin] ?: activePart
@@ -820,7 +825,10 @@ internal class NativeDocxReader(
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
-                val resolved = paragraphProperties(property, result, themeColors, allowsBodyOutline)
+                // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
+                val numbered = if (property === direct && explicitBodyBullet)
+                    levelProperties?.one("ind")?.let { paragraphIndentation(it, result) } ?: result else result
+                val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
             }
@@ -1616,13 +1624,15 @@ internal class NativeDocxReader(
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
                 // Word uses reachable ruler stops in a hanging list whose text indent is an
                 // explicit left stop before the recorded numbering tab.
+                val matchingBulletTab = explicitBodyBullet && geometry.listTab == null && stops.size == 1 &&
+                    kotlin.math.abs(stops.single().position - geometry.left) <= .051f
+                val qualifiedNumberedTab = geometry.listTab?.let { it > geometry.left } == true &&
+                    stops.any { it.position == geometry.left }
                 val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f &&
-                    geometry.listTab?.let { it > geometry.left } == true && stops.size <= PdfTabSettings.MAX_STOPS &&
-                    stops.any { it.position == geometry.left } && stops.all {
-                        it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
-                    }
+                    (qualifiedNumberedTab || matchingBulletTab) && stops.size <= PdfTabSettings.MAX_STOPS &&
+                    stops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
                     numberFormat == "bullet" &&
                     selected.family.equals("Symbol", ignoreCase = true) && selected.highAnsiFamily.equals("Symbol", ignoreCase = true) &&
@@ -6378,14 +6388,15 @@ internal class NativeDocxReader(
         property.one("jc")?.let { result = result.copy(alignment = when (it.value("val")) {
             "left" -> PdfAlignment.LEFT; "center" -> PdfAlignment.CENTER; "right" -> PdfAlignment.RIGHT; "both" -> PdfAlignment.JUSTIFY; else -> reject("Unsupported alignment")
         }) }
-        property.one("ind")?.let {
-            attributes(it, setOf("left", "right", "firstLine", "hanging"))
-            result = result.copy(left = it.value("left")?.let { _ -> indentation(it, "left", true) } ?: result.left,
-                right = it.value("right")?.let { _ -> indentation(it, "right", true) } ?: result.right,
-                first = it.value("hanging")?.let { _ -> -indentation(it, "hanging", false) }
-                    ?: it.value("firstLine")?.let { _ -> indentation(it, "firstLine", false) } ?: result.first)
-        }
-        return result
+        return property.one("ind")?.let { paragraphIndentation(it, result) } ?: result
+    }
+
+    private fun paragraphIndentation(node: XmlElement, initial: Geometry): Geometry {
+        attributes(node, setOf("left", "right", "firstLine", "hanging"))
+        return initial.copy(left = node.value("left")?.let { indentation(node, "left", true) } ?: initial.left,
+            right = node.value("right")?.let { indentation(node, "right", true) } ?: initial.right,
+            first = node.value("hanging")?.let { -indentation(node, "hanging", false) }
+                ?: node.value("firstLine")?.let { indentation(node, "firstLine", false) } ?: initial.first)
     }
 
     private data class ResolvedPicture(val image: PdfImage, val blankRight: Float, val blankBottom: Float)

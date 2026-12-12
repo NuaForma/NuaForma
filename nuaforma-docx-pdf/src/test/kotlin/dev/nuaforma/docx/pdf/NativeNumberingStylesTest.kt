@@ -77,16 +77,17 @@ class NativeNumberingStylesTest {
         val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
         val document = parts.getValue("word/document.xml").decodeToString()
         val originalStyles = parts.getValue("word/styles.xml").decodeToString()
+        val inheritedIndent = if (format == "bullet") """<w:pPr><w:ind w:left="627" w:hanging="361"/></w:pPr>""" else ""
         val styles = originalStyles.replace("</w:styles>", """
             <w:style w:type="paragraph" w:styleId="MarkerTitle">
-              <w:name w:val="MarkerTitle"/>
+              <w:name w:val="MarkerTitle"/>$inheritedIndent
               <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:sz w:val="74"/></w:rPr>
             </w:style></w:styles>
         """.trimIndent())
         val mark = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b w:val="0"/><w:sz w:val="22"/></w:rPr>"""
         val markerText = if (format == "bullet") "&#xF0B7;" else "%1."
         val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
-        fun marker(direct: String, level: String) = run {
+        fun paragraph(direct: String, level: String) = run {
             val item = """<w:p><w:pPr><w:pStyle w:val="MarkerTitle"/>
                 <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>$direct</w:pPr>
                 <w:r>$mark<w:t>Numbered line</w:t></w:r></w:p>"""
@@ -104,8 +105,9 @@ class NativeNumberingStylesTest {
             val model = NativeDocxReader(GenerationContext()) { family, bold, _ ->
                 family.lowercase() + if (bold) "-bold" else "-regular"
             }.read(source)
-            requireNotNull(model.blocks.filterIsInstance<PdfParagraph>().single().listLabel).style
+            model.blocks.filterIsInstance<PdfParagraph>().single()
         }
+        fun marker(direct: String, level: String) = requireNotNull(paragraph(direct, level).listLabel).style
 
         if (format == "bullet") {
             val symbolMark = mark.replace("Arial", "Symbol")
@@ -119,6 +121,13 @@ class NativeNumberingStylesTest {
             assertEquals("calibri-bold", marker(mark, "").fontId)
             val specified = marker(symbolMark, """<w:rPr><w:rFonts w:ascii="Verdana" w:hAnsi="Verdana"/></w:rPr>""")
             assertEquals("verdana-bold", specified.fontId)
+            val tab = """<w:tabs><w:tab w:val="left" w:pos="568"/></w:tabs>"""
+            val implicit = paragraph("""$tab<w:ind w:hanging="361"/>$symbolMark""", "")
+            assertEquals(28.35f, implicit.format.leftIndent, .001f)
+            assertEquals(-18.05f, implicit.format.firstLineIndent, .001f)
+            assertTrue(requireNotNull(implicit.listLabel).useParagraphTabStops)
+            val directIndent = paragraph("""<w:ind w:left="2161"/>$symbolMark""", "")
+            assertEquals(108.05f, directIndent.format.leftIndent, .001f)
             return
         }
 
