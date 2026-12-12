@@ -65,6 +65,16 @@ class WordTextAlignmentTest {
         assertEquals(0f, policy(15, "both", calibri12, "Calibri"))
         assertEquals(0f, policy(15, "both", calibri12.replace("24", "22"), "Calibri", oneAndHalfLines))
 
+        val indented = """<w:ind w:left="720"/>"""
+        val single = """<w:spacing w:line="240" w:lineRule="auto"/>"""
+        val defaultLeading = single.replace("240", "276")
+        for (line in listOf(single, defaultLeading)) {
+            assertEquals(.245f, policy(15, "both", calibri12, "Times New Roman", indented + line))
+            assertEquals(0f, policy(15, "left", calibri12, "Times New Roman", indented + line))
+            assertEquals(0f, policy(14, "both", calibri12, "Times New Roman", indented + line))
+        }
+        assertEquals(0f, policy(15, "both", calibri12Bold, "Times New Roman", indented + defaultLeading))
+
         val expandedArial = """<w:rPr><w:sz w:val="20"/><w:w w:val="110"/><w:spacing w:val="-2"/></w:rPr>"""
         assertEquals(.235f, policy(15, "both", expandedArial, "Arial", oneAndHalfLines))
         assertEquals(0f, policy(15, "left", expandedArial, "Arial", oneAndHalfLines))

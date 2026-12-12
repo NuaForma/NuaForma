@@ -1015,6 +1015,7 @@ internal class NativeDocxReader(
             var emittedTextRuns = 0
             var onlyRegularVerdana = true
             var onlyTwelvePointCalibri = true
+            var onlyRegularTwelvePointTimes = true
             var onlyExpandedArial = true
             var qualifiedEastAsianFontSelection = false
             var qualifiedFrameQuotes = false
@@ -1046,6 +1047,9 @@ internal class NativeDocxReader(
                     !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null
                 onlyTwelvePointCalibri = onlyTwelvePointCalibri && face.family.equals("Calibri", true) && run.style.size == 12f &&
                     !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null
+                onlyRegularTwelvePointTimes = onlyRegularTwelvePointTimes && face.family.equals("Times New Roman", true) &&
+                    run.style.size == 12f && !face.bold && !face.italic && !face.smallCaps && !face.capitals &&
+                    !mixed && eastAsianFamily == null && symbolFont == null
                 onlyExpandedArial = onlyExpandedArial && face.family.equals("Arial", true) && run.style.size == 10f &&
                     !face.bold && !face.italic && !face.smallCaps && !face.capitals && !mixed && eastAsianFamily == null && symbolFont == null &&
                     run.style.horizontalScale in 1.05f..1.1f &&
@@ -2285,6 +2289,8 @@ internal class NativeDocxReader(
                 expandedArialCompression -> .235f
                 !unscaledCompression -> 0f
                 onlyRegularVerdana -> .245f
+                onlyRegularTwelvePointTimes && leftIndent > 0f && geometry.first == 0f && label == null &&
+                    geometry.automatic?.multiple in setOf(1f, 1.15f) -> .245f
                 justifiedDecimalRuler || onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
                 else -> 0f
             }
