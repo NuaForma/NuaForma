@@ -63,6 +63,31 @@ class PdfNumberingTest {
     }
 
     @Test
+    fun `a consumed stop and a distant ruler stop keep the generated suffix near the list indent`() {
+        val style = PdfTextStyle("regular", 10f)
+        val marker = "1.1."
+        val label = PdfListLabel(PdfListValue("list", 1, null, marker), style, useParagraphTabStops = true)
+        val measure = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = TextMetrics(text.length * 5f, 8f, 2f)
+
+            override fun ink(text: String, style: PdfTextStyle) =
+                measure(text, style).let { if (text == marker) it.copy(inkRight = 17f) else it }
+        }
+
+        fun position(vararg stops: Float): Float {
+            val format = PdfParagraphFormat(leftIndent = 36f, firstLineIndent = -18f, exactLineHeight = 16f,
+                tabs = PdfTabSettings(stops.map { PdfTabStop(it, PdfTabAlignment.LEFT) }))
+            val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), format = format, listLabel = label)
+            return FlowLayouter.paragraph(paragraph, 520f, measure).lines.single()
+                .filterIsInstance<PositionedText>().single { it.text == "BODY" }.x
+        }
+
+        assertEquals(36f, position(9f, 450f), .001f)
+        assertEquals(54f, position(9f, 54f), .001f)
+        assertEquals(450f, position(450f), .001f)
+    }
+
+    @Test
     fun `an outline marker paints at the baseline and keeps its list advance`() {
         val style = PdfTextStyle("regular", 12f)
         val ink = PdfRectangleRun(5.8125f, 7.3125f, PdfBorder(.1875f, PdfColor(0, 0, 0)),

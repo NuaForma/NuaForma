@@ -40,8 +40,9 @@ class PdfJustificationTest {
     fun `small deficits compress spaces before an ordinary justified line wraps`() {
         val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, exactLineHeight = 12f)
         val plain = style.copy(underline = false)
-        fun lines(text: String, width: Float, fraction: Float, alignment: PdfAlignment = PdfAlignment.JUSTIFY): List<List<PositionedText>> {
-            val paragraph = PdfParagraph(listOf(PdfTextRun(text, plain)), format = format.copy(alignment = alignment))
+        fun lines(text: String, width: Float, fraction: Float, alignment: PdfAlignment = PdfAlignment.JUSTIFY,
+            label: PdfListLabel? = null): List<List<PositionedText>> {
+            val paragraph = PdfParagraph(listOf(PdfTextRun(text, plain)), format = format.copy(alignment = alignment), listLabel = label)
                 .withJustifiedSpaceCompression(fraction)
             val page = PdfPage(width, 100f, PdfMargins(0f, 0f, 0f, 0f))
             return PageLayouter.layout(PdfDocument(page, listOf(paragraph)), measurer).elements.filterIsInstance<PositionedText>()
@@ -55,6 +56,9 @@ class PdfJustificationTest {
         assertEquals(2, lines("aa bb cc", 37f, .245f).size)
         assertEquals(2, lines("aa bb cc", 38f, 0f).size)
         assertEquals(2, lines("aa bb cc", 38f, .245f, PdfAlignment.LEFT).size)
+        val label = PdfListLabel(PdfListValue("list", 0, null, "1."), plain, tabStop = 20f, useParagraphTabStops = true)
+        assertEquals(listOf(0f, 20f, 30f, 34f, 44f, 48f), lines("aa bb cc", 58f, .245f, label = label).single().map { it.x })
+        assertEquals(2, lines("aa bb cc", 58f, .245f, label = label.copy(useParagraphTabStops = false)).size)
     }
 
     @Test

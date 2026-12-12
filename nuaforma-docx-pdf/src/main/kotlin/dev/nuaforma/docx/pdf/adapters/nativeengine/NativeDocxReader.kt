@@ -1905,16 +1905,19 @@ internal class NativeDocxReader(
             val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
+            val justifiedDecimalRuler = label?.useParagraphTabStops == true && numberFormat == "decimal" &&
+                onlyTwelvePointCalibri && geometry.automatic?.multiple?.let { it in .9f..1.1f } == true
             val usesWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY &&
                 topLevelBody && !fields && currentNoteKind == null && !complexText && !activeHyphenation &&
-                geometry.direction == null && gridPitch == null && label == null && contents == null &&
+                geometry.direction == null && gridPitch == null && (label == null || justifiedDecimalRuler) && contents == null &&
                 printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.baselineShift == 0f &&
-                    run.style.characterSpacing == 0f && run.style.horizontalScale == 1f && run.style.runBorder == null &&
+                    (run.style.characterSpacing == 0f || justifiedDecimalRuler && run.text.all { it == ' ' }) &&
+                    run.style.horizontalScale == 1f && run.style.runBorder == null &&
                     !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.fontFeatures == PdfFontFeatures() }
             val wordSpaceCompression = when {
                 !usesWordSpaceCompression -> 0f
                 onlyRegularVerdana -> .245f
-                onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
+                justifiedDecimalRuler || onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
                 else -> 0f
             }
             return PdfParagraph(printableRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,

@@ -192,12 +192,20 @@ internal object PageLayouter {
                         PdfListSuffix.NOTHING -> markerEnd
                         PdfListSuffix.SPACE -> markerEnd + measurer.measure(" ", label.style).width
                         PdfListSuffix.TAB -> {
-                            val paragraphStop = if (label.useParagraphTabStops) format.tabs?.stops?.firstOrNull {
+                            val paragraphStops = if (label.useParagraphTabStops) format.tabs?.stops.orEmpty() else emptyList()
+                            val paragraphStop = paragraphStops.firstOrNull {
                                 it.position > markerEnd + .001f && it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
-                            }?.position else null
+                            }?.position
+                            // A far body-text stop after a consumed left stop does not pull the generated suffix across the line.
+                            val farBodyStop = paragraphStop != null && paragraphStop - markerEnd > 2 * label.defaultTabInterval &&
+                                paragraphStops.any { it.position <= markerEnd + .001f && it.alignment == PdfTabAlignment.LEFT }
+                            val indentStop = format.leftIndent.takeIf {
+                                farBodyStop && it > markerLeft && markerText != null &&
+                                    markerLeft + measurer.ink(markerText, label.style).inkRight <= it + .001f
+                            }
                             val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab && !label.ignoreIndentTab }
                             if ((marginMarker || paddedMarker) && !label.ignoreIndentTab) format.leftIndent
-                            else paragraphStop ?: stop?.takeIf { it > markerEnd + .001f }
+                            else paragraphStop.takeUnless { farBodyStop } ?: indentStop ?: stop?.takeIf { it > markerEnd + .001f }
                                 ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
                         }
                     }
@@ -330,7 +338,7 @@ internal object PageLayouter {
 
                     val canCompressJustifiedSpaces = block.justifiedSpaceCompression > 0f &&
                         format.alignment == PdfAlignment.JUSTIFY && lineArea == null && format.textDirection == null &&
-                        label == null && !block.explicitLineBreaksOnly && block.runs.all { run ->
+                        (label == null || label.useParagraphTabStops) && !block.explicitLineBreaksOnly && block.runs.all { run ->
                             run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                                 !run.style.underline && !run.style.strikethrough && run.style.background == null
                         }
