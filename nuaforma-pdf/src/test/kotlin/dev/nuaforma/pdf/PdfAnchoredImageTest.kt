@@ -112,12 +112,16 @@ class PdfAnchoredImageTest {
         val plainOwner = paragraph("Owner").copy(semantics = PdfBlockSemantics("column-owner"))
         val tail = paragraph("After")
 
-        fun layout(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer,
-            columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f, endBlockIndex = blocks.lastIndex))
+        fun columns(blocks: List<PdfBlock>, returnsToWidth: Boolean) =
+            PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f, endBlockIndex = blocks.lastIndex.takeIf { returnsToWidth })
+
+        fun layout(blocks: List<PdfBlock>, returnsToWidth: Boolean) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer,
+            columns = columns(blocks, returnsToWidth))
             .single().elements
 
-        val baseline = layout(listOf(before, paragraph("Left"), right, plainOwner, tail)).filterIsInstance<PositionedText>()
-        for (pair in listOf(false, true)) {
+        val ordinary = listOf(before, paragraph("Left"), right, plainOwner, tail)
+        for (returnsToWidth in listOf(false, true)) for (pair in listOf(false, true)) {
+            val baseline = layout(ordinary, returnsToWidth).filterIsInstance<PositionedText>()
             val labelLine = paragraph("Label")
             val label = PdfTextBox(110f, if (pair) 20f else -5f, 35f, 16f, listOf(labelLine),
                 rotation = if (pair) -90f else 0f, padding = PdfMargins(0f, 0f, 0f, 0f),
@@ -127,15 +131,14 @@ class PdfAnchoredImageTest {
                 .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 3))
             val owner = plainOwner.copy(anchoredImages = if (pair) listOf(picture) else emptyList())
             val blocks = listOf(before, paragraph("Left"), right, label, owner, tail)
-            val items = layout(blocks)
+            val items = layout(blocks, returnsToWidth)
             assertEquals(baseline, items.filterIsInstance<PositionedText>())
             val box = items.filterIsInstance<PositionedBox>().single()
             assertEquals(110f, box.x, .001f)
             assertEquals(if (pair) 68f else 43f, box.top, .001f)
             assertEquals(order, box.box.drawingOrder)
             assertEquals(if (pair) listOf(86f) else emptyList(), items.filterIsInstance<PositionedImage>().map { it.top })
-            val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f, endBlockIndex = blocks.lastIndex)
-            val document = PdfDocument(listOf(PdfPageSequence(page, blocks, flow).withBodyColumns(columns)))
+            val document = PdfDocument(listOf(PdfPageSequence(page, blocks, flow).withBodyColumns(columns(blocks, returnsToWidth))))
             Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { assertEquals(1, it.numberOfPages) }
         }
     }

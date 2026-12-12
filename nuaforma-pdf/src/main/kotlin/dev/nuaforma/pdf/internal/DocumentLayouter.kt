@@ -59,11 +59,11 @@ internal object DocumentLayouter {
             if (columns != null) {
                 val end = columns.endBlockIndex ?: sequence.blocks.size
                 val open = sequence.blocks.subList(0, end)
-                val columnOwners = if (columns.firstWidth != null && columns.endBlockIndex != null)
+                val columnOwners = if (columns.firstWidth != null)
                     open.drop(columns.firstBlockIndex).filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
                 else emptySet()
-                val eligible = open.withIndex().all { (index, block) ->
-                    when (block) {
+                val unsupported = open.withIndex().firstOrNull { (index, block) ->
+                    val eligible = when (block) {
                         is PdfParagraph -> {
                             val withinColumns = index >= columns.firstBlockIndex
                             val leadingImage = block.runs.firstOrNull() as? PdfImageRun
@@ -83,9 +83,25 @@ internal object DocumentLayouter {
                             block.autoFit == null && block.drawingOrder != null
                         else -> false
                     }
+                    !eligible
                 }
-                if (notes.isNotEmpty() || !eligible)
-                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or qualified drawings")
+                if (notes.isNotEmpty())
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns do not support page notes")
+                if (unsupported != null) {
+                    val withinColumns = unsupported.index >= columns.firstBlockIndex
+                    val message = when (val block = unsupported.value) {
+                        is PdfTextBox -> if (withinColumns) "A fixed frame in columns requires a qualified paragraph owner"
+                            else "A text frame before continuous columns requires qualified full-width placement"
+                        is PdfParagraph -> when {
+                            block.anchoredImages.isNotEmpty() -> "An anchored picture in a column sequence requires qualified placement"
+                            block.runs.any { it is PdfImageRun } -> "An inline picture in a column sequence requires qualified line geometry"
+                            block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left paragraph flow in body columns is not qualified"
+                            else -> "Body columns require ordinary text or qualified drawings"
+                        }
+                        else -> "Body columns require ordinary text or qualified drawings"
+                    }
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+                }
             }
             val specific = notes.isEmpty() && sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }

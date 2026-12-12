@@ -246,7 +246,7 @@ internal object FlowLayouter {
                             order?.layer == PdfDrawingLayer.FOREGROUND && order.stackingOrder != image.drawingOrder.stackingOrder &&
                             frame.isQuarterTurnParagraphLabel &&
                             frame.padding == PdfMargins(0f, 0f, 0f, 0f) &&
-                            (!inColumns || columnPicture != null && columns?.endBlockIndex != null) &&
+                            (!inColumns || columnPicture != null) &&
                             !format.pageBreakBefore && !format.keepLines && !format.keepWithNext
                     }
                     val pageArtwork = frames.singleOrNull()?.takeIf { frame ->
