@@ -50,6 +50,7 @@ internal class NativeDocxReader(
     private val source = NativeDocxSource(context)
     private val parsed = linkedMapOf<String, XmlElement>()
     private val jpegs = NativeJpegImages(context)
+    private val pictureRasters = java.util.IdentityHashMap<ByteArray, PdfImage>()
     private val svgPictures = mutableMapOf<String, ByteArray>()
     private var svgPictureBytes = 0L
     private val duotonePictures = mutableMapOf<Pair<String, WordPictureDuotone>, ByteArray>()
@@ -6713,7 +6714,10 @@ internal class NativeDocxReader(
             reject("Combined image crops remove the entire visible source")
         }
         jpeg?.normalizationFailure?.let { failure ->
-            val image = try { PdfImage.fromBaselineJfif(jpeg.bytes, width, height, sourceCrop) }
+            val image = try {
+                pictureRasters.getOrPut(jpeg.bytes) { PdfImage.fromBaselineJfif(jpeg.bytes, width, height, sourceCrop) }
+                    .withPlacement(width, height, sourceCrop)
+            }
             catch (_: IllegalArgumentException) { throw failure }
             return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
         }
@@ -6725,7 +6729,8 @@ internal class NativeDocxReader(
                 mapped
             }
         } ?: pixels
-        val image = PdfImage(colored, width, height, sourceCrop)
+        val image = pictureRasters.getOrPut(colored) { PdfImage(colored, width, height, sourceCrop) }
+            .withPlacement(width, height, sourceCrop)
         return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
     }
 

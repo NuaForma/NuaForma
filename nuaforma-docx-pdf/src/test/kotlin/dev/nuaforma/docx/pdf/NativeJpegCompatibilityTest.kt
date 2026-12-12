@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.*
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
@@ -156,6 +157,13 @@ class NativeJpegCompatibilityTest {
 
     @Test
     fun `JPEG body crop header footer and label metadata retain PNG placement in all four validated profiles`() {
+        fun assertSharedImage(pdf: PDDocument) {
+            val resources = pdf.pages.map { page ->
+                val image = page.resources.xObjectNames.single()
+                page.resources.getXObject(image).cosObject
+            }
+            assertEquals(1, resources.distinct().size)
+        }
         val directory = Files.createDirectories(Path.of("build/226-jpeg"))
         for (letter in listOf(false, true)) {
             val input = source(letter = letter)
@@ -171,6 +179,7 @@ class NativeJpegCompatibilityTest {
             assertEquals(.1f, image.crop.left)
             val expected = generate(source(png = true, label = false, letter = letter), "standard")
             Loader.loadPDF(expected).use { reference ->
+                assertSharedImage(reference)
                 for (profile in listOf("standard", "pdfa-1b", "pdfa-2b", "pdfa-3b")) {
                     val bytes = generate(input, profile)
                     Files.write(directory.resolve("${if (letter) "letter" else "a4"}-$profile.pdf"), bytes)
@@ -181,8 +190,8 @@ class NativeJpegCompatibilityTest {
                         assertTrue(text.contains("JPEG trial NuaForma") && text.contains("Second page"))
                         assertEquals(2, Regex("Existing header marking").findAll(text).count())
                         assertEquals(2, Regex("Existing footer marking").findAll(text).count())
+                        assertSharedImage(pdf)
                         for (page in 0..1) {
-                            assertEquals(if (page == 0) 3 else 2, pdf.getPage(page).resources.xObjectNames.count())
                             val raster = PDFRenderer(pdf).renderImageWithDPI(page, 96f)
                             assertImagesMatch(PDFRenderer(reference).renderImageWithDPI(page, 96f), raster)
                             if (profile == "standard") ImageIO.write(raster, "png", directory.resolve("${if (letter) "letter" else "a4"}-page-${page + 1}.png").toFile())

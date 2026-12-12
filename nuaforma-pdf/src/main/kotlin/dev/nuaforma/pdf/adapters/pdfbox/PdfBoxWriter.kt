@@ -545,7 +545,9 @@ internal object PdfBoxWriter {
                                             val (width, height) = jpeg
                                             width.toLong() * height * 4
                                         }
-                                        if (decoded > control.maxDecodedImageBytes - decodedImageBytes) fail(PdfFailureCode.RESOURCE_LIMIT, "Decoded image budget exceeded")
+                                        val available = control.maxDecodedImageBytes - decodedImageBytes
+                                        if (decoded > available) fail(PdfFailureCode.RESOURCE_LIMIT,
+                                            "Decoded image budget exceeded; required=$decoded bytes; available=$available bytes")
                                         decodedImageBytes += decoded
                                         if (jpeg == null) {
                                             if (options.profile == PdfOutputProfile.PDFA_1B && pngHasTransparency(bytes))

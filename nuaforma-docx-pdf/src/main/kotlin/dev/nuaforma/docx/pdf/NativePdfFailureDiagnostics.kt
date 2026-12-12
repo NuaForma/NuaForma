@@ -20,6 +20,7 @@ internal object NativePdfFailureDiagnostics {
         val message = error.message.orEmpty()
         val knownDetail = message.length <= 192 && when (error.code) {
             PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
+            PdfFailureCode.RESOURCE_LIMIT -> decodedImageBudget.matches(message)
             PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message) || isPrivateGlyphDetail(message)
             PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message) || isUnicodeSpaceDetail(message)
             else -> false
@@ -38,6 +39,8 @@ internal object NativePdfFailureDiagnostics {
 
     private val tableFragment = Regex("Conflicting borders in fragmented rows are not qualified; " +
         "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")
+
+    private val decodedImageBudget = Regex("Decoded image budget exceeded; required=[1-9][0-9]{0,8} bytes; available=[0-9]{1,9} bytes")
 
     private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
 

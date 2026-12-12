@@ -1257,6 +1257,11 @@ class PdfImage private constructor(
 
     fun bytes(): ByteArray = content.copyOf()
 
+    /** Place the same embedded raster at a new physical size and source crop. */
+    fun withPlacement(width: Float, height: Float, crop: PdfImageCrop): PdfImage =
+        if (width == this.width && height == this.height && crop == this.crop) this
+        else PdfImage(content, width, height, crop, semantics, pixelDimensions, imageIdentity)
+
     /** Crop amounts are measured in physical points of the current image. */
     fun withPhysicalCrop(left: Float, top: Float, right: Float, bottom: Float): PdfImage {
         require(listOf(left, top, right, bottom).all { it.isFinite() && it >= 0f }) { "Invalid physical image crop" }
