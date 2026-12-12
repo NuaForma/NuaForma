@@ -13,6 +13,21 @@ internal object ImageFlow {
 
     fun singlePictureOwner(paragraph: PdfParagraph) = paragraph.runs.singleOrNull() is PdfImageRun && paragraph.listLabel == null
 
+    fun fixedColumnPicture(paragraph: PdfParagraph): PdfAnchoredImage? =
+        paragraph.anchoredImages.singleOrNull()?.takeIf { image ->
+            !image.cellRelative && image.wrap == PdfImageWrap.NONE && image.anchor == PdfBoxAnchor.PARAGRAPH &&
+                image.drawingOrder != null && image.link == null && image.distances == PdfMargins(0f, 0f, 0f, 0f)
+        }
+
+    fun placeFixedColumnPicture(image: PdfAnchoredImage, page: PdfPage, paragraphTop: Float): PositionedImage {
+        val top = paragraphTop + image.top
+        if (image.left + image.image.width > page.width + .001f || top + image.image.height > page.height + .001f)
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
+        if (top < -.001f) return clipAnchoredPicture(image, image.left, top, page, foreground = true, pageY = false)
+            ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
+        return PositionedImage(image.image, image.left, top, foreground = true, drawingOrder = image.drawingOrder)
+    }
+
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
                   sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,

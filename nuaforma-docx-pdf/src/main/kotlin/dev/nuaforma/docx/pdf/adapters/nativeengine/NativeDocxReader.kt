@@ -5670,10 +5670,12 @@ internal class NativeDocxReader(
             val tail = last.blocks
             check(unprintedBand(listOf(first.blocks.last(), middle.blocks.last()), allowOutlineMetadata = true) &&
                 prefix.isNotEmpty() && body.isNotEmpty() && tail.isNotEmpty() &&
-                (prefix + body + tail).all { block ->
+                (prefix + body).all { block ->
                     block is PdfParagraph && !block.format.keepWithNext && block.background == null && block.borders == null &&
-                        block.anchoredImages.isEmpty() && block.lines.isEmpty() && block.pageOffset == null && block.contents == null
-                } && body.filterIsInstance<PdfParagraph>().flatMap { it.runs }.filterIsInstance<PdfPageBreak>()
+                        block.lines.isEmpty() && block.pageOffset == null && block.contents == null
+                } && prefix.filterIsInstance<PdfParagraph>().all { it.anchoredImages.isEmpty() } &&
+                tail.all { block -> block is PdfParagraph && block.pageOffset == null && block.contents == null } &&
+                body.filterIsInstance<PdfParagraph>().flatMap { it.runs }.filterIsInstance<PdfPageBreak>()
                     .singleOrNull()?.advancesColumn == true,
                 "A continuous column region requires ordinary paragraphs and one manual column break")
             // The first section supplies the bands on the physical page shared by the column region.

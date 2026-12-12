@@ -74,11 +74,13 @@ internal object FlowLayouter {
         fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
             val block = document.blocks[index] as PdfParagraph
             ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
+            val unanchored = if (textPage != null && ImageFlow.fixedColumnPicture(block) != null)
+                block.copy(anchoredImages = emptyList()) else block
             val content = when {
-                block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
-                block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
+                block.hasHandledLeadingPageBreak(ordinaryBody = true) -> unanchored.copy(runs = block.runs.drop(1))
+                block.isFixedPictureKeepTarget() -> unanchored.copy(anchoredImages = emptyList())
                 block.lines.any { it.paragraphWrap != null } -> block.copy(lines = emptyList())
-                else -> block
+                else -> unanchored
             }
             val previous = document.blocks.getOrNull(index - 1).takeUnless {
                 index == firstColumnBlock || index == endColumnBlock
@@ -317,7 +319,11 @@ internal object FlowLayouter {
                     } else false
                     // Measure the keep group on the next page when its first line has no usable area here.
                     if (movedPastFloatingTail) nextPage()
-                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
+                    val columnPicture = ImageFlow.fixedColumnPicture(block).takeIf {
+                        inColumns && columns?.endBlockIndex != null && columns.firstWidth != null
+                    }
+                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPicture == null ||
+                        floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
                             pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
@@ -356,6 +362,9 @@ internal object FlowLayouter {
                             }
                             val required = spacing + measured.height(0, end)
                             if (fits(required)) {
+                                columnPicture?.let { image ->
+                                    pages.last() += ImageFlow.placeFixedColumnPicture(image, page, top)
+                                }
                                 top += spacing
                                 for (i in 0 until end) {
                                     val height = measured.heights[i]

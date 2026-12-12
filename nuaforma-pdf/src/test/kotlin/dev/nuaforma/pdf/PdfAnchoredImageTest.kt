@@ -50,6 +50,32 @@ class PdfAnchoredImageTest {
         assertTrue(explicit.first().elements.none { it is PositionedImage })
     }
 
+    @Test
+    fun `a fixed picture in unequal columns and a wrapped line after them keep their physical anchors`() {
+        val anchor = PdfAnchoredImage(image(), 28f, -5f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 0))
+        val first = paragraph("Left", listOf(anchor))
+        val right = paragraph("Right").copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + paragraph("Right").runs)
+        val line = PdfLineDrawing(35f, 10f, 150f, 10f, pageX = true).copy(paragraphWrap = PdfLineWrap(9f, 12f))
+        val blank = paragraph(" ").copy(lines = listOf(line))
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 65f, endBlockIndex = 2)
+        val blocks = listOf(first, right, blank, paragraph("Full-width"))
+        val pageFlow = PdfFlow()
+        val items = FlowLayouter.layout(PdfDocument(page, blocks, pageFlow), measurer, columns = columns).single().elements
+        val picture = items.filterIsInstance<PositionedImage>().single()
+        assertEquals(28f, picture.x)
+        assertEquals(15f, picture.top)
+        assertEquals(44f, items.filterIsInstance<PositionedStroke>().single().top)
+        val engine = PdfEngine()
+        fun render(blocks: List<PdfBlock>) = engine.render(PdfDocument(listOf(
+            PdfPageSequence(page, blocks, pageFlow).withBodyColumns(columns),
+        )), FoundationLetter.fonts())
+        Loader.loadPDF(render(blocks)).use { pdf -> assertEquals(1, pdf.numberOfPages) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            render(listOf(first.copy(anchoredImages = listOf(anchor.copy(wrap = PdfImageWrap.TOP_BOTTOM)))) + blocks.drop(1))
+        }.code)
+    }
+
     @Test fun `a low top and bottom picture can stay when the anchor text fits above it`() {
         val anchor = PdfAnchoredImage(image(), 20f, 100f)
         val owner = paragraph("owner", listOf(anchor))

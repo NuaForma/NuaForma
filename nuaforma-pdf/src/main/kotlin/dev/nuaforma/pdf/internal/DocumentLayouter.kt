@@ -56,10 +56,19 @@ internal object DocumentLayouter {
             if (remaining <= 0) limit("Document page budget exceeded")
             val notes = NoteResolver.forPageSequence(document, sequence)
             val columns = sequence.bodyColumns
-            if (columns != null && (notes.isNotEmpty() || sequence.blocks.any { block ->
-                    block !is PdfParagraph || block.anchoredImages.isNotEmpty() || block.lines.isNotEmpty() || block.pageOffset != null ||
-                        block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || block.runs.any { it is PdfImageRun }
-                })) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Equal body columns require ordinary text flow")
+            if (columns != null) {
+                val end = columns.endBlockIndex ?: sequence.blocks.size
+                val open = sequence.blocks.subList(0, end)
+                val eligible = open.withIndex().all { (index, block) ->
+                    block is PdfParagraph && block.lines.isEmpty() && block.pageOffset == null &&
+                        block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
+                        (block.anchoredImages.isEmpty() ||
+                            columns.endBlockIndex != null && columns.firstWidth != null && index >= columns.firstBlockIndex &&
+                            ImageFlow.fixedColumnPicture(block) != null)
+                }
+                if (notes.isNotEmpty() || !eligible)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or a qualified fixed picture")
+            }
             val specific = notes.isEmpty() && sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }
             } == true
