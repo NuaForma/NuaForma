@@ -77,8 +77,7 @@ class NativeNumberingStylesTest {
         val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
         val document = parts.getValue("word/document.xml").decodeToString()
         val originalStyles = parts.getValue("word/styles.xml").decodeToString()
-        val inheritedIndent = if (format in setOf("bullet", "decimal", "lowerRoman", "upperRoman"))
-            """<w:pPr><w:ind w:left="627" w:hanging="361"/></w:pPr>""" else ""
+        val inheritedIndent = """<w:pPr><w:ind w:left="627" w:hanging="361"/></w:pPr>"""
         val styles = originalStyles.replace("</w:styles>", """
             <w:style w:type="paragraph" w:styleId="MarkerTitle">
               <w:name w:val="MarkerTitle"/>$inheritedIndent
@@ -176,18 +175,16 @@ class NativeNumberingStylesTest {
                 <w:ind w:left="567" w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
             assertFalse(requireNotNull(exact.listLabel).useParagraphTabStops)
         }
-        if (format in setOf("lowerRoman", "upperRoman")) {
-            val anchored = paragraph("""<w:tabs><w:tab w:val="left" w:pos="690"/></w:tabs>
-                <w:ind w:right="200" w:firstLine="0"/>$mark""", "", modern = true)
-            assertEquals(28.35f, anchored.format.leftIndent, .001f)
-            assertEquals(0f, anchored.format.firstLineIndent, .001f)
-            assertTrue(requireNotNull(anchored.listLabel).useParagraphTabStops)
+        val anchored = paragraph("""<w:tabs><w:tab w:val="left" w:pos="690"/></w:tabs>
+            <w:ind w:right="200" w:firstLine="0"/>$mark""", "", modern = true)
+        assertEquals(28.35f, anchored.format.leftIndent, .001f)
+        assertEquals(0f, anchored.format.firstLineIndent, .001f)
+        assertTrue(requireNotNull(anchored.listLabel).useParagraphTabStops)
 
-            val hanging = paragraph("""<w:tabs><w:tab w:val="left" w:pos="2100"/></w:tabs>
-                <w:ind w:left="887" w:hanging="284"/>$mark""", "", modern = true)
-            assertTrue(requireNotNull(hanging.listLabel).useIndentAsImplicitTab)
-            assertFalse(requireNotNull(hanging.listLabel).useParagraphTabStops)
-        }
+        val hanging = paragraph("""<w:tabs><w:tab w:val="left" w:pos="2100"/></w:tabs>
+            <w:ind w:left="887" w:hanging="284"/>$mark""", "", modern = true)
+        assertTrue(requireNotNull(hanging.listLabel).useIndentAsImplicitTab)
+        assertTrue(requireNotNull(hanging.listLabel).useParagraphTabStops)
     }
 
     @Test

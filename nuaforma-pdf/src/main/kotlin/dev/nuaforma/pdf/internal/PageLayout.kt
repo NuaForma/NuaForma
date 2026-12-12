@@ -204,8 +204,12 @@ internal object PageLayouter {
                                     markerLeft + measurer.ink(markerText, label.style).inkRight <= it + .001f
                             }
                             val stop = label.tabStop ?: format.leftIndent.takeIf { label.useIndentAsImplicitTab && !label.ignoreIndentTab }
+                            val rulerStop = paragraphStop.takeUnless { farBodyStop }
+                            // An implicit hanging indent participates in the ruler without replacing manual tab stops.
+                            val firstStop = if (label.tabStop == null && rulerStop != null && stop != null && stop > markerEnd + .001f)
+                                minOf(rulerStop, stop) else rulerStop
                             if ((marginMarker || paddedMarker) && !label.ignoreIndentTab) format.leftIndent
-                            else paragraphStop.takeUnless { farBodyStop } ?: indentStop ?: stop?.takeIf { it > markerEnd + .001f }
+                            else firstStop ?: indentStop ?: stop?.takeIf { it > markerEnd + .001f }
                                 ?: ((kotlin.math.floor(markerEnd / label.defaultTabInterval) + 1) * label.defaultTabInterval)
                         }
                     }

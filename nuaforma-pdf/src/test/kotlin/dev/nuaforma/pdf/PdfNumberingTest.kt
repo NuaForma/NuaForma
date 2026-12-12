@@ -88,6 +88,25 @@ class PdfNumberingTest {
     }
 
     @Test
+    fun `a generated suffix uses the nearest reachable saved or implicit hanging stop`() {
+        val style = PdfTextStyle("regular", 10f)
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 8f, 2f) }
+        fun position(marker: String, saved: Float): Float {
+            val label = PdfListLabel(PdfListValue("list", 0, null, marker), style,
+                useIndentAsImplicitTab = true, useParagraphTabStops = true)
+            val format = PdfParagraphFormat(leftIndent = 44f, firstLineIndent = -16f, exactLineHeight = 16f,
+                tabs = PdfTabSettings(listOf(PdfTabStop(saved, PdfTabAlignment.LEFT))))
+            val paragraph = PdfParagraph(listOf(PdfTextRun("BODY", style)), format = format, listLabel = label)
+            return FlowLayouter.paragraph(paragraph, 150f, measurer).lines.single()
+                .filterIsInstance<PositionedText>().single { it.text == "BODY" }.x
+        }
+
+        assertEquals(44f, position("ii", 64f), .001f)
+        assertEquals(64f, position("viii", 64f), .001f)
+        assertEquals(41f, position("ii", 41f), .001f)
+    }
+
+    @Test
     fun `an outline marker paints at the baseline and keeps its list advance`() {
         val style = PdfTextStyle("regular", 12f)
         val ink = PdfRectangleRun(5.8125f, 7.3125f, PdfBorder(.1875f, PdfColor(0, 0, 0)),

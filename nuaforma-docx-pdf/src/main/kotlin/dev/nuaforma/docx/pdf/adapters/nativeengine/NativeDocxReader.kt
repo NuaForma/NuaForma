@@ -836,13 +836,16 @@ internal class NativeDocxReader(
             val explicitBodyDecimal = explicitBodyList && numberFormat == "decimal" && savedTabDelta == 1L &&
                 listEntry.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
                 levelProperties?.one("tabs") == null && direct.one("jc")?.value("val") == "left"
-            val savedBodyRoman = explicitBodyList && wordCompatibilityMode in setOf("14", "15") &&
-                numberFormat in setOf("lowerRoman", "upperRoman") && listEntry?.alignment == PdfAlignment.LEFT &&
+            val savedOrdinalFormat = numberFormat in setOf("lowerRoman", "upperRoman") ||
+                numberFormat in setOf("decimal", "lowerLetter", "upperLetter") &&
+                (direct?.one("tabs") == null || savedTabPosition != null)
+            val savedBodyOrdinal = explicitBodyList && wordCompatibilityMode in setOf("14", "15") &&
+                savedOrdinalFormat && listEntry?.alignment == PdfAlignment.LEFT &&
                 listEntry.suffix == PdfListSuffix.TAB && levelLeft != null && levelLeft > 0 && levelProperties.one("tabs") == null &&
                 (modernTableAlignment || !formatting.ignoreNumberingIndentTab)
-            val explicitRomanAnchor = savedBodyRoman && directLeft == null && directIndent?.value("firstLine") == "0" &&
+            val explicitOrdinalAnchor = savedBodyOrdinal && directLeft == null && directIndent?.value("firstLine") == "0" &&
                 savedTabPosition != null && savedTabPosition > levelLeft
-            val explicitRomanHanging = savedBodyRoman && directLeft != null && directLeft > 0 &&
+            val explicitOrdinalHanging = savedBodyOrdinal && directLeft != null && directLeft > 0 &&
                 (directIndent.value("hanging")?.toIntOrNull() ?: 0) > 0
             val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } +
                 listOfNotNull(levelProperties) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
@@ -861,7 +864,7 @@ internal class NativeDocxReader(
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
                 // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
-                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitRomanAnchor))
+                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
@@ -1679,7 +1682,7 @@ internal class NativeDocxReader(
                 // The saved body bullet profile uses the indentation with no mode declaration.
                 val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment && !savedBodyBulletIndent
                 val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent ||
-                    explicitRomanHanging && geometry.direction == null && geometry.first < 0f ||
+                    explicitOrdinalHanging && geometry.direction == null && geometry.first < 0f ||
                     bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
                     geometry.direction == null && geometry.left > 0f && geometry.first < 0f && geometry.tabStops.isEmpty()
@@ -1695,7 +1698,7 @@ internal class NativeDocxReader(
                 val hangingListRuler = geometry.left > 0f && geometry.first < 0f && (qualifiedNumberedTab || matchingIndentTab)
                 val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
-                    geometry.direction == null && (hangingListRuler || modernDecimalRuler || explicitRomanAnchor) &&
+                    geometry.direction == null && (hangingListRuler || modernDecimalRuler || explicitOrdinalAnchor || explicitOrdinalHanging) &&
                     stops.size <= PdfTabSettings.MAX_STOPS &&
                     stops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
