@@ -88,7 +88,7 @@ class NativeNumberingStylesTest {
         val mark = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b w:val="0"/><w:sz w:val="22"/></w:rPr>"""
         val markerText = if (format == "bullet") "&#xF0B7;" else "%1."
         val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
-        fun paragraph(direct: String, level: String) = run {
+        fun paragraph(direct: String, level: String, modern: Boolean = false) = run {
             val item = """<w:p><w:pPr><w:pStyle w:val="MarkerTitle"/>
                 <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>$direct</w:pPr>
                 <w:r>$mark<w:t>Numbered line</w:t></w:r></w:p>"""
@@ -101,8 +101,13 @@ class NativeNumberingStylesTest {
               <w:pPr><w:ind w:left="567" w:hanging="567"/></w:pPr>$level</w:lvl></w:abstractNum>
               <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
               </w:numbering>""".trimIndent()
+            val settings = if (!modern) emptyMap() else mapOf("word/settings.xml" to """
+                <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word"
+                    w:val="15"/></w:compat>
+                </w:settings>""".trimIndent().toByteArray())
             val source = PdfFixture.zip(parts + mapOf("word/styles.xml" to styles.toByteArray(),
-                "word/document.xml" to body.toByteArray(), "word/numbering.xml" to numbering.toByteArray()))
+                "word/document.xml" to body.toByteArray(), "word/numbering.xml" to numbering.toByteArray()) + settings)
             val model = NativeDocxReader(GenerationContext()) { family, bold, _ ->
                 family.lowercase() + if (bold) "-bold" else "-regular"
             }.read(source)
@@ -162,6 +167,11 @@ class NativeNumberingStylesTest {
                 <w:ind w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
             assertEquals(31.35f, manual.format.leftIndent, .001f)
             assertFalse(requireNotNull(manual.listLabel).useParagraphTabStops)
+            val modern = paragraph("""<w:tabs><w:tab w:val="left" w:pos="680"/></w:tabs>
+                <w:ind w:firstLine="5"/>$mark""", "", modern = true)
+            assertEquals(.25f, modern.format.firstLineIndent, .001f)
+            assertEquals(34f, modern.format.tabs?.stops?.single()?.position)
+            assertTrue(requireNotNull(modern.listLabel).useParagraphTabStops)
             val exact = paragraph("""<w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs>
                 <w:ind w:left="567" w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
             assertFalse(requireNotNull(exact.listLabel).useParagraphTabStops)

@@ -1660,10 +1660,14 @@ internal class NativeDocxReader(
                     kotlin.math.abs(stops.single().position - geometry.left) <= .051f
                 val qualifiedNumberedTab = geometry.listTab?.let { it > geometry.left } == true &&
                     stops.any { it.position == geometry.left }
+                // Modern decimal lists use explicit ruler stops even when the first line has no hanging indent.
+                val modernDecimalRuler = modernTableAlignment && explicitBodyList && numberFormat == "decimal" &&
+                    geometry.listTab == null && direct.one("tabs")?.elements()?.any { it.value("val") == "left" } == true
+                val hangingListRuler = geometry.left > 0f && geometry.first < 0f && (qualifiedNumberedTab || matchingIndentTab)
                 val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
-                    geometry.direction == null && geometry.left > 0f && geometry.first < 0f &&
-                    (qualifiedNumberedTab || matchingIndentTab) && stops.size <= PdfTabSettings.MAX_STOPS &&
+                    geometry.direction == null && (hangingListRuler || modernDecimalRuler) &&
+                    stops.size <= PdfTabSettings.MAX_STOPS &&
                     stops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
                     numberFormat == "bullet" &&
