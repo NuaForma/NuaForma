@@ -76,10 +76,11 @@ internal object DocumentLayouter {
                                 (block.lines.isEmpty() || withinColumns && block.lines.singleOrNull()?.paragraphWrap != null) &&
                                 block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT &&
                                 (clippedColumnImage || block.runs.none { it is PdfImageRun }) &&
-                                (block.anchoredImages.isEmpty() || withinColumns && ImageFlow.fixedColumnPicture(block, columns) != null)
+                                (block.anchoredImages.isEmpty() || withinColumns && ImageFlow.fixedColumnPictures(block, columns).isNotEmpty())
                         }
                         is PdfTextBox -> index >= columns.firstBlockIndex && block.anchorParagraphId in columnOwners &&
-                            block.anchor == PdfBoxAnchor.PARAGRAPH && block.wrap == PdfBoxWrap.NONE &&
+                            (block.anchor == PdfBoxAnchor.PARAGRAPH || block.anchor == PdfBoxAnchor.PAGE && block.backgroundPath != null) &&
+                            block.wrap == PdfBoxWrap.NONE &&
                             block.autoFit == null && block.drawingOrder != null
                         else -> false
                     }

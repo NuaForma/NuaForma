@@ -74,7 +74,7 @@ internal object FlowLayouter {
         fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
             val block = document.blocks[index] as PdfParagraph
             ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
-            val unanchored = if (textPage != null && ImageFlow.fixedColumnPicture(block) != null)
+            val unanchored = if (textPage != null && columns != null && ImageFlow.fixedColumnPictures(block, columns).isNotEmpty())
                 block.copy(anchoredImages = emptyList()) else block
             val content = when {
                 block.hasHandledLeadingPageBreak(ordinaryBody = true, unequalColumns = textPage != null && columns?.firstWidth != null) ->
@@ -238,7 +238,7 @@ internal object FlowLayouter {
                         ordinaryBody = true, unequalColumns = inColumns && columns?.firstWidth != null)
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
-                    val columnPicture = if (inColumns && columns != null) ImageFlow.fixedColumnPicture(block, columns) else null
+                    val columnPictures = if (inColumns && columns != null) ImageFlow.fixedColumnPictures(block, columns) else emptyList()
                     val pictureLabel = frames.singleOrNull()?.takeIf { frame ->
                         val image = ImageFlow.fixedColumnPicture(block)
                         val order = frame.drawingOrder
@@ -246,14 +246,15 @@ internal object FlowLayouter {
                             order?.layer == PdfDrawingLayer.FOREGROUND && order.stackingOrder != image.drawingOrder.stackingOrder &&
                             frame.isQuarterTurnParagraphLabel &&
                             frame.padding == PdfMargins(0f, 0f, 0f, 0f) &&
-                            (!inColumns || columnPicture != null) &&
+                            (!inColumns || columnPictures.size == 1) &&
                             !format.pageBreakBefore && !format.keepLines && !format.keepWithNext
                     }
                     val pageArtwork = frames.singleOrNull()?.takeIf { frame ->
-                        returnedToFullWidth && frame.anchor == PdfBoxAnchor.PAGE && frame.wrap == PdfBoxWrap.NONE &&
+                        (returnedToFullWidth || columnPictures.isNotEmpty()) && frame.anchor == PdfBoxAnchor.PAGE && frame.wrap == PdfBoxWrap.NONE &&
                             frame.backgroundPath != null && frame.drawingOrder != null && block.anchoredImages.isNotEmpty() &&
                             block.anchoredImages.all { image ->
-                                image.anchor == PdfBoxAnchor.PAGE && image.wrap == PdfImageWrap.NONE && image.link == null &&
+                                (image.anchor == PdfBoxAnchor.PAGE || columnPictures.isNotEmpty()) &&
+                                    image.wrap == PdfImageWrap.NONE && image.link == null &&
                                     image.distances == PdfMargins(0f, 0f, 0f, 0f) && image.drawingOrder != null &&
                                     image.drawingOrder != frame.drawingOrder
                             }
@@ -360,7 +361,7 @@ internal object FlowLayouter {
                     } else false
                     // Measure the keep group on the next page when its first line has no usable area here.
                     if (movedPastFloatingTail) nextPage()
-                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPicture == null ||
+                    if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPictures.isEmpty() ||
                         floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
                             pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
@@ -415,7 +416,7 @@ internal object FlowLayouter {
                             }
                             val required = spacing + measured.height(0, end)
                             if (fits(required)) {
-                                columnPicture?.let { image ->
+                                for (image in columnPictures) {
                                     pages.last() += ImageFlow.placeFixedColumnPicture(image, page, top)
                                 }
                                 for (frame in frames) {

@@ -177,6 +177,38 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `a fixed group and pictures keep page and paragraph coordinates in terminal columns`() {
+        val flow = PdfFlow()
+        val foreground = PdfDrawingLayer.FOREGROUND
+        val first = paragraph("Before")
+        val owner = paragraph("Artwork").copy(semantics = PdfBlockSemantics("column-art"))
+        val right = paragraph("Right").let { it.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + it.runs) }
+        val path = PdfFillPath(PdfPathPoint(0f, 0f), listOf(
+            PdfFillPathSegment.LineTo(PdfPathPoint(45f, 0f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(45f, 20f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 20f)),
+        ))
+        val box = PdfTextBox(20f, 155f, 45f, 20f, listOf(paragraph(" ")), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(0f, 0f, 0f, 0f), fill = PdfColor(200, 180, 90))
+            .withBackgroundPath(path).withDrawingOrder(PdfDrawingOrder(foreground, 3)).withAnchorParagraph("column-art")
+        val images = listOf(
+            PdfAnchoredImage(image(), 20f, 15f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+                .withDrawingOrder(PdfDrawingOrder(foreground, 4)),
+            PdfAnchoredImage(image(), 90f, 30f, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+                .withDrawingOrder(PdfDrawingOrder(foreground, 5)),
+        )
+        val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f)
+
+        fun items(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columns = columns)
+            .single().elements
+
+        val placed = items(listOf(first, box, owner.copy(anchoredImages = images), right))
+        assertEquals(items(listOf(first, owner, right)).filterIsInstance<PositionedText>(), placed.filterIsInstance<PositionedText>())
+        assertEquals(155f, placed.filterIsInstance<PositionedBox>().single().top)
+        assertEquals(listOf(15f, 64f), placed.filterIsInstance<PositionedImage>().map { it.top })
+    }
+
+    @Test
     fun `fixed pictures keep their paragraph origins in open-ended unequal columns`() {
         val back = PdfAnchoredImage(image(), 28f, 3f, wrap = PdfImageWrap.NONE)
             .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 0))

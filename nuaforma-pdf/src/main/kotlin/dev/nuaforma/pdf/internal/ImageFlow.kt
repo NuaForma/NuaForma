@@ -27,8 +27,23 @@ internal object ImageFlow {
         return fixedColumnPicture(paragraph)
     }
 
+    fun fixedColumnPictures(paragraph: PdfParagraph, columns: PdfBodyColumns): List<PdfAnchoredImage> {
+        fixedColumnPicture(paragraph, columns)?.let { return listOf(it) }
+        val pictures = paragraph.anchoredImages
+        if (columns.firstWidth == null || pictures.size !in 1..5 || paragraph.format.pageBreakBefore ||
+            paragraph.runs.any { it is PdfPageBreak }) return emptyList()
+        return pictures.takeIf { group ->
+            group.count { it.anchor == PdfBoxAnchor.PARAGRAPH } <= 1 &&
+                group.map { it.drawingOrder }.distinct().size == group.size &&
+                group.all { image ->
+                    !image.cellRelative && image.wrap == PdfImageWrap.NONE && image.link == null && image.drawingOrder != null &&
+                        image.distances == PdfMargins(0f, 0f, 0f, 0f)
+                }
+        }.orEmpty()
+    }
+
     fun placeFixedColumnPicture(image: PdfAnchoredImage, page: PdfPage, paragraphTop: Float): PositionedImage {
-        val top = paragraphTop + image.top
+        val top = if (image.anchor == PdfBoxAnchor.PAGE) image.top else paragraphTop + image.top
         if (image.left + image.image.width > page.width + .001f || top + image.image.height > page.height + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
         if (top < -.001f) return clipAnchoredPicture(image, image.left, top, page, foreground = true, pageY = false)

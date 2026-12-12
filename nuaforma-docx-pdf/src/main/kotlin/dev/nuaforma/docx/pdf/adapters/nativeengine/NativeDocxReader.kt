@@ -5411,12 +5411,17 @@ internal class NativeDocxReader(
                                     source.current = node; reject(message)
                                 }
                             } else if (!fields && WordFilledShapeGroup.matchesBody(drawing)) {
-                                val canPlaceBeforeHost = initialBody || unprintedBand(listOf(paragraph)) &&
-                                    !paragraph.format.pageBreakBefore && drawings.all { node ->
-                                        anchorWithWrap(node, "wrapNone")?.let(::verticalReference) == "page"
-                                    }
+                                val canPlaceBeforeHost = !sectionHasBodyColumns &&
+                                    (initialBody || unprintedBand(listOf(paragraph)) &&
+                                        !paragraph.format.pageBreakBefore && drawings.all { node ->
+                                            anchorWithWrap(node, "wrapNone")?.let(::verticalReference) == "page"
+                                        })
+                                val fixedColumnPictures = sectionHasBodyColumns && boxes.size == 1 && images.size in 1..5 && images.all { image ->
+                                    anchorWithWrap(image, "wrapNone")?.let(::verticalReference) in setOf("page", "paragraph")
+                                }
                                 val owner = paragraph.semantics?.id?.takeIf {
-                                    frames.size == 1 && images.isEmpty() && paragraph.runs.none { it is PdfPageBreak }
+                                    (frames.size == 1 && images.isEmpty() || fixedColumnPictures) &&
+                                        paragraph.runs.none { it is PdfPageBreak }
                                 }
                                 check(canPlaceBeforeHost || owner != null, "Fixed grouped artwork requires a qualified body anchor")
                                 val box = readFilledShapeGroup(drawing, partRelations, pageRelative = true)
@@ -5827,7 +5832,8 @@ internal class NativeDocxReader(
             val columnOwners = body.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
             val tailOwners = ownedTail.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
             val fixedColumnFrame: (PdfTextBox) -> Boolean = { frame ->
-                frame.anchorParagraphId in columnOwners && frame.anchor == PdfBoxAnchor.PARAGRAPH &&
+                frame.anchorParagraphId in columnOwners &&
+                    (frame.anchor == PdfBoxAnchor.PARAGRAPH || frame.anchor == PdfBoxAnchor.PAGE && frame.backgroundPath != null) &&
                     frame.wrap == PdfBoxWrap.NONE && frame.autoFit == null && frame.drawingOrder != null
             }
             check(unprintedBand(listOf(first.blocks.last(), middle.blocks.last()), allowOutlineMetadata = true) &&
