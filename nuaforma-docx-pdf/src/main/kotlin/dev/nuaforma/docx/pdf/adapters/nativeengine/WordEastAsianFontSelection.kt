@@ -30,7 +30,8 @@ internal object WordEastAsianFontSelection {
     fun isFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D
 
     fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing,
-                 simSunFrameQuotes: Boolean = false, latinFrameQuotes: Boolean = false): List<Segment> {
+                 simSunFrameQuotes: Boolean = false, latinFrameQuotes: Boolean = false,
+                 latinCellEllipsis: Boolean = false): List<Segment> {
         fun eastAsian(point: Int) = usesEastAsianSlot(point) || simSunFrameQuotes && isFrameQuote(point)
         val result = mutableListOf<Segment>()
         var start = 0
@@ -47,7 +48,8 @@ internal object WordEastAsianFontSelection {
             context.checkActive()
             val point = text.codePointAt(offset)
             val asian = eastAsian(point)
-            if (point > 0xFFFF || !asian && point !in 0x20..0x7E && !(latinFrameQuotes && isFrameQuote(point)))
+            if (point > 0xFFFF || !asian && point !in 0x20..0x7E &&
+                !(latinFrameQuotes && isFrameQuote(point)) && !(latinCellEllipsis && point == 0x2026))
                 reject("Only ASCII and ordinary East Asian characters can use separate East Asian fonts")
             if (asian != selected) {
                 emit(offset)

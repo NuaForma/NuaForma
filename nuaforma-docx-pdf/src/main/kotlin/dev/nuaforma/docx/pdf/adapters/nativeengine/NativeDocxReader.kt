@@ -1116,7 +1116,8 @@ internal class NativeDocxReader(
                         } else style
                     }
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
-                        simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinFrameQuotes = hasFrameQuotes && !quotesUseSimSun)
+                        simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinFrameQuotes = hasFrameQuotes && !quotesUseSimSun,
+                        latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman")
                         .map { it.text to if (it.eastAsian) eastAsianStyle else run.style }
                 } else if (symbolFont != null) {
                     roundedSquareRuns(text, run.style, symbolFont, 1_000 - emittedTextRuns)
@@ -2139,15 +2140,17 @@ internal class NativeDocxReader(
                     eastAsianNumericFrame && it in '0'..'9' } &&
                 run.style.characterSpacing == 0f && run.style.runBorder == null },
                 "Justified Chinese frame text requires unshaped text without Latin spacing")
-            val chineseCellClosingPunctuation = "、。，："
+            val chineseCellClosingPunctuation = "、。，：）…"
+            val chineseCellOpeningPunctuation = "（"
             val ordinaryChineseCell = ordinaryEastAsianCell && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                 qualifiedEastAsianFontSelection && content.all { run ->
                     run is PdfTextRun && run.style.characterSpacing == 0f && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.navigation == null &&
+                        (run.text.length in 1..2 && run.text.all { it == '…' } ||
                         run.text.all { point -> point in " ." || point in '0'..'9' ||
                             run.style.languageTag == "zh-CN" &&
                                 (Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN ||
-                                    point in chineseCellClosingPunctuation) }
+                                    point in chineseCellClosingPunctuation || point in chineseCellOpeningPunctuation) })
                 }
             val justifiedChineseCell = ordinaryChineseCell && alignment == PdfAlignment.JUSTIFY
             val chineseCellNumberSize = if (ordinaryChineseCell && content.any { run ->
@@ -2204,8 +2207,10 @@ internal class NativeDocxReader(
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
-                else if (ordinaryChineseCell && asianRuns.any { run -> run.text.any { it in chineseCellClosingPunctuation } }) {
-                    PdfEastAsianLineBreakRules(cannotStartLine = chineseCellClosingPunctuation)
+                else if (ordinaryChineseCell && content.filterIsInstance<PdfTextRun>().any { run ->
+                        run.text.any { it in chineseCellClosingPunctuation || it in chineseCellOpeningPunctuation }
+                    }) {
+                    PdfEastAsianLineBreakRules(cannotStartLine = chineseCellClosingPunctuation, cannotEndLine = chineseCellOpeningPunctuation)
                 } else if (legacyChineseFullRow || chineseCellSoftBreak || justifiedChineseCell) {
                     PdfEastAsianLineBreakRules(cannotStartLine = "、。")
                 } else null

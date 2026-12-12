@@ -282,13 +282,14 @@ internal object PageLayouter {
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
                             run.text.all { !it.isSurrogate() && (EastAsianLineBreaks.canJustifyCharacter(it.code) ||
-                                numberSpacing != null && (it in '0'..'9' || it in ". ")) } &&
+                                numberSpacing != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
-                        if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' }) listOf(fragment)
+                        if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
+                            fragment.text.all { it == '…' }) listOf(fragment)
                         else fragment.text.mapIndexed { index, character ->
                             val text = character.toString()
                             fragment.copy(text = text, metrics = measurer.measure(text, requireNotNull(fragment.style)),
@@ -490,6 +491,7 @@ internal object PageLayouter {
                             when {
                                 right.text.isNotEmpty() && right.text.all { it == ' ' } -> 0
                                 left.text.isNotEmpty() && left.text.all { it == ' ' } -> 2
+                                left.text.lastOrNull() == '…' && right.text.firstOrNull() == '…' -> 0
                                 left.text.lastOrNull()?.isDigit() == true && right.text.firstOrNull()?.isDigit() == true -> 0
                                 else -> 1
                             }

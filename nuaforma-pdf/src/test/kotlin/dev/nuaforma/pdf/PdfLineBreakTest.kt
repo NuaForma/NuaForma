@@ -209,6 +209,21 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `justified Chinese lines keep consecutive ellipses together at their original advance`() {
+        val source = paragraph(PdfTextRun("東京……日本語", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 125f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianNumberSpacing(PdfEastAsianNumberSpacing(0f, 0f))
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "…"))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(listOf("東京……日", "本語"), lines.map { line -> line.joinToString("") { it.text } })
+        val consecutive = lines.first().filter { it.text == "…" }
+        assertEquals(2, consecutive.size)
+        assertEquals(10f, consecutive.last().x - consecutive.first().x, .01f)
+    }
+
+    @Test
     fun `ideographic spaces keep their advance in qualified East Asian text`() {
         val ordinary = paragraph(PdfTextRun("A\u3000B", style))
         val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }
