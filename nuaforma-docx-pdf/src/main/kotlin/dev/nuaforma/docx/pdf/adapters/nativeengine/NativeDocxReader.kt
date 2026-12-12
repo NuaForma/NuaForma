@@ -4075,6 +4075,8 @@ internal class NativeDocxReader(
                 }
                 val fixedOverflow = when {
                     centeredOverhang > 0f -> centeredOverhang
+                    edgeOffset != null && floatingCompleteColorGrid ->
+                        maxOf(legacyAnchorOverflow, edgeOffset + widths.sum() - contentWidth)
                     edgeOffset != null -> legacyAnchorOverflow
                     depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
                         (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)

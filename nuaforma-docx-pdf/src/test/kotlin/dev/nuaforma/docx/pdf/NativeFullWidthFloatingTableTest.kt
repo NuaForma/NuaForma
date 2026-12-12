@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.awt.Color
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
@@ -108,11 +110,12 @@ class NativeFullWidthFloatingTableTest {
         }
     }
 
-    @Test
-    fun `equal width colored rules are retained across consecutive margin tables`() {
+    @ParameterizedTest
+    @ValueSource(ints = [4, -160])
+    fun `equal width colored rules retain each margin table's saved grid`(spareTwips: Int) {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
-        val parts = PdfFixture.unzip(template(support, floating = true, full = true))
+        val parts = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
         val document = parts.getValue(part).decodeToString().replace("w:tblpY=\"1\"",
             """w:horzAnchor="margin" w:tblpY="81"""")
         val table = requireNotNull(Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
@@ -132,6 +135,7 @@ class NativeFullWidthFloatingTableTest {
             for (positioned in tables) {
                 assertEquals(17f, positioned.rows.single().minimumHeight)
                 assertEquals(colors, positioned.rows.single().cells.map { it.borders?.bottom?.border?.color })
+                assertEquals(maxOf(0f, -spareTwips / 20f), positioned.rightOverflow, .01f)
             }
         }
         Loader.loadPDF(support.generate(input, "standard")).use { pdf -> assertEquals(1, pdf.numberOfPages) }
