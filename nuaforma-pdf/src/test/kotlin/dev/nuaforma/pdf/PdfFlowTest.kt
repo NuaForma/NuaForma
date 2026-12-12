@@ -125,6 +125,34 @@ class PdfFlowTest {
         }
     }
 
+    @Test
+    fun `full width resumes below the tallest column of a bounded region`() {
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        for ((leftCount, rightCount) in listOf(3 to 1, 1 to 3)) {
+            val left = listOf(paragraph("L")) + List(leftCount - 1) { paragraph("F") }
+            val right = listOf(paragraph("R").copy(runs = listOf(columnBreak) + paragraph("R").runs)) +
+                List(rightCount - 1) { paragraph("F") }
+            val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 60f, endBlockIndex = 1 + leftCount + rightCount)
+            val sequence = PdfPageSequence(page, listOf(paragraph("A")) + left + right + paragraph("Z"), PdfFlow())
+                .withBodyColumns(columns)
+
+            Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                val origins = mutableMapOf<String, Pair<Float, Float>>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        origins[text.unicode] = text.xDirAdj to text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                val (leftEdge, start) = origins.getValue("A")
+                assertEquals(leftEdge to start + 14f, origins.getValue("L"))
+                assertEquals(100f to start + 14f, origins.getValue("R"))
+                assertEquals(leftEdge to start + 56f, origins.getValue("Z"))
+            }
+        }
+    }
+
     @Test fun `shaped column text uses searchable adjusted text operations`() {
         val kerned = style.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS))
         val blocks = (1..16).map { index ->

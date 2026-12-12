@@ -112,6 +112,25 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `a continuous two-column region can return to full-width text on its page`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val continuous = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+        val columns = continuous.replace("</w:sectPr>",
+            """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3000" w:space="400"/><w:col w:w="5960"/></w:cols></w:sectPr>""")
+        val content = """<w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:pPr>$geometry</w:pPr></w:p>
+            <w:p><w:r><w:t>Left</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:lineRule="exact" w:line="280"/></w:pPr>
+            <w:r><w:br w:type="column"/><w:t>Right</w:t></w:r></w:p><w:p><w:pPr>$columns</w:pPr></w:p>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p>$continuous</w:body>"""
+        parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { content }.toByteArray()
+        val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+        assertEquals(4, sequence.blocks.size)
+        assertEquals(PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 150f, endBlockIndex = 3), sequence.bodyColumns)
+    }
+
+    @Test
     fun `only text at a continuous column boundary counts as a numbered item`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"

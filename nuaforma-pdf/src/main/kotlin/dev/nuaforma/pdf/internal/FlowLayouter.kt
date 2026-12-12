@@ -23,12 +23,15 @@ internal object FlowLayouter {
         val fullWidth = page.width - page.margins.left - page.margins.right
         val columnPage = columns?.let { PdfPage(it.width(page, 0), page.height, page.margins.copy(left = 0f, right = 0f)) }
         val firstColumnBlock = columns?.firstBlockIndex ?: document.blocks.size
+        val endColumnBlock = columns?.endBlockIndex ?: document.blocks.size
         var width = fullWidth
         var columnIndex = 0
         var bottom = page.height - page.margins.bottom
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         var top = page.margins.top
         var columnTop = top
+        var completedColumnBottom = top
+        var columnStartPage = 0
         var inColumns = false
         var after = 0f
         var explicitlyStartedPage: Int? = null
@@ -75,8 +78,12 @@ internal object FlowLayouter {
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
                 else -> block
             }
-            val previous = document.blocks.getOrNull(index - 1).takeUnless { index == firstColumnBlock } as? PdfParagraph
-            val next = document.blocks.getOrNull(index + 1).takeUnless { index + 1 == firstColumnBlock } as? PdfParagraph
+            val previous = document.blocks.getOrNull(index - 1).takeUnless {
+                index == firstColumnBlock || index == endColumnBlock
+            } as? PdfParagraph
+            val next = document.blocks.getOrNull(index + 1).takeUnless {
+                index + 1 == firstColumnBlock || index + 1 == endColumnBlock
+            } as? PdfParagraph
             val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
                 rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
             return if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
@@ -85,13 +92,14 @@ internal object FlowLayouter {
         }
 
         fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
-            measureParagraph(index, columnPage.takeIf { index >= firstColumnBlock })
+            measureParagraph(index, columnPage.takeIf { index in firstColumnBlock until endColumnBlock })
         }
 
         var protectedThrough = -1
 
         fun nextPage(explicitBreak: Boolean = false, advanceColumn: Boolean = false) {
             if ((!explicitBreak || advanceColumn) && inColumns && columns != null && columnIndex + 1 < columns.count) {
+                completedColumnBottom = maxOf(completedColumnBottom, top)
                 columnIndex++
                 top = columnTop
                 after = 0f
@@ -104,6 +112,7 @@ internal object FlowLayouter {
             columnIndex = 0
             top = page.margins.top
             columnTop = top
+            completedColumnBottom = top
             after = 0f
             explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
         }
@@ -143,6 +152,17 @@ internal object FlowLayouter {
                 width = requireNotNull(columnPage).width
                 if (top >= bottom - .001f) nextPage(explicitBreak = true)
                 columnTop = top
+                completedColumnBottom = top
+                columnStartPage = pages.lastIndex
+            } else if (blockIndex == endColumnBlock) {
+                if (columnStartPage != pages.lastIndex)
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "A continuous column region that returns to full width must fit on one page")
+                // Both columns occupy the same vertical band, even if the second ends sooner.
+                top = maxOf(top, completedColumnBottom)
+                after = 0f
+                width = fullWidth
+                columnIndex = 0
+                inColumns = false
             }
             when (block) {
                 is PdfTextBox -> {

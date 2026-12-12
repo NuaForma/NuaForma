@@ -95,6 +95,9 @@ class PdfPageSequence private constructor(
             require(flow != null) { "Body columns require paginated flow" }
             require((0 until bodyColumns.count).all { bodyColumns.width(page, it) >= 1f }) { "Column gaps leave no body width" }
             require(bodyColumns.firstBlockIndex in this.blocks.indices) { "Columns must start at a body block" }
+            require(bodyColumns.endBlockIndex == null || bodyColumns.endBlockIndex in this.blocks.indices) {
+                "Columns must end before a following body block"
+            }
         }
         pageFrame?.let { frame ->
             val (top, right, bottom, left) = frame.offsets
@@ -127,15 +130,23 @@ data class PdfBodyColumns @JvmOverloads constructor(
     val gap: Float,
     val firstBlockIndex: Int = 0,
     val firstWidth: Float? = null,
+    /** Exclusive end of a column region followed by full-width paragraphs. */
+    val endBlockIndex: Int? = null,
 ) {
     init {
+        require(endBlockIndex == null || endBlockIndex > firstBlockIndex) { "An empty column region is invalid" }
         require(count in 2..3 && gap.isFinite() && gap >= 0f && firstBlockIndex >= 0) { "Invalid body columns" }
         require(firstWidth == null || count == 2 && firstWidth.isFinite() && firstWidth >= 1f) { "Invalid first column width" }
     }
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex)
+
+    @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
+    fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
+        firstWidth: Float? = this.firstWidth): PdfBodyColumns =
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex)
 
     internal fun width(page: PdfPage, index: Int): Float {
         val content = page.width - page.margins.left - page.margins.right - (count - 1) * gap

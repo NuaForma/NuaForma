@@ -86,13 +86,17 @@ internal object DocumentTransforms {
             val key = "sequence$index"
             val flow = sequence.flow?.let { PdfFlow(band(it.header, "$key-header"), band(it.footer, "$key-footer"), it.maxPages,
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
-            val start = sequence.bodyColumns?.firstBlockIndex ?: 0
-            val prefix = blocks(sequence.blocks.take(start), key, Scope.BODY)
-            val body = blocks(if (start == 0) sequence.blocks else sequence.blocks.drop(start), key, Scope.BODY, start)
-            PdfPageSequence(sequence.page, prefix + body, flow, sequence.numbering)
+            val columns = sequence.bodyColumns
+            val start = columns?.firstBlockIndex ?: 0
+            val end = columns?.endBlockIndex ?: sequence.blocks.size
+            val prefix = blocks(sequence.blocks.subList(0, start), key, Scope.BODY)
+            val body = blocks(sequence.blocks.subList(start, end), key, Scope.BODY, start)
+            val tail = blocks(sequence.blocks.subList(end, sequence.blocks.size), key, Scope.BODY, end)
+            PdfPageSequence(sequence.page, prefix + body + tail, flow, sequence.numbering)
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
                 .withStartingPageParity(sequence.startingPageParity)
-                .withBodyColumns(sequence.bodyColumns?.copy(firstBlockIndex = prefix.size))
+                .withBodyColumns(columns?.copy(firstBlockIndex = prefix.size,
+                    endBlockIndex = columns.endBlockIndex?.let { prefix.size + body.size }))
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

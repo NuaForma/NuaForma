@@ -14,7 +14,7 @@ internal class NativeDocxNumbering(
     private val isNumberingStyle: (String) -> Boolean = { false },
     private val styleNumberingInstance: (String) -> String? = { null },
     capturePositions: Boolean = false,
-    unusedSectionMark: XmlElement? = null,
+    unusedSectionMarks: Set<XmlElement> = emptySet(),
     private val pictureBullets: Set<Int> = emptySet(),
     styles: (XmlElement) -> List<XmlElement>,
 ) {
@@ -95,7 +95,7 @@ internal class NativeDocxNumbering(
             }
             val direct = p.one("pPr")?.one("numPr")?.let(::numProperties)
             // A blank continuous column boundary has no printed list item and cannot advance its counter.
-            if (p === unusedSectionMark) continue
+            if (p in unusedSectionMarks) continue
             id = direct?.first ?: id
             focus(p)
             if (id == "0") continue
