@@ -63,10 +63,13 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     // Fullwidth parentheses separate a Latin abbreviation from the adjacent Han text in Word.
     fun hasParenthesizedLatinWords(text: String): Boolean {
         val remaining = text.replace(parenthesizedLatinWord, "（）")
-        return remaining.length < text.length && remaining.all {
+        return remaining.length < text.length && supportsSimplifiedChineseText(remaining)
+    }
+
+    fun supportsSimplifiedChineseText(text: String): Boolean =
+        text.isNotEmpty() && text.all {
             Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN || it in "、。，；（）"
         }
-    }
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
         eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {

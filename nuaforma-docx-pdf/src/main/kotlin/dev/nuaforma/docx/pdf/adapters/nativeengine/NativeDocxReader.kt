@@ -1994,15 +1994,19 @@ internal class NativeDocxReader(
             }
             val emptyBreakParagraph = label == null && contents == null &&
                 content.all { it is PdfLineBreak || it is PdfPageBreak }
-            val parenthesizedLatinBody = defaultEastAsianSpacing?.value("eastAsia") == "STKaiti" &&
+            val ordinarySimplifiedChineseBody = defaultEastAsianSpacing?.value("eastAsia") == "STKaiti" &&
                 topLevelBody && qualifiedEastAsianFontSelection && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                 geometry.direction == null && geometry.textAlignment == null && label == null && contents == null &&
                 geometry.automatic?.multiple == 1f && content.all { run -> run is PdfTextRun &&
                     run.navigation == null && run.style.baselineShift == 0f && run.style.horizontalScale == 1f &&
-                    run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() } &&
-                automaticTextSpacing.hasParenthesizedLatinWords(content.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
-            val hangingChineseParentheses = parenthesizedLatinBody && geometry.alignment == PdfAlignment.JUSTIFY
-            if (geometry.overflowPunctuation == true && !emptyBreakParagraph && !hangingChineseParentheses) {
+                    run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() }
+            val chineseBodyText = if (ordinarySimplifiedChineseBody) content.filterIsInstance<PdfTextRun>().joinToString("") { it.text } else ""
+            val parenthesizedLatinBody = automaticTextSpacing.hasParenthesizedLatinWords(chineseBodyText)
+            val justifiedChineseBody = geometry.alignment == PdfAlignment.JUSTIFY && content.all { run ->
+                run is PdfTextRun && run.style.languageTag == "zh-CN"
+            } && automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText)
+            val hangingChinesePunctuation = geometry.alignment == PdfAlignment.JUSTIFY && (parenthesizedLatinBody || justifiedChineseBody)
+            if (geometry.overflowPunctuation == true && !emptyBreakParagraph && !hangingChinesePunctuation) {
                 val normalText = content.all {
                     when (it) {
                         is PdfTextRun -> supportsOrdinaryPunctuation(it.text, it.style.languageTag)
@@ -2171,7 +2175,7 @@ internal class NativeDocxReader(
                     run is PdfTextRun && run.text.any { it in "，：" }
                 })) content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().singleOrNull() else null
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
-                centeredChineseCell || parenthesizedLatinBody) &&
+                centeredChineseCell || parenthesizedLatinBody || justifiedChineseBody) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
@@ -2222,7 +2226,8 @@ internal class NativeDocxReader(
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
-                else if (parenthesizedLatinBody) PdfEastAsianLineBreakRules(cannotStartLine = "、。，；）", cannotEndLine = "（")
+                else if (parenthesizedLatinBody || justifiedChineseBody)
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，；）", cannotEndLine = "（")
                 else if (ordinaryChineseCell && content.filterIsInstance<PdfTextRun>().any { run ->
                         run.text.any { it in chineseCellClosingPunctuation || it in chineseCellOpeningPunctuation }
                     }) {
@@ -2394,7 +2399,7 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
-                .withHangingEastAsianPunctuation(eastAsian && hangingChineseParentheses && geometry.overflowPunctuation != false)
+                .withHangingEastAsianPunctuation(eastAsian && hangingChinesePunctuation && geometry.overflowPunctuation != false)
                 .withEastAsianNumberSpacing(if (eastAsian && (justifiedChineseCell || eastAsianNumericFrame || chineseCellNumberSize != null)) {
                     val size = if (eastAsianNumericFrame) (content.first() as PdfTextRun).style.size else chineseCellNumberSize
                     if (size == null || automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) {

@@ -1020,7 +1020,7 @@ class PdfParagraph private constructor(
     fun withEastAsianNumberSpacing(value: PdfEastAsianNumberSpacing?): PdfParagraph =
         if (value == eastAsianNumberSpacing) this else withDecoration(decoration.copy(eastAsianNumberSpacing = value))
 
-    /** Permit a closing parenthesis to hang in the right margin at a wrapped East Asian line edge. */
+    /** Permit a fullwidth closing parenthesis or ideographic period to hang at a wrapped East Asian line edge. */
     val hangingEastAsianPunctuation: Boolean = decoration.hangingEastAsianPunctuation
 
     fun withHangingEastAsianPunctuation(enabled: Boolean): PdfParagraph =

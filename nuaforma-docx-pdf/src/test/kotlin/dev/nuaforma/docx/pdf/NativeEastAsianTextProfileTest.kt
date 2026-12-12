@@ -384,6 +384,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `justified Chinese body text keeps its line rules and punctuation overflow preference`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
+
+        fun chinese(punctuation: String) = read("Times New Roman", "both", "甲乙，丙丁。",
+            runProperties = fonts, defaultEastAsian = "STKaiti",
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>$punctuation""")
+
+        val ordinary = chinese("")
+        val disabled = chinese("""<w:overflowPunct w:val="0"/>""")
+        assertTrue(ordinary.eastAsianCharacterWrapping)
+        assertEquals("、。，；）", ordinary.eastAsianLineBreakRules?.cannotStartLine)
+        assertTrue(ordinary.hangingEastAsianPunctuation)
+        assertTrue(disabled.eastAsianCharacterWrapping)
+        assertFalse(disabled.hangingEastAsianPunctuation)
+    }
+
+    @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
