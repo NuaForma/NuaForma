@@ -6,7 +6,9 @@ import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBodyColumns
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfPageBreak
+import dev.nuaforma.pdf.PdfPageSequence
 import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -138,6 +140,24 @@ class WordSectionMetadataTest {
         parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { surrounded }.toByteArray()
         val sequences = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences
         assertEquals(listOf(null, expectedColumns, null), sequences.map { it.bodyColumns })
+
+        val edges = listOf("top", "left", "bottom", "right").joinToString("") {
+            """<w:$it w:val="single" w:sz="8" w:space="18" w:color="3692A6"/>"""
+        }
+        val borders = """<w:pgBorders w:offsetFrom="page">$edges</w:pgBorders>"""
+        val framed = content.replace("</w:sectPr>", "$borders</w:sectPr>")
+            .replaceFirst("</w:sectPr>", """<w:pgNumType w:start="31"/></w:sectPr>""")
+        fun withFrame(markup: String): PdfPageSequence {
+            parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { markup }.toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+        }
+        val decorated = withFrame(framed)
+        assertEquals(expectedColumns, decorated.bodyColumns)
+        assertEquals(31, decorated.numbering.start)
+        assertEquals(PdfColor(54, 146, 166), decorated.pageFrame?.border?.color)
+        assertThrows(NativeDocxReadException::class.java) {
+            withFrame(framed.replaceFirst(borders, borders.replace("3692A6", "000000")))
+        }
     }
 
     @Test

@@ -5604,14 +5604,29 @@ internal class NativeDocxReader(
             source.current = middleSource.one("cols") ?: middleSource
             activePart = "word/document.xml"
             val (first, middle, last) = group
-            val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "cols")
-            val grid = sources.first().first.one("docGrid")?.attributes
+            val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "cols", "pgBorders", "pgNumType",
+                "headerReference", "footerReference")
+            val initial = sources.first().first
+            val grid = initial.one("docGrid")?.attributes
+            val references = setOf("headerReference", "footerReference")
             check(sources.all { (section, _) ->
-                section.elements().all { it.name.localPart in allowed } && section.one("docGrid")?.attributes == grid
-            } && group.all { it.page == first.page && it.flow?.let { flow -> flow.header == null && flow.footer == null &&
-                    flow.firstPageBands == null && flow.evenPageBands == null } == true &&
-                it.pageFrame == null && it.numbering == PdfPageNumbering() && it.startingPageParity == null },
-                "Returning from continuous columns requires matching page geometry without page bands or numbering changes")
+                section.elements().all { it.name.localPart in allowed } && section.one("docGrid")?.attributes == grid &&
+                    section.elements().filter { it.name.localPart in references }.all { ref ->
+                        initial.elements().any { it.name == ref.name && it.attributes == ref.attributes }
+                    } && listOf("header", "footer").all { name ->
+                        initial.one("pgMar")?.value(name) == section.one("pgMar")?.value(name)
+                    }
+            } && group.all { it.page == first.page && it.pageFrame == first.pageFrame &&
+                it.flow?.let { flow -> flow.firstPageBands == null && flow.evenPageBands == null } == true } &&
+                first.pageFrame?.display in setOf(null, PdfPageFrameDisplay.ALL) &&
+                group.drop(1).all { it.numbering == PdfPageNumbering() && it.startingPageParity == null },
+                "Returning from continuous columns requires matching page geometry, borders, and inherited page bands")
+            val bands = listOfNotNull(first.flow?.header, first.flow?.footer)
+            check(bands.all { band -> band.blocks.all { block ->
+                block is PdfParagraph && block.runs.all { run ->
+                    run is PdfTextRun || run is PdfTab || run is PdfLineBreak || run is PdfPageNumber || run is PdfPageCount
+                }
+            } }, "Continuous columns require ordinary text or running page numbers in page bands")
             val columns = middle.bodyColumns?.takeIf { it.firstWidth != null }
                 ?: reject("Returning to full width is qualified for explicitly sized columns with one manual break")
             check(first.bodyColumns == null && last.bodyColumns == null &&
@@ -5629,7 +5644,8 @@ internal class NativeDocxReader(
                     .singleOrNull()?.advancesColumn == true,
                 "A continuous column region requires ordinary paragraphs and one manual column break")
             return PdfPageSequence(first.page, prefix + body + tail, first.flow, first.numbering)
-                .withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withStartingPageParity(first.startingPageParity)
                 .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size))
         }
 
