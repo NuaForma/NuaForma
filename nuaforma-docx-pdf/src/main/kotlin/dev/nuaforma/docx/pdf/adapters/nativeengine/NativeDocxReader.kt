@@ -2079,8 +2079,24 @@ internal class NativeDocxReader(
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
                         run.style.fontFeatures == PdfFontFeatures() }, "Document character grid requires ordinary horizontal body text")
-                printableRuns.filterIsInstance<PdfTextRun>().map { run ->
-                    run.copy(style = run.style.withCharacterSpacing(gridTracking / 4096f))
+                val tracking = gridTracking / 4096f
+                val textRuns = printableRuns.filterIsInstance<PdfTextRun>()
+                if (!formatting.balanceCharacterGrid) textRuns.map { run ->
+                    run.copy(style = run.style.withCharacterSpacing(tracking))
+                } else {
+                    check(textRuns.all { it.semantics == null && !it.style.underline && !it.style.strikethrough },
+                        "Word character grid width balancing requires undecorated text without inline objects")
+                    var remaining = 1000
+                    textRuns.flatMap { run ->
+                        val spans = if (run.text.isEmpty()) emptyList() else
+                            WordEastAsianFontSelection.segments(run.text, remaining, context, ::reject)
+                        remaining -= maxOf(1, spans.size)
+                        check(remaining >= 0, "Paragraph font-switch budget exceeded")
+                        if (spans.isEmpty()) listOf(run) else spans.map { span ->
+                            // Word keeps the full-width tracking and halves it for half-width glyphs.
+                            run.copy(text = span.text, style = run.style.withCharacterSpacing(if (span.eastAsian) tracking else tracking / 2f))
+                        }
+                    }
                 }
             }
             val justifiedDecimalRuler = label?.useParagraphTabStops == true && numberFormat == "decimal" &&

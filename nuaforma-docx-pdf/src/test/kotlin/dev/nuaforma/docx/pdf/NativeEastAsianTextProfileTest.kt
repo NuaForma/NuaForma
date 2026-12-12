@@ -193,6 +193,26 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `modern width balancing halves grid tracking only for half-width text`() {
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val options = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+            </w:compat>""".trimIndent()
+        val tracking = 3435f / 4096f
+        for (inCell in listOf(false, true)) {
+            val mixed = read("MS Gothic", "left", "甲 A 乙　B", settings = options, sectionProperties = grid, inCell = inCell)
+            val runs = mixed.runs.filterIsInstance<PdfTextRun>()
+            assertEquals(listOf("甲", " A ", "乙　", "B"), runs.map { it.text })
+            assertEquals(listOf(tracking, tracking / 2f, tracking, tracking / 2f), runs.map { it.style.characterSpacing })
+        }
+        val ordinary = read("MS Gothic", "left", "ASCII only", settings = options, sectionProperties = grid)
+        assertEquals(tracking / 2f, (ordinary.runs.single() as PdfTextRun).style.characterSpacing)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "left", "甲 A 乙", settings = options.replace("w:val=\"15\"", "w:val=\"14\""), sectionProperties = grid)
+        }
+    }
+
+    @Test
     fun `an unused East Asian default does not prevent an explicit supported run font`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""

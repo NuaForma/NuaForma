@@ -3,6 +3,7 @@ package dev.nuaforma.pdf.internal
 import dev.nuaforma.pdf.*
 
 internal const val enSpace = '\u2002'
+private const val ideographicSpace = '\u3000'
 
 internal data class TextMetrics(val width: Float, val ascent: Float, val descent: Float, val naturalAscent: Float = ascent,
     val naturalDescent: Float = descent, val lineGap: Float = 0f, val inkLeft: Float = 0f, val inkRight: Float = width)
@@ -56,8 +57,8 @@ internal data class PageLayout(
 
 internal object PageLayouter {
     private const val softHyphen = '\u00AD'
-    private val wordFragments = Regex(" +|$enSpace+|$softHyphen|[^ $enSpace$softHyphen]+")
-    private fun Char.isBreakSpace() = this == ' ' || this == enSpace
+    private val wordFragments = Regex(" +|$enSpace+|$ideographicSpace+|$softHyphen|[^ $enSpace$ideographicSpace$softHyphen]+")
+    private fun Char.isBreakSpace() = this == ' ' || this == enSpace || this == ideographicSpace
     private val simpleScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.COMMON)
     private val unshapedForbiddenTypes = setOf(Character.FORMAT.toInt(), Character.SURROGATE.toInt(), Character.UNASSIGNED.toInt(), Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
 
@@ -1606,7 +1607,8 @@ internal object PageLayouter {
         text.codePoints().forEach { point ->
             val script = Character.UnicodeScript.of(point)
             val category = Character.getType(point)
-            val unsupportedWhitespace = point != 32 && point != enSpace.code && Character.isWhitespace(point)
+            val eastAsianSpace = horizontalEastAsian && point == ideographicSpace.code
+            val unsupportedWhitespace = point != 32 && point != enSpace.code && !eastAsianSpace && Character.isWhitespace(point)
             if (unsupportedWhitespace && category == Character.SPACE_SEPARATOR.toInt()) {
                 val code = point.toString(16).uppercase().padStart(4, '0')
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Unsupported Unicode space U+$code (${Character.getName(point)})")

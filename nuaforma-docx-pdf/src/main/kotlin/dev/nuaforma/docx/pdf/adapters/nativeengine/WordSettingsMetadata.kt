@@ -15,7 +15,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
         val splitPageBreakAndParagraphMark: Boolean = false, val ignoreTextBoxVerticalAlignment: Boolean = false,
         val ansiKerningPairs: Boolean = false, val doNotHyphenateCapitals: Boolean = false,
-        val eastAsianLineBreaks: EastAsianLineBreaks? = null)
+        val eastAsianLineBreaks: EastAsianLineBreaks? = null, val balanceCharacterGrid: Boolean = false)
 
     data class EastAsianLineBreaks(val language: String, val rules: PdfEastAsianLineBreakRules, val source: XmlElement)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -179,6 +179,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             it.name.namespaceURI == word && it.name.localPart == "compatSetting" &&
                 it.attribute(word, "name") == "compatibilityMode" && it.attribute(word, "uri") == "http://schemas.microsoft.com/office/word"
         }?.attribute(word, "val")
+        val characterGridSpacings by lazy {
+            parts["word/document.xml"]?.descendants()?.filter { section ->
+                context.checkActive()
+                section.name.namespaceURI == word && section.name.localPart == "sectPr"
+            }?.map { section ->
+                wordChild(section, "docGrid")?.takeIf { it.attribute(word, "type") == "linesAndChars" }
+                    ?.attribute(word, "charSpace")?.toIntOrNull()
+            }?.toList().orEmpty()
+        }
         val modernEastAsianCompatibility = compatibilityMode in setOf("14", "15")
         val automaticHyphenation = settings.elements().any {
             it.name.namespaceURI == word && it.name.localPart == "autoHyphenation" &&
@@ -434,7 +443,9 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     settings.children.remove(child)
                 }
                 "compat" -> {
-                    val resolved = compatibility(child, ::inactiveLegacyProperty) { failure(part, it) }
+                    val resolved = compatibility(child, ::inactiveLegacyProperty, { characterGridSpacings }, compatibilityMode == "15") {
+                        failure(part, it)
+                    }
                     formatting = resolved.copy(automaticHyphenation = formatting.automaticHyphenation,
                         doNotHyphenateCapitals = formatting.doNotHyphenateCapitals)
                 }
@@ -563,7 +574,8 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     }
 
     private fun compatibility(root: XmlElement, inactiveLegacyProperty: (String) -> Boolean,
-                              failure: (XmlElement) -> NativeDocxReadException): Formatting {
+        characterGridSpacings: () -> List<Int?>, modernWidthBalance: Boolean,
+        failure: (XmlElement) -> NativeDocxReadException): Formatting {
         val names = mutableSetOf<String>()
         val allowTrackBottomHyphenation = "allowHyphenationAtTrackBottom"
         val word2013TrackBottomHyphenation = "useWord2013TrackBottomHyphenation"
@@ -585,6 +597,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         var splitPageBreakAndParagraphMark = false
         var ignoreTextBoxVerticalAlignment = false
         var ansiKerningPairs = false
+        var balanceCharacterGrid = false
         for (setting in root.elements()) {
             context.checkActive()
 
@@ -614,7 +627,19 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 toggle(setting, word, ::reject)
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
-            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "spaceForUL", "doNotLeaveBackslashAlone",
+            } else if (setting.name.localPart == "balanceSingleByteDoubleByteWidth") {
+                val name = setting.name.localPart
+                if (!names.add(name)) reject()
+                toggle(setting, word, ::reject)
+                if (boolean(setting.attribute(word, "val"), ::reject)) {
+                    val spacings = characterGridSpacings()
+                    if (spacings.any { it != null && it != 0 }) {
+                        if (!modernWidthBalance || spacings.any { it == null || it !in 1..8192 }) reject()
+                        balanceCharacterGrid = true
+                    } else if (!inactiveLegacyProperty(name)) reject()
+                }
+                root.children.remove(setting)
+            } else if (setting.name.localPart in setOf("spaceForUL", "doNotLeaveBackslashAlone",
                     "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
                     "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth",
                     "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable", "cachedColBalance")) {
@@ -651,7 +676,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             lineGridInTables = lineGridInTables, justifySoftLineBreaks = justifySoftLineBreaks,
             ignoreNumberingIndentTab = ignoreNumberingIndentTab, preserveSameStyleSpacingInTables = preserveSameStyleSpacingInTables,
             splitPageBreakAndParagraphMark = splitPageBreakAndParagraphMark, ignoreTextBoxVerticalAlignment = ignoreTextBoxVerticalAlignment,
-            ansiKerningPairs = ansiKerningPairs)
+            ansiKerningPairs = ansiKerningPairs, balanceCharacterGrid = balanceCharacterGrid)
     }
 
     private fun namedCompatibility(setting: XmlElement, names: MutableSet<String>, reject: () -> Nothing) {

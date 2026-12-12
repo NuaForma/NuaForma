@@ -154,6 +154,27 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `ideographic spaces keep their advance in qualified East Asian text`() {
+        val ordinary = paragraph(PdfTextRun("A\u3000B", style))
+        val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }
+        assertEquals("Unsupported Unicode space U+3000 (IDEOGRAPHIC SPACE)", unsupported.message)
+
+        val value = "東\u3000京"
+        val eastAsian = paragraph(PdfTextRun("東\u3000", style), PdfTextRun("京", style.copy(color = PdfColor(10, 20, 30))))
+            .withEastAsianCharacterWrapping(true)
+        val painted = layout(eastAsian).elements.filterIsInstance<PositionedText>()
+        assertEquals(value, painted.joinToString("") { it.text })
+        assertEquals(30f, PageLayouter.unwrappedTextWidth(eastAsian, measure), .01f)
+        assertEquals(20f, painted.last().x - painted.first().x, .01f)
+
+        val narrow = eastAsian.copy(format = PdfParagraphFormat(rightIndent = 160f, exactLineHeight = 10f))
+        val wrapped = layout(narrow).elements.filterIsInstance<PositionedText>()
+        assertEquals(listOf("東", "京"), wrapped.map { it.text })
+        assertEquals(wrapped.first().x, wrapped.last().x)
+        assertTrue(wrapped.last().baseline > wrapped.first().baseline)
+    }
+
+    @Test
     fun `custom line start and end rules preserve complete marked groups across styled runs`() {
         val paragraph = paragraph(PdfTextRun("東京都", style), PdfTextRun("（日本語）", style.copy(color = PdfColor(10, 20, 30))),
             format = PdfParagraphFormat(rightIndent = 140f, exactLineHeight = 10f))
