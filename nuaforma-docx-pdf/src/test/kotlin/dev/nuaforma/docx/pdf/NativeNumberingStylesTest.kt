@@ -71,8 +71,8 @@ class NativeNumberingStylesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"])
-    fun `list markers take their size and face from the paragraph mark unless the level sets them`(format: String) {
+    @ValueSource(strings = ["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter", "bullet"])
+    fun `numbered markers and saved Symbol bullets use the appropriate paragraph mark font`(format: String) {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
         val document = parts.getValue("word/document.xml").decodeToString()
@@ -84,6 +84,7 @@ class NativeNumberingStylesTest {
             </w:style></w:styles>
         """.trimIndent())
         val mark = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b w:val="0"/><w:sz w:val="22"/></w:rPr>"""
+        val markerText = if (format == "bullet") "&#xF0B7;" else "%1."
         val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
         fun marker(direct: String, level: String) = run {
             val item = """<w:p><w:pPr><w:pStyle w:val="MarkerTitle"/>
@@ -94,7 +95,7 @@ class NativeNumberingStylesTest {
             }
             val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
               <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="$format"/>
-              <w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>
+              <w:lvlText w:val="$markerText"/><w:lvlJc w:val="left"/>
               <w:pPr><w:ind w:left="567" w:hanging="567"/></w:pPr>$level</w:lvl></w:abstractNum>
               <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
               </w:numbering>""".trimIndent()
@@ -104,6 +105,21 @@ class NativeNumberingStylesTest {
                 family.lowercase() + if (bold) "-bold" else "-regular"
             }.read(source)
             requireNotNull(model.blocks.filterIsInstance<PdfParagraph>().single().listLabel).style
+        }
+
+        if (format == "bullet") {
+            val symbolMark = mark.replace("Arial", "Symbol")
+            val fontProperties = listOf("", """<w:rPr><w:rFonts w:hint="default"/></w:rPr>""",
+                """<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr>""")
+            for (properties in fontProperties) {
+                val bullet = marker(symbolMark, properties)
+                assertEquals(11f, bullet.size)
+                assertEquals("symbol-regular", bullet.fontId)
+            }
+            assertEquals("calibri-bold", marker(mark, "").fontId)
+            val specified = marker(symbolMark, """<w:rPr><w:rFonts w:ascii="Verdana" w:hAnsi="Verdana"/></w:rPr>""")
+            assertEquals("verdana-bold", specified.fontId)
+            return
         }
 
         val direct = marker(mark, "")

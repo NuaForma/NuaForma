@@ -1566,10 +1566,18 @@ internal class NativeDocxReader(
                 val directMark = direct?.one("rPr")
                 val markFonts = directMark?.one("rFonts")
                 val markLatinFamily = markFonts?.value("ascii")
-                val alphabeticOrDecimalMarker = entry.level.one("numFmt")?.value("val") in
-                    setOf("decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter")
+                val numberFormat = entry.level.one("numFmt")?.value("val")
+                val alphabeticOrDecimalMarker = numberFormat in setOf("decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter")
+                val markerFonts = markerProperties?.one("rFonts")
+                val markerFontIsImplicit = markerFonts?.attributes.orEmpty().keys.all { it.namespaceURI == word && it.localPart == "hint" }
+                val markerUsesSymbol = markerFonts?.value("ascii").equals("Symbol", ignoreCase = true) &&
+                    markerFonts?.value("hAnsi").equals("Symbol", ignoreCase = true) &&
+                    markerFonts?.value("asciiTheme") == null && markerFonts?.value("hAnsiTheme") == null
+                // Word uses the paragraph mark's Symbol face and size when the level leaves them implicit.
+                val symbolFromParagraphMark = numberFormat == "bullet" && entry.value.text == "\uF0B7" &&
+                    markLatinFamily.equals("Symbol", ignoreCase = true) && (markerFontIsImplicit || markerUsesSymbol)
                 val markerUsesMarkFont = topLevelBody && geometry.direction == null &&
-                    alphabeticOrDecimalMarker && directMark != null &&
+                    (alphabeticOrDecimalMarker || symbolFromParagraphMark) && directMark != null &&
                     directMark.one("sz") != null && markFonts != null && !markLatinFamily.isNullOrBlank() &&
                     markLatinFamily == markFonts.value("hAnsi") &&
                     markFonts.value("asciiTheme") == null && markFonts.value("hAnsiTheme") == null &&
@@ -1616,7 +1624,7 @@ internal class NativeDocxReader(
                         it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
                     }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
-                    entry.level.one("numFmt")?.value("val") == "bullet" &&
+                    numberFormat == "bullet" &&
                     selected.family.equals("Symbol", ignoreCase = true) && selected.highAnsiFamily.equals("Symbol", ignoreCase = true) &&
                     geometry.direction == null && !selected.bold && !selected.italic
                 val resolvedMarkerStyle = textStyle(selected)
