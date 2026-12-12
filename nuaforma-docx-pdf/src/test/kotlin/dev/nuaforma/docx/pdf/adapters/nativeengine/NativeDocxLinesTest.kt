@@ -72,6 +72,19 @@ class NativeDocxLinesTest {
     }
 
     @Test
+    fun `a wrapped horizontal path with zero leading clearance uses the identical anchor coordinate`() {
+        val xml = customHorizontalLine()
+            .replace("<wp:wrapNone/>", "<wp:wrapTopAndBottom/>")
+            .replace("<wp:positionV relativeFrom=\"page\"><wp:posOffset>1270000",
+                "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>202644")
+        val drawing = ConversionXml(GenerationContext()).read(xml.toByteArray())
+        val line = reader.drawing(drawing, page, topLevelBody = true).single()
+        assertEquals(202644f / 12_700f, line.fromY)
+        assertEquals(line.fromY, line.toY)
+        assertEquals(line.fromY, line.paragraphWrap?.top)
+    }
+
+    @Test
     fun `closed or out of bounds custom paths are not interpreted as lines`() {
         val parser = ConversionXml(GenerationContext())
         assertFalse(reader.isLine(parser.read(customHorizontalLine(endpoint = 9200).toByteArray())))

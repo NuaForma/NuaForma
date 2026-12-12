@@ -817,19 +817,24 @@ internal class NativeDocxReader(
             val explicitBodyList = topLevelBody && !bodyCell && !fields &&
                 direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true
             val numberFormat = listEntry?.level?.one("numFmt")?.value("val")
-            val explicitBodyBullet = explicitBodyList && numberFormat == "bullet"
             val levelIndent = levelProperties?.one("ind")
             val directIndent = direct?.one("ind")
-            val savedLeft = (directIndent?.value("left") ?: levelIndent?.value("left"))?.toIntOrNull()
+            val directLeft = directIndent?.value("left")?.toIntOrNull()
+            val levelLeft = levelIndent?.value("left")?.toIntOrNull()
+            val savedLeft = directLeft ?: levelLeft
             val savedHanging = (directIndent?.value("hanging") ?: levelIndent?.value("hanging"))?.toIntOrNull()
             val savedTab = direct?.one("tabs")?.elements()?.singleOrNull()
-            val explicitBodyDecimal = explicitBodyList && numberFormat == "decimal" &&
-                listEntry?.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
-                levelProperties?.one("tabs") == null && direct?.one("jc")?.value("val") == "left" &&
-                savedLeft != null && savedLeft > 0 && savedHanging != null && savedHanging > 0 &&
-                savedTab?.name == QName(word, "tab") && savedTab.value("val") == "left" &&
-                savedTab.value("leader") in setOf(null, "none") &&
-                savedTab.value("pos")?.toIntOrNull()?.let { kotlin.math.abs(it.toLong() - savedLeft) <= 1 } == true
+            val savedTabPosition = savedTab?.takeIf {
+                it.name == QName(word, "tab") && it.value("val") == "left" && it.value("leader") in setOf(null, "none")
+            }?.value("pos")?.toIntOrNull()
+            // A saved stop at the hanging indent distinguishes this override from ordinary list defaults.
+            val savedTabDelta = if (savedLeft != null && savedLeft > 0 && savedHanging != null && savedHanging > 0 &&
+                savedTabPosition != null) savedTabPosition.toLong() - savedLeft else null
+            val explicitBodyBullet = explicitBodyList && numberFormat == "bullet" &&
+                (directLeft == null || directLeft != levelLeft) && savedTabDelta in setOf(-1L, 0L, 1L)
+            val explicitBodyDecimal = explicitBodyList && numberFormat == "decimal" && savedTabDelta == 1L &&
+                listEntry.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
+                levelProperties?.one("tabs") == null && direct.one("jc")?.value("val") == "left"
             val paragraphChain = listOfNotNull(defaultParagraph) + tableStyles.mapNotNull { it.one("pPr") } +
                 listOfNotNull(levelProperties) + styleChain.mapNotNull { it.one("pPr") } + listOfNotNull(direct)
             WordInlineCellFrame.validate(paragraphChain, direct, bodyCell) { origin, message ->

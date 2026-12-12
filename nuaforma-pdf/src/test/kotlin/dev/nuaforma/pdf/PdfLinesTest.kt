@@ -89,6 +89,12 @@ class PdfLinesTest {
         val spacedItems = FlowLayouter.layout(spaced, measurer).single().elements
         assertEquals(46f, spacedItems.filterIsInstance<PositionedStroke>().single().top, .001f)
         assertEquals(81.8f, spacedItems.filterIsInstance<PositionedText>().single { it.text == "After" }.baseline, .001f)
+        val laterStroke = mark.copy(fromY = 18f, toY = 18f, paragraphWrap = PdfLineWrap(18f, 20f))
+        val spacedOwner = owner(16f, 5f).copy(lines = listOf(laterStroke))
+        val later = PdfDocument(page, listOf(paragraph(null, "Before", after = 0f), spacedOwner, following), PdfFlow())
+        val laterItems = FlowLayouter.layout(later, measurer).single().elements
+        assertEquals(54f, laterItems.filterIsInstance<PositionedStroke>().single().top, .001f)
+        assertEquals(89.8f, laterItems.filterIsInstance<PositionedText>().single { it.text == "After" }.baseline, .001f)
         val visible = owner(16f).copy(runs = following.runs)
         assertThrows(PdfRenderException::class.java) {
             FlowLayouter.layout(PdfDocument(page, listOf(visible), PdfFlow()), measurer)

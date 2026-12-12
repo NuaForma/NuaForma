@@ -398,7 +398,8 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val customY = if (custom != null) -height / 2 else 0f
         val localY = customY * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
         val centerX = x.first + width / 2 - (localY * kotlin.math.sin(angle)).toFloat()
-        val centerY = y.first + height / 2 + (localY * kotlin.math.cos(angle)).toFloat()
+        // Keep a wrapped horizontal path on its exact saved coordinate, including a zero-clearance edge.
+        val centerY = if (wrapsBody) y.first else y.first + height / 2 + (localY * kotlin.math.cos(angle)).toFloat()
         val end = custom?.let { 2 * it.endFraction - 1 } ?: 1f
         val wrappingInterval = if (!wrapsBody) null else {
             focus(wrap)

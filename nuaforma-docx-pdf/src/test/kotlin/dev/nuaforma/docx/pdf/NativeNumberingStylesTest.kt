@@ -127,6 +127,11 @@ class NativeNumberingStylesTest {
             assertEquals(28.35f, implicit.format.leftIndent, .001f)
             assertEquals(-18.05f, implicit.format.firstLineIndent, .001f)
             assertTrue(requireNotNull(implicit.listLabel).useParagraphTabStops)
+            val styleDefault = paragraph("""<w:ind w:hanging="361"/>$symbolMark""", "")
+            assertEquals(31.35f, styleDefault.format.leftIndent, .001f)
+            assertFalse(requireNotNull(styleDefault.listLabel).useParagraphTabStops)
+            val repeatedLevel = paragraph("""$tab<w:ind w:left="567" w:hanging="567"/>$symbolMark""", "")
+            assertFalse(requireNotNull(repeatedLevel.listLabel).useParagraphTabStops)
             val directIndent = paragraph("""<w:ind w:left="2161"/>$symbolMark""", "")
             assertEquals(108.05f, directIndent.format.leftIndent, .001f)
             return
@@ -157,6 +162,9 @@ class NativeNumberingStylesTest {
                 <w:ind w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
             assertEquals(31.35f, manual.format.leftIndent, .001f)
             assertFalse(requireNotNull(manual.listLabel).useParagraphTabStops)
+            val exact = paragraph("""<w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs>
+                <w:ind w:left="567" w:hanging="361"/><w:jc w:val="left"/>$mark""", "")
+            assertFalse(requireNotNull(exact.listLabel).useParagraphTabStops)
         }
     }
 

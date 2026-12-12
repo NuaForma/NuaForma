@@ -310,7 +310,7 @@ internal object FlowLayouter {
                         val wrap = requireNotNull(line.paragraphWrap)
                         val exclusion = (origin + wrap.top) to (origin + wrap.bottom)
                         // Word clears the blank mark below the stroke in its own column.
-                        val textTop = if (columnRegion == null && height <= wrap.top + .001f) origin else exclusion.second
+                        val textTop = if (columnRegion == null && before + height <= wrap.top + .001f) origin else exclusion.second
                         val requiredBottom = maxOf(textTop + height, exclusion.second)
                         if (requiredBottom > bottom + .001f)
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped line and its anchor need to fit on one page; " +
