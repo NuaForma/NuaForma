@@ -142,6 +142,38 @@ class PdfImagePaddingTest {
     }
 
     @Test
+    fun `a clipped picture and its text stay inside the owning unequal column`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val text = PdfTextRun("X", PdfTextStyle("regular", 10f))
+        val regular = PdfParagraph(listOf(text), format = PdfParagraphFormat(exactLineHeight = 16f))
+        val columnBreak = PdfPageBreak(text.style).withColumnAdvance()
+        val right = regular.copy(runs = listOf(columnBreak) + regular.runs)
+        val run = PdfImageRun(image()).withLineClipping(true).withBaselineShift(-6f)
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 65f)
+
+        fun render(image: PdfImageRun, format: PdfParagraphFormat): ByteArray {
+            val owner = PdfParagraph(listOf(image, text), format = format)
+            val sequence = PdfPageSequence(page, listOf(regular, right, owner), PdfFlow()).withBodyColumns(columns)
+            return PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())
+        }
+
+        val formats = listOf(PdfParagraphFormat(exactLineHeight = 20f),
+            PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(.9f)))
+        for (format in formats) {
+            Loader.loadPDF(render(run, format)).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val raster = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+                val painted = (0 until raster.height).filter { raster.getRGB(110, it) and 0xFFFFFF == 0xFF0000 }
+                assertTrue(painted.isNotEmpty())
+                assertTrue(painted.all { raster.getRGB(30, it) and 0xFFFFFF != 0xFF0000 })
+            }
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            render(run.withLineClipping(false), formats.first())
+        }.code)
+    }
+
+    @Test
     fun `automatic spacing keeps shifted image size and measures text leading around it`() {
         val run = PdfImageRun(image()).withLineClipping(true)
         val text = PdfTextRun("X", PdfTextStyle("regular", 10f))

@@ -64,11 +64,20 @@ internal object DocumentLayouter {
                 else emptySet()
                 val eligible = open.withIndex().all { (index, block) ->
                     when (block) {
-                        is PdfParagraph -> block.pageOffset == null &&
-                            (block.lines.isEmpty() || index >= columns.firstBlockIndex && block.lines.singleOrNull()?.paragraphWrap != null) &&
-                            block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
-                            (block.anchoredImages.isEmpty() ||
-                                index >= columns.firstBlockIndex && ImageFlow.fixedColumnPicture(block, columns) != null)
+                        is PdfParagraph -> {
+                            val withinColumns = index >= columns.firstBlockIndex
+                            val leadingImage = block.runs.firstOrNull() as? PdfImageRun
+                            val clippedColumnImage = withinColumns && columns.firstWidth != null && leadingImage?.clipToLine == true &&
+                                block.anchoredImages.isEmpty() && block.lines.isEmpty() && block.listLabel == null &&
+                                (block.format.exactLineHeight != null ||
+                                    leadingImage.baselineShift != 0f && block.format.automaticLineSpacing != null) &&
+                                block.runs.drop(1).all { it is PdfTextRun || it is PdfTab }
+                            block.pageOffset == null &&
+                                (block.lines.isEmpty() || withinColumns && block.lines.singleOrNull()?.paragraphWrap != null) &&
+                                block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT &&
+                                (clippedColumnImage || block.runs.none { it is PdfImageRun }) &&
+                                (block.anchoredImages.isEmpty() || withinColumns && ImageFlow.fixedColumnPicture(block, columns) != null)
+                        }
                         is PdfTextBox -> index >= columns.firstBlockIndex && block.anchorParagraphId in columnOwners &&
                             block.anchor == PdfBoxAnchor.PARAGRAPH && block.wrap == PdfBoxWrap.NONE &&
                             block.autoFit == null && block.drawingOrder != null
