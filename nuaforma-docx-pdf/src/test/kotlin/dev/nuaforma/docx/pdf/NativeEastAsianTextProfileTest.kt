@@ -90,11 +90,34 @@ class NativeEastAsianTextProfileTest {
         }
     }
 
+    @Test
+    fun `an unused East Asian default does not prevent an explicit supported run font`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
+        val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""
+        val text = "Ref01東京都（資料）End01"
+        val expected = read("Arial", "left", text, runProperties = fonts, paragraphProperties = exactLine)
+        val actual = read("Arial", "left", text, runProperties = fonts, paragraphProperties = exactLine,
+            defaultEastAsian = "Candara")
+        assertEquals(expected.runs, actual.runs)
+        val active = assertThrows(NativeDocxReadException::class.java) {
+            read("Arial", "left", text, paragraphProperties = exactLine, defaultEastAsian = "Candara")
+        }
+        assertTrue(active.message.orEmpty().contains("used by visible text"))
+        val activeSpacing = assertThrows(NativeDocxReadException::class.java) {
+            read("Arial", "left", text, runProperties = fonts, paragraphProperties = exactLine, defaultEastAsian = "SimSun")
+        }
+        assertTrue(activeSpacing.message.orEmpty().contains("Automatic spacing"))
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
-        settings: String = "", runProperties: String = "", paragraphProperties: String = ""): PdfParagraph {
+        settings: String = "", runProperties: String = "", paragraphProperties: String = "",
+        defaultEastAsian: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
-        parts[styles] = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).toByteArray()
+        val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
+        parts[styles] = (defaultEastAsian?.let {
+            storedFont.replaceFirst("""w:hAnsi="$family"/>""", """w:hAnsi="$family" w:eastAsia="$it"/>""")
+        } ?: storedFont).toByteArray()
         val document = "word/document.xml"
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()

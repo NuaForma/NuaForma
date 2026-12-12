@@ -645,6 +645,11 @@ internal class NativeDocxReader(
         defaults?.one("pPrDefault")?.let { children(it, setOf("pPr")) }
         val defaultRun = defaults?.one("rPrDefault")?.one("rPr")
         val defaultParagraph = defaults?.one("pPrDefault")?.one("pPr")
+        val defaultEastAsianSpacing = defaultRun?.one("rFonts")?.takeIf { fonts ->
+            val alternate = fonts.value("eastAsia")
+            alternate != null && !alternate.equals(fonts.value("ascii"), ignoreCase = true) &&
+                !alternate.equals("Candara", ignoreCase = true)
+        }
         // A saved theme supplies colors and named fonts, but is not a default font declaration.
         val implicitFontFamily = when {
             minimalPackage -> "Aptos"
@@ -998,6 +1003,8 @@ internal class NativeDocxReader(
                     if (segment.highAnsi) textStyle(face.copy(family = face.highAnsiFamily)) else run.style
 
                 val visible = if (eastAsianFamily != null) {
+                    check(eastAsianFamily in setOf("MS Gothic", "SimSun"),
+                        "A separate East Asian face used by visible text is outside this profile")
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
                         geometry.textAlignment == null && lineGrid == null && !face.bold && !face.italic &&
                         face.family.equals("Arial", ignoreCase = true) && run.style.size in 8f..14f
@@ -1916,6 +1923,18 @@ internal class NativeDocxReader(
                     lineDrawings.isEmpty() && content.all { it is PdfTextRun || it is PdfLineBreak || it is PdfTab },
                     "Document line grid requires ordinary single-spaced body text")
                 twips(grid.value("linePitch"))
+            }
+            if (defaultEastAsianSpacing != null) {
+                val runs = content.filterIsInstance<PdfTextRun>()
+                val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
+                val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
+                    Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39
+                } }
+                if (hasEastAsianText && hasLatinText) {
+                    source.current = defaultEastAsianSpacing
+                    throw source.failure("Automatic spacing from the default East Asian font is not qualified for mixed text",
+                        "word/styles.xml")
+                }
             }
             val eastAsian = allowEastAsianText && alignment == PdfAlignment.LEFT && geometry.direction == null &&
                 (geometry.automatic?.multiple ?: 1f) == 1f && geometry.textAlignment == null &&
@@ -6536,8 +6555,7 @@ internal class NativeDocxReader(
                 check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
                     "Separate complex-script font faces are outside this proof")
                 val eastAsian = it.value("eastAsia")
-                check(eastAsian == null || eastAsian == family || eastAsian in setOf("MS Gothic", "SimSun"),
-                    "Separate East Asian font faces are outside this profile")
+                check(eastAsian == null || isValidScriptFont(eastAsian), "Invalid East Asian font family")
                 if (eastAsian != null) result = result.copy(eastAsianFamily = eastAsian.takeUnless { name -> name == family })
             }
             result = result.copy(family = family, highAnsiFamily = highAnsi)

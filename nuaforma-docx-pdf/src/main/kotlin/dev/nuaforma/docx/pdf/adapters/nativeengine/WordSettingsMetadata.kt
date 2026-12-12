@@ -177,6 +177,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
             it.name.namespaceURI == word && it.name.localPart == "compatSetting" &&
                 it.attribute(word, "name") == "compatibilityMode" && it.attribute(word, "uri") == "http://schemas.microsoft.com/office/word"
         }?.attribute(word, "val")
+        val modernEastAsianCompatibility = compatibilityMode in setOf("14", "15")
         val automaticHyphenation = settings.elements().any {
             it.name.namespaceURI == word && it.name.localPart == "autoHyphenation" &&
                 it.attribute(word, "val") !in setOf("0", "false", "off")
@@ -231,7 +232,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
 
         fun inactiveLegacyProperty(name: String): Boolean = when (name) {
             // Modern Word derives the layout engine from the actual script ranges.
-            "useFELayout" -> compatibilityMode in setOf("14", "15") || !complexText || containsWordNode(::hasArabicText) && !containsWordNode { node ->
+            "useFELayout" -> modernEastAsianCompatibility || !complexText || containsWordNode(::hasArabicText) && !containsWordNode { node ->
                 when (node.name.localPart) {
                     "sym", "noLineBreaksAfter", "noLineBreaksBefore" -> true
                     "t" -> node.children.filterIsInstance<XmlText>().any { hasFarEastLayoutRisk(it.text) }
@@ -254,7 +255,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     }
                 }
             }
-            "spaceForUL" -> !containsWordNode { node ->
+            "spaceForUL" -> modernEastAsianCompatibility || !containsWordNode { node ->
                 node.name.localPart in setOf("fldSimple", "fldChar", "instrText", "hyperlink") ||
                     node.name.localPart == "u" && node.attribute(word, "val") != "none"
             } || !containsWordNode { node ->

@@ -192,6 +192,17 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `modern compatibility modes accept the inactive underline descent switch`() {
+        val body = """<w:p><w:r><w:rPr><w:u w:val="double"/></w:rPr><w:t>中文（測試）</w:t></w:r></w:p>"""
+        for (mode in listOf("14", "15")) {
+            val settings = "<w:compat>${compat("compatibilityMode", mode)}<w:spaceForUL/></w:compat>"
+            assertEquals(listOf("compatSetting"), normalize(settings, body).elements().single().elements().map { it.name.localPart })
+        }
+        val old = "<w:compat>${compat("compatibilityMode", "12")}<w:spaceForUL/></w:compat>"
+        assertThrows(NativeDocxReadException::class.java) { normalize(old, body) }
+    }
+
+    @Test
     fun `alternate kinsoku rules are ignored only when inactive for the document text`() {
         val flag = "useAltKinsokuLineBreakRules"
         val western = """<w:p><w:r><w:rPr><w:lang w:val="en-GB"/></w:rPr><w:t>Text and punctuation, 30%.</w:t></w:r></w:p>"""
