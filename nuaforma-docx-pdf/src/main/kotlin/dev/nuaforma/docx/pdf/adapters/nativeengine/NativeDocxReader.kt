@@ -4341,7 +4341,7 @@ internal class NativeDocxReader(
                     val savedMarginGrid = edgeAlignment == null || edgeAlignment == PdfTableAlignment.LEFT && sequentialMarginTables
                     floatingCompleteColorGrid = uniformEdgeWidth && flatBodyEdges && modernTableAlignment &&
                         floatingOffset != null && horizontalAnchor == "margin" && alignment == PdfTableAlignment.LEFT &&
-                        (!regions.active || centeredFloatingGrid != null) && headerCount == 0 && cellMargins != null &&
+                        (!regions.active || centeredFloatingGrid != null || exactPhysicalGrid) && headerCount == 0 && cellMargins != null &&
                         tableWidth?.value("type") == "dxa" && kotlin.math.abs(twips(tableWidth.value("w")) - widths.sum()) <= .01f &&
                         position.value("tblpX") == null && savedMarginGrid &&
                         regions.indentation()?.value("w") in setOf(null, "0") &&
@@ -4644,9 +4644,9 @@ internal class NativeDocxReader(
                 }
                 val fixedOverflow = when {
                     centeredOverhang > 0f -> centeredOverhang
-                    leftAnchorOverhang -> -spareWidth
+                    leftAnchorOverhang -> -spareWidth + if (floatingCompleteColorGrid) halfBorder else 0f
                     edgeOffset != null && floatingCompleteColorGrid ->
-                        maxOf(legacyAnchorOverflow, edgeOffset + widths.sum() - contentWidth)
+                        maxOf(legacyAnchorOverflow, edgeOffset + widths.sum() + halfBorder - contentWidth)
                     edgeOffset != null -> legacyAnchorOverflow
                     depth == 0 && fixedWidthGeometry && (!fields || fixedPageBandWidth) ->
                         (fixedOffset + (floatingMarginOffset ?: 0f) + widths.sum() - contentWidth).coerceAtLeast(0f)
@@ -4734,7 +4734,7 @@ internal class NativeDocxReader(
                             else result.withTextRelativeTopOffset(floatingOffset,
                                 centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
                                 .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null || leftAnchorOverhang ||
-                                    floatingCompleteColorGrid && !centeredFloating && positionedIndent <= .001f &&
+                                    floatingCompleteColorGrid && !centeredFloating && positionedIndent <= halfBorder + .001f &&
                                     savedWidth >= contentWidth - 1f)
                                 .withSideAnchorClearance(sideClearance)
                         }

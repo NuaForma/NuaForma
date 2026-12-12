@@ -117,14 +117,19 @@ class PdfBorderFragmentationTest {
             PdfTableCell(listOf(paragraph(marker)),
                 borders = PdfCellBorders(edge.takeIf { top }, gray, edge.takeIf { bottom }, gray))
 
-        for (closed in listOf(false, true)) {
+        val fallback = PdfBorder(.5f, PdfColor(0, 0, 0))
+        for ((closed, outline) in listOf(false to null, true to null, false to fallback, true to fallback)) {
             val rows = (1..4).map { row ->
                 val top = closed || row == 1
                 val bottom = closed || row == 4
                 PdfTableRow(listOf(cell("Left$row", green, top, bottom), cell("Right$row", teal, top, bottom)),
                     minimumHeight = 46f)
             }
-            val table = PdfTable(listOf(85f, 85f), rows, border = null)
+            val table = if (outline == null) PdfTable(listOf(85f, 85f), rows, border = null)
+            else PdfTable(listOf(100f, 100f), rows, border = outline, leftIndent = outline.width / 2f)
+                .withRightOverflow(outline.width / 2f)
+                .withTextRelativeTopOffset(4.1f)
+                .withFullWidthAnchorWrap(true)
             val page = PdfPage(240f, 200f, PdfMargins(20f, 20f, 20f, 20f))
             val blocks = (1..5).map { paragraph("Before$it") } + table
             Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, PdfFlow()), FoundationLetter.fonts())).use { pdf ->

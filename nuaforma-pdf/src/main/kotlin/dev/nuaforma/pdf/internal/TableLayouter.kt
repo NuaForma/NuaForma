@@ -609,7 +609,7 @@ internal object TableLayouter {
         val above = layout.rowCells(row - 1)
         val below = layout.rowCells(row)
         // A page break can separate equal or one-sided strokes without mixing colors across columns.
-        if (!repeatedHeader && table.border == null && above.size == below.size && above.zip(below).all { (upper, lower) ->
+        if (!repeatedHeader && above.size == below.size && above.zip(below).all { (upper, lower) ->
                 val upperEdges = upper.placement.cell.borders ?: return@all false
                 val lowerEdges = lower.placement.cell.borders ?: return@all false
                 val bottom = upperEdges.bottom

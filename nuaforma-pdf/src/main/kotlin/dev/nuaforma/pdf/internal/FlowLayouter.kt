@@ -748,7 +748,11 @@ internal object FlowLayouter {
                     var initialAnchorOffset = 0f
                     if (offset != null) {
                         val height = measured.contentEnd + measured.closing
-                        val anchorLeftAllowance = if (block.pageRelativeTopOffset != null) .501f else .001f
+                        val anchorLeftAllowance = when {
+                            block.pageRelativeTopOffset != null -> .501f
+                            block.fullWidthAnchorWrap -> (measured.table.border?.width ?: 0f) / 2f + .001f
+                            else -> .001f
+                        }
                         val spansFullWidth = measured.table.leftIndent <= anchorLeftAllowance &&
                             measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
                         val previous = if (offset < 0f) document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph else null
