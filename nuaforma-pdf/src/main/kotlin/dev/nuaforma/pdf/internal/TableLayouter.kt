@@ -3,7 +3,7 @@ package dev.nuaforma.pdf.internal
 import dev.nuaforma.pdf.*
 
 internal object TableLayouter {
-    data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>)
+    data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>, val leftAlignedTextRight: Float? = null)
     data class CellPicture(val anchor: PdfAnchoredImage, val paragraphTop: Float)
     private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
@@ -241,6 +241,9 @@ internal object TableLayouter {
             val pictures = mutableListOf<CellPicture>()
             val paths = mutableListOf<PositionedRectangle>()
             val blocks = placement.cell.printableBlocks
+            val checksWrappingText = !band && blocks.any { block ->
+                block is PdfParagraph && block.anchoredImages.any { it.anchorAtCellContentTop && it.wrap == PdfImageWrap.BOTH }
+            }
 
             fun addPaths(paragraph: PdfParagraph, anchorTop: Float) {
                 if (paragraph.cellPaths.isEmpty()) return
@@ -261,14 +264,17 @@ internal object TableLayouter {
                         if (block.format.keepWithNext && !canKeepParagraphs || block.format.pageBreakBefore)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         val shapeFree = (if (block.anchoredImages.isEmpty()) block.withCellRectangle(null) else {
-                            val bandPictures = band && depth == 0 && block.anchoredImages.all { it.cellRelative && it.wrap == PdfImageWrap.NONE }
+                            val bandPictures = band && depth == 0 && block.anchoredImages.all {
+                                it.cellRelative && it.wrap == PdfImageWrap.NONE && !it.anchorAtCellContentTop
+                            }
                             val leadingCell = blockIndex == 0 && placement.column == 0
                             val bodyPictures = bodyPage != null && depth == 0 &&
                                 placement.cell.rowSpan == 1 && source.repeatedHeaderRows == 0 && source.anchoredTopOffset == null &&
                                 block.anchoredImages.all { image ->
                                     image.cellRelative && image.link == null && image.wrapInsets == null &&
                                         image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND &&
-                                        (image.wrap == PdfImageWrap.NONE || leadingCell && image.top >= 0f && block.anchoredImages.size == 1)
+                                        (image.wrap == PdfImageWrap.NONE || (leadingCell || image.anchorAtCellContentTop) &&
+                                            image.top >= 0f && block.anchoredImages.size == 1)
                                 } &&
                                 block.cellRectangle == null && block.listLabel == null && block.contents == null && block.lines.isEmpty()
                             if (!bandPictures && !bodyPictures)
@@ -321,7 +327,17 @@ internal object TableLayouter {
                             rectangle = PositionedRectangle(shape.left, paragraphTop + shape.top, shape.width, shape.height, shape.fill, shape.border)
                         }
                         for ((index, line) in p.lines.withIndex()) {
-                            pieces += Piece(top, p.heights[index], line)
+                            val textRight = if (checksWrappingText && content.format.alignment == PdfAlignment.LEFT &&
+                                content.format.textDirection == null && content.borders == null && content.background == null &&
+                                line.all { it is PositionedText && !it.decoration && it.navigation == null &&
+                                    it.background == null && it.style.background == null && it.style.runBorder == null &&
+                                    !it.style.underline && !it.style.strikethrough }) {
+                                line.filterIsInstance<PositionedText>().maxOfOrNull { text ->
+                                    val ink = measurer.ink(text.text, text.style)
+                                    text.x + maxOf(ink.width, ink.inkRight)
+                                }
+                            } else null
+                            pieces += Piece(top, p.heights[index], line, textRight)
                             top += p.heights[index]
                         }
                         if (block.format.keepLines && p.lines.size > 1) {
@@ -771,7 +787,7 @@ internal object TableLayouter {
                              fragmentTop: Float, fragmentBottom: Float): PositionedImage {
         val anchor = picture.anchor
         val x = left + cell.margins.left + anchor.left
-        val y = picture.paragraphTop + anchor.top
+        val y = (if (anchor.anchorAtCellContentTop) 0f else picture.paragraphTop) + anchor.top
         val bottom = y + anchor.image.height
         val square = anchor.wrap == PdfImageWrap.BOTH
         // A left-overhanging square wrap snaps to Word's print margin. An unwrapped picture keeps its stored offset.
@@ -781,9 +797,11 @@ internal object TableLayouter {
         if (right > left + width + .001f || origin + y < fragmentTop - .001f || origin + lowerEdge > fragmentBottom + .001f)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Floating cell picture crosses a cell or row-fragment boundary")
         val wrapTop = y - anchor.distances.top
+        val clearLeft = imageLeft - anchor.distances.left - left - cell.margins.left
         if (square && cell.pieces.any { piece ->
                 piece.top < lowerEdge - .001f && piece.top + piece.height > wrapTop + .001f &&
-                    piece.elements.any { it !is PositionedText || it.text.isNotBlank() || it.decoration }
+                    piece.elements.any { it !is PositionedText || it.text.isNotBlank() || it.decoration } &&
+                    (!anchor.anchorAtCellContentTop || piece.leftAlignedTextRight?.let { it <= clearLeft + .001f } != true)
             }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A square-wrapped cell picture intersects printable cell lines")
         return clipAnchoredPicture(anchor, imageLeft, origin + y, page, foreground = true, pageY = false)
             ?: throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Floating cell picture has no area on the physical page")

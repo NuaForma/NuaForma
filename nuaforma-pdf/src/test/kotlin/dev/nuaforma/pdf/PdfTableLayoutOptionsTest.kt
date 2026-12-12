@@ -108,6 +108,34 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a square picture follows its cell content top and leaves text to its left intact`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)
+        val line = PdfParagraphFormat(exactLineHeight = 14f)
+        val first = PdfParagraph(listOf(PdfTextRun("First", style)), spaceAfter = 0f, format = line)
+        val second = PdfParagraph(listOf(PdfTextRun("Second", style)), spaceAfter = 0f, format = line)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        fun place(offset: Float, color: PdfColor? = null): List<PositionedElement> {
+            val anchor = PdfAnchoredImage.inTableCell(image, offset, 2f).copy(wrap = PdfImageWrap.BOTH)
+                .withAnchorAtCellContentTop(true)
+            assertTrue(anchor.copy().anchorAtCellContentTop)
+            val host = second.copy(anchoredImages = listOf(anchor))
+            val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(first.withBackground(color), host))))),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+            val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+            return mutableListOf<PositionedElement>().also { TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, it) }
+        }
+        val model = place(80f)
+        val picture = model.filterIsInstance<PositionedImage>().single()
+        assertEquals(47f, picture.top, .001f)
+        assertEquals(100f, picture.x, .001f)
+        assertEquals(listOf("First", "Second"), model.filterIsInstance<PositionedText>().map { it.text })
+        val collision = assertThrows(PdfRenderException::class.java) { place(20f) }
+        assertEquals("A square-wrapped cell picture intersects printable cell lines", collision.message)
+        assertThrows(PdfRenderException::class.java) { place(80f, PdfColor(200, 200, 200)) }
+    }
+
+    @Test
     fun `overwide leading spaces advance one line only for an undecorated left-aligned cell prefix`() {
         val measured = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
         val format = PdfParagraphFormat(exactLineHeight = 14f)

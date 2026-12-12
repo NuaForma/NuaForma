@@ -2200,6 +2200,8 @@ internal class NativeDocxReader(
 
             fun one(name: String) = anchor.elements().singleOrNull { it.name.namespaceURI == wp && it.name.localPart == name } ?: reject("Missing or duplicate image anchor property")
 
+            val cellContentOrigin = bodyCell && one("positionV").attribute("", "relativeFrom") == "page" &&
+                anchor.attribute("", "layoutInCell") in setOf("1", "true")
             val sourceOrder = WordDrawingOrder.read(anchor, allowRelocation = bodyCell) { origin, message ->
                 source.current = origin
                 reject(message)
@@ -2270,6 +2272,7 @@ internal class NativeDocxReader(
                 if (cellRelative) {
                     val expected = when {
                         horizontal -> "column"
+                        cellContentOrigin -> "page"
                         paragraphRelativeBandCell || bodyCell -> "paragraph"
                         else -> "page"
                     }
@@ -2468,13 +2471,16 @@ internal class NativeDocxReader(
                     check(policy in setOf(PdfImageWrap.NONE, PdfImageWrap.BOTH) && link == null &&
                         relativeSizes.isEmpty() && sourceOrder.layer == PdfDrawingLayer.FOREGROUND &&
                         anchor.attribute("", "layoutInCell") in setOf("1", "true") &&
-                        (policy == PdfImageWrap.NONE || vertical.first >= 0f),
+                        (policy == PdfImageWrap.NONE && !cellContentOrigin || vertical.first >= 0f) &&
+                        (!cellContentOrigin || wrap.name.localPart == "wrapSquare" && policy == PdfImageWrap.BOTH),
                         "Body cell pictures require fixed foreground offsets and rectangular or no wrapping")
                     val distance = PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
                         number(anchor.attribute("", "distR") ?: "0") / 12700,
                         number(anchor.attribute("", "distB") ?: "0") / 12700,
                         number(anchor.attribute("", "distL") ?: "0") / 12700)
-                    return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order).copy(wrap = policy, distances = distance)
+                    // Inside the cell Word measures this saved page offset from the aligned cell content.
+                    return PdfAnchoredImage.inTableCell(converted, horizontal, vertical.first, order)
+                        .copy(wrap = policy, distances = distance).withAnchorAtCellContentTop(cellContentOrigin)
                 }
                 check(pageBand && policy == PdfImageWrap.NONE && link == null && !tightContour,
                     "Only unwrapped inert cell-relative pictures are qualified in page bands")
@@ -2646,7 +2652,7 @@ internal class NativeDocxReader(
                         } else {
                             val image = requireNotNull(readAnchoredImage(drawing, partRelations, cellRelative = true))
                             source.current = drawing
-                            check(image.wrap == PdfImageWrap.NONE || allowWrappedPicture && drawings.size == 1,
+                            check(image.wrap == PdfImageWrap.NONE || (allowWrappedPicture || image.anchorAtCellContentTop) && drawings.size == 1,
                                 "Wrapped cell pictures require a single anchor in the first paragraph of the leading cell")
                             images += image
                         }
