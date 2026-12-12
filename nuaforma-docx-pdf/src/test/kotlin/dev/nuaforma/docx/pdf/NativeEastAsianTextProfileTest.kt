@@ -341,14 +341,17 @@ class NativeEastAsianTextProfileTest {
     @Test
     fun `a full-row span wraps Chinese text with its own face`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
-            <w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+            <w:sz w:val="22"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
         for ((mode, hideMark) in listOf(14 to false, 14 to true, 15 to false, 15 to true)) {
             val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
                 w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/></w:compat>"""
             val cell = read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility,
                 runProperties = fonts, inCell = true, cellColumns = 3, hideCellMark = hideMark)
             assertTrue(cell.eastAsianCharacterWrapping)
-            assertEquals("STXihei", (cell.runs.single() as PdfTextRun).style.fontId)
+            val style = (cell.runs.single() as PdfTextRun).style
+            assertEquals("STXihei", style.fontId)
+            assertEquals(if (mode == 14) .01f else 0f, style.characterSpacing)
+            assertEquals(if (mode == 14) "、。" else null, cell.eastAsianLineBreakRules?.cannotStartLine)
         }
     }
 

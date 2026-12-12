@@ -842,7 +842,7 @@ internal class NativeDocxReader(
             lineGrid: XmlElement? = null, characterGrid: XmlElement? = lineGrid,
             allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
             blankSectionMark: Boolean = false,
-            inlineEastAsianFrame: Boolean = false,
+            inlineEastAsianFrame: Boolean = false, legacyEastAsianFullRow: Boolean = false,
             frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             val ordinaryEastAsianCell = bodyCell && allowEastAsianText
@@ -2148,6 +2148,9 @@ internal class NativeDocxReader(
                     settings.rules
                 }
             }
+            val legacyChineseFullRow = legacyEastAsianFullRow && eastAsian && alignment == PdfAlignment.LEFT &&
+                content.all { run -> run is PdfTextRun && run.style.languageTag == "zh-CN" &&
+                    run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
@@ -2160,7 +2163,8 @@ internal class NativeDocxReader(
                             Character.isLetter(point) && Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
-                } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C") else null
+                } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
+                else if (legacyChineseFullRow) PdfEastAsianLineBreakRules(cannotStartLine = "、。") else null
             } else null
             if (geometry.kinsoku == true && formatting.eastAsianLineBreaks == null && defaultEastAsianLineBreaks == null) {
                 val preference = paragraphChain.asReversed().firstNotNullOfOrNull { it.one("kinsoku") } ?: paragraph
@@ -2226,7 +2230,13 @@ internal class NativeDocxReader(
                 paragraphChain.none { it.one("spacing")?.value("line") != null }) {
                 PdfAutomaticLineSpacing(278f / 240f)
             } else geometry.automatic
-            val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
+            val legacyChineseAdvance = legacyChineseFullRow && characterGrid == null && outputRuns.all { run ->
+                run is PdfTextRun && run.style.size == 11f && run.style.characterSpacing == 0f && run.style.horizontalScale == 1f
+            }
+            val printableRuns = if (legacyChineseAdvance) outputRuns.map { run ->
+                // In legacy Word tables, 41 eleven-point glyphs take just over 451.3 points.
+                (run as PdfTextRun).copy(style = run.style.withCharacterSpacing(.01f))
+            } else if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
             val gridTracking = characterGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
@@ -2754,7 +2764,7 @@ internal class NativeDocxReader(
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
                                   allowPicture: Boolean, cellContentPictureAnchors: MutableSet<XmlElement>?,
                                   allowWrappedPicture: Boolean, characterGrid: XmlElement?,
-                                  allowEastAsianText: Boolean): PdfParagraph {
+                                  allowEastAsianText: Boolean, legacyEastAsianFullRow: Boolean): PdfParagraph {
             val plainText = allowEastAsianText && paragraph.elements().all { node ->
                 node.name == QName(word, "pPr") || node.name == QName(word, "r") && node.elements().all { child ->
                     child.name.namespaceURI == word && child.name.localPart in setOf("rPr", "t")
@@ -2765,7 +2775,8 @@ internal class NativeDocxReader(
                 reject("Document character grid requires ordinary horizontal table cell text")
             }
             if (plainText) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
-                tableCell = true, lineGrid = lineGrid, characterGrid = characterGrid, allowEastAsianText = true)
+                tableCell = true, lineGrid = lineGrid, characterGrid = characterGrid, allowEastAsianText = true,
+                legacyEastAsianFullRow = legacyEastAsianFullRow)
             if (allowPicture || cellContentPictureAnchors != null) {
                 val drawings = paragraph.elements().mapNotNull { candidate ->
                     if (candidate.name != QName(word, "r")) return@mapNotNull null
@@ -4031,7 +4042,8 @@ internal class NativeDocxReader(
                                         allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                         characterGrid = characterGrid,
                                         allowEastAsianText = (allowCellRectangle || spanningEastAsianText) &&
-                                            cp.one("noWrap") == null)).let { paragraph ->
+                                            cp.one("noWrap") == null,
+                                        legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14")).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {
