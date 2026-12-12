@@ -155,6 +155,28 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a cell path paints in the foreground without advancing its paragraph`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val line = PdfParagraph(listOf(PdfTextRun("Cell", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val path = PdfFillPath(PdfPathPoint(0f, 0f), listOf(PdfFillPathSegment.LineTo(PdfPathPoint(12f, 4f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 8f))))
+        val order = PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 9)
+        val shape = PdfCellPath(25f, -3f, 12f, 8f, path, PdfColor(0, 0, 0), null, order)
+        val cell = PdfTableCell(listOf(line, line.withCellPaths(listOf(shape))))
+        val table = PdfTable(listOf(70f), listOf(PdfTableRow(listOf(cell))), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+        val painted = output.filterIsInstance<PositionedRectangle>().single { it.fillPath != null }
+
+        assertEquals(28f, layout.height)
+        assertEquals(45f to 56f, painted.x to painted.top)
+        assertEquals(path, painted.fillPath)
+        assertEquals(order, painted.drawingOrder)
+    }
+
+    @Test
     fun `a narrow omitted first slot retains its own border coordinates`() {
         val layout = narrowMixedBorderLayout()
         val target = mutableListOf<PositionedElement>()

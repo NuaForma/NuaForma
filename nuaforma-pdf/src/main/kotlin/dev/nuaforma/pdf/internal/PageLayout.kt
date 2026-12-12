@@ -40,7 +40,7 @@ internal data class RectangleClip(val left: Float, val top: Float, val right: Fl
 internal data class PositionedRectangle(val x: Float, val top: Float, val width: Float, val height: Float, val fill: PdfColor?, val border: PdfBorder?,
     val paragraph: PdfParagraph? = null, val first: Boolean = false, val following: PdfParagraph? = null,
     val pageOffset: PdfParagraphPageOffset? = null, val clip: RectangleClip? = null, val cornerRadius: Float = 0f,
-    val fillPath: PdfFillPath? = null) : PositionedElement
+    val fillPath: PdfFillPath? = null, val drawingOrder: PdfDrawingOrder? = null) : PositionedElement
 internal data class PositionedTableBorder(val x: Float, val top: Float, val length: Float, val horizontal: Boolean, val stroke: PdfEdgeStroke, val group: Any) : PositionedElement
 internal data class PositionedBox(val box: PdfTextBox, val x: Float, val top: Float, val elements: List<PositionedElement>, val pageY: Boolean = false,
     val contentHeight: Float = box.height, val headerBackdrop: Boolean = false, val textClipTop: Float? = null) : PositionedElement
@@ -96,6 +96,8 @@ internal object PageLayouter {
                     val paragraphStart = elements.size
                     if (block.cellRectangle != null) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
                         "Cell-relative rectangles require an ordinary body table")
+                    if (block.cellPaths.isNotEmpty()) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
+                        "Cell-relative paths require an ordinary body table")
                     if (block.anchoredImages.isNotEmpty()) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images require body pagination")
                     if (block.format.pageBreakBefore && elements.isNotEmpty()) overflow("Page break requires another layout area", 2f, 1f, "areas")
                     val format = block.format

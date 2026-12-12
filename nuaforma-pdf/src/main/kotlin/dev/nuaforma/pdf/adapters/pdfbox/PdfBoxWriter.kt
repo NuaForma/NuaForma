@@ -175,6 +175,7 @@ internal object PdfBoxWriter {
                         fun drawingOrder(element: PositionedElement): PdfDrawingOrder? = when (element) {
                             is PositionedBox -> element.box.drawingOrder
                             is PositionedImage -> element.drawingOrder
+                            is PositionedRectangle -> element.drawingOrder
                             else -> null
                         }
 

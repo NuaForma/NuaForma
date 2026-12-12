@@ -31,6 +31,7 @@ class PdfDocument @JvmOverloads constructor(pageSequences: List<PdfPageSequence>
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfLineBreak } } <= 2_000) { "Line break control budget exceeded" }
         require(allParagraphs().sumOf { it.runs.count { run -> run is PdfPageBreak } } <= 2_000) { "Page break control budget exceeded" }
         require(allParagraphs().count { it.cellRectangle != null } <= 256) { "Table-cell rectangle budget exceeded" }
+        require(allParagraphs().sumOf { it.cellPaths.size } <= 256) { "Table-cell path budget exceeded" }
         require(this.referenceTargets.size <= 1_000 && this.referenceTargets.map { it.name }.distinct().size == this.referenceTargets.size) { "Duplicate or excessive reference targets" }
         require(this.referenceTargets.sumOf { it.runs.size } <= 10_000 && this.referenceTargets.sumOf { it.runs.filterIsInstance<PdfTextRun>().sumOf { run -> run.text.length.toLong() } } <= 100_000) { "Reference-range budget exceeded" }
         require(this.notes.size <= 500 && this.notes.map { it.id }.distinct().size == this.notes.size) { "Duplicate or excessive notes" }
@@ -866,7 +867,7 @@ class PdfParagraph private constructor(
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
         val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
-        val wrapOverwideLeadingSpaces: Boolean = false)
+        val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList())
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -882,6 +883,7 @@ class PdfParagraph private constructor(
     private val decoration = decoration.copy(
         lines = Collections.unmodifiableList(ArrayList(decoration.lines)),
         endDestinations = Collections.unmodifiableList(ArrayList(decoration.endDestinations)),
+        cellPaths = Collections.unmodifiableList(ArrayList(decoration.cellPaths)),
     )
 
     val borders: PdfParagraphBorders? = decoration.borders
@@ -944,6 +946,11 @@ class PdfParagraph private constructor(
     fun withCellRectangle(rectangle: PdfCellRectangle?): PdfParagraph =
         if (rectangle == cellRectangle) this else withDecoration(decoration.copy(cellRectangle = rectangle))
 
+    val cellPaths: List<PdfCellPath> get() = decoration.cellPaths
+
+    fun withCellPaths(paths: List<PdfCellPath>): PdfParagraph =
+        if (paths == cellPaths) this else withDecoration(decoration.copy(cellPaths = paths))
+
     /** Break an oversized unshaped word at grapheme boundaries after ordinary wrapping. */
     fun withLongWordBreaking(enabled: Boolean): PdfParagraph = withDecoration(decoration.copy(breakLongWords = enabled))
 
@@ -1002,7 +1009,8 @@ class PdfParagraph private constructor(
         require(pageOffset == null || format.leftIndent + pageOffset.x >= 0 && format.rightIndent - pageOffset.x >= 0 &&
             format.leftIndent + format.firstLineIndent + pageOffset.x >= 0) { "Alternating offset exceeds paragraph indentation" }
         require(this.lines.size <= 32) { "Paragraph line budget exceeded" }
-        require(contents == null || borders == null && this.lines.isEmpty() && background == null && cellRectangle == null) { "Contents markers cannot hide decorations" }
+        require(cellPaths.size <= 8 && (cellPaths.isEmpty() || cellRectangle == null)) { "Invalid table-cell path inventory" }
+        require(contents == null || borders == null && this.lines.isEmpty() && background == null && cellRectangle == null && cellPaths.isEmpty()) { "Contents markers cannot hide decorations" }
         require(this.anchoredImages.size <= 8) { "Anchored image budget exceeded" }
         require(this.runs.size in 1..1_000) { "A paragraph needs 1 to 1000 runs" }
         require(this.runs.count { it is PdfTab } <= 32) { "Paragraph tab budget exceeded" }

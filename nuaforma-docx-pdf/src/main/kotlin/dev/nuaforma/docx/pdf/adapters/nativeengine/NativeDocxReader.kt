@@ -2407,37 +2407,41 @@ internal class NativeDocxReader(
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
                                   allowPicture: Boolean, allowWrappedPicture: Boolean): PdfParagraph {
             if (allowPicture) {
-                val pictureRuns = paragraph.elements().filter { candidate ->
-                    candidate.name.namespaceURI == word && candidate.name.localPart == "r" &&
-                        candidate.one("rPr")?.elements()?.all {
-                            it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs")
-                        } != false &&
-                        candidate.elements().filterNot { it.name.namespaceURI == word && it.name.localPart == "rPr" }
-                            .singleOrNull()?.let { drawing ->
-                                drawing.name.namespaceURI == word && drawing.name.localPart == "drawing" &&
-                                    drawing.elements().singleOrNull()?.let { it.name.namespaceURI == wp && it.name.localPart == "anchor" } == true &&
-                                    drawing.descendants().any { it.name.namespaceURI == picture && it.name.localPart == "pic" }
-                            } == true
+                val drawings = paragraph.elements().mapNotNull { candidate ->
+                    if (candidate.name != QName(word, "r")) return@mapNotNull null
+                    val drawing = candidate.elements().filterNot { it.name == QName(word, "rPr") }.singleOrNull() ?: return@mapNotNull null
+                    val anchor = drawing.elements().singleOrNull()
+                    if (drawing.name != QName(word, "drawing") || anchor?.name != QName(wp, "anchor")) return@mapNotNull null
+                    val arrow = WordCellArrow.matches(drawing)
+                    val inactiveStyles = setOf("rFonts", "noProof", "sz", "szCs") + if (arrow) setOf("i", "lang") else emptySet()
+                    if (candidate.one("rPr")?.elements()?.all { it.name.namespaceURI == word && it.name.localPart in inactiveStyles } == false)
+                        return@mapNotNull null
+                    if (arrow || drawing.descendants().any { it.name == QName(picture, "pic") }) candidate to drawing else null
                 }
-                if (pictureRuns.isNotEmpty()) {
+                if (drawings.isNotEmpty()) {
                     source.current = paragraph
-                    check(pictureRuns.size <= 8, "Too many floating pictures in a table paragraph")
+                    check(drawings.size <= 8, "Too many floating drawings in a table paragraph")
                     val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
-                        it.children.addAll(paragraph.children.filterNot { child -> pictureRuns.any { it === child } })
+                        it.children.addAll(paragraph.children.filterNot { child -> drawings.any { it.first === child } })
                     }
                     numbering.alias(paragraph, plain)
                     neighbors[plain] = neighbors[paragraph] ?: (null to null)
                     val text = readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false,
                         tableCell = true, lineGrid = lineGrid)
-                    val anchors = pictureRuns.map { run ->
-                        val picture = run.elements().single { it.name.localPart == "drawing" }
-                        val anchor = requireNotNull(readAnchoredImage(picture, partRelations, cellRelative = true))
-                        source.current = picture
-                        check(anchor.wrap == PdfImageWrap.NONE || allowWrappedPicture && pictureRuns.size == 1,
-                            "Wrapped cell pictures require a single anchor in the first paragraph of the leading cell")
-                        anchor
+                    val images = mutableListOf<PdfAnchoredImage>()
+                    val paths = mutableListOf<PdfCellPath>()
+                    for ((_, drawing) in drawings) {
+                        if (WordCellArrow.matches(drawing)) {
+                            paths += WordCellArrow.read(drawing, theme, themeColors) { origin, message -> source.current = origin; reject(message) }
+                        } else {
+                            val image = requireNotNull(readAnchoredImage(drawing, partRelations, cellRelative = true))
+                            source.current = drawing
+                            check(image.wrap == PdfImageWrap.NONE || allowWrappedPicture && drawings.size == 1,
+                                "Wrapped cell pictures require a single anchor in the first paragraph of the leading cell")
+                            images += image
+                        }
                     }
-                    return text.copy(anchoredImages = anchors)
+                    return text.copy(anchoredImages = images).withCellPaths(paths)
                 }
             }
             val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }

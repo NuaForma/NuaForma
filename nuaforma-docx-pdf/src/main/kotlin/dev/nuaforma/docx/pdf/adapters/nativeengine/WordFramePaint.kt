@@ -272,9 +272,16 @@ internal object WordFramePaint {
 
     /** A solid direct line can override the theme color while keeping its saved width. */
     fun cellOutline(line: XmlElement, reference: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
-        reject: (XmlElement, String) -> Nothing): PdfBorder? {
+        reject: (XmlElement, String) -> Nothing): PdfBorder? = cellOutline(line, reference, theme, colors, false, reject)
+
+    fun cellArrowOutline(line: XmlElement, reference: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): PdfBorder? = cellOutline(line, reference, theme, colors, true, reject)
+
+    private fun cellOutline(line: XmlElement, reference: XmlElement?, theme: XmlElement?, colors: WordThemeColors,
+        allowRgbShade: Boolean, reject: (XmlElement, String) -> Nothing): PdfBorder? {
         fun qualifiedStroke(node: XmlElement, fail: (XmlElement, String) -> Nothing) =
-            strokePaint(node, fail, allowSystemColors = true)?.let { (width, color) -> PdfBorder(width, resolve(color, colors)) }
+            strokePaint(node, fail, allowSystemColors = true, allowRgbShade = allowRgbShade)
+                ?.let { (width, color) -> PdfBorder(width, resolve(color, colors)) }
         if (line.attribute("", "w") != null || reference == null || reference.attribute("", "idx") == "0")
             return qualifiedStroke(line, reject)
         val inherited = outline(reference, null, theme, colors, reject) ?: reject(line, "Missing inherited rectangle outline width")
@@ -324,7 +331,7 @@ internal object WordFramePaint {
     }
 
     private fun fillColor(parent: XmlElement, reject: (XmlElement, String) -> Nothing, allowAbsent: Boolean = false,
-        allowPlaceholder: Boolean = false, allowSystemColors: Boolean = false): XmlElement? {
+        allowPlaceholder: Boolean = false, allowSystemColors: Boolean = false, allowRgbShade: Boolean = false): XmlElement? {
         val fills = parent.elements().filter { it.name.namespaceURI == drawing && it.name.localPart in setOf("solidFill", "noFill") }
         if (fills.isEmpty() && allowAbsent) return null
         if (fills.size != 1) reject(fills.getOrNull(1) ?: parent, "Explicit single frame fill required")
@@ -352,9 +359,12 @@ internal object WordFramePaint {
             "schemeClr" -> if (!allowPlaceholder || value != "phClr" || color.elements().isNotEmpty()) validateScheme(color, value, reject)
             "srgbClr" -> {
                 if (!value.matches(Regex("[0-9A-Fa-f]{6}"))) reject(color, "Unsupported original frame RGB color")
-                for (transform in color.elements()) {
-                    if (transform.name.namespaceURI != drawing || transform.name.localPart != "alpha" || transform.attributes.size != 1 ||
-                        transform.attribute("", "val") != "100000" || transform.elements().isNotEmpty())
+                val transforms = color.elements()
+                for (transform in transforms) {
+                    val opaque = transform.name == QName(drawing, "alpha") && transform.attributes.size == 1 &&
+                        transform.attribute("", "val") == "100000" && transform.elements().isEmpty()
+                    val shade = allowRgbShade && transforms.size == 1 && shadeAmount(transform) != null
+                    if (!opaque && !shade)
                         reject(transform, "Frame color transformations or transparency are not qualified")
                 }
             }
@@ -389,13 +399,20 @@ internal object WordFramePaint {
                 val offset = transforms.getOrNull(1)?.attribute("", "val")?.toInt() ?: 0
                 theme.drawingColor(color, requireNotNull(WordThemeColors.drawingSlot(value)), modulation, offset)
             }
-            else -> PdfColor(value.take(2).toInt(16), value.substring(2, 4).toInt(16), value.takeLast(2).toInt(16))
+            else -> {
+                val rgb = PdfColor(value.take(2).toInt(16), value.substring(2, 4).toInt(16), value.takeLast(2).toInt(16))
+                color.elements().singleOrNull()?.let(::shadeAmount)?.let { shade(rgb, it) } ?: rgb
+            }
         }
     }
 
+    private fun shadeAmount(node: XmlElement): Double? = node.attribute("", "val")?.takeIf {
+        node.name == QName(drawing, "shade") && node.attributes.size == 1 && node.children.isEmpty() && it.matches(Regex("[0-9]{1,6}"))
+    }?.toIntOrNull()?.takeIf { it in 0..100_000 }?.div(100_000.0)
+
     private fun strokePaint(
         node: XmlElement, reject: (XmlElement, String) -> Nothing, stored: Boolean = false, allowPlaceholder: Boolean = false,
-        allowSystemColors: Boolean = false,
+        allowSystemColors: Boolean = false, allowRgbShade: Boolean = false,
     ): Pair<Float, XmlElement>? {
         if (node.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("w", "cap", "cmpd", "algn") } ||
             node.attribute("", "cap") !in setOf(null, "flat", "rnd", "sq") || node.attribute("", "cmpd") !in setOf(null, "sng") ||
@@ -405,7 +422,7 @@ internal object WordFramePaint {
         val width = raw?.toLongOrNull()
         if (raw != null && (!raw.matches(Regex("[0-9]{1,10}")) || width == null || width !in 0L..182_880_000L))
             reject(node, "Invalid original frame ln/@w")
-        val color = fillColor(node, reject, allowPlaceholder = allowPlaceholder, allowSystemColors = allowSystemColors) ?: return null
+        val color = fillColor(node, reject, allowPlaceholder = allowPlaceholder, allowSystemColors = allowSystemColors, allowRgbShade = allowRgbShade) ?: return null
         if (width == null || width !in 1270L..50_800L && !(stored && width == 0L))
             reject(node, "Frame ln/@w exceeds the qualified border bounds")
         return width / 12700f to color
