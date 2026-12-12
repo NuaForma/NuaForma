@@ -93,13 +93,19 @@ internal object ImageFlow {
         // A picture sharing a vertical label's anchor uses the same origin before paragraph spacing.
         fun beforeSpacing(image: PdfAnchoredImage) = fixedFrame?.anchor == PdfBoxAnchor.PARAGRAPH || image.anchorBeforeParagraphSpacing
 
-        fun required(leadingSpace: Float): Float = maxOf(minimumTextHeight, paragraphImages.maxOfOrNull { image ->
-            val top = image.top - if (beforeSpacing(image)) leadingSpace else 0f
-            // Text can satisfy the initial line requirement above a low picture.
-            val textFitsAbove = clearAbovePicture && top - image.distances.top >= minimumTextHeight - .001f
-            val textAfterImage = image.wrap == PdfImageWrap.TOP_BOTTOM && !textFitsAbove
-            top + image.image.height + image.distances.bottom + if (textAfterImage) minimumTextHeight else 0f
-        } ?: 0f)
+        fun required(paragraphTop: Float, leadingSpace: Float, pageHeight: Float): Float {
+            val imageSpace = paragraphImages.maxOfOrNull { image ->
+                val top = image.top - if (beforeSpacing(image)) leadingSpace else 0f
+                // A behind-text image without wrapping can paint into the bottom margin without moving its owner.
+                if (image.wrap == PdfImageWrap.NONE && image.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
+                    image.link == null && paragraphTop + top + image.image.height <= pageHeight + .001f) return@maxOfOrNull 0f
+                // Text can satisfy the initial line requirement above a low picture.
+                val textFitsAbove = clearAbovePicture && top - image.distances.top >= minimumTextHeight - .001f
+                val textAfterImage = image.wrap == PdfImageWrap.TOP_BOTTOM && !textFitsAbove
+                top + image.image.height + image.distances.bottom + if (textAfterImage) minimumTextHeight else 0f
+            }
+            return maxOf(minimumTextHeight, imageSpace ?: 0f)
+        }
         var frameOrigin = initialTop
         val fittedFrames = sideFrames.map { frame ->
             frame.takeIf { it.autoFit == PdfTextBoxAutoFit.HEIGHT }?.let { BoxLayouter.layout(it, page, page.margins.top, measurer) }
@@ -116,18 +122,19 @@ internal object ImageFlow {
         val initialBottom = page.height - page.margins.bottom
         if (pageGeometry == null) {
             val capacity = initialBottom - page.margins.top
-            if (required(0f) > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
+            if (required(page.margins.top, 0f, page.height) > capacity + .001f)
+                fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
             if (frameExtent > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         }
         var anchorGeometry = page
-        if (start + required(start - frameOrigin) > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
+        if (start + required(start, start - frameOrigin, page.height) > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
             anchorPage++
             anchorGeometry = geometry(anchorPage)
             start = anchorGeometry.margins.top
             frameOrigin = start
         }
         val bottom = anchorGeometry.height - anchorGeometry.margins.bottom
-        if (start + required(start - frameOrigin) > bottom + .001f)
+        if (start + required(start, start - frameOrigin, anchorGeometry.height) > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
         if (frameOrigin + frameExtent > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")

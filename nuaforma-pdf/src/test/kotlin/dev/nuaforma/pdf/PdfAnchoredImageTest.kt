@@ -78,6 +78,21 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `an unwrapped backdrop can paint into the bottom margin without moving body text`() {
+        val preceding = List(9) { paragraph("Preceding") }
+        val backdrop = PdfAnchoredImage(image(), 30f, 8f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 3))
+        val owner = paragraph("Owner", listOf(backdrop))
+        val elements = layout(preceding + owner).single().elements
+        assertEquals(154f, elements.filterIsInstance<PositionedImage>().single().top)
+        assertEquals(layout(preceding + paragraph("Owner")).single().elements.filterIsInstance<PositionedText>(),
+            elements.filterIsInstance<PositionedText>())
+        val foreground = backdrop.withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 3))
+        assertEquals(2, layout(preceding + paragraph("Owner", listOf(foreground))).size)
+        assertEquals(2, layout(preceding + paragraph("Owner", listOf(backdrop.copy(top = 16f)))).size)
+    }
+
+    @Test
     fun `a fixed picture in unequal columns and a wrapped line after them keep their physical anchors`() {
         val anchor = PdfAnchoredImage(image(), 28f, -5f, wrap = PdfImageWrap.NONE)
             .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 0))

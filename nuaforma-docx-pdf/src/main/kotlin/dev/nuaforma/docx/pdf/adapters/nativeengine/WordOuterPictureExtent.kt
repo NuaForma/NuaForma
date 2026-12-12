@@ -2,8 +2,8 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import kotlin.math.abs
 
-/** Word places small uniformly scaled cell pictures in the outer DrawingML extents. */
-internal object WordCellPictureExtent {
+/** Word uses the outer DrawingML extents for qualified pictures with a small uniform size discrepancy. */
+internal object WordOuterPictureExtent {
     fun isUniform(outerWidth: String?, outerHeight: String?, innerWidth: String?, innerHeight: String?): Boolean {
         val (outerX, outerY, innerX, innerY) = listOf(outerWidth, outerHeight, innerWidth, innerHeight).map {
             it?.toLongOrNull()?.takeIf { size -> size in 1..Int.MAX_VALUE.toLong() } ?: return false

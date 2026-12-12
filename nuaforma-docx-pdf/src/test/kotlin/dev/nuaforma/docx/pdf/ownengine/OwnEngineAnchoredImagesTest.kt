@@ -196,6 +196,39 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a centered behind-text picture uses its outer extent when Word saved small uniform scaling`() {
+        fun image(widthAdjustment: Long, heightAdjustment: Long, behindText: Boolean = true): PdfAnchoredImage {
+            val drawing = rewrite("both-sides") { xml ->
+                val centered = xml.replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>""")
+                    .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                        """<wp:positionV relativeFrom="paragraph"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
+                    .replace(Regex("<wp:wrapSquare[^>]*/>"), "<wp:wrapNone/>")
+                    .replace("behindDoc=\"0\"", "behindDoc=\"${if (behindText) 1 else 0}\"")
+                val innerSize = Regex("<a:ext cx=\"(\\d+)\" cy=\"(\\d+)\"\\s*/>")
+                check(innerSize.containsMatchIn(centered))
+                centered.replace(innerSize) { dimensions ->
+                    val (width, height) = dimensions.destructured
+                    """<a:ext cx="${width.toLong() + widthAdjustment}" cy="${height.toLong() + heightAdjustment}"/>"""
+                }
+            }
+            return OwnEngineDocxReader().read(drawing).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        }
+
+        val baseline = image(0, 0)
+        val slightlyLarger = image((baseline.image.width * 12.7).toLong(), (baseline.image.height * 12.7).toLong())
+        assertEquals(PdfDrawingLayer.BACKGROUND, slightlyLarger.drawingOrder?.layer)
+        assertEquals(baseline.left, slightlyLarger.left)
+        assertEquals(baseline.top, slightlyLarger.top)
+        assertEquals(baseline.image.width, slightlyLarger.image.width)
+        assertEquals(baseline.image.height, slightlyLarger.image.height)
+        assertThrows(IllegalArgumentException::class.java) { image(4000, 0) }
+        assertThrows(IllegalArgumentException::class.java) {
+            image((baseline.image.width * 12.7).toLong(), (baseline.image.height * 12.7).toLong(), behindText = false)
+        }
+    }
+
+    @Test
     fun `a first tight picture paints above the margin but only wraps text in the body`() {
         fun sourceWith(topOffset: Int, contourBottom: Int = 21_600, shaped: Boolean = false): ByteArray = rewrite("both-sides") { xml ->
             val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value

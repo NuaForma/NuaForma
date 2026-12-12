@@ -2513,7 +2513,14 @@ internal class NativeDocxReader(
             val container = XmlElement(node.name).also { it.children += inline }
             val fitStoredPicture = !pageBand && policy == PdfImageWrap.NONE && relativeSizes.isEmpty() && link == null &&
                 one("positionH").elements().singleOrNull()?.name?.localPart == "posOffset"
-            val converted = image(container, partRelations, parts, themeColors, uniformCellPictureExtent = cellRelative,
+            val centeredBackdrop = !pageBand && !cellRelative && policy == PdfImageWrap.NONE &&
+                sourceOrder.layer == PdfDrawingLayer.BACKGROUND && relativeSizes.isEmpty() && link == null &&
+                vertical.second == PdfBoxAnchor.PARAGRAPH && one("positionH").attribute("", "relativeFrom") == "margin" &&
+                one("positionH").elements().singleOrNull()?.let { alignment ->
+                    alignment.name == QName(wp, "align") &&
+                        alignment.children.filterIsInstance<XmlText>().joinToString("") { it.text } == "center"
+                } == true
+            val converted = image(container, partRelations, parts, themeColors, useUniformOuterExtent = cellRelative || centeredBackdrop,
                 renderedSize = renderedSize, containTransform = fitStoredPicture).image
             if (cellRelative) {
                 source.current = anchor
@@ -7071,7 +7078,7 @@ internal class NativeDocxReader(
     private data class ResolvedPicture(val image: PdfImage, val blankRight: Float, val blankBottom: Float)
 
     private fun image(node: XmlElement, relations: Map<String, String>, parts: Map<String, ByteArray>, theme: WordThemeColors,
-                      uniformCellPictureExtent: Boolean = false, renderedSize: Pair<Float, Float>? = null,
+                      useUniformOuterExtent: Boolean = false, renderedSize: Pair<Float, Float>? = null,
                       containTransform: Boolean = false): ResolvedPicture {
         source.current = node
 
@@ -7159,7 +7166,7 @@ internal class NativeDocxReader(
         val fit = if (!sameExtent && containTransform && target.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in setOf("png", "jpg", "jpeg", "emf", "wmf"))
             WordPictureTransform.fit(expectedWidth, expectedHeight, innerWidth, innerHeight) else null
         at(transformedExtent, sameExtent || fit != null ||
-            uniformCellPictureExtent && WordCellPictureExtent.isUniform(expectedWidth, expectedHeight, innerWidth, innerHeight),
+            useUniformOuterExtent && WordOuterPictureExtent.isUniform(expectedWidth, expectedHeight, innerWidth, innerHeight),
             "Nonmatching picture transforms are unsupported")
         val shape = inline.descendants().singleOrNull { it.name.localPart == "prstGeom" } ?: reject("Missing image geometry")
         at(shape, shape.attribute("", "prst") == "rect", "Unsupported image geometry: prstGeom/@prst")
