@@ -1021,6 +1021,7 @@ internal class NativeDocxReader(
             var onlyRegularTwelvePointTimes = true
             var onlyExpandedArial = true
             var qualifiedEastAsianFontSelection = false
+            var qualifiedSimSunCell = false
             var qualifiedFrameQuotes = false
             var officeChineseFontSelection = false
             var extendedSimSunLineSpacing = false
@@ -1099,6 +1100,7 @@ internal class NativeDocxReader(
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
+                    qualifiedSimSunCell = qualifiedSimSunCell || ordinaryEastAsianCell && eastAsianFamily == "SimSun"
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
@@ -2142,7 +2144,10 @@ internal class NativeDocxReader(
                 "Justified Chinese frame text requires unshaped text without Latin spacing")
             val chineseCellClosingPunctuation = "、。，：）…"
             val chineseCellOpeningPunctuation = "（"
-            val ordinaryChineseCell = ordinaryEastAsianCell && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+            val centeredSimSunCell = alignment == PdfAlignment.CENTER && qualifiedSimSunCell && !officeChineseFontSelection &&
+                (geometry.automatic?.multiple ?: 1f) == 1f
+            val ordinaryChineseCell = ordinaryEastAsianCell &&
+                (alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || centeredSimSunCell) &&
                 qualifiedEastAsianFontSelection && content.all { run ->
                     run is PdfTextRun && run.style.characterSpacing == 0f && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.navigation == null &&
@@ -2153,10 +2158,11 @@ internal class NativeDocxReader(
                                     point in chineseCellClosingPunctuation || point in chineseCellOpeningPunctuation) })
                 }
             val justifiedChineseCell = ordinaryChineseCell && alignment == PdfAlignment.JUSTIFY
-            val chineseCellNumberSize = if (ordinaryChineseCell && content.any { run ->
+            val centeredChineseCell = ordinaryChineseCell && centeredSimSunCell
+            val chineseCellNumberSize = if (ordinaryChineseCell && (centeredChineseCell || content.any { run ->
                     run is PdfTextRun && run.text.any { it in "，：" }
-                }) content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().singleOrNull() else null
-            val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell) &&
+                })) content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().singleOrNull() else null
+            val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell || centeredChineseCell) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&

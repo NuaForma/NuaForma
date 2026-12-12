@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfParagraph
@@ -498,6 +499,20 @@ class NativeEastAsianTextProfileTest {
         assertEquals("（", paragraph.eastAsianLineBreakRules?.cannotEndLine)
         assertEquals("、。，：）…", paragraph.eastAsianLineBreakRules?.cannotStartLine)
         assertEquals("Times-New-Roman", paragraph.runs.filterIsInstance<PdfTextRun>().single { it.text == "……" }.style.fontId)
+    }
+
+    @Test
+    fun `centered SimSun cells keep their alignment and automatic spaces around dates`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        val cell = read("Times New Roman", "center", "2026年12月", settings = compatibility, runProperties = fonts,
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""", inCell = true, hideCellMark = true)
+
+        assertTrue(cell.eastAsianCharacterWrapping)
+        assertEquals(PdfAlignment.CENTER, cell.format.alignment)
+        assertEquals(PdfEastAsianNumberSpacing(2.5f, 2f), cell.eastAsianNumberSpacing)
     }
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
