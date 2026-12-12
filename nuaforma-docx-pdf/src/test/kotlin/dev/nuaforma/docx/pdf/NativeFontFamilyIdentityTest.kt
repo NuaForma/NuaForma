@@ -21,8 +21,9 @@ import java.nio.file.Path
 class NativeFontFamilyIdentityTest {
     @TempDir lateinit var temporary: Path
 
-    private fun nameTable(family: String, typographic: String, style: String): ByteArray {
-        val values = listOf(1 to family, 2 to "Regular", 16 to typographic, 17 to style)
+    private fun nameTable(family: String, typographic: String, style: String, postScript: String? = null): ByteArray {
+        val values = listOf(1 to family, 2 to "Regular", 16 to typographic, 17 to style) +
+            listOfNotNull(postScript?.let { 6 to it })
         val encoded = values.map { it.second.toByteArray(Charsets.UTF_16BE) }
         val strings = 6 + values.size * 12
         val bytes = ByteArray(strings + encoded.sumOf { it.size })
@@ -104,6 +105,32 @@ class NativeFontFamilyIdentityTest {
             support.generate(template("Liberation Serif Unrelated"), "standard")
         }
         assertEquals(RejectionReason.USED_FONT_FACE_UNAVAILABLE, missing.diagnostics.single().rejectionReason)
+    }
+
+    @Test
+    fun `a localized family can request synthetic bold from the registered regular font`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val family = "Liberation Sans"
+        val alias = "本地化字族"
+        val names = nameTable(family, alias, "Regular", "LiberationSans")
+        val bytes = support.bytes("/own-engine-fonts/LiberationSans-Regular.ttf")
+        val tables = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        val entry = (0 until tables.getShort(4).toInt()).map { 12 + it * 16 }
+            .single { tables.getInt(it) == 0x6E616D65 }
+        require(names.size <= tables.getInt(entry + 12))
+        names.copyInto(bytes, tables.getInt(entry + 8))
+        tables.putInt(entry + 12, names.size)
+        val configured = NativeWordFeatureSupport(temporary, listOf(NativePdfFont(family, "regular", bytes)))
+
+        Loader.loadPDF(configured.generate(template(family), "standard")).use { direct ->
+            Loader.loadPDF(configured.generate(template(alias), "standard")).use { localized ->
+                assertImagesMatch(PDFRenderer(direct).renderImageWithDPI(0, 96f), PDFRenderer(localized).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0
+                    allowedDifferentPixelsPercent = 0.0
+                    threshold = 1
+                }
+            }
+        }
     }
 
     @Test

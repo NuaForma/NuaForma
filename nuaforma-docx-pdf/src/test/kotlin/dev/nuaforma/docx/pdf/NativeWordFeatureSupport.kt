@@ -28,17 +28,17 @@ internal fun wordLayoutProfiles(includeArchivalInFullMatrix: Boolean, representa
     }
 
 /** Shared qualification mechanics; each feature owns its independent Word input and expectations. */
-internal class NativeWordFeatureSupport(temporary: Path) {
+internal class NativeWordFeatureSupport(temporary: Path, fonts: List<NativePdfFont>? = null) {
     val provider: DocxPdfProvider
 
     init {
-        val fonts = listOf("Regular" to "regular", "Bold" to "bold", "Italic" to "italic", "BoldItalic" to "boldItalic").map { (file, face) ->
+        val configuredFonts = fonts ?: listOf("Regular" to "regular", "Bold" to "bold", "Italic" to "italic", "BoldItalic" to "boldItalic").map { (file, face) ->
             NativePdfFont("Liberation Sans", face, bytes("/own-engine-fonts/LiberationSans-$file.ttf"))
         }
         val directory = Path.of(System.getProperty("nuaforma.pdf.validation"))
         val classpath = Files.list(directory).use { paths -> paths.filter { it.toString().endsWith(".jar") }.sorted().toList() }
         val validator = PdfProcessValidator(Path.of(System.getProperty("nuaforma.pdf.validation.java")), classpath, temporary)
-        provider = DocxPdfProvider(NativePdfConfiguration(fonts, validator))
+        provider = DocxPdfProvider(NativePdfConfiguration(configuredFonts, validator))
     }
 
     fun bytes(path: String) = requireNotNull(javaClass.getResourceAsStream(path)).use { it.readBytes() }

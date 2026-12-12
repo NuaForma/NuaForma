@@ -194,6 +194,11 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
             val fonts = suppliedFonts(request, context)
             val availableFonts = fonts.associateBy { it.family.lowercase(Locale.ROOT) to it.face }
             val registeredFamilies = availableFonts.keys.map { it.first }.toSet()
+            val familyAliases by lazy {
+                availableFonts.asSequence().flatMap { (key, font) ->
+                    font.familyNames.asSequence().map { name -> name.lowercase(Locale.ROOT) to key.first }
+                }.groupBy({ it.first }, { it.second }).mapValues { (_, matches) -> matches.distinct().singleOrNull() }
+            }
             val postScriptFamilies by lazy {
                 availableFonts.asSequence().filter { it.key.second == "regular" }.flatMap { (key, font) ->
                     font.postScriptNames.asSequence().map { name -> name.lowercase(Locale.ROOT) to key.first }
@@ -212,7 +217,7 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                 val requestedName = family.lowercase(Locale.ROOT)
                 // Word may save the same typeface under its PostScript name, with word separators.
                 val name = if (requestedName in registeredFamilies) requestedName
-                    else postScriptFamilies[requestedName.replace(" ", "")] ?: requestedName
+                    else familyAliases[requestedName] ?: postScriptFamilies[requestedName.replace(" ", "")] ?: requestedName
                 val face = when { bold && italic -> "boldItalic"; bold -> "bold"; italic -> "italic"; else -> "regular" }
                 fun localFace(key: String) = availableFonts[key to face]
                     ?: if (bold) availableFonts[key to if (italic) "italic" else "regular"] else null
