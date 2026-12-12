@@ -1350,16 +1350,20 @@ internal class NativeDocxReader(
                 val ascii = runFonts?.value("ascii")
                 val sameDirectLatinFace = runFonts != null && geometry.direction == null && !ascii.isNullOrBlank() &&
                     ascii == runFonts.value("hAnsi") && runFonts.value("asciiTheme") == null && runFonts.value("hAnsiTheme") == null
+                val directHorizontalText = currentNoteKind == null && !fields && geometry.direction == null &&
+                    link == null && pendingDestinations.isEmpty() && storedFormat == null &&
+                    contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
+                // Word retains the Latin advance of standalone ASCII spaces in ordinary table text.
+                val standaloneWesternSpaces = bodyCell && directHorizontalText && sameDirectLatinFace && fontHint == "eastAsia" &&
+                    contents.all { node -> node.children.all { it is XmlText && it.text.all { char -> char == ' ' } } } &&
+                    contents.any { node -> node.children.any { it is XmlText && it.text.isNotEmpty() } }
                 // Word keeps precomposed Latin-1 letters in the explicitly selected shared Latin face.
-                val ordinaryLatinOnly = fontHint in setOf("cs", "eastAsia") && storedFormat == null &&
+                val ordinaryLatinOnly = standaloneWesternSpaces || fontHint in setOf("cs", "eastAsia") && storedFormat == null &&
                     contents.all { node -> node.name.localPart == "t" &&
                         node.children.all { it is XmlText && it.text.all { char ->
                             char in ' '..'~' || sameDirectLatinFace && char in '\u00C0'..'\u00FF' && char.isLetter()
                         } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotBlank() } }
-                val directHorizontalText = currentNoteKind == null && !fields && geometry.direction == null &&
-                    link == null && pendingDestinations.isEmpty() && storedFormat == null &&
-                    contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
                 val directBodyText = topLevelBody && directHorizontalText
                 val directFrameFont = inlineEastAsianFrame && directHorizontalText && runFonts?.value("eastAsia") == "SimSun" &&
                     ascii in setOf("SimSun", "Times New Roman")
