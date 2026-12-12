@@ -5647,12 +5647,19 @@ internal class NativeDocxReader(
                 first.pageFrame?.display in setOf(null, PdfPageFrameDisplay.ALL) &&
                 group.drop(1).all { it.numbering == PdfPageNumbering() && it.startingPageParity == null },
                 "Returning from continuous columns requires matching page geometry, borders, and inherited page bands")
+            fun ordinaryBandParagraph(paragraph: PdfParagraph): Boolean = paragraph.runs.all { run ->
+                run is PdfTextRun || run is PdfTab || run is PdfLineBreak || run is PdfPageNumber || run is PdfPageCount
+            }
             val bands = listOfNotNull(first.flow?.header, first.flow?.footer)
             check(bands.all { band -> band.blocks.all { block ->
-                block is PdfParagraph && block.runs.all { run ->
-                    run is PdfTextRun || run is PdfTab || run is PdfLineBreak || run is PdfPageNumber || run is PdfPageCount
+                when (block) {
+                    is PdfParagraph -> ordinaryBandParagraph(block)
+                    is PdfTextBox -> block.anchor == PdfBoxAnchor.PAGE && block.wrap == PdfBoxWrap.NONE &&
+                        block.autoFit == null && block.rotation == 0f && block.anchorParagraphId == null &&
+                        block.paragraphs.all(::ordinaryBandParagraph)
+                    else -> false
                 }
-            } }, "Continuous columns require ordinary text or running page numbers in page bands")
+            } }, "Continuous columns require ordinary text or fixed page-relative text frames in page bands")
             val columns = middle.bodyColumns?.takeIf { it.firstWidth != null }
                 ?: reject("Returning to full width is qualified for explicitly sized columns with one manual break")
             check(first.bodyColumns == null && last.bodyColumns == null &&

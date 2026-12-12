@@ -8,6 +8,8 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBodyColumns
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfPageBreak
+import dev.nuaforma.pdf.PdfPageNumber
+import dev.nuaforma.pdf.PdfTextBox
 import dev.nuaforma.pdf.PdfPageSequence
 import dev.nuaforma.pdf.PdfParagraph
 import org.junit.jupiter.api.Assertions.*
@@ -165,6 +167,49 @@ class WordSectionMetadataTest {
         assertThrows(NativeDocxReadException::class.java) {
             withFrame(framed.replaceFirst(borders, borders.replace("3692A6", "000000")))
         }
+
+        val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val footer = "word/footer1.xml"
+        parts[footer] = """
+            <w:ftr xmlns:w="$word" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <w:p><w:r><w:drawing>
+                <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0"
+                    locked="0" layoutInCell="1" allowOverlap="1">
+                  <wp:simplePos x="0" y="0"/>
+                  <wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>
+                  <wp:positionV relativeFrom="page"><wp:posOffset>9334500</wp:posOffset></wp:positionV>
+                  <wp:extent cx="635000" cy="279400"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
+                  <wp:wrapNone/><wp:docPr id="1" name="Page number"/>
+                  <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                    <wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr>
+                      <a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="279400"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    </wps:spPr><wps:txbx><w:txbxContent><w:p>
+                      <w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr>
+                      <w:fldSimple w:instr="PAGE"><w:r><w:t>31</w:t></w:r></w:fldSimple>
+                    </w:p></w:txbxContent></wps:txbx>
+                    <wps:bodyPr rot="0" vert="horz" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0"><a:noAutofit/></wps:bodyPr>
+                    </wps:wsp>
+                  </a:graphicData></a:graphic>
+                </wp:anchor>
+              </w:drawing></w:r></w:p>
+            </w:ftr>
+        """.trimIndent().toByteArray()
+        val rels = "word/_rels/document.xml.rels"
+        parts[rels] = parts.getValue(rels).decodeToString().replace("</Relationships>",
+            """<Relationship Id="relFooter" Type="$office/footer" Target="footer1.xml"/></Relationships>""").toByteArray()
+        val types = "[Content_Types].xml"
+        parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
+            """<Override PartName="/$footer" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>""")
+            .toByteArray()
+        val withFooter = framed.replace("<w:pgMar ", """<w:pgMar w:footer="720" """).replaceFirst("<w:sectPr>",
+            """<w:sectPr><w:footerReference xmlns:r="$office" w:type="default" r:id="relFooter"/>""")
+        val sequenceWithFooter = withFrame(withFooter)
+        val footerFrame = sequenceWithFooter.flow?.footer?.blocks.orEmpty().filterIsInstance<PdfTextBox>().single()
+        assertTrue(footerFrame.paragraphs.single().runs.single() is PdfPageNumber)
+        assertEquals(31, sequenceWithFooter.numbering.start)
     }
 
     @Test
