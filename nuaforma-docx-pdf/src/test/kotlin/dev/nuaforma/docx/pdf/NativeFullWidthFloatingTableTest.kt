@@ -415,6 +415,43 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a taller page-top table reserves the first body lines or uses the next page`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true))
+        val original = entries.getValue(part).decodeToString()
+        val first = requireNotNull(Regex("<w:tbl>.*?</w:tbl>", RegexOption.DOT_MATCHES_ALL).find(original)).value
+        val row = requireNotNull(Regex("<w:tr>.*?</w:tr>", RegexOption.DOT_MATCHES_ALL).find(first)).value
+        val table = first.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+            """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="721"""")
+            .replace(row, row + row.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "OTHER_CELL").repeat(5))
+        fun input(lines: Int, withTable: Boolean = true): ByteArray {
+            val text = (1..lines).joinToString("") { paragraph("BEFORE_$it") }
+            val body = original.substringBefore("<w:body>") + "<w:body>" + text + (if (withTable) table else "") +
+                paragraph("AFTER_TABLE") + "<w:sectPr>" + original.substringAfter("<w:sectPr>")
+            return PdfFixture.zip(entries + (part to body.toByteArray()))
+        }
+
+        val markers = Regex("BEFORE_1\\b|FIRST_CELL|AFTER_TABLE")
+        val baseline = Loader.loadPDF(support.generate(input(8, withTable = false), "standard")).use { support.positions(it, markers) }
+        Loader.loadPDF(support.generate(input(8), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val placed = support.positions(pdf, markers)
+            assertTrue(placed.getValue("BEFORE_1").y > baseline.getValue("BEFORE_1").y + 20f)
+            assertTrue(placed.getValue("FIRST_CELL").y < placed.getValue("BEFORE_1").y)
+        }
+        val page = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(1)).page
+        val nearBottom = ((page.height - page.margins.top - page.margins.bottom) / 14f).toInt() - 1
+        Loader.loadPDF(support.generate(input(nearBottom), "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val placed = support.positions(pdf, markers)
+            assertEquals(baseline.getValue("BEFORE_1"), placed.getValue("1:BEFORE_1"))
+            assertEquals(2, placed.getValue("2:FIRST_CELL").page)
+            assertEquals(2, placed.getValue("2:AFTER_TABLE").page)
+        }
+    }
+
+    @Test
     fun `multiple full-width text anchors keep following paragraphs clear of both tables`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

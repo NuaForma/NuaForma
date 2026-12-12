@@ -690,7 +690,9 @@ internal object FlowLayouter {
                     var initialAnchorOffset = 0f
                     if (offset != null) {
                         val height = measured.contentEnd + measured.closing
-                        val existing = floatingTables[pages.lastIndex].orEmpty()
+                        val anchorLeftAllowance = if (block.pageRelativeTopOffset != null) .501f else .001f
+                        val spansFullWidth = measured.table.leftIndent <= anchorLeftAllowance &&
+                            measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
                         val start = if (block.pageRelativeTopOffset != null) {
                             val clearPageStart = offset >= 1f && policy.bands.isEmpty() &&
                                 (offset + height <= page.margins.top + .001f || pages.last().all { item ->
@@ -698,10 +700,30 @@ internal object FlowLayouter {
                                         item.navigation == null && item.background == null && item.style.background == null &&
                                         item.style.runBorder == null && !item.style.underline && !item.style.strikethrough
                                 })
-                            if (offset < top - .001f && !clearPageStart)
-                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
+                            if (offset < top - .001f && !clearPageStart) {
+                                val intrusion = offset + height - page.margins.top
+                                val reservesPageTop = offset >= 1f && offset <= page.margins.top + .001f &&
+                                    intrusion > 0f && spansFullWidth && policy.bands.isEmpty() && pageGeometry == null &&
+                                    activeColumns == null && floatingTables[pages.lastIndex].isNullOrEmpty() &&
+                                    exclusions[pages.lastIndex].isNullOrEmpty()
+                                val precedingBody = pages.last()
+                                // The whole first line is displaced when a full-width table occupies the page top.
+                                if (reservesPageTop && top + intrusion > bottom + .001f) nextPage()
+                                else if (reservesPageTop && precedingBody.all { item ->
+                                        item is PositionedText && !item.decoration && item.navigation == null &&
+                                            item.background == null && item.style.background == null &&
+                                            item.style.runBorder == null && item.pageOffset == null &&
+                                            !item.style.underline && !item.style.strikethrough
+                                    }) {
+                                    for (index in precedingBody.indices) {
+                                        val text = precedingBody[index] as PositionedText
+                                        precedingBody[index] = text.copy(baseline = text.baseline + intrusion)
+                                    }
+                                    top += intrusion
+                                } else fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
+                            }
                             offset
-                        } else if (block.fullWidthAnchorWrap && existing.size == wrapping.size) {
+                        } else if (block.fullWidthAnchorWrap && floatingTables[pages.lastIndex].orEmpty().size == wrapping.size) {
                             WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
                         } else top + offset
                         val relocatedBlankHeight = if (offset < 0f) {
@@ -726,9 +748,7 @@ internal object FlowLayouter {
                             } else 0f
                         } else 0f
                         val available = bottom - start
-                        val anchorLeftAllowance = if (block.pageRelativeTopOffset != null) .501f else .001f
-                        val spansFullWidth = measured.table.leftIndent <= anchorLeftAllowance &&
-                            measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
+                        val existing = floatingTables[pages.lastIndex].orEmpty()
                         // A nonoverlapping text-relative table that fills the column uses ordinary row
                         // pagination at the page edge. Its saved offset applies only to its first fragment.
                         val canContinueRows = block.fullWidthAnchorWrap && block.pageRelativeTopOffset == null &&
