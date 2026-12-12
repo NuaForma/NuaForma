@@ -327,8 +327,23 @@ internal object FlowLayouter {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
                             pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
-                        if (exclusions[pages.lastIndex].orEmpty().isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
-                        val result = ImageFlow.paragraph(block, page, pages, top, after, floating, measurer,
+                        val earlierWrap = exclusions[pages.lastIndex].orEmpty()
+                        if (earlierWrap.any { top < it.second - .001f })
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
+                        val imageOwner = if (earlierWrap.isEmpty() || block.anchoredImages.isEmpty()) block else {
+                            val before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                            block.copy(anchoredImages = block.anchoredImages.map { image ->
+                                if (image.wrap == PdfImageWrap.NONE) image
+                                else {
+                                    if (image.wrap != PdfImageWrap.TOP_BOTTOM || image.anchor != PdfBoxAnchor.PARAGRAPH ||
+                                        image.top - image.distances.top <= before + .001f)
+                                        fail(PdfFailureCode.UNSUPPORTED_TEXT,
+                                            "A picture after earlier wrapping must leave room above its wrap interval")
+                                    image.withAnchorBeforeParagraphSpacing(true)
+                                }
+                            })
+                        }
+                        val result = ImageFlow.paragraph(imageOwner, page, pages, top, after, floating, measurer,
                             minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)

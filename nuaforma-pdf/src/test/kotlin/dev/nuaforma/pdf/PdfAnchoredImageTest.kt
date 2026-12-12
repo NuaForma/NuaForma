@@ -76,6 +76,28 @@ class PdfAnchoredImageTest {
         }.code)
     }
 
+    @Test
+    fun `an image may wrap after a line when its exclusion is already behind the body cursor`() {
+        val wrappedLine = PdfLineDrawing(24f, 10f, 130f, 10f).copy(paragraphWrap = PdfLineWrap(9f, 12f))
+        val format = PdfParagraphFormat(exactLineHeight = 8f)
+        val lineOwner = paragraph(" ", format = format).copy(lines = listOf(wrappedLine))
+        val anchor = PdfAnchoredImage(image(), 30f, 18f)
+        val pictureOwner = paragraph("Image owner", listOf(anchor))
+        val result = layout(listOf(lineOwner, paragraph("Clearance"), pictureOwner)).single()
+        assertEquals(1, result.elements.filterIsInstance<PositionedStroke>().size)
+        assertEquals(1, result.elements.filterIsInstance<PositionedImage>().size)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            layout(listOf(lineOwner, pictureOwner))
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertEquals("Combining image and text-frame wrapping is not qualified", failure.message)
+        val noClearance = pictureOwner.copy(anchoredImages = listOf(anchor.copy(top = 0f)))
+        assertEquals("A picture after earlier wrapping must leave room above its wrap interval",
+            assertThrows(PdfRenderException::class.java) {
+                layout(listOf(lineOwner, paragraph("Clearance"), noClearance))
+            }.message)
+    }
+
     @Test fun `a low top and bottom picture can stay when the anchor text fits above it`() {
         val anchor = PdfAnchoredImage(image(), 20f, 100f)
         val owner = paragraph("owner", listOf(anchor))

@@ -137,6 +137,7 @@ internal object NativePdfFailureDiagnostics {
     private val explanations = setOf(
         "An inline picture must clear its owning paragraph's side frames",
         "A side-wrapped frame overlaps a floating table",
+        "A picture after earlier wrapping must leave room above its wrap interval",
         "A text frame owner requires body flow",
         "A text frame owner requires paginated body flow",
         "A text frame requires one owning body paragraph",
