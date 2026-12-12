@@ -301,10 +301,40 @@ class NativeEastAsianTextProfileTest {
         assertTrue(activeSpacing.message.orEmpty().contains("Automatic spacing"))
     }
 
+    @Test
+    fun `a Chinese heading preserves its bookmark on only the first font segment`() {
+        val paragraph = read("Times New Roman", "left", "甲乙 2026",
+            runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
+                <w:b/><w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent(),
+            paragraphProperties = """<w:spacing w:line="276" w:lineRule="auto"/><w:rPr><w:sz w:val="32"/></w:rPr>""",
+            bookmark = "ProbeSection")
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("STXihei", "Times-New-Roman"), runs.map { it.style.fontId })
+        assertEquals(listOf("ProbeSection"), runs.first().navigation?.destinations?.map { it.name })
+        assertNull(runs.last().navigation)
+        assertNull(paragraph.minimumLineStyle)
+    }
+
+    @Test
+    fun `single-spaced SimSun and Times New Roman use their respective text runs`() {
+        val rules = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="）"/>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
+        val spacing = """<w:spacing w:line="240" w:lineRule="auto"/>"""
+        fun mixed(text: String) = read("Times New Roman", "left", text, runProperties = fonts,
+            paragraphProperties = spacing, settings = rules, defaultEastAsian = "STKaiti")
+        val paragraph = mixed("甲乙 Latin 甲乙")
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun"), runs.map { it.style.fontId })
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals("）", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+        assertThrows(NativeDocxReadException::class.java) { mixed("甲乙Latin甲乙") }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
-        defaultEastAsianLanguage: String? = null): PdfParagraph {
+        defaultEastAsianLanguage: String? = null, bookmark: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -316,8 +346,10 @@ class NativeEastAsianTextProfileTest {
                 """<w:lang w:val="en-US" w:eastAsia="$it"/></w:rPr></w:rPrDefault>""")
         } ?: fontStyle).toByteArray()
         val document = "word/document.xml"
+        val start = bookmark?.let { """<w:bookmarkStart w:id="7" w:name="$it"/>""" }.orEmpty()
+        val end = bookmark?.let { """<w:bookmarkEnd w:id="7"/>""" }.orEmpty()
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
-            <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()
+            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
             <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>

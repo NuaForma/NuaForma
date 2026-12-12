@@ -1007,6 +1007,9 @@ internal class NativeDocxReader(
             var qualifiedEastAsianFontSelection = false
             var officeChineseFontSelection = false
 
+            fun preservesEastAsianDestinations(navigation: PdfTextNavigation?): Boolean =
+                navigation == null || topLevelBody && navigation.link == null && navigation.logicalId == null && navigation.destinations.isNotEmpty()
+
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
                 val usesSmallCaps = face.smallCaps && !face.capitals
@@ -1049,12 +1052,13 @@ internal class NativeDocxReader(
                         run.style.size in 8f..16f
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
                         geometry.textAlignment == null && !face.bold && !face.italic &&
-                        (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun")) &&
+                        (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") ||
+                            eastAsianFamily == "SimSun" && face.family == "Times New Roman") &&
                         run.style.size in 8f..14f
                     check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields &&
                         (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
-                        run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
+                        preservesEastAsianDestinations(run.navigation) && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
@@ -1441,14 +1445,12 @@ internal class NativeDocxReader(
                             if (wordEastAsianText || face.languageTag.equals(settings.language, ignoreCase = true)) {
                                 val directFonts = properties?.one("rFonts")
                                 val directLanguage = properties?.one("lang")?.value("eastAsia")
-                                val directlyMarked = directFonts?.value("eastAsia") == face.family &&
-                                    directLanguage.equals(settings.language, ignoreCase = true)
                                 val effectiveFont = face.eastAsianFamily ?: face.family
-                                val inheritedLanguage = directLanguage == null &&
-                                    face.eastAsianLanguageTag.equals(settings.language, ignoreCase = true) &&
-                                    directFonts?.value("eastAsia") == effectiveFont &&
-                                    WordEastAsianFontSelection.isQualifiedFace(effectiveFont)
-                                if (!directlyMarked && !inheritedLanguage) {
+                                val markedFont = directFonts?.value("eastAsia") == effectiveFont &&
+                                    (directLanguage != null && effectiveFont == face.family ||
+                                        WordEastAsianFontSelection.isQualifiedFace(effectiveFont))
+                                val matchingLanguage = (directLanguage ?: face.eastAsianLanguageTag).equals(settings.language, ignoreCase = true)
+                                if (!markedFont || !matchingLanguage) {
                                     source.current = settings.source
                                     throw source.failure("Custom East Asian line breaks require a matching East Asian language and font",
                                         "word/settings.xml")
@@ -1697,6 +1699,13 @@ internal class NativeDocxReader(
                 (topLevelBody || bodyCell) && markStyle?.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
                 runs.all { it is PdfTextRun && it.navigation == null && it.style.baselineShift == 0f && it.style.runBorder == null } &&
                 runs.any { it is PdfTextRun && it.text.isNotBlank() }
+            // These Office Chinese fonts use the printed line even when Word saves a differently sized paragraph mark.
+            val usesOfficeChinesePrintedMetrics = officeChineseFontSelection && topLevelBody && !fields &&
+                currentNoteKind == null && listEntry == null && geometry.direction == null && geometry.minimum == null &&
+                geometry.automatic?.multiple in setOf(1f, 1.15f) && markStyle?.baselineShift == 0f &&
+                runs.all { it is PdfTextRun && preservesEastAsianDestinations(it.navigation) &&
+                    it.style.baselineShift == 0f && it.style.runBorder == null &&
+                    it.text.codePoints().allMatch { point -> point in 0x20..0x7e || WordEastAsianFontSelection.usesEastAsianSlot(point) } }
             // A same-size paragraph mark also leaves ordinary single-face legacy body text alone.
             val usesSameSizePrintedMetrics = topLevelBody && !complexText && !fields && !bodyCell && currentNoteKind == null &&
                 geometry.direction == null && geometry.automatic != null && geometry.minimum == null && firstText != null &&
@@ -1709,7 +1718,7 @@ internal class NativeDocxReader(
                 runs.all { it is PdfTextRun && it.navigation == null && it.semantics == null &&
                     it.style.baselineShift == 0f && it.style.runBorder == null }
             val minimumMarkStyle = markStyle.takeUnless {
-                usesModernPrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
+                usesModernPrintedMetrics || usesOfficeChinesePrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
             }
             val printedRuns = if (runs.isEmpty() || alignedTabSpacer) listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) else runs
             val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
@@ -2031,7 +2040,15 @@ internal class NativeDocxReader(
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
                     Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39
                 } }
-                if (hasEastAsianText && hasLatinText) {
+                val spacedFontSlots = defaultEastAsianSpacing.value("eastAsia") == "STKaiti" && qualifiedEastAsianFontSelection &&
+                    topLevelBody && alignment == PdfAlignment.LEFT && geometry.automatic?.multiple == 1f && runs.size == content.size &&
+                    runs.zipWithNext().all { (left, right) ->
+                        val before = left.text.last()
+                        val after = right.text.first()
+                        before.isWhitespace() || after.isWhitespace() ||
+                            WordEastAsianFontSelection.usesEastAsianSlot(before.code) == WordEastAsianFontSelection.usesEastAsianSlot(after.code)
+                    }
+                if (hasEastAsianText && hasLatinText && !spacedFontSlots) {
                     source.current = defaultEastAsianSpacing
                     throw source.failure("Automatic spacing from the default East Asian font is not qualified for mixed text",
                         "word/styles.xml")
@@ -2044,7 +2061,7 @@ internal class NativeDocxReader(
                 geometry.direction == null && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
-                        run.navigation == null &&
+                        preservesEastAsianDestinations(run.navigation) &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
                     run.text.codePoints().anyMatch { Character.UnicodeScript.of(it) in horizontalEastAsianScripts }
@@ -2057,8 +2074,11 @@ internal class NativeDocxReader(
                 }
                 if (!hasRelevantText) null else {
                     if (!eastAsian || runs.any { run ->
-                            !run.style.languageTag.equals(settings.language, ignoreCase = true) ||
-                                run.text.any(Char::isWhitespace)
+                            val matching = run.style.languageTag.equals(settings.language, ignoreCase = true) &&
+                                run.text.none(Char::isWhitespace)
+                            val ordinaryLatin = qualifiedEastAsianFontSelection && settings.language.equals("zh-CN", ignoreCase = true) &&
+                                run.text.all { it in ' '..'~' && it !in settings.rules.cannotStartLine && it !in settings.rules.cannotEndLine }
+                            !matching && !ordinaryLatin
                         }) {
                         source.current = settings.source
                         throw source.failure("Custom East Asian line breaks require uniformly tagged horizontal text", "word/settings.xml")
