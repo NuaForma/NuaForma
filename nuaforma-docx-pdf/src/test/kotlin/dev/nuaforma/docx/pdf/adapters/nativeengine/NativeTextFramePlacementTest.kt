@@ -187,27 +187,58 @@ class NativeTextFramePlacementTest {
                 <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>""")
             .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", number),
                 """<w:txbxContent><w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr></w:p></w:txbxContent>""")
-        fun readHeader(drawing: String): PdfPageBand? {
-            val preamble = document.substringBefore("<w:body>").replace("<w:document", "<w:hdr").replace("</w:document>", "</w:hdr>")
-            val header = "$preamble<w:p><w:r><w:drawing>$drawing</w:drawing></w:r></w:p></w:hdr>"
-            val body = document.replaceFirst("<w:sectPr>",
-                """<w:sectPr><w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="emptyMarkerHeader"/>""")
-                .replace("<w:pgMar ", "<w:pgMar w:header=\"0\" ")
-            val types = source.getValue("[Content_Types].xml").decodeToString().replace("</Types>",
-                """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>""")
-            val rels = "word/_rels/document.xml.rels"
-            val links = source.getValue(rels).decodeToString().replace("</Relationships>",
-                """<Relationship Id="emptyMarkerHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>""")
-            val parts = source + mapOf(part to body.toByteArray(), "[Content_Types].xml" to types.toByteArray(),
-                rels to links.toByteArray(), "word/header1.xml" to header.toByteArray())
-            return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
-                .read(PdfFixture.zip(parts)).pageSequences.single().flow?.header
-        }
-
-        assertTrue(requireNotNull(readHeader(shape)).blocks.none { it is PdfTextBox })
+        assertTrue(requireNotNull(readHeaderModel(shape).pageSequences.single().flow?.header).blocks.none { it is PdfTextBox })
         assertThrows(NativeDocxReadException::class.java) {
-            readHeader(shape.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
+            readHeaderModel(shape.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
         }
+    }
+
+    @Test
+    fun `blank full width tight wrapped header paint clips to the physical page`() {
+        val multiline = RegexOption.DOT_MATCHES_ALL
+        val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="21000"/><wp:lineTo x="21600" y="21000"/><wp:lineTo x="21600" y="0"/>
+            <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"""
+        val shape = floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", multiline),
+                """<wp:positionH relativeFrom="page"><wp:posOffset>-254000</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", multiline),
+                """<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+            .replace(Regex("<wp:extent[^>]*>"), """<wp:extent cx="9144000" cy="635000"/>""")
+            .replace("<wp:wrapNone/>", contour)
+            .replace(Regex("<wps:spPr>.*?</wps:spPr>", multiline), """<wps:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext cx="9144000" cy="635000"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                <a:solidFill><a:srgbClr val="0099FF"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr>""")
+            .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", multiline), "<w:txbxContent><w:p/></w:txbxContent>")
+        val sequence = readHeaderModel(shape).pageSequences.single()
+        val frame = requireNotNull(sequence.flow?.header).blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBoxAnchor.PAGE, frame.anchor)
+        assertEquals(PdfBoxWrap.NONE, frame.wrap)
+        assertEquals(0f, frame.left)
+        assertEquals(sequence.page.width, frame.width)
+        assertEquals(50f, frame.height)
+        assertEquals(PdfColor(0, 153, 255), frame.fill)
+        assertThrows(NativeDocxReadException::class.java) {
+            readHeaderModel(shape.replace("<w:p/></w:txbxContent>", "<w:p><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
+        }
+        assertThrows(NativeDocxReadException::class.java) { readHeaderModel(shape.replaceFirst("y=\"21000\"", "y=\"20000\"")) }
+    }
+
+    private fun readHeaderModel(drawing: String): PdfDocument {
+        val preamble = document.substringBefore("<w:body>").replace("<w:document", "<w:hdr").replace("</w:document>", "</w:hdr>")
+        val header = "$preamble<w:p><w:r><w:drawing>$drawing</w:drawing></w:r></w:p></w:hdr>"
+        val body = document.replaceFirst("<w:sectPr>",
+            """<w:sectPr><w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="emptyMarkerHeader"/>""")
+            .replace("<w:pgMar ", "<w:pgMar w:header=\"0\" ")
+        val types = source.getValue("[Content_Types].xml").decodeToString().replace("</Types>",
+            """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>""")
+        val rels = "word/_rels/document.xml.rels"
+        val links = source.getValue(rels).decodeToString().replace("</Relationships>",
+            """<Relationship Id="emptyMarkerHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>""")
+        val parts = source + mapOf(part to body.toByteArray(), "[Content_Types].xml" to types.toByteArray(),
+            rels to links.toByteArray(), "word/header1.xml" to header.toByteArray())
+        return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }.read(PdfFixture.zip(parts))
     }
 
     private fun readFooter(footer: String, footerOffset: Int = 420): PdfPageBand? {

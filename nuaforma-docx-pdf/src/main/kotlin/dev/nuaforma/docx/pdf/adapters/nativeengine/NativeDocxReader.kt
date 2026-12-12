@@ -4851,7 +4851,8 @@ internal class NativeDocxReader(
             laterHeaderFrame: Boolean = false, isolatedHeaderFrame: Boolean = false,
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null,
-            isolatedCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false): PdfTextBox? {
+            isolatedCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
+            blankHeaderBackdropHost: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -4933,6 +4934,8 @@ internal class NativeDocxReader(
             val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart in wrapKinds }
             check(inline || wrapping.size == 1, "A floating text frame requires one wrap policy")
             val wrapPolicy = wrapping.singleOrNull()
+            val headerContour = wrapPolicy?.takeIf { it.name == QName(wp, "wrapTight") &&
+                blankHeaderBackdropHost && order?.layer == PdfDrawingLayer.BACKGROUND }
             val foregroundCover = isolatedCoverFrame && order?.layer == PdfDrawingLayer.FOREGROUND
             val coverSquare = foregroundCover && wrapPolicy?.name?.localPart == "wrapSquare" &&
                 wrapPolicy.attribute("", "wrapText") == "bothSides" && wrapPolicy.elements().isEmpty() &&
@@ -4940,7 +4943,7 @@ internal class NativeDocxReader(
                 hasMatchingSquareWrapDistances(wrapPolicy, anchor)
             val coverOverlay = coverSquare || foregroundCover && wrapPolicy?.name?.localPart == "wrapNone"
             // On a dedicated picture cover, the empty paragraph has no text to wrap around the overlaid frame.
-            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare }
+            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || it === headerContour }
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
@@ -5282,6 +5285,50 @@ internal class NativeDocxReader(
             val storedHeight = numeric(extent.attribute("", "cy")) / 12700
             val width = relativeSizes.singleOrNull { it.horizontal }?.limit(page)?.toFloat() ?: storedWidth
             val height = relativeSizes.singleOrNull { !it.horizontal && !savedAutofitHeight }?.limit(page)?.toFloat() ?: storedHeight
+
+            if (headerContour != null) {
+                val positions = listOf(one(anchor, wp, "positionH"), one(anchor, wp, "positionV"))
+                source.current = headerContour
+                val contour = WordImageWrapContour.frameRectangle(headerContour) { origin, message -> source.current = origin; reject(message) }
+                val below = (anchor.attribute("", "distB")?.let(::numeric) ?: 0f) / 12_700f
+                val fill = WordFramePaint.fill(props, themeColors) { origin, message -> source.current = origin; reject(message) }
+                val pictures = paragraphs.flatMap { it.runs.filterIsInstance<PdfImageRun>() }
+                check(positions.all { it.attributes == mapOf(QName("relativeFrom") to "page") &&
+                    it.elements().singleOrNull()?.name == QName(wp, "posOffset") } &&
+                    offset(positions[0]) in -72f..0f && offset(positions[1]) == 0f &&
+                    offset(positions[0]) + width >= page.width && width <= page.width * 1.5f &&
+                    height >= 3f && height + exterior.bottom + below <= page.margins.top &&
+                    !contour.extendsBeyondFrame && rotation == 0f && textAxisRotation == 0f && rounding == null &&
+                    relativeSizes.isEmpty() && autoFit == null && border == null && fill != null &&
+                    bodyProps.attribute("", "anchor") in setOf(null, "t") && pictures.size <= 1 &&
+                    unprintedBand(paragraphs, allowInlinePicture = true) &&
+                    paragraphs.all { paragraph -> paragraph.background == null && paragraph.endDestinations.isEmpty() &&
+                        paragraph.runs.filterIsInstance<PdfTextRun>().all { it.style.background == null } },
+                    "A tight-wrapped header backdrop must contain only blank paragraphs and stay above body text")
+                val picture = pictures.singleOrNull()
+                if (picture == null) {
+                    val font = paragraphs.firstNotNullOfOrNull { it.runs.filterIsInstance<PdfTextRun>().firstOrNull() }
+                        ?.style?.fontId ?: reject("Missing header backdrop paragraph style")
+                    val blank = PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(font, 1f))), 0f, 0f, PdfParagraphFormat(exactLineHeight = 3f))
+                    return PdfTextBox(0f, 0f, page.width, height, listOf(blank), PdfBoxAnchor.PAGE,
+                        padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withDrawingOrder(order)
+                }
+                val imageIndex = paragraphs.indexOfFirst { picture in it.runs }
+                val imageParagraph = paragraphs[imageIndex]
+                val format = imageParagraph.format
+                val originalInset = numeric(bodyProps.attribute("", "lIns")) / 12_700f
+                val imageIndent = offset(positions[0]) + originalInset + format.leftIndent
+                check(imageParagraph.runs.singleOrNull() === picture && format.alignment == PdfAlignment.LEFT &&
+                    format.firstLineIndent == 0f && format.rightIndent == 0f && format.textDirection == null &&
+                    imageIndent >= 0f && imageIndent + picture.image.width + picture.padding.left + picture.padding.right <= page.width,
+                    "A header backdrop logo must fit entirely inside the printed page")
+                val clipped = paragraphs.take(imageIndex).map { it.copy(format = it.format.copy(leftIndent = 0f, rightIndent = 0f, firstLineIndent = 0f)) } +
+                    imageParagraph.copy(format = format.copy(leftIndent = imageIndent))
+                val padding = PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12_700f, 0f,
+                    numeric(bodyProps.attribute("", "bIns")) / 12_700f, 0f)
+                return PdfTextBox(0f, 0f, page.width, height, clipped, PdfBoxAnchor.PAGE,
+                    padding = padding, fill = fill).withDrawingOrder(order)
+            }
 
             if (marginFrame) {
                 val positionH = one(anchor, wp, "positionH")
@@ -5995,7 +6042,9 @@ internal class NativeDocxReader(
                                 laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame,
                                 bodyOwner = bodyOwner ?: ellipseOwner?.takeIf { WordBodyEllipse.matchesDrawing(drawing) },
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
-                                isolatedCoverFrame = isolatedCoverFrame, emptyHeaderHost = emptyHeaderHost)
+                                isolatedCoverFrame = isolatedCoverFrame, emptyHeaderHost = emptyHeaderHost,
+                                blankHeaderBackdropHost = firstHeaderParagraph && blankAnchorHost && root.elements().size == 1 &&
+                                    boxes.size in 1..2 && images.isEmpty())
                         } + vmlBodyGroup?.let { drawing ->
                             source.current = drawing
                             val owner = paragraph.semantics?.id
@@ -7401,11 +7450,16 @@ internal class NativeDocxReader(
         return ResolvedPicture(image, fit?.blankRight ?: 0f, fit?.blankBottom ?: 0f)
     }
 
-    private fun unprintedBand(blocks: List<PdfBlock>, allowOutlineMetadata: Boolean = false): Boolean = blocks.all { block ->
+    private fun unprintedBand(
+        blocks: List<PdfBlock>,
+        allowOutlineMetadata: Boolean = false,
+        allowInlinePicture: Boolean = false,
+    ): Boolean = blocks.all { block ->
         block is PdfParagraph && block.borders == null && block.lines.isEmpty() && block.anchoredImages.isEmpty() &&
             block.contents == null && block.listLabel == null && (allowOutlineMetadata || block.format.outlineLevel == null) &&
             block.runs.all { inline ->
-                inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
+                allowInlinePicture && inline is PdfImageRun ||
+                    inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
                     !inline.style.underline && !inline.style.strikethrough
             }
     }
