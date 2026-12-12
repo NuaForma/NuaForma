@@ -5808,13 +5808,31 @@ internal class NativeDocxReader(
             val prefix = first.blocks.dropLast(1)
             val body = middle.blocks.dropLast(1)
             val tail = last.blocks
+            val columnOwners = body.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
+            val tailOwners = tail.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
+            val fixedColumnFrame: (PdfTextBox) -> Boolean = { frame ->
+                frame.anchorParagraphId in columnOwners && frame.anchor == PdfBoxAnchor.PARAGRAPH &&
+                    frame.wrap == PdfBoxWrap.NONE && frame.autoFit == null && frame.drawingOrder != null
+            }
             check(unprintedBand(listOf(first.blocks.last(), middle.blocks.last()), allowOutlineMetadata = true) &&
                 prefix.isNotEmpty() && body.isNotEmpty() && tail.isNotEmpty() &&
                 (prefix + body).all { block ->
-                    block is PdfParagraph && !block.format.keepWithNext && block.background == null && block.borders == null &&
-                        block.lines.isEmpty() && block.pageOffset == null && block.contents == null
+                    when (block) {
+                        is PdfParagraph -> !block.format.keepWithNext && block.background == null && block.borders == null &&
+                            block.lines.isEmpty() && block.pageOffset == null && block.contents == null
+                        is PdfTextBox -> fixedColumnFrame(block)
+                        else -> false
+                    }
                 } && prefix.filterIsInstance<PdfParagraph>().all { it.anchoredImages.isEmpty() } &&
-                tail.all { block -> block is PdfParagraph && block.pageOffset == null && block.contents == null } &&
+                prefix.none { it is PdfTextBox } &&
+                tail.all { block ->
+                    when (block) {
+                        is PdfParagraph -> block.pageOffset == null && block.contents == null
+                        is PdfTextBox -> block.anchorParagraphId in tailOwners && block.wrap == PdfBoxWrap.NONE &&
+                            block.autoFit == null && block.drawingOrder != null
+                        else -> false
+                    }
+                } &&
                 body.filterIsInstance<PdfParagraph>().flatMap { it.runs }.filterIsInstance<PdfPageBreak>()
                     .singleOrNull()?.advancesColumn == true,
                 "A continuous column region requires ordinary paragraphs and one manual column break")

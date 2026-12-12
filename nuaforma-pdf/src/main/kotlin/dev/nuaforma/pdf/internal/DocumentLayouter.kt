@@ -59,12 +59,21 @@ internal object DocumentLayouter {
             if (columns != null) {
                 val end = columns.endBlockIndex ?: sequence.blocks.size
                 val open = sequence.blocks.subList(0, end)
+                val columnOwners = if (columns.firstWidth != null && columns.endBlockIndex != null)
+                    open.drop(columns.firstBlockIndex).filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.toSet()
+                else emptySet()
                 val eligible = open.withIndex().all { (index, block) ->
-                    block is PdfParagraph && block.pageOffset == null &&
-                        (block.lines.isEmpty() || index >= columns.firstBlockIndex && block.lines.singleOrNull()?.paragraphWrap != null) &&
-                        block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
-                        (block.anchoredImages.isEmpty() ||
-                            index >= columns.firstBlockIndex && ImageFlow.fixedColumnPicture(block, columns) != null)
+                    when (block) {
+                        is PdfParagraph -> block.pageOffset == null &&
+                            (block.lines.isEmpty() || index >= columns.firstBlockIndex && block.lines.singleOrNull()?.paragraphWrap != null) &&
+                            block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
+                            (block.anchoredImages.isEmpty() ||
+                                index >= columns.firstBlockIndex && ImageFlow.fixedColumnPicture(block, columns) != null)
+                        is PdfTextBox -> index >= columns.firstBlockIndex && block.anchorParagraphId in columnOwners &&
+                            block.anchor == PdfBoxAnchor.PARAGRAPH && block.wrap == PdfBoxWrap.NONE &&
+                            block.autoFit == null && block.drawingOrder != null
+                        else -> false
+                    }
                 }
                 if (notes.isNotEmpty() || !eligible)
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or qualified drawings")

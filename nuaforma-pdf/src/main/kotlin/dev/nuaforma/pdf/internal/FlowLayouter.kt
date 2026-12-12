@@ -238,13 +238,15 @@ internal object FlowLayouter {
                         ordinaryBody = true, unequalColumns = inColumns && columns?.firstWidth != null)
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
+                    val columnPicture = if (inColumns && columns != null) ImageFlow.fixedColumnPicture(block, columns) else null
                     val pictureLabel = frames.singleOrNull()?.takeIf { frame ->
                         val image = ImageFlow.fixedColumnPicture(block)
                         val order = frame.drawingOrder
                         image?.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND &&
                             order?.layer == PdfDrawingLayer.FOREGROUND && order.stackingOrder != image.drawingOrder.stackingOrder &&
                             frame.isQuarterTurnParagraphLabel &&
-                            frame.padding == PdfMargins(0f, 0f, 0f, 0f) && !inColumns &&
+                            frame.padding == PdfMargins(0f, 0f, 0f, 0f) &&
+                            (!inColumns || columnPicture != null && columns?.endBlockIndex != null) &&
                             !format.pageBreakBefore && !format.keepLines && !format.keepWithNext
                     }
                     val pictureOwner = ImageFlow.singlePictureOwner(block)
@@ -349,7 +351,6 @@ internal object FlowLayouter {
                     } else false
                     // Measure the keep group on the next page when its first line has no usable area here.
                     if (movedPastFloatingTail) nextPage()
-                    val columnPicture = if (inColumns && columns != null) ImageFlow.fixedColumnPicture(block, columns) else null
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPicture == null ||
                         floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
@@ -407,6 +408,11 @@ internal object FlowLayouter {
                             if (fits(required)) {
                                 columnPicture?.let { image ->
                                     pages.last() += ImageFlow.placeFixedColumnPicture(image, page, top)
+                                }
+                                for (frame in frames) {
+                                    val placed = BoxLayouter.layout(frame, page, top, measurer)
+                                    checkFloatingTableOverlap(placed.top, maxOf(frame.height, placed.contentHeight))
+                                    pages.last() += placed
                                 }
                                 top += spacing
                                 for (i in 0 until end) {
