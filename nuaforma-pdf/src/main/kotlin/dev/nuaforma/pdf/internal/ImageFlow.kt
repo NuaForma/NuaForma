@@ -19,6 +19,14 @@ internal object ImageFlow {
                 image.drawingOrder != null && image.link == null && image.distances == PdfMargins(0f, 0f, 0f, 0f)
         }
 
+    fun fixedColumnPicture(paragraph: PdfParagraph, columns: PdfBodyColumns): PdfAnchoredImage? {
+        if (columns.firstWidth == null) return null
+        // A break in an open-ended column sequence can anchor the drawing to the previous column.
+        if (columns.endBlockIndex == null &&
+            (paragraph.format.pageBreakBefore || paragraph.runs.any { it is PdfPageBreak })) return null
+        return fixedColumnPicture(paragraph)
+    }
+
     fun placeFixedColumnPicture(image: PdfAnchoredImage, page: PdfPage, paragraphTop: Float): PositionedImage {
         val top = paragraphTop + image.top
         if (image.left + image.image.width > page.width + .001f || top + image.image.height > page.height + .001f)

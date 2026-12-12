@@ -339,9 +339,7 @@ internal object FlowLayouter {
                     } else false
                     // Measure the keep group on the next page when its first line has no usable area here.
                     if (movedPastFloatingTail) nextPage()
-                    val columnPicture = ImageFlow.fixedColumnPicture(block).takeIf {
-                        inColumns && columns?.endBlockIndex != null && columns.firstWidth != null
-                    }
+                    val columnPicture = if (inColumns && columns != null) ImageFlow.fixedColumnPicture(block, columns) else null
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPicture == null ||
                         floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||

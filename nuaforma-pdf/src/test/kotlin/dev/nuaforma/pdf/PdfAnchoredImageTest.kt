@@ -104,6 +104,34 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `fixed pictures keep their paragraph origins in open-ended unequal columns`() {
+        val back = PdfAnchoredImage(image(), 28f, 3f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 0))
+        val front = PdfAnchoredImage(image(), 110f, 6f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 0))
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        val columnStart = paragraph("Start").let { it.copy(runs = listOf(columnBreak) + it.runs) }
+        val left = paragraph("Left", listOf(back))
+        val right = paragraph("Right", listOf(front)).copy(spaceBefore = 4f)
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 65f)
+        val flow = PdfFlow()
+        val blocks = listOf(left, columnStart, right)
+        val pictures = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columns = columns)
+            .single().elements.filterIsInstance<PositionedImage>()
+        assertEquals(listOf(28f to 23f, 110f to 40f), pictures.map { it.x to it.top })
+        assertEquals(listOf(back.drawingOrder, front.drawingOrder), pictures.map { it.drawingOrder })
+        fun render(paragraphs: List<PdfParagraph>) = PdfEngine().render(
+            PdfDocument(listOf(PdfPageSequence(page, paragraphs, flow).withBodyColumns(columns))),
+            FoundationLetter.fonts(),
+        )
+        Loader.loadPDF(render(blocks)).use { assertEquals(1, it.numberOfPages) }
+        val ownerWithBreak = right.copy(runs = listOf(columnBreak) + right.runs)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            render(listOf(left, ownerWithBreak))
+        }.code)
+    }
+
+    @Test
     fun `an image may wrap after a line when its exclusion is already behind the body cursor`() {
         val wrappedLine = PdfLineDrawing(24f, 10f, 130f, 10f).copy(paragraphWrap = PdfLineWrap(9f, 12f))
         val format = PdfParagraphFormat(exactLineHeight = 8f)

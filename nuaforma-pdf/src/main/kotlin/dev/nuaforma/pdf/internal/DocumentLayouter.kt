@@ -64,8 +64,7 @@ internal object DocumentLayouter {
                         (block.lines.isEmpty() || index >= columns.firstBlockIndex && block.lines.singleOrNull()?.paragraphWrap != null) &&
                         block.format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && block.runs.none { it is PdfImageRun } &&
                         (block.anchoredImages.isEmpty() ||
-                            columns.endBlockIndex != null && columns.firstWidth != null && index >= columns.firstBlockIndex &&
-                            ImageFlow.fixedColumnPicture(block) != null)
+                            index >= columns.firstBlockIndex && ImageFlow.fixedColumnPicture(block, columns) != null)
                 }
                 if (notes.isNotEmpty() || !eligible)
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Body columns require ordinary text or qualified drawings")
