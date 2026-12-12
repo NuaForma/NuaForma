@@ -8,9 +8,10 @@ import java.time.format.DateTimeParseException
 import javax.xml.XMLConstants
 import javax.xml.namespace.QName
 
-/** Use the saved final text of simple tracked edits in the request-local print view. */
+/** Use the saved final content of qualified tracked edits in the request-local print view. */
 internal object WordRunRevisions {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private val utcDate = QName("http://schemas.microsoft.com/office/word/2023/wordml/word16du", "dateUtc")
     private val revisionAttributes = setOf("id", "author", "date").mapTo(hashSetOf()) { QName(word, it) } + utcDate
     private val revisionNames = setOf(QName(word, "ins"), QName(word, "del"))
@@ -41,7 +42,7 @@ internal object WordRunRevisions {
                 if (!isRevision(revision)) continue
                 val inserted = revision.isWord("ins")
                 val runs = revision.elements()
-                if (runs.isEmpty() || runs.any { !textRun(it, inserted) } && (!inserted || !completeLinkField(runs))) continue
+                if (runs.isEmpty() || runs.any { !qualifiedRun(it, inserted) } && (!inserted || !completeLinkField(runs))) continue
                 val index = paragraph.children.indexOf(revision)
                 paragraph.children.removeAt(index)
                 if (inserted) paragraph.children.addAll(index, runs)
@@ -76,12 +77,29 @@ internal object WordRunRevisions {
         return if (children.firstOrNull()?.isWord("rPr") == true) children.drop(1) else children
     }
 
-    private fun textRun(run: XmlElement, inserted: Boolean): Boolean {
-        val text = runContent(run) ?: return false
+    private fun qualifiedRun(run: XmlElement, inserted: Boolean): Boolean {
+        val content = runContent(run) ?: return false
+        if (content.isEmpty()) return false
+        if (inserted) return content.all(::qualifiedInsertion)
         val children = run.elements()
         val style = children.firstOrNull()?.takeIf { it.isWord("rPr") }
-        if (text.isEmpty() || text.any { !plainText(it, if (inserted) "t" else "delText") }) return false
-        return inserted || style == null || simpleDeletedStyle(style)
+        return content.all { plainText(it, "delText") } && (style == null || simpleDeletedStyle(style))
+    }
+
+    private fun qualifiedInsertion(node: XmlElement): Boolean {
+        if (node.name.namespaceURI != word) return false
+        return when (node.name.localPart) {
+            "t" -> plainText(node, "t")
+            "tab", "cr" -> node.attributes.isEmpty() && node.elements().isEmpty() && noDirectText(node)
+            "br" -> node.elements().isEmpty() && noDirectText(node) && node.attributes.all { (key, value) ->
+                key == QName(word, "type") && value == "textWrapping" || key == QName(word, "clear") && value == "none"
+            }
+            // The regular drawing reader still validates geometry, paint and every resource reference.
+            "drawing" -> node.attributes.isEmpty() && noDirectText(node) && node.elements().singleOrNull()?.name?.let {
+                it.namespaceURI == drawing && it.localPart in setOf("inline", "anchor")
+            } == true
+            else -> false
+        }
     }
 
     private fun completeLinkField(runs: List<XmlElement>): Boolean {

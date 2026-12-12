@@ -67,6 +67,50 @@ class NativeRunRevisionsTest {
     }
 
     @Test
+    fun `tracked tabs and soft breaks preserve the final layout`() {
+        val insertion = """<w:r><w:tab/><w:t>Aligned</w:t><w:br w:type="textWrapping"/><w:t>Second</w:t>
+            <w:cr/><w:t>Third</w:t></w:r>"""
+        assertSamePdf(fixture(tracked = false, insertion = insertion), fixture(tracked = true, insertion = insertion))
+        val pageBreak = insertion.replace("textWrapping", "page")
+        val failure = assertThrows(GenerationException::class.java) {
+            NativeWordFeatureSupport(temporary).generate(fixture(tracked = true, insertion = pageBreak), "standard")
+        }
+        assertEquals("w:ins", failure.diagnostics.first().sourceContext?.construct)
+    }
+
+    @Test
+    fun `an inserted drawing keeps the original media and ordinary image layout`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val accepted = support.bytes("/image-compression-states/a4/source.docx")
+        val parts = PdfFixture.unzip(accepted)
+        val document = parts.getValue("word/document.xml").decodeToString()
+        val run = Regex("""<w:r(?:\s[^>]*)?>.*?</w:r>""", RegexOption.DOT_MATCHES_ALL).findAll(document)
+            .first { "<w:drawing" in it.value }.value
+        val inserted = """<w:ins w:id="7" w:author="Review" w:date="2026-12-11T12:00:00Z">$run</w:ins>"""
+        val tracked = document.replaceFirst(run, inserted)
+        assertSamePdf(accepted, PdfFixture.zip(parts + ("word/document.xml" to tracked.toByteArray())))
+    }
+
+    private fun assertSamePdf(accepted: ByteArray, tracked: ByteArray) {
+        val support = NativeWordFeatureSupport(temporary)
+        Loader.loadPDF(support.generate(accepted, "standard")).use { control ->
+            Loader.loadPDF(support.generate(tracked, "standard")).use { result ->
+                assertEquals(control.numberOfPages, result.numberOfPages)
+                assertEquals(PDFTextStripper().getText(control), PDFTextStripper().getText(result))
+                val controlRenderer = PDFRenderer(control)
+                val trackedRenderer = PDFRenderer(result)
+                repeat(control.numberOfPages) { page ->
+                    assertImagesMatch(controlRenderer.renderImageWithDPI(page, 96f), trackedRenderer.renderImageWithDPI(page, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `an unfamiliar tracked deletion still identifies its original wrapper`() {
         val support = NativeWordFeatureSupport(temporary)
         val failure = assertThrows(GenerationException::class.java) {
