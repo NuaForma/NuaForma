@@ -5254,9 +5254,18 @@ internal class NativeDocxReader(
                                     verticalReference(anchor) == "page" && anchor.attribute("", "behindDoc") in setOf("1", "true")
                                 } == true } }
                         } else null
+                        val pictureWithLabel = !fields && index > 0 && images.size == 1 && boxes.size == 1 &&
+                            paragraph.lines.isEmpty() && paragraph.background == null && !paragraph.format.pageBreakBefore &&
+                            drawings.all { node ->
+                                anchorWithWrap(node, "wrapNone")?.let { anchor ->
+                                    verticalReference(anchor) == "paragraph" &&
+                                        anchor.attribute("", "behindDoc") in setOf("0", "false") &&
+                                        anchor.attribute("", "allowOverlap") in setOf("1", "true")
+                                } == true
+                            }
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
-                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || contourFrame != null) &&
-                                (images.isEmpty() || firstMarginPicture && contourFrame != null) && paragraph.contents == null &&
+                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || contourFrame != null || pictureWithLabel) &&
+                                (images.isEmpty() || firstMarginPicture && contourFrame != null || pictureWithLabel) && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val isolatedCoverFrame = !fields && sequenceIndex == 0 && index == 0 && root.elements().singleOrNull() === block &&
@@ -5406,6 +5415,20 @@ internal class NativeDocxReader(
                                 } == true && paragraph.endDestinations.isEmpty() &&
                                     (paragraph.spaceBefore == 0f || paragraph.spaceBefore <= 24f && block.one("pPr")?.one("spacing") == null))
                                 ?.takeUnless { image -> localHeaderOrigin != null && image.left >= page.width && image.link == null }
+                        }
+                        if (pictureWithLabel) {
+                            source.current = boxes.single()
+                            val label = placedBoxes.singleOrNull()
+                            val image = anchoredImages.singleOrNull()
+                            val order = label?.drawingOrder
+                            val imageOrder = image?.drawingOrder
+                            check(label != null && image != null && label.anchorParagraphId == bodyOwner && bodyOwner != null &&
+                                label.wrap == PdfBoxWrap.NONE && kotlin.math.abs(label.rotation) == 90f &&
+                                order?.layer == PdfDrawingLayer.FOREGROUND &&
+                                imageOrder?.layer == PdfDrawingLayer.FOREGROUND &&
+                                order.stackingOrder != imageOrder.stackingOrder && image.link == null &&
+                                image.distances == PdfMargins(0f, 0f, 0f, 0f),
+                                "A picture sharing a paragraph with a vertical label requires fixed foreground stacking")
                         }
                         val headerMarks = marks.mapNotNull {
                             source.current = it

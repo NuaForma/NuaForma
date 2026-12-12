@@ -51,6 +51,33 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `a fixed picture and vertical label share their paragraph without reserving text space`() {
+        val foreground = PdfDrawingLayer.FOREGROUND
+        val picture = PdfAnchoredImage(image(), 30f, 20f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(foreground, 3))
+        val owner = paragraph("Anchor text", listOf(picture))
+            .copy(semantics = PdfBlockSemantics("owner"), spaceBefore = 4f)
+        val label = PdfTextBox(40f, 30f, 40f, 12f, listOf(PdfParagraph(
+            listOf(PdfTextRun("Label", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 12f))),
+            rotation = -90f, padding = PdfMargins(0f, 0f, 0f, 0f))
+            .withAnchorParagraph("owner").withDrawingOrder(PdfDrawingOrder(foreground, 4))
+        val before = paragraph("Before")
+        val after = paragraph("After")
+        val stacked = layout(listOf(before, label, owner, after)).single().elements
+        val plain = layout(listOf(before, owner, after)).single().elements
+        assertEquals(plain.filterIsInstance<PositionedText>(), stacked.filterIsInstance<PositionedText>())
+        val ordinaryPicture = plain.filterIsInstance<PositionedImage>().single()
+        val coAnchoredPicture = stacked.filterIsInstance<PositionedImage>().single()
+        assertEquals(ordinaryPicture.x, coAnchoredPicture.x, .001f)
+        assertEquals(ordinaryPicture.top - 4f, coAnchoredPicture.top, .001f)
+        val box = stacked.filterIsInstance<PositionedBox>().single()
+        assertEquals(64f, box.top, .001f)
+        assertEquals(4L, box.box.drawingOrder?.stackingOrder)
+        val tied = label.withDrawingOrder(PdfDrawingOrder(foreground, 3))
+        assertThrows(PdfRenderException::class.java) { layout(listOf(before, tied, owner, after)) }
+    }
+
+    @Test
     fun `a fixed picture in unequal columns and a wrapped line after them keep their physical anchors`() {
         val anchor = PdfAnchoredImage(image(), 28f, -5f, wrap = PdfImageWrap.NONE)
             .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 0))
