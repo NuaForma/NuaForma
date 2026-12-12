@@ -4426,6 +4426,25 @@ internal class NativeDocxReader(
                 "Grouped DrawingML shapes in a text frame are not supported")
             check(graphic.attribute("", "uri") == wps && graphic.elements().size == 1, "Unsupported floating graphic")
             val shape = one(graphic, wps, "wsp")
+            val pageHeader = fields && (provenance[node] ?: activePart).matches(Regex("word/header[0-9]+[.]xml"))
+            if (pageHeader && order?.layer == PdfDrawingLayer.BACKGROUND &&
+                WordClosedFillPath.isHeaderArtwork(shape)) {
+                val horizontal = one(anchor, wp, "positionH")
+                val vertical = one(anchor, wp, "positionV")
+                source.current = anchor
+                check(wrapPolicy?.name == QName(wp, "wrapNone") &&
+                    wrapPolicy.attributes.isEmpty() && wrapPolicy.elements().isEmpty() &&
+                    wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                    exterior == PdfMargins(0f, 0f, 0f, 0f) &&
+                    anchor.elements().none { it.name.namespaceURI == wp14 } &&
+                    listOf(horizontal, vertical).all { it.attributes == mapOf(QName("relativeFrom") to "page") &&
+                        it.elements().singleOrNull()?.name == QName(wp, "posOffset") },
+                    "Filled header artwork requires fixed unwrapped page offsets without effects")
+                val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, fields, allowPageBreak = false)
+                val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
+                return WordClosedFillPath.headerArtwork(shape, extent, offset(horizontal), offset(vertical), page, order,
+                    style, themeColors) { origin, message -> source.current = origin; reject(message) }
+            }
             val unlabelled = WordUnlabelledShape.isUnlabelledShape(shape)
             if (firstBodyParagraph && !fields && wrapPolicy?.name == QName(wp, "wrapNone") &&
                 order?.layer == PdfDrawingLayer.BACKGROUND && WordUnlabelledShape.isUnlabelledShape(shape, requireStyle = false)) {

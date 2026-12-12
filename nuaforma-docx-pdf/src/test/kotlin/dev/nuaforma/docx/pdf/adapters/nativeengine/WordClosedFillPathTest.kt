@@ -3,8 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
-import dev.nuaforma.pdf.PdfFillPathSegment
-import dev.nuaforma.pdf.PdfPathPoint
+import dev.nuaforma.pdf.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -41,6 +40,39 @@ class WordClosedFillPathTest {
         val turned = read(halfTurn = true)
         assertEquals(PdfPathPoint(100f, 200f), turned.start)
         assertEquals(PdfFillPathSegment.LineTo(PdfPathPoint(75f, 100f)), turned.segments.first())
+    }
+
+    @Test
+    fun `opaque page header artwork preserves its filled path within the physical page`() {
+        val xml = ConversionXml(GenerationContext())
+        val part = """
+            <wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <wps:cNvSpPr><a:spLocks/></wps:cNvSpPr><wps:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1143000" cy="698500"/></a:xfrm>
+                <a:custGeom>$body</a:custGeom><a:solidFill><a:srgbClr val="C63381"/></a:solidFill>
+              </wps:spPr><wps:bodyPr wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" rtlCol="0">
+                <a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/>
+              </wps:bodyPr>
+            </wps:wsp>
+        """.trimIndent()
+        val extent = xml.read("""<extent cx="1143000" cy="698500"/>""".toByteArray())
+        val page = PdfPage(595f, 842f, PdfMargins(72f, 72f, 72f, 72f))
+        val order = PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 9L)
+
+        fun art(source: String = part, top: Float = 30f): PdfTextBox =
+            WordClosedFillPath.headerArtwork(xml.read(source.toByteArray()), extent, 68f, top, page, order,
+                PdfTextStyle("regular", 10f), WordThemeColors(null, ::reject), ::reject)
+
+        val box = art()
+        assertEquals(PdfBoxAnchor.PAGE, box.anchor)
+        assertEquals(listOf(68f, 30f, 90f, 55f), listOf(box.left, box.top, box.width, box.height))
+        assertEquals(order, box.drawingOrder)
+        assertEquals(PdfColor(198, 51, 129), box.fill)
+        assertEquals(read(width = 90f, height = 55f), box.backgroundPath)
+        assertThrows(IllegalStateException::class.java) { art(top = 800f) }
+        assertThrows(IllegalStateException::class.java) { art(part.replace("<a:spLocks/>", """<a:spLocks lockShape="1"/>""")) }
+        assertThrows(IllegalStateException::class.java) { art(part.replace("</wps:spPr>", "<a:ln/></wps:spPr>")) }
     }
 
     @Test

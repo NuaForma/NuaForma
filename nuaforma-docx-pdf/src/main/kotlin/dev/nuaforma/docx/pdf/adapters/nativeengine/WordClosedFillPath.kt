@@ -2,16 +2,77 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
-import dev.nuaforma.pdf.PdfFillPath
-import dev.nuaforma.pdf.PdfFillPathSegment
-import dev.nuaforma.pdf.PdfPathPoint
+import dev.nuaforma.pdf.*
 import javax.xml.namespace.QName
 
 /** Direct coordinates in one closed DrawingML path. Saved guides and connection sites are editing metadata here. */
 internal object WordClosedFillPath {
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private val savedGuide = Regex("\\*/ [0-9]{1,9} [wh] [1-9][0-9]{0,8}")
     private val connectionGuide = Regex("connsite[XY][0-9]{1,2}")
+
+    fun isHeaderArtwork(shape: XmlElement): Boolean =
+        shape.elements().none { it.name == QName(wps, "txbx") } &&
+            shape.elements().singleOrNull { it.name == QName(wps, "spPr") }?.elements()
+                ?.any { it.name == QName(drawing, "custGeom") } == true
+
+    fun headerArtwork(shape: XmlElement, extent: XmlElement, left: Float, top: Float, page: PdfPage,
+        order: PdfDrawingOrder, style: PdfTextStyle, colors: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): PdfTextBox {
+        fun valid(node: XmlElement, condition: Boolean) {
+            if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+                reject(node, "Unsupported filled header artwork: ${node.name.localPart}")
+        }
+
+        fun children(node: XmlElement, vararg names: QName, allowZeroRotation: Boolean = false): List<XmlElement> {
+            val elements = node.elements()
+            val attributes = node.attributes
+            valid(node, (attributes.isEmpty() || allowZeroRotation && attributes == mapOf(QName("rot") to "0")) &&
+                elements.size == names.size &&
+                elements.map { it.name }.toSet() == names.toSet())
+            return names.map { name -> elements.single { it.name == name } }
+        }
+
+        val (nonvisual, paint, body) = children(shape, QName(wps, "cNvSpPr"), QName(wps, "spPr"), QName(wps, "bodyPr"))
+        valid(nonvisual, nonvisual.attributes.isEmpty() && nonvisual.elements().size <= 1)
+        nonvisual.elements().singleOrNull()?.let { lock ->
+            valid(lock, lock.name == QName(drawing, "spLocks") && lock.elements().isEmpty() &&
+                lock.attributes.all { (key, value) ->
+                    key.namespaceURI.isEmpty() && key.localPart in setOf("noChangeArrowheads", "noGrp") &&
+                        value in setOf("0", "1", "false", "true")
+                })
+        }
+        val (transform, geometry) = children(paint, QName(drawing, "xfrm"), QName(drawing, "custGeom"), QName(drawing, "solidFill"))
+        val (origin, size) = children(transform, QName(drawing, "off"), QName(drawing, "ext"), allowZeroRotation = true)
+        valid(origin, origin.attributes == mapOf(QName("x") to "0", QName("y") to "0") && origin.elements().isEmpty())
+        valid(size, size.attributes == extent.attributes && size.attributes.keys == setOf(QName("cx"), QName("cy")) &&
+            size.elements().isEmpty())
+        fun dimension(axis: String): Float =
+            size.attribute("", axis)?.toLongOrNull()?.takeIf { it in 38_100..182_880_000 }?.div(12_700f)
+                ?: reject(size, "Invalid filled header artwork extent")
+
+        val width = dimension("cx")
+        val height = dimension("cy")
+        valid(extent, left >= 0f && top >= 0f && left + width <= page.width + .001f && top + height <= page.height + .001f)
+        val inertBody = mapOf("wrap" to "square", "lIns" to "0", "rIns" to "0", "tIns" to "0", "bIns" to "0")
+        val columns = QName("rtlCol")
+        valid(body, body.attributes - columns == inertBody.mapKeys { (key, _) -> QName(key) } &&
+            body.attributes[columns] in setOf(null, "0", "false") &&
+            body.elements().map { it.name } == listOf(QName(drawing, "prstTxWarp"), QName(drawing, "noAutofit")))
+        val (warp, fit) = body.elements()
+        valid(warp, warp.attributes == mapOf(QName("prst") to "textNoShape") && warp.elements().size == 1)
+        val adjustment = warp.elements().single()
+        valid(adjustment, adjustment.name == QName(drawing, "avLst") && adjustment.attributes.isEmpty() && adjustment.elements().isEmpty())
+        valid(fit, fit.attributes.isEmpty() && fit.elements().isEmpty())
+
+        val fill = WordFramePaint.fill(paint, colors, reject) ?: reject(paint, "Filled header artwork requires an opaque color")
+        val path = read(geometry, width, height, false, reject)
+        val blank = PdfParagraph(listOf(PdfTextRun(" ", style.copy(size = 1f))), borders = null,
+            format = PdfParagraphFormat(exactLineHeight = 3f))
+        return PdfTextBox(left, top, width, height, listOf(blank), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withDrawingOrder(order).withBackgroundPath(path)
+    }
 
     fun read(geometry: XmlElement, width: Float, height: Float, halfTurn: Boolean,
         reject: (XmlElement, String) -> Nothing, allowRoundedExtent: Boolean = false): PdfFillPath {
