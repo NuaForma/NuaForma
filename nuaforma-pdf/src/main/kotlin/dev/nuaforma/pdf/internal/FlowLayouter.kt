@@ -19,12 +19,16 @@ internal object FlowLayouter {
         columns: PdfBodyColumns? = null): List<PageLayout> {
         val policy = requireNotNull(document.flow)
         var page = document.page
-        val width = columns?.width(page) ?: (page.width - page.margins.left - page.margins.right)
-        val columnPage = columns?.let { PdfPage(width, page.height, page.margins.copy(left = 0f, right = 0f)) }
+        val fullWidth = page.width - page.margins.left - page.margins.right
+        val columnPage = columns?.let { PdfPage(it.width(page), page.height, page.margins.copy(left = 0f, right = 0f)) }
+        val firstColumnBlock = columns?.firstBlockIndex ?: document.blocks.size
+        var width = fullWidth
         var columnIndex = 0
         var bottom = page.height - page.margins.bottom
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         var top = page.margins.top
+        var columnTop = top
+        var inColumns = false
         var after = 0f
         var explicitlyStartedPage: Int? = null
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
@@ -64,15 +68,17 @@ internal object FlowLayouter {
 
         fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
             val block = document.blocks[index] as PdfParagraph
-            ParagraphBounds.check(block, columnPage ?: page, allowFlowRightOverhang = columns == null)
+            val textPage = columnPage.takeIf { index >= firstColumnBlock }
+            ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
             val content = when {
                 block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
                 else -> block
             }
-            val measured = paragraph(content, width, measurer, previous = document.blocks.getOrNull(index - 1) as? PdfParagraph,
-                next = document.blocks.getOrNull(index + 1) as? PdfParagraph, permitMarginOverflow = columns == null,
-                rightMarginAllowance = if (columns == null) page.margins.right else 0f, ordinaryBody = true)
+            val previous = document.blocks.getOrNull(index - 1).takeUnless { index == firstColumnBlock } as? PdfParagraph
+            val next = document.blocks.getOrNull(index + 1).takeUnless { index + 1 == firstColumnBlock } as? PdfParagraph
+            val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
+                rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true)
             if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
@@ -81,9 +87,9 @@ internal object FlowLayouter {
         var protectedThrough = -1
 
         fun nextPage(explicitBreak: Boolean = false) {
-            if (!explicitBreak && columns != null && columnIndex + 1 < columns.count) {
+            if (!explicitBreak && inColumns && columns != null && columnIndex + 1 < columns.count) {
                 columnIndex++
-                top = page.margins.top
+                top = columnTop
                 after = 0f
                 explicitlyStartedPage = null
                 return
@@ -93,6 +99,7 @@ internal object FlowLayouter {
             pages += mutableListOf<PositionedElement>()
             columnIndex = 0
             top = page.margins.top
+            columnTop = top
             after = 0f
             explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
         }
@@ -127,6 +134,12 @@ internal object FlowLayouter {
 
         for ((blockIndex, block) in document.blocks.withIndex()) {
             PageLayouter.checkCancellation()
+            if (blockIndex == firstColumnBlock) {
+                inColumns = true
+                width = requireNotNull(columnPage).width
+                if (top >= bottom - .001f) nextPage(explicitBreak = true)
+                columnTop = top
+            }
             when (block) {
                 is PdfTextBox -> {
                     block.anchorParagraphId?.let { owner ->

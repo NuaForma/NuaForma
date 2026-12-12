@@ -94,6 +94,7 @@ class PdfPageSequence private constructor(
         if (bodyColumns != null) {
             require(flow != null) { "Body columns require paginated flow" }
             require(bodyColumns.width(page) >= 1f) { "Column gaps leave no body width" }
+            require(bodyColumns.firstBlockIndex in this.blocks.indices) { "Columns must start at a body block" }
         }
         pageFrame?.let { frame ->
             val (top, right, bottom, left) = frame.offsets
@@ -120,10 +121,10 @@ class PdfPageSequence private constructor(
 
 enum class PdfPageParity { ODD, EVEN }
 
-/** Equal-width text columns, with the distance between adjacent columns in points. */
-data class PdfBodyColumns(val count: Int, val gap: Float) {
+/** Equal-width text columns with a gap in points, starting at the given body block. */
+data class PdfBodyColumns @JvmOverloads constructor(val count: Int, val gap: Float, val firstBlockIndex: Int = 0) {
     init {
-        require(count in 2..3 && gap.isFinite() && gap >= 0f) { "Invalid body columns" }
+        require(count in 2..3 && gap.isFinite() && gap >= 0f && firstBlockIndex >= 0) { "Invalid body columns" }
     }
 
     internal fun width(page: PdfPage): Float = (page.width - page.margins.left - page.margins.right - (count - 1) * gap) / count

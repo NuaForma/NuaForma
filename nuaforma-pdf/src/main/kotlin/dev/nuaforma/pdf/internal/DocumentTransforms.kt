@@ -18,8 +18,8 @@ internal object DocumentTransforms {
             return value.withSemantics(PdfBlockSemantics(path, PdfSemanticRole.FIGURE))
         }
 
-        fun blocks(values: List<PdfBlock>, path: String, scope: Scope): List<PdfBlock> = values.flatMapIndexed { index, block ->
-            val key = semanticChildId(path, "b$index")
+        fun blocks(values: List<PdfBlock>, path: String, scope: Scope, startIndex: Int = 0): List<PdfBlock> = values.flatMapIndexed { index, block ->
+            val key = semanticChildId(path, "b${startIndex + index}")
             when (block) {
                 is PdfParagraph -> {
                     val role = when {
@@ -86,9 +86,13 @@ internal object DocumentTransforms {
             val key = "sequence$index"
             val flow = sequence.flow?.let { PdfFlow(band(it.header, "$key-header"), band(it.footer, "$key-footer"), it.maxPages,
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
-            PdfPageSequence(sequence.page, blocks(sequence.blocks, key, Scope.BODY), flow, sequence.numbering)
+            val start = sequence.bodyColumns?.firstBlockIndex ?: 0
+            val prefix = blocks(sequence.blocks.take(start), key, Scope.BODY)
+            val body = blocks(if (start == 0) sequence.blocks else sequence.blocks.drop(start), key, Scope.BODY, start)
+            PdfPageSequence(sequence.page, prefix + body, flow, sequence.numbering)
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
-                .withStartingPageParity(sequence.startingPageParity).withBodyColumns(sequence.bodyColumns)
+                .withStartingPageParity(sequence.startingPageParity)
+                .withBodyColumns(sequence.bodyColumns?.copy(firstBlockIndex = prefix.size))
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

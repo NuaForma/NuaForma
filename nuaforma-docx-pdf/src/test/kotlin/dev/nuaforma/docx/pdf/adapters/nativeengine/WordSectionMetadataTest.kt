@@ -82,4 +82,20 @@ class WordSectionMetadataTest {
             assertEquals("cols", error.sourceRoute.last().first.localPart)
         }
     }
+
+    @Test
+    fun `a blank continuous section marker does not consume a line before the columns`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val prefix = """<w:p><w:r><w:t>Full width opening</w:t></w:r></w:p>"""
+        val blank = """<w:p><w:pPr><w:keepNext/><w:spacing w:line="280" w:lineRule="exact"/>$geometry</w:pPr></w:p>"""
+        val columns = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+            .replace("</w:sectPr>", """<w:cols w:num="2" w:space="360"/></w:sectPr>""")
+        parts[name] = source.replaceFirst(geometry, columns).replaceFirst("<w:body>", "<w:body>$prefix$blank").toByteArray()
+        val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+        assertEquals(2, sequence.blocks.size)
+        assertEquals(PdfBodyColumns(2, 18f, firstBlockIndex = 1), sequence.bodyColumns)
+    }
 }

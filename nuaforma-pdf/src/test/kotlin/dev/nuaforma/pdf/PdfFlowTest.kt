@@ -75,6 +75,31 @@ class PdfFlowTest {
         }
     }
 
+    @Test fun `columns following a full-width paragraph share its page and reset at the next page`() {
+        val blocks = listOf(paragraph("A")) + ('B'..'P').map { paragraph(it.toString()) }
+        val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f, firstBlockIndex = 1))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            val positions = mutableMapOf<String, Triple<Int, Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = Triple(currentPageNo, text.xDirAdj, text.yDirAdj)
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(2, pdf.numberOfPages)
+            val (initialPage, initialX, initialY) = positions.getValue("A")
+            val (_, leftX, leftY) = positions.getValue("B")
+            val (rightPage, rightX, rightY) = positions.getValue("I")
+            assertEquals(initialPage, rightPage)
+            assertEquals(20f, initialX)
+            assertEquals(initialX, leftX)
+            assertEquals(130f, rightX)
+            assertEquals(initialY + 14f, leftY, .01f)
+            assertEquals(leftY, rightY, .01f)
+            assertEquals(Triple(2, initialX, initialY), positions.getValue("P"))
+        }
+    }
+
     @Test fun `oversized table rows and overlapping bands reject rather than split clip or loop`() {
         val cell = PdfTableCell(listOf(paragraph("row ".repeat(100))))
         val table = PdfTable(listOf(180f), listOf(PdfTableRow(listOf(cell))))

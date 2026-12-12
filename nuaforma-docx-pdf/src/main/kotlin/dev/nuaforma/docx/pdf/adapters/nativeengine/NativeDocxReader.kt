@@ -5502,18 +5502,35 @@ internal class NativeDocxReader(
             source.current = finalSection.one("cols") ?: ranges.first().first.one("cols") ?: finalSection
             activePart = "word/document.xml"
             val (first, tail) = parsedSequences
-            check(first.bodyColumns == null && tail.bodyColumns == null, "Continuous multicolumn sections are not qualified")
+            check(first.bodyColumns == null, "A continuous section after existing columns is not qualified")
             val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "headerReference", "footerReference")
-            val firstGrid = ranges.first().first.one("docGrid")
+            val initialSection = ranges.first().first
+            val firstGrid = initialSection.one("docGrid")
             val lastGrid = finalSection.one("docGrid")
             val left = tail.page.margins.left - first.page.margins.left
             val right = tail.page.margins.right - first.page.margins.right
-            check(finalSection.elements().all { it.name.localPart in allowed } &&
+            val columnPolicy = tail.bodyColumns
+            val acceptedProperties = if (columnPolicy == null) allowed else allowed + setOf("cols", "titlePg")
+            check(finalSection.elements().all { it.name.localPart in acceptedProperties } &&
                 first.page.width == tail.page.width && first.page.height == tail.page.height &&
                 first.page.margins.top == tail.page.margins.top && tail.page.margins.bottom >= first.page.margins.bottom &&
                 firstGrid?.attributes == lastGrid?.attributes && left >= 0f && right >= 0f,
                 "A terminal continuous section requires matching paper, top margin and line grid with a contained text area")
-            val following = tail.blocks.map { block ->
+            val following = if (columnPolicy != null) {
+                val finalTitlePage = finalSection.one("titlePg")?.let(::pageToggle) == true
+                val initialTitlePage = initialSection.one("titlePg")?.let(::pageToggle) == true
+                val sameBandMargins = listOf("header", "footer").all { name ->
+                    initialSection.one("pgMar")?.value(name) == finalSection.one("pgMar")?.value(name)
+                }
+                check(first.page == tail.page && finalTitlePage == initialTitlePage && sameBandMargins,
+                    "Continuous columns require unchanged page margins and page-band variants")
+                for (reference in finalSection.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
+                    source.current = reference
+                    check(initialSection.elements().any { it.name == reference.name && it.attributes == reference.attributes },
+                        "Continuous columns cannot change a page-band reference")
+                }
+                tail.blocks
+            } else tail.blocks.map { block ->
                 val paragraph = block as? PdfParagraph ?: reject("A terminal continuous section supports ordinary paragraphs only")
                 val ordinary = paragraph.runs.all { it is PdfTextRun || it is PdfLineBreak }
                 val clearTabs = !ordinary && paragraph.format.tabs?.stops.orEmpty().all { it.leader == PdfTabLeader.NONE } &&
@@ -5533,10 +5550,20 @@ internal class NativeDocxReader(
                 paragraph.copy(format = paragraph.format.copy(leftIndent = paragraph.format.leftIndent + left,
                     rightIndent = paragraph.format.rightIndent + right))
             }
+            val trailingSource = ranges.first().second.last()
+            val trailingBlock = first.blocks.lastOrNull() as? PdfParagraph
+            val blankSectionMark = columnPolicy != null && trailingSource in sectionEnds &&
+                trailingSource.elements().all { it.name.localPart == "pPr" } && trailingBlock?.let { mark ->
+                    unprintedBand(listOf(mark)) && !mark.format.pageBreakBefore && mark.semantics?.role != PdfSemanticRole.HEADING &&
+                        mark.background == null && mark.endDestinations.isEmpty() && mark.runs.none { run ->
+                            run is PdfTextRun && (run.style.background != null || run.style.runBorder != null)
+                        }
+                } == true
+            val prefix = if (blankSectionMark) first.blocks.dropLast(1) else first.blocks
             // Until the continuation crosses a page boundary, Word keeps the preceding section's page bands.
-            listOf(PdfPageSequence(first.page, first.blocks + following, first.flow, first.numbering)
+            listOf(PdfPageSequence(first.page, prefix + following, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
-                .withStartingPageParity(first.startingPageParity))
+                .withStartingPageParity(first.startingPageParity).withBodyColumns(columnPolicy?.copy(firstBlockIndex = prefix.size)))
         } else parsedSequences
         val notes = sourceNotes.readDefinitions { node, kind, label ->
             val name = NativeDocxNotes.kindName(kind) + "s.xml"
@@ -5687,7 +5714,7 @@ internal class NativeDocxReader(
             }
         }
         val pageBudget = when {
-            samePageTail -> 1
+            samePageTail && sequences.single().bodyColumns == null -> 1
             sequences.size == 1 -> sequences.single().flow?.maxPages ?: 1
             else -> 32
         }
