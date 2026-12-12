@@ -71,11 +71,16 @@ internal object ParagraphLines {
         b?.left?.let { side(it, left - it.space - it.stroke.extent / 2) }
         b?.right?.let { side(it, right + it.space + it.stroke.extent / 2) }
         if (first) p.lines.forEach { line ->
-            val origin = if (line.pageY) 0f else textTop - frame.before
-            target += PositionedStroke(line.fromX, line.fromY + origin,
-                line.toX, line.toY + origin, line.stroke, line.pageX, line.pageY,
-                if (line.behindText) StrokeLayer.BACKGROUND else StrokeLayer.FOREGROUND)
+            if (line.paragraphWrap != null)
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Wrapped lines require ordinary body flow")
+            target += drawing(line, textTop - frame.before)
         }
+    }
+
+    fun drawing(line: PdfLineDrawing, paragraphTop: Float): PositionedStroke {
+        val origin = if (line.pageY) 0f else paragraphTop
+        return PositionedStroke(line.fromX, line.fromY + origin, line.toX, line.toY + origin, line.stroke,
+            line.pageX, line.pageY, if (line.behindText) StrokeLayer.BACKGROUND else StrokeLayer.FOREGROUND)
     }
 
     /** Connect only actual neighboring fragments on the same canvas, after pagination is final. */

@@ -76,6 +76,7 @@ internal object FlowLayouter {
             val content = when {
                 block.hasHandledLeadingPageBreak(ordinaryBody = true) -> block.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> block.copy(anchoredImages = emptyList())
+                block.lines.any { it.paragraphWrap != null } -> block.copy(lines = emptyList())
                 else -> block
             }
             val previous = document.blocks.getOrNull(index - 1).takeUnless {
@@ -262,6 +263,40 @@ internal object FlowLayouter {
                     if (ParagraphBounds.hasRightOverhang(block, page) && (sideFrames.isNotEmpty() || floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f } ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f }))
                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
+                    val wrappedLines = block.lines.filter { it.paragraphWrap != null }
+                    if (wrappedLines.isNotEmpty()) {
+                        val line = wrappedLines.singleOrNull()
+                        val blankHost = block.runs.all { run -> run is PdfTextRun && run.text.isBlank() &&
+                            run.navigation == null && !run.style.underline && !run.style.strikethrough &&
+                            run.style.background == null && run.style.runBorder == null }
+                        if (line == null || block.lines.size != 1 || !blankHost || inColumns || frames.isNotEmpty() ||
+                            format.keepLines || format.keepWithNext || blockIndex <= protectedThrough ||
+                            format.textDirection != null || block.borders != null || block.background != null ||
+                            block.endDestinations.isNotEmpty() || block.pageOffset != null || block.listLabel != null ||
+                            block.anchoredImages.isNotEmpty() || exclusions[pages.lastIndex].orEmpty().any { it.second > top + .001f } ||
+                            floating[pages.lastIndex].orEmpty().any { it.bottom > top + .001f } ||
+                            floatingTables[pages.lastIndex].orEmpty().any { it.second > top + .001f })
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line requires a separate, otherwise empty body paragraph")
+                        val measured = measuredAt(blockIndex)
+                        val height = measured.heights.singleOrNull()
+                            ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Wrapped lines require one blank host line")
+                        val before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
+                        val origin = top + before
+                        val wrap = requireNotNull(line.paragraphWrap)
+                        val exclusion = (origin + wrap.top) to (origin + wrap.bottom)
+                        val textTop = if (height <= wrap.top + .001f) origin else exclusion.second
+                        val requiredBottom = maxOf(textTop + height, exclusion.second)
+                        if (requiredBottom > bottom + .001f)
+                            fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped line and its anchor need to fit on one page; " +
+                                "required=${requiredBottom - top} pt; available=${bottom - top} pt")
+                        // The stroke is anchored before leading paragraph spacing. Wrapping shifts the host's line box.
+                        pages.last() += translate(ParagraphLines.drawing(line, 0f), textLeft(), top)
+                        placeBodyLine(measured.lines.single(), textTop, height)
+                        exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                        top = textTop + height + block.spaceAfter
+                        after = block.spaceAfter
+                        continue
+                    }
                     val movedPastFloatingTail = if ((format.keepWithNext || format.keepLines) && frames.isEmpty() && sideFrames.isEmpty() &&
                         block.anchoredImages.isEmpty() && sideTables[pages.lastIndex].isNullOrEmpty() &&
                         exclusions[pages.lastIndex].isNullOrEmpty()) {

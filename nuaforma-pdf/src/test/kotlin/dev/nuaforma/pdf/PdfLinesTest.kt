@@ -67,6 +67,34 @@ class PdfLinesTest {
         assertEquals(p.lines, (copied.blocks.single() as PdfParagraph).lines)
     }
 
+    @Test
+    fun `wrapped horizontal line retains its physical anchor while the blank line and text clear it`() {
+        val page = PdfPage(240f, 160f, PdfMargins(20f, 20f, 20f, 20f))
+        val mark = PdfLineDrawing(50f, 10f, 160f, 10f, pageX = true)
+            .copy(paragraphWrap = PdfLineWrap(9f, 12f))
+        val following = paragraph(null, "After", after = 0f)
+        fun owner(height: Float, before: Float = 0f) = PdfParagraph(listOf(PdfTextRun(" ", style)),
+            spaceBefore = before, spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = height),
+            borders = null, lines = listOf(mark))
+        for ((height, expectedTextTop) in listOf(8f to 32f, 16f to 48f)) {
+            val doc = PdfDocument(page, listOf(owner(height), following), PdfFlow())
+            val items = FlowLayouter.layout(doc, measurer).single().elements
+            val line = items.filterIsInstance<PositionedStroke>().single()
+            assertEquals(50f, line.x)
+            assertEquals(30f, line.top, .001f)
+            assertEquals(expectedTextTop + 12.8f,
+                items.filterIsInstance<PositionedText>().single { it.text == "After" }.baseline, .001f)
+        }
+        val spaced = PdfDocument(page, listOf(paragraph(null, "Before", after = 0f), owner(16f, 5f), following), PdfFlow())
+        val spacedItems = FlowLayouter.layout(spaced, measurer).single().elements
+        assertEquals(46f, spacedItems.filterIsInstance<PositionedStroke>().single().top, .001f)
+        assertEquals(81.8f, spacedItems.filterIsInstance<PositionedText>().single { it.text == "After" }.baseline, .001f)
+        val visible = owner(16f).copy(runs = following.runs)
+        assertThrows(PdfRenderException::class.java) {
+            FlowLayouter.layout(PdfDocument(page, listOf(visible), PdfFlow()), measurer)
+        }
+    }
+
     @Test fun `invalid unbounded and empty vector geometry rejects immediately`() {
         for (width in listOf(Float.NaN, Float.POSITIVE_INFINITY, 0f, 5f))
             assertThrows(IllegalArgumentException::class.java) { PdfLineStroke(width) }

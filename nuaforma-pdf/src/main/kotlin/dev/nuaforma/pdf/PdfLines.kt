@@ -89,15 +89,30 @@ data class PdfParagraphBorders @JvmOverloads constructor(
     val connectAdjacent: Boolean = true,
 )
 
-/** A non-wrapping line anchored to the paragraph's outer origin or physical page axes. */
-data class PdfLineDrawing @JvmOverloads constructor(
+/** Vertical interval in points relative to the owning paragraph's first line. */
+data class PdfLineWrap(val top: Float, val bottom: Float) {
+    init {
+        require(top in 0f..14_400f && bottom in 0f..14_400f && bottom > top) { "Invalid line wrap interval" }
+    }
+}
+
+/** A line anchored to the paragraph's outer origin or physical page axes. */
+data class PdfLineDrawing(
     val fromX: Float, val fromY: Float, val toX: Float, val toY: Float,
-    val stroke: PdfLineStroke = PdfLineStroke(),
-    val pageX: Boolean = false, val pageY: Boolean = false,
-    val behindText: Boolean = true,
+    val stroke: PdfLineStroke,
+    val pageX: Boolean, val pageY: Boolean,
+    val behindText: Boolean,
+    val paragraphWrap: PdfLineWrap?,
 ) {
+    @JvmOverloads
+    constructor(fromX: Float, fromY: Float, toX: Float, toY: Float, stroke: PdfLineStroke = PdfLineStroke(),
+        pageX: Boolean = false, pageY: Boolean = false, behindText: Boolean = true) :
+        this(fromX, fromY, toX, toY, stroke, pageX, pageY, behindText, null)
+
     init {
         require(listOf(fromX, fromY, toX, toY).all { it.isFinite() && it in -14_400f..14_400f }) { "Invalid line coordinates" }
         require(fromX != toX || fromY != toY) { "A line requires distinct endpoints" }
+        require(paragraphWrap == null || !pageY && fromY == toY &&
+            fromY in paragraphWrap.top..paragraphWrap.bottom) { "Line wrapping requires a horizontal paragraph-relative line" }
     }
 }

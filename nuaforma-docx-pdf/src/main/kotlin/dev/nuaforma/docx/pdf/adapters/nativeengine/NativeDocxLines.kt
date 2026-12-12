@@ -287,7 +287,7 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val custom = customLineGeometry(node)
         custom?.geometry?.let(::validateCustomLine)
         val passive = (savedPaint + listOfNotNull(custom?.geometry)).flatMap { it.descendants().toList() }.toSet()
-        val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr"),
+        val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "wrapTopAndBottom", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
             wp14 to setOf("sizeRelH", "sizeRelV", "pctWidth", "pctHeight"))
@@ -301,7 +301,13 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         }
         val all = anchor.descendants().filter { it !in passive }.toList()
         fun one(ns: String, name: String): XmlElement = all.singleOrNull { it.name.namespaceURI == ns && it.name.localPart == name } ?: reject("Missing or duplicate line $name")
-        requireThat(anchor.elements().count { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" } == 1, "Only non-wrapping lines are qualified")
+        val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart in setOf("wrapNone", "wrapTopAndBottom") }
+        requireThat(wrapping.size == 1, "Unsupported wrapping for a drawn line")
+        val wrap = wrapping.single()
+        attrs(wrap, emptySet())
+        requireThat(wrap.elements().isEmpty(), "Unsupported line wrap geometry")
+        val wrapsBody = wrap.name.localPart == "wrapTopAndBottom"
+        requireThat(!wrapsBody || topLevelBody && custom != null, "Top and bottom line wrapping requires a horizontal custom body line")
         one(a, "graphicData").let { requireThat(it.attribute("", "uri") == wps, "Unsupported line graphic payload") }
         if (custom == null) {
             one(a, "prstGeom").let { requireThat(it.attribute("", "prst") == "line" && it.elements().all { child -> child.name.localPart == "avLst" && child.elements().isEmpty() }, "Unsupported line preset") }
@@ -319,7 +325,9 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         all.filter { it.name.localPart in setOf("headEnd", "tailEnd") }.forEach { end ->
             focus(end); attrs(end, setOf("type", "w", "len")); requireThat(end.attribute("", "type") in setOf(null, "none"), "Line arrows are not qualified")
         }
-        all.filter { it.name.localPart == "effectExtent" }.forEach { extent ->
+        val effects = all.filter { it.name.localPart == "effectExtent" }
+        requireThat(effects.size <= 1, "Duplicate line effect extent")
+        val effectPadding = effects.singleOrNull()?.let { extent ->
             WordInlineImagePadding.read(extent) { origin, message -> focus(origin); reject(message) }
         }
         val transform = one(a, "xfrm"); focus(transform); attrs(transform, setOf("rot", "flipH", "flipV"))
@@ -375,8 +383,19 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val centerX = x.first + width / 2 - (localY * kotlin.math.sin(angle)).toFloat()
         val centerY = y.first + height / 2 + (localY * kotlin.math.cos(angle)).toFloat()
         val end = custom?.let { 2 * it.endFraction - 1 } ?: 1f
+        val wrappingInterval = if (!wrapsBody) null else {
+            focus(wrap)
+            requireThat(rotation == 0 && transform.attribute("", "flipV") !in setOf("1", "true") && !y.second,
+                "Wrapped lines require a horizontal paragraph-relative drawing")
+            fun distance(name: String): Float = numeric(anchor.attribute("", name), 0f) / 12700
+            val start = y.first - (effectPadding?.top ?: 0f) - distance("distT")
+            val bottom = y.first + height + (effectPadding?.bottom ?: 0f) + distance("distB")
+            requireThat(start in 0f..14_400f && bottom in 0f..14_400f && bottom > start,
+                "Wrapped line must have a bounded interval below its paragraph origin")
+            PdfLineWrap(start, bottom)
+        }
         return PdfLineDrawing(centerX - rx, centerY - ry, centerX + end * rx, centerY + end * ry,
-            stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"))
+            stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"), wrappingInterval)
     }
 
     private fun style(value: String?): PdfLineStyle = when (value) {
