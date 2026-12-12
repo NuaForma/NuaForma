@@ -15,6 +15,7 @@ import java.util.zip.CRC32
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import javax.xml.stream.XMLInputFactory
+import javax.xml.stream.Location
 import javax.xml.stream.XMLStreamConstants
 import javax.xml.stream.XMLStreamException
 import javax.xml.namespace.QName
@@ -55,15 +56,23 @@ internal object PackageValidation {
                 }
                 val overrides = mutableMapOf<String, String>()
                 val defaults = mutableMapOf<String, String>()
+                var missingOverride: Diagnostic? = null
                 // This metadata pass has its own byte bound; the complete pass below counts all expanded bytes.
                 zip.getInputStream(zip.getEntry("[Content_Types].xml")).use { stream ->
                     xml(CheckedInput(stream, context.limits.maxExpandedBytes, context), "[Content_Types].xml") { event ->
                         if (event.depth == 1 && (event.local != "Types" || event.namespace != CONTENT_TYPES)) invalid(RejectionReason.INVALID_DOCX_CONTENT_TYPES_ROOT)
                         if (event.local == "Override" && event.namespace == CONTENT_TYPES) {
                             val name = event.attributes["PartName"] ?: invalid(RejectionReason.MISSING_CONTENT_TYPE_PART_NAME)
+                            val partName = name.removePrefix("/")
                             val type = event.attributes["ContentType"] ?: invalid(RejectionReason.MISSING_CONTENT_TYPE)
-                            if (name.removePrefix("/") in trashNames) typedTrash("Override")
-                            if (!name.startsWith('/') || overrides.put(name.removePrefix("/"), type) != null) invalid(RejectionReason.INVALID_OR_DUPLICATE_CONTENT_TYPE_OVERRIDE)
+                            if (partName in trashNames) typedTrash("Override")
+                            if (!name.startsWith('/') || overrides.put(partName, type) != null) invalid(RejectionReason.INVALID_OR_DUPLICATE_CONTENT_TYPE_OVERRIDE)
+                            if (missingOverride == null && partName !in names) {
+                                val reason = RejectionReason.CONTENT_TYPE_POINTS_TO_A_MISSING_PACKAGE_PART
+                                missingOverride = Diagnostic(DiagnosticCodes.INVALID_TEMPLATE, reason,
+                                    location = event.location, part = "[Content_Types].xml")
+                                    .withSourceContext(DocumentSourceContext(reason.message, null, "Override", ""))
+                            }
                         }
                         if (event.local == "Default" && event.namespace == CONTENT_TYPES) {
                             val extension = event.attributes["Extension"] ?: invalid(RejectionReason.MISSING_CONTENT_TYPE_EXTENSION)
@@ -74,7 +83,7 @@ internal object PackageValidation {
                     }
                 }
                 if (overrides["word/document.xml"] != MAIN_TYPE) unsupported(RejectionReason.ONLY_TRANSITIONAL_DOCX_TEXT_DOCUMENTS_ARE_SUPPORTED_CONVERT_THIS)
-                overrides.keys.forEach { if (it !in names) invalid(RejectionReason.CONTENT_TYPE_POINTS_TO_A_MISSING_PACKAGE_PART) }
+                missingOverride?.let { throw GenerationException(listOf(it)) }
                 var expanded = 0L
                 var officeDocuments = 0
                 entries.filterNot { it.isDirectory }.forEach { entry ->
@@ -107,7 +116,11 @@ internal object PackageValidation {
                                             "External" -> if (relationship != OFFICE + "hyperlink" && !passiveTemplate) unsupported(RejectionReason.EXTERNAL_RELATIONSHIPS_OTHER_THAN_PASSIVE_HYPERLINKS_ARE_NOT_SUPPORTED)
                                             null, "Internal" -> {
                                                 val resolved = resolve(entry.name, target)
-                                                if (resolved !in logicalNames) invalid(RejectionReason.A_DOCX_RELATIONSHIP_POINTS_TO_A_MISSING_PACKAGE_PART)
+                                                if (resolved !in logicalNames) {
+                                                    val reason = RejectionReason.A_DOCX_RELATIONSHIP_POINTS_TO_A_MISSING_PACKAGE_PART
+                                                    throw GenerationException(listOf(Diagnostic(DiagnosticCodes.INVALID_TEMPLATE, reason)
+                                                        .withSourceContext(DocumentSourceContext(reason.message, null, "Relationship", ""))))
+                                                }
                                                 if (entry.name == "word/_rels/document.xml.rels" && relationship == OFFICE + "settings" && resolved == PassiveTemplateReferences.SETTINGS) templates.settingsRelationship(event.depth)
                                                 if (entry.name == "_rels/.rels" && relationship == OFFICE + "officeDocument") {
                                                     officeDocuments++
@@ -156,7 +169,8 @@ internal object PackageValidation {
         }
     }
 
-    private class Event(val local: String, val namespace: String?, val depth: Int, val attributes: Map<String, String>, val qualifiedAttributes: Map<QName, String>)
+    private class Event(val local: String, val namespace: String?, val depth: Int, val attributes: Map<String, String>,
+                        val qualifiedAttributes: Map<QName, String>, val location: String?)
 
     private fun xml(stream: InputStream, part: String, text: (Int, String) -> Unit = { _, _ -> }, inspect: (Event) -> Unit) {
         val factory = XMLInputFactory.newDefaultFactory()
@@ -175,7 +189,8 @@ internal object PackageValidation {
                         inspect(Event(reader.localName, reader.namespaceURI, depth, (0 until reader.attributeCount)
                             .filter { reader.getAttributeNamespace(it).isNullOrEmpty() }
                             .associate { reader.getAttributeLocalName(it) to reader.getAttributeValue(it) },
-                            (0 until reader.attributeCount).associate { reader.getAttributeName(it) to reader.getAttributeValue(it) }))
+                            (0 until reader.attributeCount).associate { reader.getAttributeName(it) to reader.getAttributeValue(it) },
+                            if (part == "[Content_Types].xml" && reader.localName == "Override") xmlLocation(reader.location) else null))
                     }
                     XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> text(depth, reader.text)
                     XMLStreamConstants.END_ELEMENT -> depth--
@@ -187,7 +202,7 @@ internal object PackageValidation {
             throw GenerationException(error.diagnostics.map { diagnostic ->
                 diagnostic.rejectionReason?.let { reason ->
                     val mapped = Diagnostic(diagnostic.code, reason, diagnostic.severity,
-                        "xml:${reader.location.lineNumber.coerceAtLeast(0)}:${reader.location.columnNumber.coerceAtLeast(0)}", part)
+                        xmlLocation(reader.location), part)
                     diagnostic.sourceContext?.let { mapped.withSourceContext(it) } ?: mapped
                 } ?: diagnostic
             })
@@ -195,10 +210,13 @@ internal object PackageValidation {
     }
 
     private fun malformed(part: String, error: XMLStreamException): Nothing {
-        val location = error.location?.let { "xml:${it.lineNumber.coerceAtLeast(0)}:${it.columnNumber.coerceAtLeast(0)}" }
+        val location = error.location?.let(::xmlLocation)
         throw GenerationException(listOf(Diagnostic(DiagnosticCodes.INVALID_TEMPLATE,
             RejectionReason.A_DOCX_XML_PART_IS_MALFORMED_OR_CONTAINS_PROHIBITED, location = location, part = part)))
     }
+
+    private fun xmlLocation(location: Location): String =
+        "xml:${location.lineNumber.coerceAtLeast(0)}:${location.columnNumber.coerceAtLeast(0)}"
 
     private class CheckedInput(input: InputStream, private val limit: Long, private val context: GenerationContext) : FilterInputStream(input) {
         var count = 0L

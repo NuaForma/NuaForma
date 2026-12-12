@@ -32,6 +32,11 @@ internal object WordThemeScriptFonts {
             (node.attribute(word, "asciiTheme") in scriptRoles || node.attribute(word, "hAnsiTheme") in scriptRoles)
     }
 
+    fun usesEastAsianRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
+        context.checkActive()
+        node.name == QName(word, "rFonts") && node.attribute(word, "eastAsiaTheme") in setOf("majorEastAsia", "minorEastAsia")
+    }
+
     fun dormantComplexDefaults(parts: Map<String, XmlElement>, context: GenerationContext): List<XmlElement> {
         val defaults = listOf("word/styles.xml", "word/stylesWithEffects.xml").mapNotNull { name ->
             parts[name]?.child("docDefaults")?.child("rPrDefault")?.child("rPr")?.child("rFonts")

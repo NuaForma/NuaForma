@@ -1,8 +1,11 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -27,6 +30,46 @@ class WordThemeScriptFontsTest {
             WordThemeScriptFonts.addRoles(family, "major", "Latin", WordThemeScriptFonts.languages(settings, ::fail), target, ::fail)
             assertEquals(mapOf("majorBidi" to expectedBidi, "majorEastAsia" to expectedEastAsia), target)
         }
+    }
+
+    @Test
+    fun `Word selects the theme font for East Asian text before its direct family`() {
+        val source = requireNotNull(javaClass.getResourceAsStream("/theme-colors/a4/source.docx")).use { it.readBytes() }
+        val parts = PdfFixture.unzip(source)
+        val document = "word/document.xml"
+        val settings = "word/settings.xml"
+        val theme = "word/theme/theme1.xml"
+        val original = parts.getValue(document).decodeToString()
+        val originalTheme = parts.getValue(theme).decodeToString()
+        val family = """<a:fontScheme name="Script test"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/>
+            <a:cs typeface=""/><a:font script="Hans" typeface="SimSun"/><a:font script="Hant" typeface="MS Gothic"/>
+            <a:font script="Jpan" typeface="MS Gothic"/></a:majorFont>
+            <a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>
+            <a:font script="Hans" typeface="MS Gothic"/></a:minorFont></a:fontScheme>"""
+        val scheme = Regex("""<a:fontScheme\b[^>]*>.*?</a:fontScheme>""", RegexOption.DOT_MATCHES_ALL)
+        fun read(locale: String, role: String = "majorEastAsia"): List<Pair<String, String>> {
+            val font = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
+            val run = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>
+                <w:r><w:rPr>$font<w:sz w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
+                <w:t>abc中文</w:t></w:r></w:p>"""
+            val body = original.substringBefore("<w:body>") + "<w:body>$run<w:sectPr" + original.substringAfter("<w:sectPr")
+            val language = """<w:settings xmlns:w="$word"><w:themeFontLang w:val="en-US" w:eastAsia="$locale"/></w:settings>"""
+            val configuredTheme = originalTheme.replaceFirst(scheme, family)
+            assertNotEquals(originalTheme, configuredTheme)
+            val model = NativeDocxReader(GenerationContext()) { name, _, _ -> name.lowercase().replace(' ', '-') }.read(PdfFixture.zip(parts + mapOf(
+                document to body.toByteArray(), settings to language.toByteArray(), theme to configuredTheme.toByteArray(),
+            )))
+            return model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+                .map { it.text to it.style.fontId }
+        }
+        for ((locale, selected) in listOf("zh-CN" to "simsun", "zh-TW" to "ms-gothic", "ja-JP" to "ms-gothic")) {
+            assertEquals(listOf("abc" to "arial", "中文" to selected), read(locale))
+        }
+        assertEquals(listOf("abc" to "arial", "中文" to "ms-gothic"), read("zh-CN", "minorEastAsia"))
+        assertEquals("Unresolved East Asian theme font", assertThrows(NativeDocxReadException::class.java) {
+            read("ja-JP", "minorEastAsia")
+        }.message)
+        assertThrows(NativeDocxReadException::class.java) { read("ja-JP", "majorHAnsi") }
     }
 
     @Test

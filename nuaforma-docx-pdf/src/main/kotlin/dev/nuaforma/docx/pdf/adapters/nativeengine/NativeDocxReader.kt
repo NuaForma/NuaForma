@@ -246,19 +246,27 @@ internal class NativeDocxReader(
             source.current = node
             throw source.failure(message, provenance[node] ?: "word/settings.xml")
         }
+        val languageSetting = settings?.one("themeFontLang")
+        val activeEastAsianTheme = hasEastAsianScript &&
+            languageSetting?.value("val")?.lowercase() in setOf("en-us", "en-gb") &&
+            languageSetting?.value("eastAsia")?.lowercase() in setOf("zh-cn", "zh-tw", "ja-jp") &&
+            parsed.values.any { WordThemeScriptFonts.usesEastAsianRole(it, context) } &&
+            parsed.values.none { WordThemeScriptFonts.usesScriptRole(it, context) }
+        val eastAsianThemeLanguage = if (activeEastAsianTheme) themeLanguages(validateBaseLocale = true).filterKeys { it == "eastAsia" }
+            else emptyMap()
         if (complexText && settings != null && settings.elements().any { it.name.namespaceURI == word && it.name.localPart == "themeFontLang" }) {
             val defaults = parsed["word/styles.xml"]?.one("docDefaults")?.one("rPrDefault")?.one("rPr")?.one("rFonts")
             val directDefaults = defaults != null && listOf("ascii", "hAnsi", "eastAsia", "cs").all { !defaults.value(it).isNullOrBlank() } &&
                 parsed.values.none { WordThemeScriptFonts.usesThemeFonts(it, context) }
             val dormantDefaults = if (directDefaults) emptyList() else WordThemeScriptFonts.dormantComplexDefaults(parsed, context)
-            if (directDefaults || dormantDefaults.isNotEmpty()) {
-                themeLanguages(validateBaseLocale = true)
+            if (directDefaults || dormantDefaults.isNotEmpty() || activeEastAsianTheme) {
+                if (!activeEastAsianTheme) themeLanguages(validateBaseLocale = true)
                 WordThemeScriptFonts.removeDormantComplexSlots(dormantDefaults)
                 settings.children.removeIf { it is XmlElement && it.name.namespaceURI == word && it.name.localPart == "themeFontLang" }
             }
         }
         val themeScriptLanguages = if (!complexText && parsed.values.any { WordThemeScriptFonts.usesScriptRole(it, context) })
-            themeLanguages() else emptyMap()
+            themeLanguages() else eastAsianThemeLanguage
         val eastAsianPunctuationLanguages = setOf("ja", "zh", "ko", "yue", "wuu", "nan", "hak", "cmn")
         fun usesEastAsianPunctuation(language: String?): Boolean =
             language?.substringBefore('-')?.lowercase() in eastAsianPunctuationLanguages
@@ -6644,7 +6652,7 @@ internal class NativeDocxReader(
             node.elements().forEach { leaf -> attributes(leaf, setOf("val")); check(leaf.elements().isEmpty(), "Invalid numbering reference"); check(number(leaf.value("val")) <= if (leaf.name.localPart == "ilvl") 8 else 1_000_000, "Numbering reference exceeds bounds") }
         }
         property.one("rFonts")?.let {
-            attributes(it, setOf("ascii", "hAnsi", "asciiTheme", "hAnsiTheme", "cs", "eastAsia", "hint"))
+            attributes(it, setOf("ascii", "hAnsi", "asciiTheme", "hAnsiTheme", "cs", "eastAsia", "eastAsiaTheme", "hint"))
             val hint = it.value("hint")
             val ordinaryLatinHint = ordinaryLatinOnly && hint in setOf("cs", "eastAsia") &&
                 initial.rtl != true && property.one("rtl") == null && !initial.capitals && !initial.smallCaps &&
@@ -6675,7 +6683,10 @@ internal class NativeDocxReader(
                 val scriptFamily = it.value("cs")
                 check(scriptFamily == null || scriptFamily == family || hasHebrew && isValidScriptFont(scriptFamily),
                     "Separate complex-script font faces are outside this proof")
-                val eastAsian = it.value("eastAsia")
+                val eastAsian = it.value("eastAsiaTheme")?.let { role ->
+                    check(role in setOf("majorEastAsia", "minorEastAsia"), "Unsupported East Asian theme font role")
+                    themeFonts[role] ?: reject("Unresolved East Asian theme font")
+                } ?: it.value("eastAsia")
                 check(eastAsian == null || isValidScriptFont(eastAsian), "Invalid East Asian font family")
                 if (eastAsian != null) result = result.copy(eastAsianFamily = eastAsian.takeUnless { name -> name == family })
             }

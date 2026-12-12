@@ -10,6 +10,33 @@ class PackageRejectionDiagnosticsTest {
     }
 
     @Test
+    fun `missing parts point to their XML declaration without revealing the target`() {
+        val types = "[Content_Types].xml"
+        val relationships = "_rels/.rels"
+        val missingOverride = changed(types) {
+            it.replace("</Types>", "\n<Override PartName=\"/PRIVATE_TOKEN.xml\" ContentType=\"application/xml\"/>\n</Types>")
+        }
+        val missingRelationship = changed(relationships) {
+            it.replace("<Relationship ", "\n<Relationship ").replace("word/document.xml", "word/PRIVATE_TOKEN.xml")
+        }
+        for ((parts, part, construct) in listOf(
+            Triple(missingOverride, types, "Override"),
+            Triple(missingRelationship, relationships, "Relationship"),
+        )) {
+            val diagnostic = assertThrows(GenerationException::class.java) {
+                DocxDocuments.open(SyntheticDocx.zip(parts).inputStream()).use { }
+            }.diagnostics.single()
+            val reason = if (construct == "Override") RejectionReason.CONTENT_TYPE_POINTS_TO_A_MISSING_PACKAGE_PART
+                else RejectionReason.A_DOCX_RELATIONSHIP_POINTS_TO_A_MISSING_PACKAGE_PART
+            assertEquals(reason, diagnostic.rejectionReason)
+            assertEquals(part, diagnostic.part)
+            assertTrue(diagnostic.location.orEmpty().matches(Regex("xml:2:[0-9]+")), diagnostic.location)
+            assertEquals(construct, diagnostic.sourceContext?.construct)
+            assertFalse(diagnostic.sourceContext?.excerpt.orEmpty().contains("PRIVATE_TOKEN"))
+        }
+    }
+
+    @Test
     fun `package metadata and relationships preserve their actual safe rejection reasons`() {
         val types = "[Content_Types].xml"
         val rels = "_rels/.rels"
