@@ -93,6 +93,52 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `fixed pictures can overlap in explicit drawing order across paragraph owners`() {
+        val back = PdfAnchoredImage(image(), 30f, 20f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 3))
+        val front = PdfAnchoredImage(image(), 60f, 12f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 9))
+        val first = paragraph("First", listOf(back))
+        val second = paragraph("Second", listOf(front))
+        val together = layout(listOf(paragraph("Owner", listOf(back, front)))).single().elements.filterIsInstance<PositionedImage>()
+        val separated = layout(listOf(first, second)).single().elements.filterIsInstance<PositionedImage>()
+        assertEquals(listOf(40f, 32f), together.map { it.top })
+        assertEquals(listOf(40f, 46f), separated.map { it.top })
+        assertEquals(listOf(3L, 9L), separated.map { it.drawingOrder?.stackingOrder })
+
+        val duplicate = front.withDrawingOrder(back.drawingOrder)
+        for (unqualified in listOf(duplicate, front.copy(wrap = PdfImageWrap.BOTH))) {
+            val failure = assertThrows(PdfRenderException::class.java) {
+                layout(listOf(first, paragraph("Second", listOf(unqualified))))
+            }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        }
+    }
+
+    @Test
+    fun `fixed foreground ornaments and an unwrapped backdrop follow the same body paragraph`() {
+        val backdrop = PdfAnchoredImage(image(), 30f, 20f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 3))
+        val owner = paragraph("Owner", listOf(backdrop)).copy(semantics = PdfBlockSemantics("owner"), spaceBefore = 4f)
+        val outline = PdfFillPath(PdfPathPoint(0f, 0f), listOf(
+            PdfFillPathSegment.LineTo(PdfPathPoint(20f, 0f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(20f, 30f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 30f))))
+        val shapes = (listOf(10f, 20f)).mapIndexed { index, y ->
+            PdfTextBox(40f, y, 20f, 30f, listOf(paragraph(" ")), padding = PdfMargins(0f, 0f, 0f, 0f),
+                fill = PdfColor(200, 150, 15)).withBackgroundPath(outline).withAnchorParagraph("owner")
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 10L + index))
+        }
+        val before = paragraph("Before")
+        val after = paragraph("After")
+        val elements = layout(listOf(before) + shapes + listOf(owner, after)).single().elements
+        assertEquals(58f, elements.filterIsInstance<PositionedImage>().single().top)
+        assertEquals(listOf(44f, 54f), elements.filterIsInstance<PositionedBox>().map { it.top })
+        assertEquals(layout(listOf(before, owner, after)).single().elements.filterIsInstance<PositionedText>(),
+            elements.filterIsInstance<PositionedText>())
+    }
+
+    @Test
     fun `a fixed picture in unequal columns and a wrapped line after them keep their physical anchors`() {
         val anchor = PdfAnchoredImage(image(), 28f, -5f, wrap = PdfImageWrap.NONE)
             .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 0))

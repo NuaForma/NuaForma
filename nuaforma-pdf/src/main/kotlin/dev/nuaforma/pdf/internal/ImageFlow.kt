@@ -54,7 +54,8 @@ internal object ImageFlow {
     fun paragraph(p: PdfParagraph, page: PdfPage, pages: MutableList<MutableList<PositionedElement>>, initialTop: Float,
                   previousAfter: Float, exclusions: MutableMap<Int, MutableList<Exclusion>>, measurer: TextMeasurer, budget: Int,
                   sideFrames: List<PdfTextBox>, pageGeometry: ((Int) -> PdfPage)? = null,
-                  sideTables: Map<Int, List<SideTable>> = emptyMap(), fixedFrame: PdfTextBox? = null): Float {
+                  sideTables: Map<Int, List<SideTable>> = emptyMap(), fixedFrame: PdfTextBox? = null,
+                  backdropOrnaments: List<PdfTextBox> = emptyList()): Float {
         val pictureOwner = sideFrames.isNotEmpty() && singlePictureOwner(p)
         val hasTabs = p.runs.any { it is PdfTab }
         val mayUseFullWidthTabs = hasTabs && p.runs.all { it is PdfTextRun || it is PdfTab && it.navigation == null }
@@ -153,7 +154,9 @@ internal object ImageFlow {
                 if (!canClip) fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
                 clipAnchoredPicture(anchor, anchor.left, y, page, foreground = true, pageY = false)
                     ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
-            } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder, link = anchor.link)
+            } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder,
+                link = anchor.link, permitsFixedOverlap = anchor.wrap == PdfImageWrap.NONE && anchor.link == null &&
+                    (anchor.drawingOrder?.stackingOrder ?: 0L) > 0L)
             val insets = anchor.wrapInsets
             val exclusion = Exclusion(anchor.left + (insets?.left ?: 0f) - anchor.distances.left,
                 y + (insets?.top ?: 0f) - anchor.distances.top,
@@ -183,8 +186,14 @@ internal object ImageFlow {
         val precedingFrames = existing.filterIsInstance<PositionedBox>().filter { it.box.wrap == PdfBoxWrap.BOTH }.toMutableList()
         val tables = sideTables[anchorPage].orEmpty()
         for ((image, _) in placements) {
-            if (preceding.any { image.x < it.x + it.image.width - .001f && image.x + image.image.width > it.x + .001f &&
-                    image.top < it.top + it.image.height - .001f && image.top + image.image.height > it.top + .001f })
+            if (preceding.any { other ->
+                    val order = image.drawingOrder
+                    val otherOrder = other.drawingOrder
+                    val fixedOrder = image.permitsFixedOverlap && other.permitsFixedOverlap && order != null && otherOrder != null &&
+                        (order.layer != otherOrder.layer || order.stackingOrder != otherOrder.stackingOrder)
+                    !fixedOrder && image.x < other.x + other.image.width - .001f && image.x + image.image.width > other.x + .001f &&
+                        image.top < other.top + other.image.height - .001f && image.top + image.image.height > other.top + .001f
+                })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating image layers are not qualified")
             if (precedingFrames.any { image.paintBounds().overlaps(it.paintBounds()) })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")
@@ -196,6 +205,7 @@ internal object ImageFlow {
             else BoxLayouter.layout(box, anchorGeometry, frameOrigin, measurer)
         }
         val fixedArtwork = fixedFrame?.let { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
+        val ornaments = backdropOrnaments.map { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
         val frameExclusions = frames.map {
             val bounds = it.paintBounds()
             if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { previous ->
@@ -224,6 +234,7 @@ internal object ImageFlow {
             pages[anchorPage].addAll(placements.map { it.first })
             pages[anchorPage].addAll(frames)
             if (fixedArtwork != null) pages[anchorPage] += fixedArtwork
+            pages[anchorPage].addAll(ornaments)
             exclusions.getOrPut(anchorPage) { mutableListOf() }.addAll(newExclusions)
         }
         if (pictureOwner) {

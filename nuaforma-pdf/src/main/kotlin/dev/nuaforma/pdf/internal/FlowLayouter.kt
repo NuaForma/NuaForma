@@ -272,6 +272,19 @@ internal object FlowLayouter {
                             }
                     }
                     val pictureOwner = ImageFlow.singlePictureOwner(block)
+                    val backdropOrnaments = frames.takeIf { group ->
+                        val backdrop = block.anchoredImages.singleOrNull()
+                        !inColumns && backdrop?.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
+                            backdrop.anchor == PdfBoxAnchor.PARAGRAPH && backdrop.wrap == PdfImageWrap.NONE && backdrop.link == null &&
+                            group.isNotEmpty() && group.map(PdfTextBox::drawingOrder).distinct().size == group.size &&
+                            group.all { frame ->
+                                frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND && frame.anchor == PdfBoxAnchor.PARAGRAPH &&
+                                    frame.wrap == PdfBoxWrap.NONE && frame.backgroundPath != null && frame.autoFit == null &&
+                                    frame.inlineParagraph == null && frame.paragraphs.all { paragraph ->
+                                        paragraph.runs.all { run -> run is PdfTextRun && run.text.isBlank() && run.navigation == null }
+                                    }
+                            }
+                    }.orEmpty()
                     val marginPictureWithFrame = sideFrames.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                         block.anchoredImages.singleOrNull()?.wrapLimitedToEmptyHost == true &&
                         top <= page.margins.top + .001f
@@ -279,7 +292,8 @@ internal object FlowLayouter {
                             format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
-                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame && pictureLabel == null && pageArtwork == null ||
+                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame && pictureLabel == null &&
+                                pageArtwork == null && backdropOrnaments.isEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
                             sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
@@ -395,7 +409,8 @@ internal object FlowLayouter {
                             })
                         }
                         val result = ImageFlow.paragraph(imageOwner, page, pages, top, after, floating, measurer,
-                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables, pictureLabel ?: pageArtwork)
+                            minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables, pictureLabel ?: pageArtwork,
+                            backdropOrnaments)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom
