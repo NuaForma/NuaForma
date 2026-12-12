@@ -1114,7 +1114,10 @@ internal object PageLayouter {
             // Word scales the text leading around the picture but keeps its saved size and signed offset.
             val availableAscent = imageHeight + mixedImage.baselineShift + minOf(0f, multiple - 1f) * textAscent
             val baseline = maxOf(textAscent, availableAscent)
-            val unscaledHeight = maxOf(textAscent, imageHeight + maxOf(0f, mixedImage.baselineShift)) + textDescent
+            // Text and a lowered picture share the same space below the baseline.
+            val unscaledAscent = maxOf(textAscent, imageHeight + mixedImage.baselineShift)
+            val unscaledDescent = maxOf(textDescent, -mixedImage.baselineShift)
+            val unscaledHeight = unscaledAscent + unscaledDescent
             val height = unscaledHeight + (multiple - 1f) * textHeight
             checkAutomaticHeight(height, unscaledHeight * minOf(1f, multiple))
             return height to baseline

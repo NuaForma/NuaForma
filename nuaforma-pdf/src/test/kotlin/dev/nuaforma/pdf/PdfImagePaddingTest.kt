@@ -180,8 +180,8 @@ class PdfImagePaddingTest {
         val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(.9f))
         val measure = TextMeasurer { _, _ -> TextMetrics(1f, 8f, 2f) }
 
-        fun line(shift: Float): Pair<Float, Float> =
-            requireNotNull(PageLayouter.automaticBox(PdfParagraph(listOf(run.withBaselineShift(shift), text), format = format), measure))
+        fun line(shift: Float, image: PdfImageRun = run): Pair<Float, Float> =
+            requireNotNull(PageLayouter.automaticBox(PdfParagraph(listOf(image.withBaselineShift(shift), text), format = format), measure))
 
         val (raisedHeight, raisedBaseline) = line(4f)
         assertEquals(15f, raisedHeight, .001f)
@@ -189,6 +189,14 @@ class PdfImagePaddingTest {
         val (loweredHeight, loweredBaseline) = line(-4f)
         assertEquals(11f, loweredHeight, .001f)
         assertEquals(8f, loweredBaseline, .001f)
+
+        val tallPicture = run.withPadding(PdfMargins(5f, 5f, 5f, 5f))
+        val (overlappingHeight, overlappingBaseline) = line(-4f, tallPicture)
+        assertEquals(19f, overlappingHeight, .001f)
+        assertEquals(15.2f, overlappingBaseline, .001f)
+        val (deepHeight, deepBaseline) = line(-14f, tallPicture)
+        assertEquals(21f, deepHeight, .001f)
+        assertEquals(8f, deepBaseline, .001f)
     }
 
 }
