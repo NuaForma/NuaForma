@@ -117,9 +117,15 @@ internal object PageLayouter {
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL character spacing is not qualified")
                     val automaticSpacing = format.automaticLineSpacing != null || block.minimumLineHeight != null || block.lineGridPitch != null
+                    val shiftedPicture = block.runs.filterIsInstance<PdfImageRun>().singleOrNull()?.takeIf { it.baselineShift != 0f }
+                    val automaticShiftedPicture = automaticSpacing && shiftedPicture != null && ordinaryBody &&
+                        format.automaticLineSpacing != null && block.minimumLineHeight == null && block.lineGridPitch == null &&
+                        format.textDirection == null && label == null && lineArea == null && block.runs.firstOrNull() === shiftedPicture &&
+                        block.runs.drop(1).all { it is PdfTextRun || it is PdfTab } && block.runs.any { it is PdfTextRun && it.text.isNotBlank() }
+                    val exactShiftedPicture = format.exactLineHeight != null && !automaticSpacing
                     if (block.runs.any { it is PdfImageRun && it.baselineShift != 0f &&
-                            (format.exactLineHeight == null || automaticSpacing || !it.clipToLine) })
-                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline image baseline positioning requires clipped exact line spacing")
+                            (!it.clipToLine || !exactShiftedPicture && !automaticShiftedPicture) })
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline image baseline positioning requires a qualified clipped line")
                     val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && rtlBodyIndent && block.lineGridPitch == null && block.runs.all { run ->
                         run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
                     } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
@@ -399,7 +405,7 @@ internal object PageLayouter {
                         } && block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak || it is PdfPageBreak || it is PdfImageRun }
                         val whitespaceInk = automatic != null && line.any { it.image == null && it.vector == null && it.lineBreak == null &&
                             it.text.all { character -> character.isBreakSpace() } && (it.metrics.naturalAscent > ascent || it.metrics.naturalDescent > descent) }
-                        val deferInkBounds = paddedInlineImages || whitespaceInk || (measurement && format.exactLineHeight != null && !automaticSpacing ||
+                        val deferInkBounds = paddedInlineImages || automaticShiftedPicture || whitespaceInk || (measurement && format.exactLineHeight != null && !automaticSpacing ||
                             (format.automaticLineSpacing?.multiple ?: 1f) < 1f) &&
                             block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                         if (!deferInkBounds && baseline - ascent < page.margins.top - 0.01f) overflow("Line ascent exceeds space above baseline", ascent, baseline - page.margins.top)
@@ -472,7 +478,7 @@ internal object PageLayouter {
                                 x + (fragment.imagePadding?.left ?: 0f),
                                 baseline - fragment.imageBaselineShift - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),
                                 requiresPhysicalBounds = deferInkBounds || fragment.imagePadding?.let { it != PdfMargins(0f, 0f, 0f, 0f) } == true || fragment.imageClipToLine,
-                                clip = if (fragment.imageClipToLine && format.exactLineHeight != null)
+                                clip = if (fragment.imageClipToLine && (format.exactLineHeight != null || fragment.imageBaselineShift != 0f))
                                     RectangleClip(x + (fragment.imagePadding?.left ?: 0f), top,
                                         x + (fragment.imagePadding?.left ?: 0f) + fragment.image.width, top + height) else null,
                                 clipAtBodyBottom = fragment.imageBaselineShift < 0f)
@@ -1089,6 +1095,18 @@ internal object PageLayouter {
         val all = metrics + listOfNotNull(minimum)
         val vectorHeight = p.runs.filterIsInstance<PdfInlineVector>().maxOfOrNull { it.advanceHeight } ?: 0f
         val imageHeight = mixedImage?.let { it.image.height + it.padding.top + it.padding.bottom } ?: 0f
+        if (mixedImage != null && mixedImage.baselineShift != 0f) {
+            val textAscent = all.maxOf { it.naturalAscent + it.lineGap }
+            val textDescent = all.maxOf { it.naturalDescent }
+            val textHeight = textAscent + textDescent
+            // Word scales the text leading around the picture but keeps its saved size and signed offset.
+            val availableAscent = imageHeight + mixedImage.baselineShift + minOf(0f, multiple - 1f) * textAscent
+            val baseline = maxOf(textAscent, availableAscent)
+            val unscaledHeight = maxOf(textAscent, imageHeight + maxOf(0f, mixedImage.baselineShift)) + textDescent
+            val height = unscaledHeight + (multiple - 1f) * textHeight
+            checkAutomaticHeight(height, unscaledHeight * minOf(1f, multiple))
+            return height to baseline
+        }
         val pictureMarker = p.listLabel?.takeIf { it.markerPicture != null }?.let(::pictureMarkerMetrics)
         val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight, pictureMarker?.ascent ?: 0f)
         val descent = maxOf(all.maxOfOrNull { it.naturalDescent } ?: 0f, pictureMarker?.descent ?: 0f)

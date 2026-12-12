@@ -776,7 +776,7 @@ class PdfImageRun private constructor(val image: PdfImage, val padding: PdfMargi
     /** Limit painting to an exact line box while retaining source pixels and layout advances. */
     fun withLineClipping(enabled: Boolean): PdfImageRun = PdfImageRun(image, padding, enabled, baselineShift)
 
-    /** Move the picture above or below the baseline in a clipped exact-height line. Positive values raise the picture. */
+    /** Move the picture above or below the baseline in a clipped line. Positive values raise the picture. */
     fun withBaselineShift(points: Float): PdfImageRun =
         if (points == baselineShift) this else PdfImageRun(image, padding, clipToLine, points)
 

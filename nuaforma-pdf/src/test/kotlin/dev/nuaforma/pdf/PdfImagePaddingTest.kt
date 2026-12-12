@@ -141,4 +141,22 @@ class PdfImagePaddingTest {
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
     }
 
+    @Test
+    fun `automatic spacing keeps shifted image size and measures text leading around it`() {
+        val run = PdfImageRun(image()).withLineClipping(true)
+        val text = PdfTextRun("X", PdfTextStyle("regular", 10f))
+        val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(.9f))
+        val measure = TextMeasurer { _, _ -> TextMetrics(1f, 8f, 2f) }
+
+        fun line(shift: Float): Pair<Float, Float> =
+            requireNotNull(PageLayouter.automaticBox(PdfParagraph(listOf(run.withBaselineShift(shift), text), format = format), measure))
+
+        val (raisedHeight, raisedBaseline) = line(4f)
+        assertEquals(15f, raisedHeight, .001f)
+        assertEquals(13.2f, raisedBaseline, .001f)
+        val (loweredHeight, loweredBaseline) = line(-4f)
+        assertEquals(11f, loweredHeight, .001f)
+        assertEquals(8f, loweredBaseline, .001f)
+    }
+
 }

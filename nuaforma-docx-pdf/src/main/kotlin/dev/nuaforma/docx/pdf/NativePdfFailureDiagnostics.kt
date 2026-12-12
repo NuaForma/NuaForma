@@ -183,7 +183,7 @@ internal object NativePdfFailureDiagnostics {
         "Inline page breaks inside table cells are not qualified",
         "Inline page breaks with paragraph keep rules are not qualified",
         "Inline page breaks with wrapped frames are not qualified",
-        "Inline image baseline positioning requires clipped exact line spacing",
+        "Inline image baseline positioning requires a qualified clipped line",
         "Page breaks in text reference ranges are not qualified",
         "Line breaks in text reference ranges are not qualified",
         "Text ink bounds are not finite",
