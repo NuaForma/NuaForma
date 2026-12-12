@@ -67,6 +67,8 @@ class WordSectionMetadataTest {
         }
 
         assertNull(read("""<w:cols w:num="1" w:sep="0"/>"""))
+        assertNull(read("""<w:cols w:equalWidth="0"><w:col w:w="9360"/></w:cols>"""))
+        assertNull(read("""<w:cols w:num="1" w:equalWidth="0"><w:col w:w="9359"/></w:cols>"""))
         assertEquals(PdfBodyColumns(2, 18f), read("""<w:cols w:num="2" w:space="360"/>"""))
         assertEquals(PdfBodyColumns(3, 0f), read("""<w:cols w:num="3" w:space="0" w:equalWidth="on"/>"""))
         assertEquals(PdfBodyColumns(2, 20f, firstWidth = 150f),
@@ -80,6 +82,8 @@ class WordSectionMetadataTest {
             """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="4000"/><w:col w:w="5000"/></w:cols>""" to
                 "Multiple text columns in a Word section are not supported",
             """<w:cols w:num="1" w:equalWidth="0"><w:col w:w="5000"/></w:cols>""" to
+                "One saved column must match the page body width",
+            """<w:cols w:num="1" w:equalWidth="0"><w:col w:w="9360" w:space="200"/></w:cols>""" to
                 "Custom Word section column settings are not supported",
             "<w:cols/><w:cols/>" to "Invalid Word section column settings"
         )

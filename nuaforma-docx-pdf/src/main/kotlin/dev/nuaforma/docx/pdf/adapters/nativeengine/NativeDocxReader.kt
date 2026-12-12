@@ -5453,20 +5453,29 @@ internal class NativeDocxReader(
             sectionGrid = section.one("docGrid")
             val columns = section.one("cols")?.let { definition ->
                 source.current = definition
-                val count = number(definition.value("num")).toInt()
                 val saved = definition.elements()
                 val bodyWidth = page.width - page.margins.left - page.margins.right
-                if (saved.isEmpty()) {
-                    val gap = twips(definition.value("space"))
-                    check(bodyWidth - (count - 1) * gap >= count, "Column gaps leave no body width")
-                    PdfBodyColumns(count, gap)
-                } else {
-                    val left = twips(saved.first().value("w"))
-                    val right = twips(saved.last().value("w"))
-                    val gap = twips(saved.first().value("space"))
-                    check(kotlin.math.abs(left + gap + right - bodyWidth) <= .051f && bodyWidth - left - gap >= 1f,
-                        "Saved column widths and gap do not match the page body")
-                    PdfBodyColumns(count, gap, firstWidth = left)
+                when (saved.size) {
+                    0 -> {
+                        val count = number(definition.value("num")).toInt()
+                        val gap = twips(definition.value("space"))
+                        check(bodyWidth - (count - 1) * gap >= count, "Column gaps leave no body width")
+                        PdfBodyColumns(count, gap)
+                    }
+                    1 -> {
+                        val width = twips(saved.single().value("w"))
+                        check(kotlin.math.abs(width - bodyWidth) <= .051f,
+                            "One saved column must match the page body width")
+                        null
+                    }
+                    else -> {
+                        val left = twips(saved.first().value("w"))
+                        val right = twips(saved.last().value("w"))
+                        val gap = twips(saved.first().value("space"))
+                        check(kotlin.math.abs(left + gap + right - bodyWidth) <= .051f && bodyWidth - left - gap >= 1f,
+                            "Saved column widths and gap do not match the page body")
+                        PdfBodyColumns(2, gap, firstWidth = left)
+                    }
                 }
             }
             sectionHasBodyColumns = columns != null

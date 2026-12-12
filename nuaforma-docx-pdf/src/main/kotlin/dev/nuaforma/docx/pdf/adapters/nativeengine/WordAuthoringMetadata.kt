@@ -12,6 +12,23 @@ internal object WordAuthoringMetadata {
     private const val WP14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 
+    private fun explicitColumnWidths(columns: XmlElement): Boolean {
+        val widths = columns.elements()
+        val count = columns.attribute(W, "num")
+        if (columns.attribute(W, "equalWidth") !in setOf("0", "false", "off") ||
+            columns.attribute(W, "sep") !in setOf(null, "0", "false", "off") ||
+            columns.attribute(W, "space")?.let { it.toIntOrNull() !in 0..28_800 } == true ||
+            !(widths.size == 1 && count in setOf(null, "1") || widths.size == 2 && count == "2")) return false
+        return widths.withIndex().all { (index, column) ->
+            column.name == QName(W, "col") &&
+                column.attributes.keys.all { it.namespaceURI == W && it.localPart in setOf("w", "space") } &&
+                column.elements().isEmpty() && column.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() } &&
+                column.attribute(W, "w")?.toIntOrNull() in 20..288_000 &&
+                if (index < widths.lastIndex) column.attribute(W, "space")?.toIntOrNull() in 0..28_800
+                else column.attribute(W, "space") in setOf(null, "0")
+        }
+    }
+
     fun normalize(root: XmlElement, part: String, complexText: Boolean, proofing: MutableMap<XmlElement, Boolean>? = null,
         failure: ((XmlElement, String) -> NativeDocxReadException)? = null) {
         var current = root
@@ -110,18 +127,7 @@ internal object WordAuthoringMetadata {
                             columns.value("equalWidth") in setOf(null, "1", "true", "on") &&
                             columns.value("sep") in setOf(null, "0", "false", "off") &&
                             columns.value("space")?.toIntOrNull() in 0..28_800) continue
-                        val savedWidths = columns.elements()
-                        if (columns.value("num") == "2" && columns.value("equalWidth") in setOf("0", "false", "off") &&
-                            columns.value("sep") in setOf(null, "0", "false", "off") &&
-                            (columns.value("space") == null || columns.value("space")?.toIntOrNull() in 0..28_800) &&
-                            savedWidths.size == 2 && savedWidths.withIndex().all { (index, column) ->
-                                column.name == QName(W, "col") &&
-                                    column.attributes.keys.all { it.namespaceURI == W && it.localPart in setOf("w", "space") } &&
-                                    column.elements().isEmpty() && column.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() } &&
-                                    column.value("w")?.toIntOrNull() in 20..288_000 &&
-                                    if (index == 0) column.value("space")?.toIntOrNull() in 0..28_800
-                                    else column.value("space") in setOf(null, "0")
-                            }) continue
+                        if (explicitColumnWidths(columns)) continue
                         if (columns.value("num")?.toIntOrNull()?.let { it > 1 } == true || columns.elements().size > 1)
                             reject("Multiple text columns in a Word section are not supported")
                         if (columns.elements().isNotEmpty() || columns.value("num") !in setOf(null, "1") ||
