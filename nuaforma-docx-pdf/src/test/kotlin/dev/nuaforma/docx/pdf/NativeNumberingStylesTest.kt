@@ -70,8 +70,9 @@ class NativeNumberingStylesTest {
         for ((kind, bytes) in sources) assertArrayEquals(originals.getValue(kind), bytes, kind)
     }
 
-    @Test
-    fun `decimal markers take their size and face from the paragraph mark unless the level sets them`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"])
+    fun `list markers take their size and face from the paragraph mark unless the level sets them`(format: String) {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
         val document = parts.getValue("word/document.xml").decodeToString()
@@ -92,7 +93,7 @@ class NativeNumberingStylesTest {
                 "<w:body>$item$section</w:body>"
             }
             val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-              <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
+              <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="$format"/>
               <w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>
               <w:pPr><w:ind w:left="567" w:hanging="567"/></w:pPr>$level</w:lvl></w:abstractNum>
               <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>

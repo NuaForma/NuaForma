@@ -604,6 +604,25 @@ internal object PageLayouter {
                         return true
                     }
 
+                    fun placeSplitWord(word: List<Fragment>, breaks: LongWordBreaks, preferCurrentLine: Boolean = false): Boolean {
+                        var preferredOnly = preferCurrentLine
+                        while (breaks.hasMore) {
+                            checkCancellation()
+                            val gap = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
+                            val slices = breaks.next(availableWidth() - lineWidth - gap, preferredOnly = preferredOnly)
+                            if (slices.isEmpty()) return false
+                            line += spaces
+                            lineWidth += gap
+                            spaces.clear()
+                            val parts = slices.map { slice -> word[slice.run].withSlice(slice) }
+                            line += parts
+                            lineWidth += parts.sumOf { it.metrics.width.toDouble() }.toFloat()
+                            if (breaks.hasMore) flush(justify = true)
+                            preferredOnly = false
+                        }
+                        return true
+                    }
+
                     fun placeTab(control: PdfTab, groupIndex: Int) {
                         if (!rightTabFields && !centeredTabFields && !alignedLeadingTab && !rightTrailingTabs &&
                             format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
@@ -860,6 +879,10 @@ internal object PageLayouter {
                         val exceedsRoom = excess > .001f && !finalWordFitsByInk &&
                             !fitsByCompressingTabbedSpaces(word, excess) && !fitsByCompressingJustifiedSpaces(excess)
                         val movesToNextLine = line.isNotEmpty() && exceedsRoom
+                        val addressBreaks = if (movesToNextLine && addressTooWideForColumn && !block.breakLongWords)
+                            LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, columnAddress = true)
+                        else null
+                        if (addressBreaks != null && placeSplitWord(word, addressBreaks, preferCurrentLine = true)) continue
                         if (movesToNextLine) {
                             flush(justify = true)
                             spaces.clear()
@@ -896,18 +919,9 @@ internal object PageLayouter {
                             val leadingWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             if (leadingWidth >= availableWidth())
                                 overflow("Word and leading spaces exceed line width", leadingWidth + wordWidth, availableWidth())
-                            line += spaces
-                            lineWidth += leadingWidth
-                            spaces.clear()
-                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, filler,
+                            val breaks = addressBreaks ?: LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, filler,
                                 columnAddress = addressTooWideForColumn)
-                            while (breaks.hasMore) {
-                                checkCancellation()
-                                val parts = breaks.next(availableWidth() - lineWidth).map { slice -> word[slice.run].withSlice(slice) }
-                                line += parts
-                                lineWidth += parts.sumOf { it.metrics.width.toDouble() }.toFloat()
-                                if (breaks.hasMore) flush(justify = true)
-                            }
+                            placeSplitWord(word, breaks)
                             continue
                         }
                         if (!bodyPicture && !ruleWithinPage) {

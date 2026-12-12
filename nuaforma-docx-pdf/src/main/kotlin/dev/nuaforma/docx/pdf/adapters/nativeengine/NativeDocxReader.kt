@@ -1543,15 +1543,17 @@ internal class NativeDocxReader(
                 val directMark = direct?.one("rPr")
                 val markFonts = directMark?.one("rFonts")
                 val markLatinFamily = markFonts?.value("ascii")
-                val decimalMarkerUsesMarkFont = topLevelBody && geometry.direction == null &&
-                    entry.level.one("numFmt")?.value("val") == "decimal" && directMark != null &&
+                val alphabeticOrDecimalMarker = entry.level.one("numFmt")?.value("val") in
+                    setOf("decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter")
+                val markerUsesMarkFont = topLevelBody && geometry.direction == null &&
+                    alphabeticOrDecimalMarker && directMark != null &&
                     directMark.one("sz") != null && markFonts != null && !markLatinFamily.isNullOrBlank() &&
                     markLatinFamily == markFonts.value("hAnsi") &&
                     markFonts.value("asciiTheme") == null && markFonts.value("hAnsiTheme") == null &&
                     directMark.elements().all { it.name.namespaceURI == word && it.name.localPart in
                         setOf("rFonts", "b", "bCs", "i", "iCs", "sz", "szCs", "lang", "noProof", "highlight") }
-                // Word resolves ordinary decimal marker typography from the paragraph mark, then the list level.
-                val markerBase = if (decimalMarkerUsesMarkFont) markFace ?: base else base
+                // Word resolves marker typography from the paragraph mark, then applies explicit list-level formatting.
+                val markerBase = if (markerUsesMarkFont) markFace ?: base else base
                 val markerFace = resolveRun(markerProperties, markerBase.copy(highlight = markerBaseHighlight))
                 val markerSegments = if (mixedFonts(markerFace)) WordLatinFontSelection.segments(entry.value.text, context, ::reject, ::fontRunsBound) else emptyList()
                 check(markerSegments.size <= 1, "Mixed font selection within one list label is not qualified")

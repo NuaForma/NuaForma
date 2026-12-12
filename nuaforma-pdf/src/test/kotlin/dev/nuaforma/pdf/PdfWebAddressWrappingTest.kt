@@ -148,6 +148,16 @@ class PdfWebAddressWrappingTest {
             assertEquals(listOf("Lead") + address.chunked(25), lines(result))
             assertTrue(result.drop(1).all { it.navigation == link })
         }
+        val shortPrefix = "https://example.te/#"
+        val fragment = "abcdefghijklmnopqrst"
+        val linkedFragment = PdfTextNavigation(PdfLink.External(shortPrefix + fragment), logicalId = "column-fragment")
+        for (shaped in listOf(false, true)) {
+            val result = columnLayout(shortPrefix + fragment, linkedFragment, shaped)
+            assertEquals(listOf("Lead " + shortPrefix, fragment), lines(result))
+            val linkedRuns = result.filter { it.navigation != null }
+            assertEquals(shortPrefix + fragment, linkedRuns.joinToString("") { it.text })
+            assertTrue(linkedRuns.all { it.navigation == linkedFragment })
+        }
         val invalid = address.replace("abc", "ab%ZZc")
         assertThrows(PdfRenderException::class.java) { columnLayout(invalid, null) }
         assertThrows(PdfRenderException::class.java) { layout(150f, listOf(PdfTextRun(address, regular))) }

@@ -70,8 +70,8 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         clusters = result
     }
 
-    fun next(available: Float, atLeastOne: Boolean = false): List<TextRunSlice> {
-        if (shaped) return nextShaped(available, atLeastOne)
+    fun next(available: Float, atLeastOne: Boolean = false, preferredOnly: Boolean = false): List<TextRunSlice> {
+        if (shaped) return nextShaped(available, atLeastOne, preferredOnly)
         val start = cursor
         var width = 0.0
         var preferredEnd = start
@@ -84,6 +84,10 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
             if (cursor in preferredAddressBreaks) preferredEnd = cursor
         }
         if (hasMore && preferredEnd > start) cursor = preferredEnd
+        else if (hasMore && preferredOnly) {
+            cursor = start
+            return emptyList()
+        }
         if (cursor == start) {
             val required = clusters[cursor].sumOf { it.metrics.width.toDouble() }.toFloat()
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
@@ -102,11 +106,14 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         return result.map { slice(it.run, it.from, it.until) }
     }
 
-    private fun nextShaped(available: Float, atLeastOne: Boolean): List<TextRunSlice> {
+    private fun nextShaped(available: Float, atLeastOne: Boolean, preferredOnly: Boolean): List<TextRunSlice> {
+        val start = cursor
         val first = clusters[cursor].single()
-        if (!atLeastOne && first.metrics.width > available + .001f)
+        if (!atLeastOne && first.metrics.width > available + .001f) {
+            if (preferredOnly) return emptyList()
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
                 "Word cluster width exceeds line width; required=${first.metrics.width} pt; available=$available pt")
+        }
         val accepted = mutableListOf(first)
         var width = first.metrics.width
         cursor++
@@ -128,6 +135,10 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         if (hasMore && preferred != null) {
             cursor = preferred.first
             return preferred.second
+        }
+        if (hasMore && preferredOnly) {
+            cursor = start
+            return emptyList()
         }
         return accepted
     }
