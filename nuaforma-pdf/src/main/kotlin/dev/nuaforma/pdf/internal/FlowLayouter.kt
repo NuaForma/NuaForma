@@ -358,14 +358,14 @@ internal object FlowLayouter {
                         val blankHost = block.runs.all { run -> run is PdfTextRun && run.text.isBlank() &&
                             run.navigation == null && !run.style.underline && !run.style.strikethrough &&
                             run.style.background == null && run.style.runBorder == null }
-                        if (line == null || block.lines.size != 1 || !blankHost || frames.isNotEmpty() ||
+                        if (line == null || block.lines.size != 1 || frames.isNotEmpty() ||
                             format.keepLines || format.keepWithNext || blockIndex <= protectedThrough ||
                             format.textDirection != null || block.borders != null || block.background != null ||
                             block.endDestinations.isNotEmpty() || block.pageOffset != null || block.listLabel != null ||
                             block.anchoredImages.isNotEmpty() || exclusions[pages.lastIndex].orEmpty().any { it.second > top + .001f } ||
                             floating[pages.lastIndex].orEmpty().any { it.bottom > top + .001f } ||
                             floatingTables[pages.lastIndex].orEmpty().any { it.second > top + .001f })
-                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line requires a separate, otherwise empty body paragraph")
+                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line requires a separate body paragraph without other floating content")
                         val columnRegion = columns?.let {
                             PdfPage(it.width(page, columnIndex), page.height, page.margins.copy(left = 0f, right = 0f))
                         }
@@ -377,11 +377,34 @@ internal object FlowLayouter {
                                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line in columns must stay within its anchor column")
                         }
                         val measured = if (columnRegion == null) measuredAt(blockIndex) else measureParagraph(blockIndex, columnRegion)
-                        val height = measured.heights.singleOrNull()
-                            ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Wrapped lines require one blank host line")
                         val before = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f)
                         val origin = top + before
                         val wrap = requireNotNull(line.paragraphWrap)
+                        if (!blankHost) {
+                            // A rule below the complete host paragraph only obstructs later body text.
+                            val exclusion = (top + wrap.top) to (top + wrap.bottom)
+                            val textEnd = origin + measured.height()
+                            if (columnRegion != null || measured.breakAfter.isNotEmpty() ||
+                                measured.lines.any { elements -> elements.any { !plainBodyText(it) } } ||
+                                textEnd > exclusion.first + .001f)
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line must clear the text of its owning paragraph")
+                            if (maxOf(textEnd, exclusion.second) > bottom + .001f)
+                                fail(PdfFailureCode.CONTENT_OVERFLOW, "Wrapped line and its anchor need to fit on one page; " +
+                                    "required=${maxOf(textEnd, exclusion.second) - top} pt; available=${bottom - top} pt")
+                            pages.last() += translate(ParagraphLines.drawing(line, 0f), textLeft(), top)
+                            var textTop = origin
+                            for ((index, elements) in measured.lines.withIndex()) {
+                                val lineHeight = measured.heights[index]
+                                placeBodyLine(elements, textTop, lineHeight)
+                                textTop += lineHeight
+                            }
+                            exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                            top = textEnd + block.spaceAfter
+                            after = block.spaceAfter
+                            continue
+                        }
+                        val height = measured.heights.singleOrNull()
+                            ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Wrapped lines require one blank host line")
                         val markFitsAbove = before + height <= wrap.top + .001f
                         // When only the blank mark fits above the stroke, Word clears the following line in this column.
                         val next = document.blocks.getOrNull(blockIndex + 1) as? PdfParagraph

@@ -102,6 +102,21 @@ class PdfLinesTest {
     }
 
     @Test
+    fun `a wrapped rule below its text paragraph keeps the host line and clears following text`() {
+        val page = PdfPage(240f, 160f, PdfMargins(20f, 20f, 20f, 20f))
+        val mark = PdfLineDrawing(50f, 18f, 160f, 18f, pageX = true)
+            .copy(paragraphWrap = PdfLineWrap(18f, 20f))
+        val host = paragraph(null, "Host", after = 0f).copy(lines = listOf(mark))
+        val next = paragraph(null, "After", after = 0f)
+
+        val items = FlowLayouter.layout(PdfDocument(page, listOf(host, next), PdfFlow()), measurer).single().elements
+        val lines = items.filterIsInstance<PositionedText>().associateBy { it.text }
+        assertEquals(32.8f, lines.getValue("Host").baseline, .001f)
+        assertEquals(52.8f, lines.getValue("After").baseline, .001f)
+        assertEquals(38f, items.filterIsInstance<PositionedStroke>().single().top, .001f)
+    }
+
+    @Test
     fun `a wrapped line clears its blank mark without shifting the neighboring column`() {
         val page = PdfPage(240f, 160f, PdfMargins(20f, 20f, 20f, 20f))
         val mark = PdfLineDrawing(40f, 18f, 85f, 18f, pageX = true)
