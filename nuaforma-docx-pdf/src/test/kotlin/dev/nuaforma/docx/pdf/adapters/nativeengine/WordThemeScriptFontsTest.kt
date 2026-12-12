@@ -154,6 +154,20 @@ class WordThemeScriptFontsTest {
     }
 
     @Test
+    fun `a Western ellipsis in explicit Latin slots leaves the table language dormant`() {
+        fun paragraph(text: String, hint: String = "") = parse(
+            """<w:p xmlns:w="$word"><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" $hint/></w:rPr>
+                <w:t>$text</w:t></w:r></w:p>""")
+        val context = GenerationContext()
+        val western = paragraph("12.5…33.2")
+        assertTrue(WordThemeScriptFonts.tableEastAsianLanguageIsOverridden(western, context))
+        assertTrue(WordThemeScriptFonts.tableEastAsianLanguageIsOverridden(paragraph("…", """w:hint="default""""), context))
+        assertFalse(WordThemeScriptFonts.tableEastAsianLanguageIsOverridden(paragraph("文字…"), context))
+        assertFalse(WordThemeScriptFonts.tableEastAsianLanguageIsOverridden(paragraph("…", """w:hint="eastAsia""""), context))
+        assertFalse(WordThemeScriptFonts.tableEastAsianAliasIsOverridden(western, context))
+    }
+
+    @Test
     fun `localized Office Chinese names retain the same qualified line metrics`() {
         for ((localized, canonical) in listOf("华文楷体" to "STKaiti", "华文细黑" to "STXihei", "楷体" to "KaiTi")) {
             assertTrue(WordEastAsianFontSelection.isQualifiedFace(localized))

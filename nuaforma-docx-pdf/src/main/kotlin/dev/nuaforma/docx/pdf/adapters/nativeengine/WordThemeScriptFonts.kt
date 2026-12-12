@@ -76,12 +76,16 @@ internal object WordThemeScriptFonts {
         }
 
     fun tableEastAsianLanguageIsOverridden(paragraph: XmlElement, context: GenerationContext): Boolean =
-        tableEastAsianSettingIsOverridden(paragraph, context) { properties ->
+        tableEastAsianSettingIsOverridden(paragraph, context, allowWesternEllipsis = true) { properties ->
             properties?.child("lang")?.attribute(word, "eastAsia")?.lowercase(Locale.ROOT) in setOf("zh-cn", "zh-tw", "ja-jp")
         }
 
-    private fun tableEastAsianSettingIsOverridden(paragraph: XmlElement, context: GenerationContext,
-                                                   hasOverride: (XmlElement?) -> Boolean): Boolean =
+    private fun tableEastAsianSettingIsOverridden(
+        paragraph: XmlElement,
+        context: GenerationContext,
+        allowWesternEllipsis: Boolean = false,
+        hasOverride: (XmlElement?) -> Boolean,
+    ): Boolean =
         paragraph.descendants().none { node ->
             context.checkActive()
             node.name.namespaceURI == word && when (node.name.localPart) {
@@ -89,12 +93,23 @@ internal object WordThemeScriptFonts {
                 "r" -> {
                     val text = node.elements().filter { it.name == QName(word, "t") }
                         .flatMap { it.children.filterIsInstance<XmlText>() }
-                    val mayUseEastAsian = text.any { run -> run.text.any { it.code > 0x7f } }
-                    mayUseEastAsian && !hasOverride(node.child("rPr"))
+                    val properties = node.child("rPr")
+                    val westernEllipsis = allowWesternEllipsis && properties?.child("rFonts")?.usesExplicitWesternFont() == true
+                    val mayUseEastAsian = text.any { run ->
+                        run.text.any { it.code > 0x7f && (it != '\u2026' || !westernEllipsis) }
+                    }
+                    mayUseEastAsian && !hasOverride(properties)
                 }
                 else -> false
             }
         }
+
+    private fun XmlElement.usesExplicitWesternFont(): Boolean {
+        val ascii = attribute(word, "ascii")
+        val hint = attribute(word, "hint")
+        return !ascii.isNullOrBlank() && ascii == attribute(word, "hAnsi") &&
+            attributes.keys.none { it in latinThemeSlots } && (hint == null || hint == "default")
+    }
 
     private fun requiresOtherDefaultFont(node: XmlElement): Boolean {
         val properties = node.child("rPr")
