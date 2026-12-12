@@ -17,13 +17,15 @@ internal object FlowLayouter {
         suppressExactBottomLeading: Boolean = false,
         nominalBottom: Float = document.page.height - document.page.margins.bottom,
         pageGeometry: ((Int) -> PdfPage)? = null,
-        columns: PdfBodyColumns? = null): List<PageLayout> {
+        columnRegions: List<PdfBodyColumns> = emptyList()): List<PageLayout> {
         val policy = requireNotNull(document.flow)
         var page = document.page
         val fullWidth = page.width - page.margins.left - page.margins.right
-        val columnPage = columns?.let { PdfPage(it.width(page, 0), page.height, page.margins.copy(left = 0f, right = 0f)) }
-        val firstColumnBlock = columns?.firstBlockIndex ?: document.blocks.size
-        val endColumnBlock = columns?.endBlockIndex ?: document.blocks.size
+        val regionsByStart = columnRegions.associateBy(PdfBodyColumns::firstBlockIndex)
+        val regionBoundaries = columnRegions.flatMap { listOfNotNull(it.firstBlockIndex, it.endBlockIndex) }.toSet()
+        fun regionFor(index: Int) = columnRegions.firstOrNull {
+            index in it.firstBlockIndex until (it.endBlockIndex ?: document.blocks.size)
+        }
         var width = fullWidth
         var columnIndex = 0
         var bottom = page.height - page.margins.bottom
@@ -32,8 +34,9 @@ internal object FlowLayouter {
         var columnTop = top
         var completedColumnBottom = top
         var columnStartPage = 0
-        var inColumns = false
+        var activeColumns: PdfBodyColumns? = null
         var returnedToFullWidth = false
+        var keepFollowingOnSamePage = false
         var after = 0f
         var explicitlyStartedPage: Int? = null
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
@@ -53,7 +56,7 @@ internal object FlowLayouter {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame requires one owning body paragraph")
         }
 
-        fun textLeft(): Float = page.margins.left + (columns?.offset(page, columnIndex) ?: 0f)
+        fun textLeft(): Float = page.margins.left + (activeColumns?.offset(page, columnIndex) ?: 0f)
 
         fun checkFloatingTableOverlap(y: Float, height: Float) {
             if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })
@@ -73,6 +76,7 @@ internal object FlowLayouter {
 
         fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
             val block = document.blocks[index] as PdfParagraph
+            val columns = regionFor(index)
             ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
             val unanchored = if (textPage != null && columns != null && ImageFlow.fixedColumnPictures(block, columns).isNotEmpty())
                 block.copy(anchoredImages = emptyList()) else block
@@ -84,10 +88,10 @@ internal object FlowLayouter {
                 else -> unanchored
             }
             val previous = document.blocks.getOrNull(index - 1).takeUnless {
-                index == firstColumnBlock || index == endColumnBlock
+                index in regionBoundaries
             } as? PdfParagraph
             val next = document.blocks.getOrNull(index + 1).takeUnless {
-                index + 1 == firstColumnBlock || index + 1 == endColumnBlock
+                index + 1 in regionBoundaries
             } as? PdfParagraph
             val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
                 rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
@@ -97,13 +101,15 @@ internal object FlowLayouter {
         }
 
         fun measuredAt(index: Int) = paragraphCache.getOrPut(index) {
-            measureParagraph(index, columnPage.takeIf { index in firstColumnBlock until endColumnBlock })
+            val columnPage = regionFor(index)?.let { PdfPage(it.width(page, 0), page.height, page.margins.copy(left = 0f, right = 0f)) }
+            measureParagraph(index, columnPage)
         }
 
         var protectedThrough = -1
 
         fun nextPage(explicitBreak: Boolean = false, advanceColumn: Boolean = false) {
-            if ((!explicitBreak || advanceColumn) && inColumns && columns != null && columnIndex + 1 < columns.count) {
+            val columns = activeColumns
+            if ((!explicitBreak || advanceColumn) && columns != null && columnIndex + 1 < columns.count) {
                 completedColumnBottom = maxOf(completedColumnBottom, top)
                 columnIndex++
                 top = columnTop
@@ -111,7 +117,7 @@ internal object FlowLayouter {
                 explicitlyStartedPage = null
                 return
             }
-            if (returnedToFullWidth && columns?.keepFollowingBlocksOnSamePage == true)
+            if (keepFollowingOnSamePage)
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Changing page-band offsets after continuous columns requires the remaining body to fit on that page")
             if (pages.size >= minOf(policy.maxPages, pageBudget)) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded")
             pageGeometry?.let { page = it(pages.size); bottom = page.height - page.margins.bottom }
@@ -154,14 +160,8 @@ internal object FlowLayouter {
 
         for ((blockIndex, block) in document.blocks.withIndex()) {
             PageLayouter.checkCancellation()
-            if (blockIndex == firstColumnBlock) {
-                inColumns = true
-                width = requireNotNull(columnPage).width
-                if (top >= bottom - .001f) nextPage(explicitBreak = true)
-                columnTop = top
-                completedColumnBottom = top
-                columnStartPage = pages.lastIndex
-            } else if (blockIndex == endColumnBlock) {
+            val endingColumns = activeColumns?.takeIf { it.endBlockIndex == blockIndex }
+            if (endingColumns != null) {
                 if (columnStartPage != pages.lastIndex)
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, "A continuous column region that returns to full width must fit on one page")
                 // Both columns occupy the same vertical band, even if the second ends sooner.
@@ -169,9 +169,21 @@ internal object FlowLayouter {
                 after = 0f
                 width = fullWidth
                 columnIndex = 0
-                inColumns = false
+                activeColumns = null
                 returnedToFullWidth = true
+                keepFollowingOnSamePage = endingColumns.keepFollowingBlocksOnSamePage
             }
+            regionsByStart[blockIndex]?.let { openingColumns ->
+                activeColumns = openingColumns
+                returnedToFullWidth = false
+                width = openingColumns.width(page, 0)
+                if (top >= bottom - .001f) nextPage(explicitBreak = true)
+                columnTop = top
+                completedColumnBottom = top
+                columnStartPage = pages.lastIndex
+            }
+            val columns = activeColumns
+            val inColumns = columns != null
             when (block) {
                 is PdfTextBox -> {
                     block.anchorParagraphId?.let { owner ->
@@ -235,10 +247,10 @@ internal object FlowLayouter {
                     if (block.runs.any { it is PdfPageField }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields are supported only in page bands")
                     val format = block.format
                     val leadingPageBreak = block.hasHandledLeadingPageBreak(
-                        ordinaryBody = true, unequalColumns = inColumns && columns?.firstWidth != null)
+                        ordinaryBody = true, unequalColumns = columns?.firstWidth != null)
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
-                    val columnPictures = if (inColumns && columns != null) ImageFlow.fixedColumnPictures(block, columns) else emptyList()
+                    val columnPictures = if (columns != null) ImageFlow.fixedColumnPictures(block, columns) else emptyList()
                     val pictureLabel = frames.singleOrNull()?.takeIf { frame ->
                         val image = ImageFlow.fixedColumnPicture(block)
                         val order = frame.drawingOrder
@@ -306,7 +318,7 @@ internal object FlowLayouter {
                             floating[pages.lastIndex].orEmpty().any { it.bottom > top + .001f } ||
                             floatingTables[pages.lastIndex].orEmpty().any { it.second > top + .001f })
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "A wrapped line requires a separate, otherwise empty body paragraph")
-                        val columnRegion = columns?.takeIf { inColumns }?.let {
+                        val columnRegion = columns?.let {
                             PdfPage(it.width(page, columnIndex), page.height, page.margins.copy(left = 0f, right = 0f))
                         }
                         if (columnRegion != null) {
@@ -326,7 +338,7 @@ internal object FlowLayouter {
                         // When only the blank mark fits above the stroke, Word clears the following line in this column.
                         val next = document.blocks.getOrNull(blockIndex + 1) as? PdfParagraph
                         val clearAfterMark = columnRegion != null && columns.firstWidth != null && markFitsAbove &&
-                            block.spaceAfter == 0f && blockIndex + 1 < endColumnBlock && next != null &&
+                            block.spaceAfter == 0f && blockIndex + 1 < (columns.endBlockIndex ?: document.blocks.size) && next != null &&
                             !next.format.pageBreakBefore && next.lines.isEmpty() && next.anchoredImages.isEmpty() &&
                             next.runs.all { it is PdfTextRun } &&
                             before + height + measureParagraph(blockIndex + 1, columnRegion).heights.first() > wrap.top + .001f
@@ -392,7 +404,7 @@ internal object FlowLayouter {
                         after = block.spaceAfter
                         continue
                     }
-                    if (inColumns && columns?.firstWidth != null) {
+                    if (columns?.firstWidth != null) {
                         val terminal = (block.runs.lastOrNull() as? PdfPageBreak)?.takeIf {
                             !leadingPageBreak && it.advancesColumn && it.followingParagraphMark != null
                         }

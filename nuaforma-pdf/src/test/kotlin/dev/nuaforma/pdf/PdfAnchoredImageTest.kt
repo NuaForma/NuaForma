@@ -88,7 +88,7 @@ class PdfAnchoredImageTest {
         val columns = PdfBodyColumns(2, 20f, firstWidth = 65f, endBlockIndex = 2)
         val blocks = listOf(first, right, blank, paragraph("Full-width"))
         val pageFlow = PdfFlow()
-        val items = FlowLayouter.layout(PdfDocument(page, blocks, pageFlow), measurer, columns = columns).single().elements
+        val items = FlowLayouter.layout(PdfDocument(page, blocks, pageFlow), measurer, columnRegions = listOf(columns)).single().elements
         val picture = items.filterIsInstance<PositionedImage>().single()
         assertEquals(28f, picture.x)
         assertEquals(15f, picture.top)
@@ -116,7 +116,7 @@ class PdfAnchoredImageTest {
             PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f, endBlockIndex = blocks.lastIndex.takeIf { returnsToWidth })
 
         fun layout(blocks: List<PdfBlock>, returnsToWidth: Boolean) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer,
-            columns = columns(blocks, returnsToWidth))
+            columnRegions = listOf(columns(blocks, returnsToWidth)))
             .single().elements
 
         val ordinary = listOf(before, paragraph("Left"), right, plainOwner, tail)
@@ -166,7 +166,7 @@ class PdfAnchoredImageTest {
         }
         val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f, endBlockIndex = 3)
 
-        fun items(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columns = columns)
+        fun items(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columnRegions = listOf(columns))
             .single().elements
 
         val prefix = listOf(first, left, right)
@@ -199,7 +199,7 @@ class PdfAnchoredImageTest {
         )
         val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 65f)
 
-        fun items(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columns = columns)
+        fun items(blocks: List<PdfBlock>) = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columnRegions = listOf(columns))
             .single().elements
 
         val placed = items(listOf(first, box, owner.copy(anchoredImages = images), right))
@@ -221,7 +221,7 @@ class PdfAnchoredImageTest {
         val columns = PdfBodyColumns(2, 20f, firstWidth = 65f)
         val flow = PdfFlow()
         val blocks = listOf(left, columnStart, right)
-        val pictures = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columns = columns)
+        val pictures = FlowLayouter.layout(PdfDocument(page, blocks, flow), measurer, columnRegions = listOf(columns))
             .single().elements.filterIsInstance<PositionedImage>()
         assertEquals(listOf(28f to 23f, 110f to 40f), pictures.map { it.x to it.top })
         assertEquals(listOf(back.drawingOrder, front.drawingOrder), pictures.map { it.drawingOrder })

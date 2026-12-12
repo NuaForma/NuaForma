@@ -37,6 +37,7 @@ class NativeFrameOverflowDiagnosticsTest {
     @Test
     fun unsupportedColumnExplanationsAreVisibleOnlyInDevelopment() {
         for (reason in listOf("A continuous column region that returns to full width must fit on one page",
+            "Successive column regions require ordinary body text",
             "Unequal columns require whole paragraphs without chained keep or internal breaks",
             "A terminal column break requires one following paragraph mark",
             "A paragraph split across unequal columns is not qualified")) {

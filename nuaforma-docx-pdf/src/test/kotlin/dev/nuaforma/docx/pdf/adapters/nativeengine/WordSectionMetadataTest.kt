@@ -240,6 +240,33 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `successive continuous column sections retain each explicit width and boundary`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val body = Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val continuous = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+        fun end(properties: String) = "<w:p><w:pPr>$properties</w:pPr></w:p>"
+        fun columns(left: Int) = continuous.replace("</w:sectPr>",
+            """<w:cols w:num="2" w:equalWidth="0"><w:col w:w="$left" w:space="400"/><w:col w:w="${8960 - left}"/></w:cols></w:sectPr>""")
+        fun text(value: String) = "<w:p><w:r><w:t>$value</w:t></w:r></w:p>"
+        fun nextColumn(value: String) = """<w:p><w:r><w:br w:type="column"/><w:t>$value</w:t></w:r></w:p>"""
+
+        for (middle in listOf("", text("Between") + end(continuous))) {
+            val content = "<w:body>" + text("Before") + end(geometry) + text("LeftOne") + nextColumn("RightOne") +
+                end(columns(3000)) + middle + text("LeftTwo") + nextColumn("RightTwo") + end(columns(5000)) +
+                text("After") + continuous + "</w:body>"
+            parts[name] = source.replace(body) { content }.toByteArray()
+            val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+            val secondStart = if (middle.isEmpty()) 3 else 4
+            assertEquals(secondStart + 3, sequence.blocks.size)
+            assertEquals(listOf(PdfBodyColumns(2, 20f, 1, 150f, 3), PdfBodyColumns(2, 20f, secondStart, 250f, secondStart + 2)),
+                sequence.bodyColumnRegions)
+        }
+    }
+
+    @Test
     fun `only text at a continuous column boundary counts as a numbered item`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"

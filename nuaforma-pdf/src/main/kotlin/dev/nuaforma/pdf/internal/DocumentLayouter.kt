@@ -55,6 +55,11 @@ internal object DocumentLayouter {
             val remaining = document.maxPages - layouts.size
             if (remaining <= 0) limit("Document page budget exceeded")
             val notes = NoteResolver.forPageSequence(document, sequence)
+            val columnRegions = sequence.bodyColumnRegions
+            if (columnRegions.size > 1 && (notes.isNotEmpty() || sequence.blocks.any { block ->
+                    block !is PdfParagraph || block.pageOffset != null || block.lines.isNotEmpty() || block.anchoredImages.isNotEmpty() ||
+                        block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || block.runs.any { it is PdfImageRun }
+                })) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Successive column regions require ordinary body text")
             val columns = sequence.bodyColumns
             if (columns != null) {
                 val end = columns.endBlockIndex ?: sequence.blocks.size
@@ -124,7 +129,7 @@ internal object DocumentLayouter {
             val pages = when {
                 notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
-                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom, geometry, columns)
+                else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom, geometry, columnRegions)
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)

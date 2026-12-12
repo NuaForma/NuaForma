@@ -115,7 +115,7 @@ class PdfLinesTest {
         val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 80f)
 
         fun place(anchor: PdfParagraph) = FlowLayouter.layout(
-            PdfDocument(page, listOf(prefix, left, anchor, below, right), PdfFlow()), measurer, columns = columns)
+            PdfDocument(page, listOf(prefix, left, anchor, below, right), PdfFlow()), measurer, columnRegions = listOf(columns))
                 .single().elements
 
         val items = place(owner)

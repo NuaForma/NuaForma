@@ -153,6 +153,7 @@ internal object NativePdfFailureDiagnostics {
         "A wrapped line requires a separate, otherwise empty body paragraph",
         "A wrapped line in columns must stay within its anchor column",
         "Body columns require ordinary text or qualified drawings",
+        "Successive column regions require ordinary body text",
         "Body columns do not support page notes",
         "A fixed frame in columns requires a qualified paragraph owner",
         "A text frame before continuous columns requires qualified full-width placement",

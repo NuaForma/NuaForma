@@ -448,8 +448,22 @@ internal class NativeDocxReader(
                 ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
         }.toSet()
         val tailContinuationIndices = columnTails.map { it + 1 }.toSet()
-        val continuousRegions = (returnContinuationIndices + tailContinuationIndices).map { ranges[it].first }.toSet()
+        val successiveColumns = ranges.indices.mapNotNull { start ->
+            val first = ranges[start].first
+            if (first.one("type")?.value("val") == "continuous" || first.one("cols")?.value("num")?.toIntOrNull() in 2..3)
+                return@mapNotNull null
+            val end = (start + 1 until ranges.size).firstOrNull { ranges[it].first.one("type")?.value("val") != "continuous" }
+                ?: ranges.size
+            val sections = ranges.subList(start + 1, end).map { it.first.one("cols") }
+            val explicitColumns = sections.count { it?.value("num") == "2" && it.value("equalWidth") in setOf("0", "false", "off") }
+            if (explicitColumns < 2 || sections.lastOrNull()?.value("num")?.toIntOrNull() in 2..3 ||
+                sections.count { it?.value("num")?.toIntOrNull() in 2..3 } != explicitColumns) null
+            else start to (start until end)
+        }.toMap()
+        val successiveContinuations = successiveColumns.values.flatMap { it.drop(1) }.toSet()
+        val continuousRegions = (returnContinuationIndices + tailContinuationIndices + successiveContinuations).map { ranges[it].first }.toSet()
         val columnPrefixes = columnReturns.flatMap { ranges.subList(it, it + 2) } + columnTails.map(ranges::get) +
+            successiveColumns.values.flatMap { region -> (region.first until region.last).map(ranges::get) } +
             if (continuousTail && finalColumnCount in 2..3) ranges.take(1) else emptyList()
         val blankColumnSectionMarks = columnPrefixes.mapNotNull { (_, blocks) ->
             blocks.last().takeIf { trailing ->
@@ -5981,12 +5995,62 @@ internal class NativeDocxReader(
                 .withContinuationMargins(tail.page.margins.takeIf { columnPolicy != null && it != first.page.margins })
         }
 
+        fun successiveColumnSequence(indices: IntRange): PdfPageSequence {
+            val first = parsedSequences[indices.first]
+            val opening = ranges[indices.first].first
+            val tail = parsedSequences[indices.last]
+            val references = setOf("headerReference", "footerReference")
+            val settings = setOf("type", "pgSz", "pgMar", "docGrid", "cols", "pgBorders", "pgNumType") + references
+            val blocks = mutableListOf<PdfBlock>()
+            val columns = mutableListOf<PdfBodyColumns>()
+            for (index in indices) {
+                val (section, saved) = ranges[index]
+                val sequence = parsedSequences[index]
+                source.current = section.one("cols") ?: section
+                activePart = "word/document.xml"
+                val paper = sequence.page
+                val flow = requireNotNull(sequence.flow)
+                val (left, right) = first.page.margins.let { it.left to it.right }
+                check(section.elements().all { it.name.localPart in settings } &&
+                    section.one("docGrid")?.attributes == opening.one("docGrid")?.attributes &&
+                    section.elements().filter { it.name.localPart in references }.all { ref ->
+                        opening.elements().any { it.name == ref.name && it.attributes == ref.attributes }
+                    } && paper.width == first.page.width && paper.height == first.page.height &&
+                    paper.margins.left == left && paper.margins.right == right && sequence.pageFrame == first.pageFrame &&
+                    flow.firstPageBands == null && flow.evenPageBands == null &&
+                    (index == indices.first || paper.margins == tail.page.margins && sequence.numbering == PdfPageNumbering() &&
+                        sequence.startingPageParity == null),
+                    "Successive continuous columns require compatible page geometry and inherited page bands")
+                val content = if (index == indices.last) withoutClosingMarkBeforeNextPage(sequence.blocks, index) else {
+                    val mark = sequence.blocks.lastOrNull() as? PdfParagraph
+                    check(saved.last() in blankColumnSectionMarks && mark != null &&
+                        unprintedBand(listOf(mark), allowOutlineMetadata = true) && mark.background == null &&
+                        mark.endDestinations.isEmpty() && !mark.format.pageBreakBefore,
+                        "Successive continuous columns require unprinted section marks")
+                    sequence.blocks.dropLast(1)
+                }
+                check(content.isNotEmpty(), "Successive continuous column sections require printable body blocks")
+                sequence.bodyColumns?.let { layout ->
+                    check(layout.firstWidth != null && content.filterIsInstance<PdfParagraph>().sumOf { paragraph ->
+                        paragraph.runs.count { it is PdfPageBreak && it.advancesColumn }
+                    } == 1, "A bounded unequal column region requires one stored column break")
+                    columns += layout.copy(firstBlockIndex = blocks.size, endBlockIndex = blocks.size + content.size)
+                }
+                blocks += content
+            }
+            return PdfPageSequence(first.page, blocks, first.flow, first.numbering)
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withStartingPageParity(first.startingPageParity).withBodyColumnRegions(columns)
+                .withContinuationMargins(tail.page.margins.takeIf { it != first.page.margins })
+        }
+
         val sequences = if (samePageTail) listOf(continuousTailSequence(0))
         else parsedSequences.mapIndexedNotNull { index, sequence ->
             when (index) {
+                in successiveColumns -> successiveColumnSequence(successiveColumns.getValue(index))
                 in columnReturns -> returningColumnSequence(index)
                 in columnTails -> continuousTailSequence(index)
-                in returnContinuationIndices, in tailContinuationIndices -> null
+                in returnContinuationIndices, in tailContinuationIndices, in successiveContinuations -> null
                 else -> sequence
             }
         }
@@ -6004,7 +6068,7 @@ internal class NativeDocxReader(
                 currentNoteLabel = null
             }
         }
-        if ((samePageTail || columnReturns.isNotEmpty() || columnTails.isNotEmpty()) && notes.isNotEmpty()) {
+        if ((samePageTail || columnReturns.isNotEmpty() || columnTails.isNotEmpty() || successiveColumns.isNotEmpty()) && notes.isNotEmpty()) {
             source.current = finalSection
             activePart = "word/document.xml"
             reject("Notes in a terminal continuous section document are not qualified")
@@ -6135,7 +6199,7 @@ internal class NativeDocxReader(
                 }
                 PdfPageSequence(sequence.page, blocks, sequence.flow, sequence.numbering).withPageFrame(sequence.pageFrame)
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
-                    .withBodyColumns(sequence.bodyColumns)
+                    .withBodyColumnRegions(sequence.bodyColumnRegions)
                     .withContinuationMargins(sequence.continuationMargins)
             }
         }

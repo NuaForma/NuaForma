@@ -80,27 +80,33 @@ internal fun PdfBlock.nestedParagraphs(depth: Int = 0): Sequence<PdfParagraph> =
 class PdfPageSequence private constructor(
     val page: PdfPage, blocks: List<PdfBlock>, val flow: PdfFlow?,
     val numbering: PdfPageNumbering, val pageFrame: PdfPageFrame?, val suppressExactBottomLeading: Boolean,
-    val startingPageParity: PdfPageParity?, val bodyColumns: PdfBodyColumns?, val continuationMargins: PdfMargins?,
+    val startingPageParity: PdfPageParity?, bodyColumnRegions: List<PdfBodyColumns>, val continuationMargins: PdfMargins?,
 ) {
     @JvmOverloads
     constructor(page: PdfPage, blocks: List<PdfBlock>, flow: PdfFlow? = null,
-        numbering: PdfPageNumbering = PdfPageNumbering()) : this(page, blocks, flow, numbering, null, false, null, null, null)
+        numbering: PdfPageNumbering = PdfPageNumbering()) : this(page, blocks, flow, numbering, null, false, null, emptyList(), null)
 
     val blocks: List<PdfBlock> = Collections.unmodifiableList(ArrayList(blocks))
+    val bodyColumnRegions: List<PdfBodyColumns> = Collections.unmodifiableList(ArrayList(bodyColumnRegions))
+    val bodyColumns: PdfBodyColumns? get() = bodyColumnRegions.singleOrNull()
 
     init {
         require(this.blocks.size in 1..1_000) { "A page sequence needs 1 to 1000 blocks" }
         require(startingPageParity == null || numbering.start == null) { "Starting parity requires continued page numbering" }
-        if (bodyColumns != null) {
+        require(this.bodyColumnRegions.size <= 16) { "A page sequence supports up to 16 column regions" }
+        for (columns in this.bodyColumnRegions) {
             require(flow != null) { "Body columns require paginated flow" }
-            require((0 until bodyColumns.count).all { bodyColumns.width(page, it) >= 1f }) { "Column gaps leave no body width" }
-            require(bodyColumns.firstBlockIndex in this.blocks.indices) { "Columns must start at a body block" }
-            require(bodyColumns.endBlockIndex == null || bodyColumns.endBlockIndex in this.blocks.indices) {
+            require((0 until columns.count).all { columns.width(page, it) >= 1f }) { "Column gaps leave no body width" }
+            require(columns.firstBlockIndex in this.blocks.indices) { "Columns must start at a body block" }
+            require(columns.endBlockIndex == null || columns.endBlockIndex in this.blocks.indices) {
                 "Columns must end before a following body block"
             }
         }
+        require(this.bodyColumnRegions.zipWithNext().all { (left, right) ->
+            left.endBlockIndex != null && left.endBlockIndex <= right.firstBlockIndex && !left.keepFollowingBlocksOnSamePage
+        }) { "Column regions must be ordered and disjoint" }
         continuationMargins?.let {
-            require(bodyColumns != null &&
+            require(this.bodyColumnRegions.isNotEmpty() &&
                 it.left == page.margins.left && it.right == page.margins.right && it.top + it.bottom < page.height) {
                 "Continuation margins change only vertical geometry in a page sequence with columns"
             }
@@ -113,24 +119,27 @@ class PdfPageSequence private constructor(
     }
 
     fun withPageFrame(frame: PdfPageFrame?): PdfPageSequence =
-        PdfPageSequence(page, blocks, flow, numbering, frame, suppressExactBottomLeading, startingPageParity, bodyColumns, continuationMargins)
+        PdfPageSequence(page, blocks, flow, numbering, frame, suppressExactBottomLeading, startingPageParity, bodyColumnRegions, continuationMargins)
 
     /** Allow exact-height body lines to retain their ink at a page edge without unused trailing leading. */
     fun withExactBottomLeadingSuppression(enabled: Boolean): PdfPageSequence =
-        PdfPageSequence(page, blocks, flow, numbering, pageFrame, enabled, startingPageParity, bodyColumns, continuationMargins)
+        PdfPageSequence(page, blocks, flow, numbering, pageFrame, enabled, startingPageParity, bodyColumnRegions, continuationMargins)
 
     /** Continue the displayed numbering, inserting a blank page if needed to reach the given parity. */
     fun withStartingPageParity(parity: PdfPageParity?): PdfPageSequence =
-        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, parity, bodyColumns, continuationMargins)
+        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, parity, bodyColumnRegions, continuationMargins)
 
     /** Flow ordinary body text down columns from left to right on each page. */
-    fun withBodyColumns(columns: PdfBodyColumns?): PdfPageSequence =
-        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, columns,
-            continuationMargins.takeIf { columns != null })
+    fun withBodyColumns(columns: PdfBodyColumns?): PdfPageSequence = withBodyColumnRegions(listOfNotNull(columns))
+
+    /** Place successive, nonoverlapping column regions in the same body flow. */
+    fun withBodyColumnRegions(regions: List<PdfBodyColumns>): PdfPageSequence =
+        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, regions,
+            continuationMargins.takeIf { regions.isNotEmpty() })
 
     /** Use these vertical margins after the physical page shared by full-width and column content. */
     fun withContinuationMargins(margins: PdfMargins?): PdfPageSequence =
-        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, bodyColumns, margins)
+        PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, bodyColumnRegions, margins)
 }
 
 enum class PdfPageParity { ODD, EVEN }

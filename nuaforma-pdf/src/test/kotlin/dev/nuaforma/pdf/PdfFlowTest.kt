@@ -223,6 +223,38 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `successive column regions reset their widths and resume below the preceding region`() {
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        fun nextColumn(text: String) = paragraph(text).let { it.copy(runs = listOf(columnBreak) + it.runs) }
+        for (interlude in listOf(emptyList(), listOf(paragraph("G")))) {
+            val middle = 3 + interlude.size
+            val blocks = listOf(paragraph("A"), paragraph("B"), nextColumn("C")) + interlude +
+                listOf(paragraph("D"), nextColumn("E"), paragraph("F"))
+            val regions = listOf(PdfBodyColumns(2, 20f, 1, 60f, 3), PdfBodyColumns(2, 20f, middle, 100f, middle + 2))
+            val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumnRegions(regions)
+            Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val positions = mutableMapOf<String, Pair<Float, Float>>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        positions[text.unicode] = text.xDirAdj to text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                val (_, firstLine) = positions.getValue("B")
+                val secondLine = firstLine + 14f * (interlude.size + 1)
+                assertEquals(100f to firstLine, positions.getValue("C"))
+                assertEquals(20f to secondLine, positions.getValue("D"))
+                assertEquals(140f to secondLine, positions.getValue("E"))
+                assertEquals(20f to secondLine + 14f, positions.getValue("F"))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                sequence.withBodyColumnRegions(listOf(regions[0], regions[1].copy(firstBlockIndex = 2)))
+            }
+        }
+    }
+
+    @Test
     fun `full width resumes below the tallest column of a bounded region`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         for ((leftCount, rightCount) in listOf(3 to 1, 1 to 3)) {
