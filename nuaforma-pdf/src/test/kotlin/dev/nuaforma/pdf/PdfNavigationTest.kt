@@ -213,16 +213,34 @@ class PdfNavigationTest {
         }
     }
 
-    @Test fun `underline metrics cannot silently paint outside the supplied font bounds`() {
+    @Test fun `solid underline tolerates one design unit of glyph box rounding`() {
         val bytes = FoundationLetter.fonts().first().bytes()
         val data = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.BIG_ENDIAN)
         val count = data.getShort(4).toInt() and 65535
-        val post = (0 until count).map { 12 + it * 16 }.single { data.getInt(it) == 0x706F7374 }
-        data.putShort(data.getInt(post + 8) + 8, (-2048).toShort())
-        val model = PdfDocument(page, listOf(PdfParagraph(listOf(PdfTextRun("Underline outside the line", style.copy(underline = true))))))
-        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
-            PdfEngine().render(model, listOf(PdfFont("regular", bytes)))
-        }.code)
+        fun table(tag: Int): Int {
+            val record = (0 until count).map { 12 + it * 16 }.single { data.getInt(it) == tag }
+            return data.getInt(record + 8)
+        }
+        val head = table(0x68656164)
+        val positionOffset = table(0x706F7374) + 8
+        val minY = data.getShort(head + 38).toInt()
+        val unitsPerEm = data.getShort(head + 18).toInt() and 65535
+        val thickness = data.getShort(positionOffset + 2).toInt()
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Recorded underline", style.copy(underline = true))))
+        val model = PdfDocument(page, listOf(paragraph))
+        val engine = PdfEngine()
+        fun render(position: Int): ByteArray {
+            data.putShort(positionOffset, position.toShort())
+            return engine.render(model, listOf(PdfFont("regular", bytes)))
+        }
+        Loader.loadPDF(render(minY + thickness - 1)).use { pdf ->
+            assertEquals("Recorded underline", PDFTextStripper().getText(pdf).trim())
+        }
+        for (invalid in listOf(minY + thickness - 2, -unitsPerEm)) {
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+                render(invalid)
+            }.code)
+        }
     }
 
     @Test fun `missing duplicate and excessive navigation cannot produce ambiguous output`() {

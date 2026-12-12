@@ -15,6 +15,7 @@ import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.common.PDStream
+import org.apache.pdfbox.pdmodel.font.PDCIDFontType2
 import org.apache.pdfbox.pdmodel.font.PDType0Font
 import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -467,8 +468,14 @@ internal object PdfBoxWriter {
                                         val thickness = metrics.getOrNull(4)?.takeIf { it.isFinite() } ?: fail(PdfFailureCode.INVALID_RESOURCE, "Font has no qualified underline thickness")
                                         val underline = underlineGeometry(element.style, position, thickness)
                                         val depth = if (element.style.thickUnderline) underline.bottom / element.style.size else position - thickness
-                                        if (depth < font.fontDescriptor.fontBoundingBox.lowerLeftY / 1000f)
-                                            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Underline exceeds the qualified font bounds")
+                                        val fontBottom = font.fontDescriptor.fontBoundingBox.lowerLeftY / 1000f
+                                        if (depth < fontBottom) {
+                                            val designUnits = (font.descendantFont as PDCIDFontType2).trueTypeFont.unitsPerEm
+                                            val designUnit = 1f / maxOf(256, designUnits)
+                                            // The stored glyph box can round a solid underline's bottom by one design unit.
+                                            if (element.style.thickUnderline || dotted || fontBottom - depth > designUnit + .000001f)
+                                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Underline exceeds the qualified font bounds")
+                                        }
                                         val underlineColor = element.style.underlineColor ?: color
                                         val width = element.trailingDecorationWidth ?: measurer.measure(element.text, element.style).width
                                         // OpenType post.underlinePosition denotes the top edge, unlike PostScript's center coordinate.

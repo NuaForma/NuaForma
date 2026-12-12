@@ -11,6 +11,7 @@ internal object WordAuthoringMetadata {
     private const val MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
     private const val WP14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+    private val proofingLanguage = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 
     private fun explicitColumnWidths(columns: XmlElement): Boolean {
         val widths = columns.elements()
@@ -159,7 +160,14 @@ internal object WordAuthoringMetadata {
                         node.attributes.remove(QName(W, "cstheme"))
                     }
                 }
-                "lang" -> if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
+                "lang" -> {
+                    if (!complexText) node.attributes.keys.removeIf { it.namespaceURI == W && it.localPart in setOf("bidi", "eastAsia") }
+                    else if (dormantComplexScript) node.value("bidi")?.let { tag ->
+                        if (tag.length > 64 || !proofingLanguage.matches(tag))
+                            reject("Invalid dormant complex-script proofing language")
+                        node.attributes.remove(QName(W, "bidi"))
+                    }
+                }
                 "r" -> node.children.removeIf { it is XmlElement && it.name.namespaceURI == W && it.name.localPart == "lastRenderedPageBreak" }
             }
         }

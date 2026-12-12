@@ -142,6 +142,23 @@ class WordAuthoringMetadataTest {
     }
 
     @Test
+    fun `dormant bidi proofing preserves the ordinary and East Asian language settings`() {
+        val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        fun settings(tag: String) = paragraph("""<w:r><w:rPr><w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="$tag"/>
+            </w:rPr><w:t>東京都（資料）</w:t></w:r>""")
+        val root = settings("ar-SA")
+        WordAuthoringMetadata.normalize(root, "word/document.xml", true, dormantComplexScript = true)
+        val lang = root.elements().single().elements().first().elements().single()
+
+        assertEquals("en-US", lang.attribute(word, "val"))
+        assertEquals("zh-CN", lang.attribute(word, "eastAsia"))
+        assertNull(lang.attribute(word, "bidi"))
+        assertThrows(NativeDocxReadException::class.java) {
+            WordAuthoringMetadata.normalize(settings("invalid value"), "word/document.xml", true, dormantComplexScript = true)
+        }
+    }
+
+    @Test
     fun `legacy styles with a zero size retain their ordinary face when complex formatting is inactive`() {
         fun styles() = ConversionXml(GenerationContext()).read("""
             <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
