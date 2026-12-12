@@ -222,11 +222,14 @@ internal class NativeDocxReader(
         val modernTableAlignment = wordCompatibilityMode == "15"
         val forceLegacyTextBoxTop = formatting.ignoreTextBoxVerticalAlignment && wordCompatibilityMode != "15"
         val complexText = WordAuthoringMetadata.containsComplexText(parsed.values)
+        val additionalEastAsianScripts = setOf(Character.UnicodeScript.HANGUL, Character.UnicodeScript.BOPOMOFO,
+            Character.UnicodeScript.YI)
         val hasEastAsianScript = complexText && parsed.values.any { part ->
             part.descendants().any { node ->
                 context.checkActive()
                 node.name == QName(word, "t") && node.children.filterIsInstance<XmlText>().any { text ->
-                    text.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
+                    text.text.codePoints().anyMatch { point -> WordEastAsianFontSelection.usesEastAsianSlot(point) ||
+                        Character.UnicodeScript.of(point) in additionalEastAsianScripts }
                 }
             }
         }
@@ -594,9 +597,10 @@ internal class NativeDocxReader(
         }
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
-            ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
+            ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false, allowEastAsianHint: Boolean = false): Face {
             val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew,
-                allowVisibleBorder, formatting.eastAsianLineBreaks?.language, hasEastAsianScript)
+                allowVisibleBorder, formatting.eastAsianLineBreaks?.language, hasEastAsianScript, allowEastAsianHint,
+                allowRedundantEastAsianLanguage = !hasEastAsianScript)
             val noProof = proofingOverrides?.get(property) ?: return face
             return face.copy(noProof = noProof)
         }
@@ -924,14 +928,15 @@ internal class NativeDocxReader(
             check(!uniformFonts || !mixedFonts(base), "Mixed font selection in generated contents styles is not qualified")
 
             fun faceFor(properties: XmlElement?, initial: Face = base, ordinaryLatinOnly: Boolean = false,
-                allowVisibleBorder: Boolean = false): Face {
+                allowVisibleBorder: Boolean = false, allowEastAsianHint: Boolean = false): Face {
                 val characterStyle = properties?.one("rStyle")?.value("val")
                 val inherited = characterStyle?.let { id ->
                     chain(id, "character").fold(initial) { acc, style ->
                         resolveRun(style.one("rPr"), acc, characterBase = initial)
                     }
                 } ?: initial
-                return resolveRun(properties, inherited, ordinaryLatinOnly = ordinaryLatinOnly, allowVisibleBorder = allowVisibleBorder)
+                return resolveRun(properties, inherited, ordinaryLatinOnly = ordinaryLatinOnly,
+                    allowVisibleBorder = allowVisibleBorder, allowEastAsianHint = allowEastAsianHint)
             }
 
             val directHebrewText by lazy {
@@ -1286,7 +1291,16 @@ internal class NativeDocxReader(
                 val directBodyText = topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
                     link == null && pendingDestinations.isEmpty() && storedFormat == null &&
                     contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
-                val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly, allowVisibleBorder = directBodyText)
+                val ordinaryEastAsianHint = directBodyText && fontHint == "eastAsia" && sameDirectLatinFace &&
+                    runFonts.value("eastAsia") in setOf("MS Gothic", "SimSun") && contents.all { node ->
+                        node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
+                            point in 0x20..0x7E || point <= 0xFFFF && WordEastAsianFontSelection.usesEastAsianSlot(point)
+                        } }
+                    } && contents.any { node -> node.children.filterIsInstance<XmlText>().any { text ->
+                        text.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
+                    } }
+                val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly,
+                    allowVisibleBorder = directBodyText, allowEastAsianHint = ordinaryEastAsianHint)
                 properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
                     source.current = border
                     check(inheritedFace.script == null && inheritedFace.verticalPosition == 0f && inheritedFace.rtl != true &&
@@ -6495,7 +6509,8 @@ internal class NativeDocxReader(
 
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
         themeColors: WordThemeColors, characterBase: Face?, ordinaryLatinOnly: Boolean, hasHebrew: Boolean,
-        allowVisibleBorder: Boolean, customEastAsianLanguage: String?, hasEastAsianScript: Boolean): Face {
+        allowVisibleBorder: Boolean, customEastAsianLanguage: String?, hasEastAsianScript: Boolean,
+        allowEastAsianHint: Boolean, allowRedundantEastAsianLanguage: Boolean): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -6569,8 +6584,11 @@ internal class NativeDocxReader(
             val explicitComplexHint = hasHebrew && hint == "cs" && property.one("rtl")?.let { direction ->
                 direction.value("val") in setOf(null, "true", "1", "on")
             } == true
-            check(hint in setOf(null, "default") || ordinaryLatinHint || explicitComplexHint,
-                "Non-default font hints require qualified Latin text or an explicit Hebrew direction")
+            val ordinaryEastAsianHint = allowEastAsianHint && hint == "eastAsia" && initial.rtl != true &&
+                property.one("rtl") == null && !initial.capitals && !initial.smallCaps &&
+                property.one("caps") == null && property.one("smallCaps") == null
+            check(hint in setOf(null, "default") || ordinaryLatinHint || explicitComplexHint || ordinaryEastAsianHint,
+                "Non-default font hints require qualified horizontal text or an explicit Hebrew direction")
 
             fun family(name: String): String? = it.value(name + "Theme")?.let { key ->
                 val kind = when (key) {
@@ -6599,9 +6617,12 @@ internal class NativeDocxReader(
             }
         }
         property.one("lang")?.let {
+            val eastAsianLanguage = it.value("eastAsia")
+            val redundantEastAsianLanguage = allowRedundantEastAsianLanguage &&
+                eastAsianLanguage?.lowercase() in setOf("en-us", "en-gb") && eastAsianLanguage.equals(it.value("val"), ignoreCase = true)
             attributes(it, when {
                 hasHebrew -> setOf("val", "bidi", "eastAsia")
-                customEastAsianLanguage != null || hasEastAsianScript -> setOf("val", "eastAsia")
+                customEastAsianLanguage != null || hasEastAsianScript || redundantEastAsianLanguage -> setOf("val", "eastAsia")
                 else -> setOf("val")
             })
             check(it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid run language")
@@ -6614,7 +6635,7 @@ internal class NativeDocxReader(
                 val simplifiedChinese = hasEastAsianScript && language.equals("zh-CN", ignoreCase = true)
                 if (simplifiedChinese) result = result.copy(eastAsianLanguageTag = "zh-CN")
                 else check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true) &&
-                    (hasHebrew || language.equals(customEastAsianLanguage, ignoreCase = true)),
+                    (hasHebrew || redundantEastAsianLanguage || language.equals(customEastAsianLanguage, ignoreCase = true)),
                     "Separate East Asian run language metadata is outside this proof")
             }
             it.value("val")?.let { language ->

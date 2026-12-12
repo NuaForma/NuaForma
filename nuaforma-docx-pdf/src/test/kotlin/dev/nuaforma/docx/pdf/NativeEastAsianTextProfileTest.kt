@@ -114,6 +114,31 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `explicit East Asian hint keeps unambiguous ASCII and East Asian font slots`() {
+        val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
+        val hinted = fonts.replace("/></w:rPr>", """ w:hint="eastAsia"/></w:rPr>""")
+        val sample = "Ref01東京都（資料）End01"
+        val plain = read("Arial", "left", sample, runProperties = fonts)
+        val withHint = read("Arial", "left", sample, runProperties = hinted)
+        assertEquals(plain.runs, withHint.runs)
+        assertTrue(withHint.eastAsianCharacterWrapping)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("Arial", "left", "Réf東京都", runProperties = hinted)
+        }
+    }
+
+    @Test
+    fun `a duplicate English East Asian locale stays passive without East Asian text`() {
+        val language = """<w:rPr><w:lang w:val="en-US" w:eastAsia="en-US"/></w:rPr>"""
+        val sample = "Example \u0645"
+        val paragraph = read("Arial", "left", sample, runProperties = language)
+        assertEquals("en-US", (paragraph.runs.single() as PdfTextRun).style.languageTag)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("Arial", "left", sample, runProperties = language.replace("w:eastAsia=\"en-US\"", "w:eastAsia=\"ja-JP\""))
+        }
+    }
+
+    @Test
     fun `horizontal character grid tracking remains active when paragraph line snapping is disabled`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
