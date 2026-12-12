@@ -28,12 +28,17 @@ internal data class WordPictureDuotone(val shadow: PdfColor, val highlight: PdfC
         private val rgbHex = Regex("[0-9A-Fa-f]{6}")
 
         fun read(blip: XmlElement, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing): WordPictureDuotone? {
-            val effects = blip.elements().filter { it.name.namespaceURI == A && it.name.localPart == "duotone" }
+            val effects = blip.elements().filter { it.name.namespaceURI == A && it.name.localPart in setOf("duotone", "grayscl") }
             if (effects.isEmpty()) return null
             if (effects.size != 1 || blip.elements().size != 1)
-                reject(effects.getOrElse(1) { effects.first() }, "A picture duotone cannot be combined with other image effects")
+                reject(effects.getOrElse(1) { effects.first() }, "Picture color effects cannot be combined with other image effects")
             val effect = effects.single()
             val colors = effect.elements()
+            if (effect.name.localPart == "grayscl") {
+                if (colors.isNotEmpty() || effect.attributes.isNotEmpty() || !plain(effect))
+                    reject(effect, "Picture grayscale requires an empty effect")
+                return WordPictureDuotone(PdfColor(0, 0, 0), PdfColor(255, 255, 255))
+            }
             if (colors.size != 2 || effect.attributes.isNotEmpty() || !plain(effect))
                 reject(effect, "Picture duotone requires two color endpoints")
             return WordPictureDuotone(color(colors[0], theme, reject), color(colors[1], theme, reject))

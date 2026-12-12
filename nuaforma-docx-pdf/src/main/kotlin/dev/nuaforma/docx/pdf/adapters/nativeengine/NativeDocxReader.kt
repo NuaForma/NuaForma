@@ -6341,7 +6341,7 @@ internal class NativeDocxReader(
         val target = preferredSvg ?: relations[blip.attribute(rel, "embed")] ?: reject("Missing embedded image")
         at(blip, target.startsWith("media/"), "Invalid image relationship")
         if (duotone != null) at(blip, target.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in setOf("png", "jpg", "jpeg"),
-            "Picture duotone requires an embedded PNG or JPEG")
+            "Picture color effects require an embedded PNG or JPEG")
         val transform = inline.descendants().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "xfrm" } ?: reject("Missing image transform")
         imageAttributes(transform) { _, _ -> false }
         val offset = transform.elements().singleOrNull { it.name.localPart == "off" } ?: reject("Missing image offset")

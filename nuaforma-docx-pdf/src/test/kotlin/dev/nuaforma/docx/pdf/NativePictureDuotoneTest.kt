@@ -32,6 +32,22 @@ class NativePictureDuotoneTest {
     }
 
     @Test
+    fun `a grayscale picture keeps its source alpha and maps RGB by luminance`() {
+        val effect = requireNotNull(read("<a:grayscl/>"))
+        val image = BufferedImage(3, 1, BufferedImage.TYPE_INT_ARGB)
+        val primaries = intArrayOf(0x80ff0000.toInt(), 0xff00ff00.toInt(), 0x400000ff)
+        image.setRGB(0, 0, 3, 1, primaries, 0, 3)
+        val bytes = ByteArrayOutputStream().also { assertTrue(ImageIO.write(image, "png", it)) }.toByteArray()
+        val mapped = ImageIO.read(effect.apply(bytes, context).inputStream())
+        assertArrayEquals(intArrayOf(0x80363636.toInt(), 0xffb6b6b6.toInt(), 0x40121212),
+            mapped.getRGB(0, 0, 3, 1, null, 0, 3))
+        for (invalid in listOf("""<a:grayscl extra="1"/>""", "<a:grayscl>text</a:grayscl>",
+            "<a:grayscl><a:effect/></a:grayscl>", "<a:grayscl/><a:grayscl/>")) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
+    }
+
+    @Test
     fun `theme picture tints and saturation transforms follow Word reference endpoints`() {
         fun highlight(transforms: String) = requireNotNull(read(
             """<a:duotone><a:prstClr val="black"/><a:schemeClr val="tx2">$transforms</a:schemeClr></a:duotone>""")).highlight
