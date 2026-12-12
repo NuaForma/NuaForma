@@ -821,10 +821,12 @@ internal class NativeDocxReader(
 
         fun readParagraph(paragraph: XmlElement, partRelations: Map<String, String>, fields: Boolean = false, tableStyles: List<XmlElement> = emptyList(), uniformFonts: Boolean = false, allowPageBreak: Boolean = true, measureMark: Boolean = true,
             tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
-            lineGrid: XmlElement? = null, allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
+            lineGrid: XmlElement? = null, characterGrid: XmlElement? = lineGrid,
+            allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
             blankSectionMark: Boolean = false,
             frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
+            val ordinaryEastAsianCell = bodyCell && allowEastAsianText
             source.current = paragraph
             context.checkActive()
             crossParagraphBookmarks += openBookmarks.mapNotNull { bookmarkNames[it] }
@@ -1021,11 +1023,11 @@ internal class NativeDocxReader(
                     check(eastAsianFamily in setOf("MS Gothic", "SimSun"),
                         "A separate East Asian face used by visible text is outside this profile")
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
-                        geometry.textAlignment == null && (lineGrid == null || lineGrid.value("type") == "linesAndChars") &&
-                        !face.bold && !face.italic &&
+                        geometry.textAlignment == null && !face.bold && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun")) &&
                         run.style.size in 8f..14f
-                    check(topLevelBody && currentNoteKind == null && !fields && (geometry.line != null || singleLineSpacing) &&
+                    check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields &&
+                        (geometry.line != null || singleLineSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
@@ -2050,10 +2052,10 @@ internal class NativeDocxReader(
             val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
-            val gridTracking = lineGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
+            val gridTracking = characterGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
             val finalRuns = if (gridTracking == 0) printableRuns else {
-                source.current = lineGrid
-                check(topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
+                source.current = characterGrid
+                check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     alignment == PdfAlignment.LEFT && label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
@@ -2540,7 +2542,19 @@ internal class NativeDocxReader(
 
         fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
-                                  allowPicture: Boolean, allowWrappedPicture: Boolean): PdfParagraph {
+                                  allowPicture: Boolean, allowWrappedPicture: Boolean, characterGrid: XmlElement?,
+                                  allowEastAsianText: Boolean): PdfParagraph {
+            val plainText = allowEastAsianText && paragraph.elements().all { node ->
+                node.name == QName(word, "pPr") || node.name == QName(word, "r") && node.elements().all { child ->
+                    child.name.namespaceURI == word && child.name.localPart in setOf("rPr", "t")
+                }
+            }
+            if (characterGrid != null && !plainText) {
+                source.current = paragraph
+                reject("Document character grid requires ordinary horizontal table cell text")
+            }
+            if (plainText) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
+                tableCell = true, lineGrid = lineGrid, characterGrid = characterGrid, allowEastAsianText = true)
             if (allowPicture) {
                 val drawings = paragraph.elements().mapNotNull { candidate ->
                     if (candidate.name != QName(word, "r")) return@mapNotNull null
@@ -2622,6 +2636,8 @@ internal class NativeDocxReader(
             val visualDirection = properties.one("bidiVisual")
             val reverseBandGrid = visualDirection?.let(::pageToggle) == true
             val position = properties.one("tblpPr")
+            val characterGrid = sectionGrid?.takeIf { !fields && it.value("type") == "linesAndChars" &&
+                it.value("charSpace")?.toIntOrNull() != 0 }
             val overlap = properties.one("tblOverlap")
             if (position == null && overlap != null) {
                 source.current = overlap
@@ -3773,7 +3789,9 @@ internal class NativeDocxReader(
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
                                         allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
                                             cp.one("textDirection") == null,
-                                        allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null)).let { paragraph ->
+                                        allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
+                                        characterGrid = characterGrid,
+                                        allowEastAsianText = allowCellRectangle && cp.one("noWrap") == null)).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {
@@ -5852,9 +5870,12 @@ internal class NativeDocxReader(
             }
             if (characterGrid != null) {
                 source.current = characterGrid
-                check(content.all { block -> block.name == QName(word, "p") && block.descendants().none { node ->
-                    node.name.namespaceURI == word && node.name.localPart in setOf("pict", "drawing", "framePr", "fldChar", "fldSimple")
-                } }, "Document character grid requires ordinary body paragraphs")
+                check(content.all { block -> block.name.namespaceURI == word && block.name.localPart in setOf("p", "tbl", "bookmarkEnd") &&
+                    block.descendants().none { node ->
+                        context.checkActive()
+                        node.name.namespaceURI == word && node.name.localPart in setOf("pict", "drawing", "framePr", "fldChar", "fldSimple")
+                    }
+                }, "Document character grid requires ordinary body paragraphs or tables")
             }
             val columns = section.one("cols")?.let { definition ->
                 source.current = definition

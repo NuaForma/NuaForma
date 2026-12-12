@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -159,6 +160,21 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `table cell tracking and line snapping are independent`() {
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val text = "東京都（資料）"
+        val ordinary = read("MS Gothic", "left", text, sectionProperties = grid, inCell = true)
+        val snapped = read("MS Gothic", "left", text, sectionProperties = grid, inCell = true,
+            settings = "<w:compat><w:adjustLineHeightInTable/></w:compat>")
+        assertNull(ordinary.lineGridPitch)
+        assertEquals(17.4f, snapped.lineGridPitch)
+        for (paragraph in listOf(ordinary, snapped)) {
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            assertEquals(3435f / 4096f, (paragraph.runs.single() as PdfTextRun).style.characterSpacing)
+        }
+    }
+
+    @Test
     fun `an unused East Asian default does not prevent an explicit supported run font`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""
@@ -179,7 +195,7 @@ class NativeEastAsianTextProfileTest {
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
-        defaultEastAsian: String? = null, sectionProperties: String = ""): PdfParagraph {
+        defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -189,8 +205,12 @@ class NativeEastAsianTextProfileTest {
         val document = "word/document.xml"
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()
+        val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
+        val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
+            <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="4800" w:type="dxa"/></w:tcPr>$paragraph</w:tc></w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
-            .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), paragraph)
+            .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
             .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
         if (balance || settings.isNotEmpty()) {
             val types = "[Content_Types].xml"
@@ -202,7 +222,8 @@ class NativeEastAsianTextProfileTest {
             val compatibility = if (balance) "<w:compat><w:balanceSingleByteDoubleByteWidth/></w:compat>" else ""
             parts["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}">$settings$compatibility</w:settings>""".toByteArray()
         }
-        return NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
-            .read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
+        val result = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
+            .read(PdfFixture.zip(parts)).blocks.single()
+        return if (!inCell) result as PdfParagraph else (result as PdfTable).rows.single().cells.single().blocks.single() as PdfParagraph
     }
 }
