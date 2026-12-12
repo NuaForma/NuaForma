@@ -410,7 +410,10 @@ class NativeFullWidthFloatingTableTest {
         }
         assertEquals(10f, positions[1] - positions[0], .001f)
         assertEquals((insideLeadingBlank - 800) / 20f, positions[2] - positions[1], .001f)
-        assertThrows(GenerationException::class.java) { support.generate(input(insideLeadingBlank, visiblePrefix = true), "standard") }
+        Loader.loadPDF(support.generate(input(insideLeadingBlank, visiblePrefix = true), "standard")).use { pdf ->
+            val markers = support.positions(pdf, Regex("FIRST_CELL|BEFORE_TABLE"))
+            assertTrue(markers.getValue("BEFORE_TABLE").y > markers.getValue("FIRST_CELL").y)
+        }
         assertThrows(GenerationException::class.java) { support.generate(input(0), "standard") }
     }
 
@@ -422,10 +425,10 @@ class NativeFullWidthFloatingTableTest {
         val original = entries.getValue(part).decodeToString()
         val first = requireNotNull(Regex("<w:tbl>.*?</w:tbl>", RegexOption.DOT_MATCHES_ALL).find(original)).value
         val row = requireNotNull(Regex("<w:tr>.*?</w:tr>", RegexOption.DOT_MATCHES_ALL).find(first)).value
-        val table = first.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
-            """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="721"""")
-            .replace(row, row + row.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "OTHER_CELL").repeat(5))
-        fun input(lines: Int, withTable: Boolean = true): ByteArray {
+        fun input(lines: Int, withTable: Boolean = true, anchor: Int = 721): ByteArray {
+            val table = first.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
+                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$anchor"""")
+                .replace(row, row + row.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "OTHER_CELL").repeat(5))
             val text = (1..lines).joinToString("") { paragraph("BEFORE_$it") }
             val body = original.substringBefore("<w:body>") + "<w:body>" + text + (if (withTable) table else "") +
                 paragraph("AFTER_TABLE") + "<w:sectPr>" + original.substringAfter("<w:sectPr>")
@@ -448,6 +451,12 @@ class NativeFullWidthFloatingTableTest {
             assertEquals(baseline.getValue("BEFORE_1"), placed.getValue("1:BEFORE_1"))
             assertEquals(2, placed.getValue("2:FIRST_CELL").page)
             assertEquals(2, placed.getValue("2:AFTER_TABLE").page)
+        }
+        Loader.loadPDF(support.generate(input(12, anchor = 3000), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val placed = support.positions(pdf, Regex("BEFORE_1\\b|BEFORE_12\\b|FIRST_CELL"))
+            assertEquals(baseline.getValue("BEFORE_1"), placed.getValue("BEFORE_1"))
+            assertTrue(placed.getValue("BEFORE_12").y > placed.getValue("FIRST_CELL").y)
         }
     }
 

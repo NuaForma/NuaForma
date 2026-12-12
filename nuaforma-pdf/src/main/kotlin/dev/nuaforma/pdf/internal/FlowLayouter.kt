@@ -4,6 +4,8 @@ import dev.nuaforma.pdf.*
 
 /** Exact-line experimental flow with bounded table spans, nesting and row fragmentation. */
 internal object FlowLayouter {
+    private data class PlacedBodyLine(val top: Float, val height: Float, val firstElement: Int)
+
     internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float,
         val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null,
         val columnBreakAfter: Set<Int> = emptySet()) {
@@ -47,6 +49,9 @@ internal object FlowLayouter {
         val pageAnchoredTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
+        val trackPageTableLines = document.blocks.any { it is PdfTable && it.pageRelativeTopOffset != null }
+        val placedBodyLines = mutableListOf<PlacedBodyLine>()
+        var bodyLinePage = -1
         val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
             .filter { it.anchorParagraphId != null && it.wrap != PdfBoxWrap.TOP_BOTTOM }
             .groupBy { requireNotNull(it.anchorParagraphId) }
@@ -72,8 +77,21 @@ internal object FlowLayouter {
                         else -> true
                     }
                 }) checkFloatingTableOverlap(y, height)
-            placeLine(line, textLeft(), y, pages.last(), bodyBottom = bottom)
+            val elements = pages.last()
+            val first = elements.size
+            placeLine(line, textLeft(), y, elements, bodyBottom = bottom)
+            if (trackPageTableLines && first < elements.size) {
+                if (bodyLinePage != pages.lastIndex) {
+                    bodyLinePage = pages.lastIndex
+                    placedBodyLines.clear()
+                }
+                placedBodyLines += PlacedBodyLine(y, height, first)
+            }
         }
+
+        fun plainBodyText(item: PositionedElement) = item is PositionedText && !item.decoration && item.navigation == null &&
+            item.background == null && item.style.background == null && item.style.runBorder == null && item.pageOffset == null &&
+            !item.style.underline && !item.style.strikethrough
 
         fun measureParagraph(index: Int, textPage: PdfPage?, block: PdfParagraph = document.blocks[index] as PdfParagraph): MeasuredParagraph {
             val columns = regionFor(index)
@@ -702,24 +720,34 @@ internal object FlowLayouter {
                                 })
                             if (offset < top - .001f && !clearPageStart) {
                                 val intrusion = offset + height - page.margins.top
-                                val reservesPageTop = offset >= 1f && offset <= page.margins.top + .001f &&
-                                    intrusion > 0f && spansFullWidth && policy.bands.isEmpty() && pageGeometry == null &&
+                                val canReserveBodySpace = offset >= 1f && spansFullWidth && policy.bands.isEmpty() && pageGeometry == null &&
                                     activeColumns == null && floatingTables[pages.lastIndex].isNullOrEmpty() &&
                                     exclusions[pages.lastIndex].isNullOrEmpty()
+                                val reservesPageTop = canReserveBodySpace && offset <= page.margins.top + .001f && intrusion > 0f
+                                val firstAffected = if (canReserveBodySpace && offset > page.margins.top + .001f &&
+                                    bodyLinePage == pages.lastIndex) placedBodyLines.indexOfFirst { line ->
+                                    line.top < offset + height - .001f && line.top + line.height > offset + .001f
+                                } else -1
+                                val firstLine = placedBodyLines.getOrNull(firstAffected)
                                 val precedingBody = pages.last()
                                 // The whole first line is displaced when a full-width table occupies the page top.
                                 if (reservesPageTop && top + intrusion > bottom + .001f) nextPage()
-                                else if (reservesPageTop && precedingBody.all { item ->
-                                        item is PositionedText && !item.decoration && item.navigation == null &&
-                                            item.background == null && item.style.background == null &&
-                                            item.style.runBorder == null && item.pageOffset == null &&
-                                            !item.style.underline && !item.style.strikethrough
-                                    }) {
+                                else if (reservesPageTop && precedingBody.all(::plainBodyText)) {
                                     for (index in precedingBody.indices) {
                                         val text = precedingBody[index] as PositionedText
                                         precedingBody[index] = text.copy(baseline = text.baseline + intrusion)
                                     }
                                     top += intrusion
+                                } else if (firstLine != null &&
+                                    precedingBody.subList(firstLine.firstElement, precedingBody.size).all(::plainBodyText)) {
+                                    val displacement = offset + height - firstLine.top
+                                    if (top + displacement > bottom + .001f) nextPage() else {
+                                        for (index in firstLine.firstElement until precedingBody.size) {
+                                            val text = precedingBody[index] as PositionedText
+                                            precedingBody[index] = text.copy(baseline = text.baseline + displacement)
+                                        }
+                                        top += displacement
+                                    }
                                 } else fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
                             }
                             offset
