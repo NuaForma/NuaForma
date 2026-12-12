@@ -130,6 +130,70 @@ class PdfBorderFragmentationTest {
         assertTrue(failure.message.orEmpty().contains("Conflicting custom table borders across pages"))
     }
 
+    @Test
+    fun `a page rule at the start of a table row repeats the header on the new page`() {
+        fun pageBreak(text: String): PdfParagraph {
+            val base = paragraph(text)
+            return base.copy(format = base.format.copy(pageBreakBefore = true))
+        }
+
+        fun cell(text: String) = PdfTableCell(listOf(paragraph(text)))
+        val table = PdfTable(
+            listOf(120f, 120f),
+            listOf(
+                PdfTableRow(listOf(cell("Repeated header"), cell("Amount"))),
+                PdfTableRow(listOf(cell("First row"), PdfTableCell(listOf(pageBreak("Second cell"))))),
+                PdfTableRow(listOf(PdfTableCell(listOf(pageBreak("Next page")), columnSpan = 2))),
+                PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Start"), pageBreak("Second paragraph"))), cell("End"))),
+            ),
+            border = stroke,
+            repeatedHeaderRows = 1,
+        )
+        val document = PdfDocument(PdfPage(280f, 200f, PdfMargins(20f, 20f, 20f, 20f)), listOf(table), PdfFlow())
+
+        Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val first = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+            val second = PDFTextStripper().apply { startPage = 2 }.getText(pdf)
+            assertTrue(first.contains("Repeated header") && first.contains("First row") && first.contains("Second cell"), first)
+            assertFalse(first.contains("Next page"))
+            assertTrue(second.contains("Repeated header") && second.contains("Next page") && second.contains("Second paragraph"), second)
+            assertFalse(second.contains("First row"))
+        }
+    }
+
+    @Test
+    fun `the first cell keeps consecutive body rows together after a repeated header`() {
+        fun cell(text: String, keep: Boolean = false): PdfTableCell {
+            val base = paragraph(text)
+            return PdfTableCell(listOf(base.copy(format = base.format.copy(keepWithNext = keep))))
+        }
+
+        val table = PdfTable(
+            listOf(120f, 120f),
+            listOf(
+                PdfTableRow(listOf(cell("Repeated header"), cell("Amount"))),
+                PdfTableRow(listOf(cell("First row"), cell("First amount"))),
+                PdfTableRow(listOf(cell("Group start", keep = true), cell("Group amount"))),
+                PdfTableRow(listOf(cell("Group end"), cell("Final amount"))),
+            ),
+            cellMargins = PdfMargins(2f, 6f, 2f, 6f),
+            border = stroke,
+            repeatedHeaderRows = 1,
+        )
+        val page = PdfPage(280f, 130f, PdfMargins(20f, 20f, 20f, 20f))
+        val body = List(3) { paragraph("Filler") } + table
+
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, body, PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val first = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+            val second = PDFTextStripper().apply { startPage = 2 }.getText(pdf)
+            assertTrue(first.contains("Repeated header") && first.contains("First row"), first)
+            assertFalse(first.contains("Group start"))
+            assertTrue(second.contains("Repeated header") && second.contains("Group start") && second.contains("Group end"), second)
+        }
+    }
+
     @Test fun `page breaks retain independent column colors and absent horizontal edges`() {
         val green = PdfEdgeStroke(PdfBorder(.5f, PdfColor(29, 79, 43)))
         val teal = PdfEdgeStroke(PdfBorder(.5f, PdfColor(21, 96, 130)))

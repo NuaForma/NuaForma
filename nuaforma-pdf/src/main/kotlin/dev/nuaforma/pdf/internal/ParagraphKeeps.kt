@@ -40,7 +40,7 @@ internal object ParagraphKeeps {
                 }
                 is PdfImage -> return Group(full + block.height, index)
                 is PdfTable -> {
-                    val measured = TableLayouter.measure(block, measurer, width)
+                    val measured = TableLayouter.measure(block, measurer, width, allowRowPageBreaks = ordinaryBody)
                     if (block.reserveAnchoredTableSpace)
                         return Group(full + requireNotNull(block.textRelativeTopOffset) + measured.height, index)
                     if (block.requiresWholeNestedRow()) return Group(full + measured.height, index)

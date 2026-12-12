@@ -959,6 +959,15 @@ internal object FlowLayouter {
                     var unprotectedThrough = -1
                     while (index < block.rows.size) {
                         PageLayouter.checkCancellation()
+                        if (index in measured.pageBreakRows && top > page.margins.top + headerHeight + .001f) {
+                            if (conflictingBorders) {
+                                if (!TableLayouter.canContinueBetweenRows(measured, index))
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom table borders across a requested page break are not qualified")
+                                matchedBorderBreaks++
+                            }
+                            nextPage(explicitBreak = true)
+                            headers()
+                        }
                         val keepEnd = measured.keepGroupEnds[index]
                         if (index > unprotectedThrough && keepEnd > index) {
                             val groupHeight = measured.rowsHeight(index, keepEnd) + measured.closing
@@ -981,6 +990,7 @@ internal object FlowLayouter {
                             var sum = 0f
                             while (index < block.rows.size) {
                                 PageLayouter.checkCancellation()
+                                if (index > start && index in measured.pageBreakRows) break
                                 val last = if (index <= unprotectedThrough) index else measured.keepGroupEnds[index]
                                 val candidate = measured.rowsHeight(index, last)
                                 if (!fits(sum + candidate + measured.closing)) break

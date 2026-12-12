@@ -13,7 +13,7 @@ internal object TableLayouter {
         val verticalKeeps: List<ClosedFloatingPointRange<Float>> = emptyList())
     data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>,
         val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float,
-        val keepGroupEnds: List<Int>, val hasMergedRowGroups: Boolean, val singleCellBorderFlow: Boolean,
+        val keepGroupEnds: List<Int>, val pageBreakRows: Set<Int>, val hasMergedRowGroups: Boolean, val singleCellBorderFlow: Boolean,
         val fittedMixedHorizontalRules: Boolean, val fittedCellOutlineFlow: Boolean, val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
@@ -36,7 +36,7 @@ internal object TableLayouter {
     }
 
     fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false,
-                bodyPage: PdfPage? = null): Measured {
+                bodyPage: PdfPage? = null, allowRowPageBreaks: Boolean = bodyPage != null): Measured {
         require(depth <= 1) { "Only one nested table level is supported" }
         if ((depth > 0 || band) && source.columnWidths.size > 16)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Wide fixed tables require the main body flow")
@@ -181,13 +181,21 @@ internal object TableLayouter {
             else if (needed > exact + .001f)
                 overflow("Cell content exceeds its fixed row height; required=$needed pt; available=$exact pt")
         }
-        val ordinaryParagraphRows = !band && depth == 0 && table.repeatedHeaderRows == 0 &&
+        val ordinaryParagraphRows = !band && depth == 0 &&
             table.rows.none { row -> row.omittedLeadingColumns != 0 || row.omittedTrailingColumns != 0 ||
                 row.cells.any { cell -> cell.blocks.any { it !is PdfParagraph } } }
         val keepGroupEnds = table.rows.indices.toMutableList()
         val placements = table.placements()
         val hasVerticalSpans = placements.any { it.cell.rowSpan > 1 }
-        val canKeepParagraphs = ordinaryParagraphRows && (!hasVerticalSpans || source.anchoredTopOffset == null)
+        val canBreakBetweenRows = allowRowPageBreaks && ordinaryParagraphRows && source.anchoredTopOffset == null
+        val pageBreakRows = if (canBreakBetweenRows) placements.mapNotNullTo(mutableSetOf()) { placement ->
+            val first = placement.cell.printableBlocks.firstOrNull() as? PdfParagraph
+            placement.row.takeIf { placement.column == 0 && first?.format?.pageBreakBefore == true &&
+                it > table.repeatedHeaderRows && placements.none { other -> other.row < it && other.row + other.cell.rowSpan > it } }
+        } else emptySet()
+        val canKeepParagraphs = ordinaryParagraphRows &&
+            if (table.repeatedHeaderRows == 0) !hasVerticalSpans || source.anchoredTopOffset == null
+            else canBreakBetweenRows && !hasVerticalSpans
         val hasMergedRowGroups = mergedMonoEdges && table.widthPolicy == PdfTableWidthPolicy.FIXED &&
             table.repeatedHeaderRows == 0 && hasVerticalSpans
         if (hasMergedRowGroups) {
@@ -202,7 +210,7 @@ internal object TableLayouter {
                 if (placement.column != 0 || placement.row == table.rows.lastIndex) continue
                 PageLayouter.checkCancellation()
                 val leading = placement.cell.printableBlocks.firstOrNull() as? PdfParagraph
-                if (leading?.format?.keepWithNext == true)
+                if (leading?.format?.keepWithNext == true && placement.row + 1 !in pageBreakRows)
                     keepGroupEnds[placement.row] = maxOf(keepGroupEnds[placement.row], placement.row + 1)
             }
         }
@@ -261,7 +269,10 @@ internal object TableLayouter {
                     is PdfParagraph -> {
                         if (block.runs.any { it is PdfPageBreak })
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside table cells are not qualified")
-                        if (block.format.keepWithNext && !canKeepParagraphs || block.format.pageBreakBefore)
+                        // Word honors page-break-before only on the first paragraph of the leftmost cell.
+                        val pageBreak = block.format.pageBreakBefore && (!canBreakBetweenRows ||
+                            placement.column == 0 && blockIndex == 0 && placement.row !in pageBreakRows)
+                        if (block.format.keepWithNext && !canKeepParagraphs || pageBreak)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         val shapeFree = (if (block.anchoredImages.isEmpty()) block.withCellRectangle(null) else {
                             val bandPictures = band && depth == 0 && block.anchoredImages.all {
@@ -421,7 +432,7 @@ internal object TableLayouter {
         // At a page break the visible half of the outgoing row's last rule must fit too.
         val closing = if (fittedCellOutlineFlow) maxOf(terminalClosing,
             cells.maxOf { (it.placement.cell.borders?.bottom?.border?.width ?: 0f) / 2f }) else terminalClosing
-        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds,
+        return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds, pageBreakRows,
             hasMergedRowGroups, singleCellBorderFlow, fittedMixedHorizontalRules, fittedCellOutlineFlow, bodyPage)
     }
 
