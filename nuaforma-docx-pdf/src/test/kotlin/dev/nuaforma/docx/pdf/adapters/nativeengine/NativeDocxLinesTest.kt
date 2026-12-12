@@ -56,14 +56,28 @@ class NativeDocxLinesTest {
     }
 
     @Test
-    fun `closed or partial custom paths are not interpreted as full width lines`() {
+    fun `closed or out of bounds custom paths are not interpreted as lines`() {
         val parser = ConversionXml(GenerationContext())
-        assertFalse(reader.isLine(parser.read(customHorizontalLine(endpoint = 9000).toByteArray())))
+        assertFalse(reader.isLine(parser.read(customHorizontalLine(endpoint = 9200).toByteArray())))
         assertFalse(reader.isLine(parser.read(customHorizontalLine(extraCommand = "<a:close/>").toByteArray())))
         val unstroked = customHorizontalLine().replace("<a:path w=\"9085\">", "<a:path w=\"9085\" stroke=\"0\">")
         assertThrows(IllegalArgumentException::class.java) {
             reader.drawing(parser.read(unstroked.toByteArray()), page)
         }
+    }
+
+    @Test
+    fun `a short custom segment keeps its saved endpoint and Word system dash spacing`() {
+        val drawing = ConversionXml(GenerationContext()).read(customHorizontalLine(endpoint = 6800)
+            .replace("val=\"solid\"", "val=\"sysDash\"").toByteArray())
+        assertTrue(reader.isLine(drawing))
+        val line = reader.drawing(drawing, page).single()
+        assertEquals(72f, line.fromX, .001f)
+        assertEquals(72f + 120f * 6800 / 9085, line.toX, .001f)
+        assertEquals(100f, line.toY, .001f)
+        assertEquals(PdfLineStyle.DASHED, line.stroke.style)
+        assertEquals(1.44f, line.stroke.dashOn ?: error("Missing dash length"), .001f)
+        assertEquals(.48f, line.stroke.dashOff ?: error("Missing dash gap"), .001f)
     }
 
     @Test fun `VML physical units default anchors and explicit page or paragraph coordinates resolve`() {

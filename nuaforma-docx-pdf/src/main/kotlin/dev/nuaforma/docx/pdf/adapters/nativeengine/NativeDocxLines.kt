@@ -20,7 +20,9 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private fun XmlElement.onlyChild(namespace: String, local: String): XmlElement? =
         elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
 
-    private fun customLineGeometry(drawing: XmlElement): XmlElement? {
+    private data class CustomLine(val geometry: XmlElement, val endFraction: Float)
+
+    private fun customLineGeometry(drawing: XmlElement): CustomLine? {
         val shape = drawing.onlyChild(wp, "anchor")?.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")
             ?.onlyChild(wps, "wsp") ?: return null
         val properties = shape.onlyChild(wps, "spPr") ?: return null
@@ -32,10 +34,10 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             commands[1].name.namespaceURI != a || commands[1].name.localPart != "lnTo") return null
         val from = commands[0].onlyChild(a, "pt") ?: return null
         val to = commands[1].onlyChild(a, "pt") ?: return null
-        return geometry.takeIf {
-            from.attribute("", "x") == "0" && from.attribute("", "y") == "0" && to.attribute("", "y") == "0" &&
-                to.attribute("", "x") == path.attribute("", "w") && path.attribute("", "w")?.toIntOrNull()?.let { it > 0 } == true
-        }
+        val width = path.attribute("", "w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val end = to.attribute("", "x")?.toIntOrNull()?.takeIf { it in 1..width } ?: return null
+        if (from.attribute("", "x") != "0" || from.attribute("", "y") != "0" || to.attribute("", "y") != "0") return null
+        return CustomLine(geometry, (end.toDouble() / width).toFloat())
     }
 
     private fun validateCustomLine(geometry: XmlElement) {
@@ -283,8 +285,8 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             }
         }.orEmpty()
         val custom = customLineGeometry(node)
-        custom?.let(::validateCustomLine)
-        val passive = (savedPaint + listOfNotNull(custom)).flatMap { it.descendants().toList() }.toSet()
+        custom?.geometry?.let(::validateCustomLine)
+        val passive = (savedPaint + listOfNotNull(custom?.geometry)).flatMap { it.descendants().toList() }.toSet()
         val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
@@ -345,10 +347,23 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val dash = all.singleOrNull { it.name.localPart == "prstDash" }?.attribute("", "val") ?: "solid"
         val compound = ln.attribute("", "cmpd") ?: "sng"
         requireThat(compound in setOf("sng", "dbl") && (compound == "sng" || dash == "solid"), "Unsupported compound line")
-        val style = if (compound == "dbl") PdfLineStyle.DOUBLE else when (dash) { "solid" -> PdfLineStyle.SOLID; "dash" -> PdfLineStyle.DASHED; "dot" -> PdfLineStyle.DOTTED; else -> reject("Unsupported line dash") }
+        val style = when {
+            compound == "dbl" -> PdfLineStyle.DOUBLE
+            dash == "solid" -> PdfLineStyle.SOLID
+            dash in setOf("dash", "sysDash") -> PdfLineStyle.DASHED
+            dash == "dot" -> PdfLineStyle.DOTTED
+            else -> reject("Unsupported line dash")
+        }
         val weight = numeric(ln.attribute("", "w"), 9525f) / 12700
-        val stroke = PdfLineStroke(if (compound == "dbl") weight / 3 else weight, color(rgb.attribute("", "val") ?: reject("Missing line color")), style,
-            if (dash == "dash") 4 * weight else if (dash == "dot") weight else null, if (dash == "solid") null else 3 * weight)
+        val dashLength = when (dash) {
+            "dash" -> 4 * weight
+            "sysDash" -> 3 * weight
+            "dot" -> weight
+            else -> null
+        }
+        val dashGap = dashLength?.let { if (dash == "sysDash") weight else 3 * weight }
+        val stroke = PdfLineStroke(if (compound == "dbl") weight / 3 else weight,
+            color(rgb.attribute("", "val") ?: reject("Missing line color")), style, dashLength, dashGap)
         val rotation = transform.attribute("", "rot")?.let { it.toIntOrNull() ?: reject("Invalid line rotation") } ?: 0
         val angle = Math.toRadians(rotation / 60000.0)
         val dx = width / 2 * if (transform.attribute("", "flipH") in setOf("1", "true")) -1 else 1
@@ -359,7 +374,8 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val localY = customY * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
         val centerX = x.first + width / 2 - (localY * kotlin.math.sin(angle)).toFloat()
         val centerY = y.first + height / 2 + (localY * kotlin.math.cos(angle)).toFloat()
-        return PdfLineDrawing(centerX - rx, centerY - ry, centerX + rx, centerY + ry,
+        val end = custom?.let { 2 * it.endFraction - 1 } ?: 1f
+        return PdfLineDrawing(centerX - rx, centerY - ry, centerX + end * rx, centerY + end * ry,
             stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"))
     }
 
