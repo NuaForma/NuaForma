@@ -132,21 +132,29 @@ data class PdfBodyColumns @JvmOverloads constructor(
     val firstWidth: Float? = null,
     /** Exclusive end of a column region followed by full-width paragraphs. */
     val endBlockIndex: Int? = null,
+    /** Require the following full-width blocks to finish on the column region's physical page. */
+    val keepFollowingBlocksOnSamePage: Boolean = false,
 ) {
     init {
         require(endBlockIndex == null || endBlockIndex > firstBlockIndex) { "An empty column region is invalid" }
+        require(!keepFollowingBlocksOnSamePage || endBlockIndex != null) { "A page constraint requires a return to full-width flow" }
         require(count in 2..3 && gap.isFinite() && gap >= 0f && firstBlockIndex >= 0) { "Invalid body columns" }
         require(firstWidth == null || count == 2 && firstWidth.isFinite() && firstWidth >= 1f) { "Invalid first column width" }
     }
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage)
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
         firstWidth: Float? = this.firstWidth): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage)
+
+    @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
+    fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
+        firstWidth: Float? = this.firstWidth, endBlockIndex: Int? = this.endBlockIndex): PdfBodyColumns =
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage)
 
     internal fun width(page: PdfPage, index: Int): Float {
         val content = page.width - page.margins.left - page.margins.right - (count - 1) * gap

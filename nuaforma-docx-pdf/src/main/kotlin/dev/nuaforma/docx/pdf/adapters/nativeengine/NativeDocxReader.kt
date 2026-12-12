@@ -5641,8 +5641,6 @@ internal class NativeDocxReader(
                 section.elements().all { it.name.localPart in allowed } && section.one("docGrid")?.attributes == grid &&
                     section.elements().filter { it.name.localPart in references }.all { ref ->
                         initial.elements().any { it.name == ref.name && it.attributes == ref.attributes }
-                    } && listOf("header", "footer").all { name ->
-                        initial.one("pgMar")?.value(name) == section.one("pgMar")?.value(name)
                     }
             } && group.all { it.page == first.page && it.pageFrame == first.pageFrame &&
                 it.flow?.let { flow -> flow.firstPageBands == null && flow.evenPageBands == null } == true } &&
@@ -5671,10 +5669,16 @@ internal class NativeDocxReader(
                 } && body.filterIsInstance<PdfParagraph>().flatMap { it.runs }.filterIsInstance<PdfPageBreak>()
                     .singleOrNull()?.advancesColumn == true,
                 "A continuous column region requires ordinary paragraphs and one manual column break")
+            // The first section supplies the bands on the physical page shared by the column region.
+            val closing = sources.last().first.one("pgMar")
+            val opening = initial.one("pgMar")
+            val changesFollowingBands = (first.flow?.header != null && opening?.value("header") != closing?.value("header")) ||
+                (first.flow?.footer != null && opening?.value("footer") != closing?.value("footer"))
             return PdfPageSequence(first.page, prefix + body + tail, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
-                .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size))
+                .withBodyColumns(columns.copy(firstBlockIndex = prefix.size, endBlockIndex = prefix.size + body.size,
+                    keepFollowingBlocksOnSamePage = changesFollowingBands))
         }
 
         val sequences = if (columnReturns.isNotEmpty()) {

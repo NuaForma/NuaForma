@@ -153,6 +153,27 @@ class PdfFlowTest {
         }
     }
 
+    @Test
+    fun `changed band geometry preserves the column page and refuses to reuse those bands after a later page break`() {
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        val left = paragraph("L")
+        val right = paragraph("R").copy(runs = listOf(columnBreak) + paragraph("R").runs)
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f, endBlockIndex = 2,
+            keepFollowingBlocksOnSamePage = true)
+        val sequence = PdfPageSequence(page, listOf(left, right) + List(70) { paragraph("Tail") }, PdfFlow())
+        val engine = PdfEngine()
+        val fonts = FoundationLetter.fonts()
+        val failure = assertThrows(PdfRenderException::class.java) {
+            engine.render(PdfDocument(listOf(sequence.withBodyColumns(columns))), fonts)
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+        assertTrue(failure.message.orEmpty().contains("Changing page-band offsets"))
+        val unrestricted = sequence.withBodyColumns(columns.copy(keepFollowingBlocksOnSamePage = false))
+        Loader.loadPDF(engine.render(PdfDocument(listOf(unrestricted)), fonts)).use {
+            assertTrue(it.numberOfPages > 1)
+        }
+    }
+
     @Test fun `shaped column text uses searchable adjusted text operations`() {
         val kerned = style.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS))
         val blocks = (1..16).map { index ->

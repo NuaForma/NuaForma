@@ -33,6 +33,7 @@ internal object FlowLayouter {
         var completedColumnBottom = top
         var columnStartPage = 0
         var inColumns = false
+        var returnedToFullWidth = false
         var after = 0f
         var explicitlyStartedPage: Int? = null
         val exclusions = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
@@ -107,6 +108,8 @@ internal object FlowLayouter {
                 explicitlyStartedPage = null
                 return
             }
+            if (returnedToFullWidth && columns?.keepFollowingBlocksOnSamePage == true)
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Changing page-band offsets after continuous columns requires the remaining body to fit on that page")
             if (pages.size >= minOf(policy.maxPages, pageBudget)) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded")
             pageGeometry?.let { page = it(pages.size); bottom = page.height - page.margins.bottom }
             pages += mutableListOf<PositionedElement>()
@@ -164,6 +167,7 @@ internal object FlowLayouter {
                 width = fullWidth
                 columnIndex = 0
                 inColumns = false
+                returnedToFullWidth = true
             }
             when (block) {
                 is PdfTextBox -> {

@@ -155,6 +155,13 @@ class WordSectionMetadataTest {
         assertEquals(expectedColumns, decorated.bodyColumns)
         assertEquals(31, decorated.numbering.start)
         assertEquals(PdfColor(54, 146, 166), decorated.pageFrame?.border?.color)
+        val alternateBandMargins = Regex("""<w:sectPr><w:type w:val="continuous"/>.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL)
+        val differentOffsets = alternateBandMargins.replace(framed) { continuousSection ->
+            continuousSection.value.replaceFirst("<w:pgMar ", """<w:pgMar w:header="420" w:footer="1500" """)
+        }
+        assertNotEquals(framed, differentOffsets)
+        assertEquals(decorated.page, withFrame(differentOffsets).page)
+        assertEquals(decorated.bodyColumns, withFrame(differentOffsets).bodyColumns)
         assertThrows(NativeDocxReadException::class.java) {
             withFrame(framed.replaceFirst(borders, borders.replace("3692A6", "000000")))
         }
