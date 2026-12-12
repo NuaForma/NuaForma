@@ -2139,7 +2139,15 @@ internal class NativeDocxReader(
                     eastAsianNumericFrame && it in '0'..'9' } &&
                 run.style.characterSpacing == 0f && run.style.runBorder == null },
                 "Justified Chinese frame text requires unshaped text without Latin spacing")
-            val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame) &&
+            val justifiedChineseCell = ordinaryEastAsianCell && alignment == PdfAlignment.JUSTIFY &&
+                qualifiedEastAsianFontSelection && content.all { run ->
+                    run is PdfTextRun && run.style.characterSpacing == 0f && run.style.runBorder == null &&
+                        run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.navigation == null &&
+                        run.text.all { point -> point in " ." || point in '0'..'9' ||
+                            run.style.languageTag == "zh-CN" &&
+                                (Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。") }
+                }
+            val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
@@ -2190,7 +2198,9 @@ internal class NativeDocxReader(
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
-                else if (legacyChineseFullRow || chineseCellSoftBreak) PdfEastAsianLineBreakRules(cannotStartLine = "、。") else null
+                else if (legacyChineseFullRow || chineseCellSoftBreak || justifiedChineseCell) {
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。")
+                } else null
             } else null
             if (geometry.kinsoku == true && formatting.eastAsianLineBreaks == null && defaultEastAsianLineBreaks == null) {
                 val preference = paragraphChain.asReversed().firstNotNullOfOrNull { it.one("kinsoku") } ?: paragraph
@@ -2355,7 +2365,8 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
-                .withEastAsianNumberSpacing(if (eastAsian && eastAsianNumericFrame) {
+                .withEastAsianNumberSpacing(if (eastAsian && justifiedChineseCell) PdfEastAsianNumberSpacing(0f, 0f)
+                else if (eastAsian && eastAsianNumericFrame) {
                     if (automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) PdfEastAsianNumberSpacing(0f, 0f)
                     else (content.first() as PdfTextRun).style.size.let { size -> PdfEastAsianNumberSpacing(size / 4f, size / 5f) }
                 } else null)

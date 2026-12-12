@@ -181,6 +181,22 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `Chinese justification keeps dotted numbers together and stretches the following space once`() {
+        val source = paragraph(PdfTextRun("1.1. 中文文字", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 105f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianNumberSpacing(PdfEastAsianNumberSpacing(0f, 0f))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(listOf("1.1. 中文", "文字"), lines.map { line -> line.joinToString("") { it.text } })
+        val first = lines.first()
+        assertEquals("1.1.", first.first().text)
+        assertEquals(40f, first[1].x - first[0].x, .01f)
+        assertEquals(65f, first.last().x - first[0].x, .01f)
+        assertEquals(10f, lines[1].last().x - lines[1].first().x, .01f)
+    }
+
+    @Test
     fun `ideographic spaces keep their advance in qualified East Asian text`() {
         val ordinary = paragraph(PdfTextRun("A\u3000B", style))
         val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }

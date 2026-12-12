@@ -282,13 +282,13 @@ internal object PageLayouter {
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
                             run.text.all { !it.isSurrogate() && (EastAsianLineBreaks.canJustifyCharacter(it.code) ||
-                                numberSpacing != null && it in '0'..'9') } &&
+                                numberSpacing != null && (it in '0'..'9' || it in ". ")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
-                        if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' }) listOf(fragment)
+                        if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' }) listOf(fragment)
                         else fragment.text.mapIndexed { index, character ->
                             val text = character.toString()
                             fragment.copy(text = text, metrics = measurer.measure(text, requireNotNull(fragment.style)),
@@ -480,20 +480,25 @@ internal object PageLayouter {
                         val shrinkTabbedSpaces = remaining < 0f && -remaining <= tabbedSpaceCompression() + .001f
                         val shrinkJustifiedSpaces = remaining < 0f && canCompressJustifiedSpaces
                         val stretch = if (shrinkTabbedSpaces || shrinkJustifiedSpaces ||
-                            justify && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
+                            justify && !justifyEastAsian && format.alignment == PdfAlignment.JUSTIFY && (remaining > 0f || compressSpaces))
                             line.mapIndexed { index, fragment -> if (index > firstContent && index < lastContent &&
                                 fragment.style?.runBorder == null && fragment.text.all { it == ' ' }) fragment.text.length else 0 }
                             else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
                         val extraPerSpace = if (spaceCount == 0) 0f else remaining / spaceCount
                         val characterBoundaries = if (justify && justifyEastAsian && remaining > 0f) line.zipWithNext().map { (left, right) ->
-                            left.text.lastOrNull()?.isDigit() != true || right.text.firstOrNull()?.isDigit() != true
+                            when {
+                                right.text.isNotEmpty() && right.text.all { it == ' ' } -> 0
+                                left.text.isNotEmpty() && left.text.all { it == ' ' } -> 2
+                                left.text.lastOrNull()?.isDigit() == true && right.text.firstOrNull()?.isDigit() == true -> 0
+                                else -> 1
+                            }
                         } else emptyList()
                         val numberGapTotal = if (numberSpacing == null) 0f else line.sumOf { it.leadingNumberGap.toDouble() }.toFloat()
                         // Expand the number transitions before distributing any remaining space across characters.
                         val numberExpansion = if (characterBoundaries.isNotEmpty()) minOf(numberGapTotal, remaining) else 0f
                         val gapExpansionFraction = if (numberGapTotal > 0f) numberExpansion / numberGapTotal else 0f
-                        val characterGapCount = characterBoundaries.count { it }
+                        val characterGapCount = characterBoundaries.sum()
                         val extraPerCharacter = if (characterGapCount > 0) (remaining - numberExpansion) / characterGapCount else 0f
                         if (rtlJustification && spaceCount == 0) x += remaining
                         val lineStartX = x
@@ -515,7 +520,7 @@ internal object PageLayouter {
                             if (fragment.lineBreak != null) continue
                             x += fragment.leadingNumberGap * (1f + gapExpansionFraction)
                             val extra = stretch[fragmentIndex] * extraPerSpace +
-                                if (characterBoundaries.getOrNull(fragmentIndex) == true) extraPerCharacter else 0f
+                                characterBoundaries.getOrElse(fragmentIndex) { 0 } * extraPerCharacter
                             val vector = fragment.vector
                             if (vector is PdfHorizontalRuleRun) {
                                 val ink = vector.ink

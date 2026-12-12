@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
@@ -462,6 +463,20 @@ class NativeEastAsianTextProfileTest {
         assertThrows(NativeDocxReadException::class.java) {
             cell("、", hinted.replace("""w:hAnsi="Times New Roman"""", """w:hAnsi="Courier New""""))
         }
+    }
+
+    @Test
+    fun `justified Chinese table text preserves a numbered prefix and uses East Asian wrapping`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        val paragraph = read("Times New Roman", "both", "1.1. 中文文字", settings = compatibility, runProperties = fonts,
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""", inCell = true, hideCellMark = true)
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals(PdfEastAsianNumberSpacing(0f, 0f), paragraph.eastAsianNumberSpacing)
+        assertEquals("、。", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+        assertEquals(listOf("Times-New-Roman", "SimSun"), paragraph.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
     }
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
