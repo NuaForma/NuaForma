@@ -124,6 +124,24 @@ class NativeDocxLinesTest {
         assertTrue(reader.isLine(vml())); assertFalse(reader.isLine(xml("<v:rect/>")))
     }
 
+    @Test
+    fun `a wrapped VML pair uses one continuous horizontal stroke and its saved group height`() {
+        val group = """<v:group xmlns:w10="urn:schemas-microsoft-com:office:word" coordorigin="1757,755" coordsize="6113,20"
+            style="position:absolute;margin-left:87.85pt;margin-top:37.75pt;width:305.65pt;height:1pt;mso-position-horizontal-relative:page">
+            <v:line from="1757,765" to="3283,765" style="position:absolute" strokeweight="1pt" strokecolor="#00aeef"/>
+            <v:line from="3283,765" to="7870,765" style="position:absolute" strokeweight="1pt" strokecolor="#00aeef"/>
+            <w10:wrap type="topAndBottom" anchorx="page"/></v:group>"""
+        val line = reader.drawing(xml(group), page, topLevelBody = true).single()
+        assertEquals(87.85f, line.fromX, .001f)
+        assertEquals(393.5f, line.toX, .001f)
+        assertEquals(38.25f, line.fromY, .001f)
+        assertEquals(PdfLineWrap(37.75f, 38.75f), line.paragraphWrap)
+        assertFalse(line.pageY)
+        assertThrows(IllegalArgumentException::class.java) {
+            reader.drawing(xml(group.replace("from=\"3283,765\"", "from=\"3284,765\"")), page, topLevelBody = true)
+        }
+    }
+
     @Test fun `VML invalid dimensions duplicate styles wrapping arrows and active children reject`() {
         val cases = listOf(
             vml("position:absolute;position:absolute"), vml("position:relative"),

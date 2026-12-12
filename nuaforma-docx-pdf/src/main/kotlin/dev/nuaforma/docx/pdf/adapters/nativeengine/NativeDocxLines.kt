@@ -11,6 +11,9 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private val v = "urn:schemas-microsoft-com:vml"
     private val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
+    private val office = "urn:schemas-microsoft-com:office:office"
+    private val vmlWord = "urn:schemas-microsoft-com:office:word"
+    private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 
     fun isLine(node: XmlElement): Boolean = customLineGeometry(node) != null || node.descendants().any {
         it.name.namespaceURI == v && it.name.localPart == "line" ||
@@ -134,13 +137,17 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
 
     fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false): List<PdfLineDrawing> {
         focus(node)
-        return if (node.name.localPart == "pict") vml(node, page) else listOf(drawingMl(node, page, topLevelBody))
+        return if (node.name.localPart == "pict") vml(node, page, topLevelBody) else listOf(drawingMl(node, page, topLevelBody))
     }
 
-    private fun vml(node: XmlElement, page: PdfPage): List<PdfLineDrawing> {
+    private fun vml(node: XmlElement, page: PdfPage, topLevelBody: Boolean): List<PdfLineDrawing> {
         requireThat(node.elements().size == 1, "A line container requires one line")
         val line = node.elements().single(); focus(line)
-        if (line.name.namespaceURI == v && line.name.localPart == "group") return vmlGroup(line, page)
+        if (line.name.namespaceURI == v && line.name.localPart == "group") {
+            if (topLevelBody && line.onlyChild(vmlWord, "wrap")?.attribute("", "type") == "topAndBottom")
+                return listOf(vmlWrappedRule(line, page))
+            return vmlGroup(line, page)
+        }
         requireThat(line.name.namespaceURI == v && line.name.localPart == "line", "Unsupported VML line geometry")
         attrs(line, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
         val css = vmlStyle(line)
@@ -161,6 +168,68 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val from = point("from"); val to = point("to")
         val z = css["z-index"]?.toLongOrNull() ?: 0L
         return listOf(PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(line), fixedX, fixedY, z < 0))
+    }
+
+    private fun vmlWrappedRule(group: XmlElement, page: PdfPage): PdfLineDrawing {
+        joinedRuleAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), root = true)
+        val css = vmlStyle(group)
+        val vertical = css["mso-position-vertical-relative"]
+        requireThat(css.keys.all { it in vmlPlacement || it in setOf("width", "height", "mso-wrap-distance-left", "mso-wrap-distance-right") } &&
+            css["position"] == "absolute" && css["mso-position-horizontal-relative"] == "page" &&
+            vertical in setOf(null, "text", "page") && listOf("mso-wrap-distance-left", "mso-wrap-distance-right").all {
+                css[it] in setOf(null, "0", "0pt")
+            } && (css["z-index"] == null || css["z-index"]?.toIntOrNull()?.let { it > 0 } == true),
+            "Unsupported wrapped VML rule placement")
+        val left = length(css["margin-left"] ?: "0pt")
+        val top = length(css["margin-top"] ?: "0pt")
+        val width = length(css["width"] ?: reject("Missing wrapped VML rule width"))
+        val height = length(css["height"] ?: reject("Missing wrapped VML rule height"))
+        val fixed = vertical == "page"
+        requireThat(width > 0 && height > 0 && left >= 0 && top >= 0 && left + width <= page.width &&
+            top + height <= if (fixed) page.margins.top else page.height, "Wrapped VML rule exceeds its qualified region")
+        val geometry = lineGroupGeometry(group, left, top, width, height)
+        val members = group.elements()
+        requireThat(members.size == 3 && members.take(2).all { it.name.namespaceURI == v && it.name.localPart == "line" } &&
+            group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() }, "A wrapped VML rule requires two line segments")
+        val wrap = members.last()
+        requireThat(wrap === group.onlyChild(vmlWord, "wrap"), "Unsupported wrapped VML rule metadata")
+        attrs(wrap, setOf("type", "anchorx"))
+        requireThat(wrap.attribute("", "anchorx") == "page" && wrap.children.all { it is XmlText && it.text.isBlank() },
+            "Unsupported wrapped VML rule anchor")
+        val segments = members.take(2).map { line ->
+            joinedRuleAttributes(line, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
+            val segmentStyle = vmlStyle(line)
+            requireThat(segmentStyle.keys.all { it in setOf("position", "visibility", "mso-wrap-style") } &&
+                segmentStyle["position"] == "absolute" && segmentStyle["visibility"] in setOf(null, "visible") &&
+                segmentStyle["mso-wrap-style"] in setOf(null, "square") &&
+                line.children.all { it is XmlText && it.text.isBlank() }, "Unsupported wrapped VML segment properties")
+            val (x0, y0) = groupPoint(line.attribute("", "from"))
+            val (x1, y1) = groupPoint(line.attribute("", "to"))
+            val stroke = vmlStroke(line)
+            requireThat(x0 < x1 && y0 == y1 && geometry.contains(x0, y0) && geometry.contains(x1, y1) &&
+                geometry.y(y0) - stroke.width / 2 >= top - .001f && geometry.y(y0) + stroke.width / 2 <= top + height + .001f,
+                "Wrapped VML segments must be horizontal and fit their group")
+            PdfLineDrawing(geometry.x(x0), geometry.y(y0), geometry.x(x1), geometry.y(y1), stroke, pageX = true,
+                pageY = fixed, behindText = false)
+        }
+        val (first, last) = segments
+        focus(group)
+        requireThat(first.toX == last.fromX && first.toY == last.fromY && first.stroke == last.stroke,
+            "Wrapped VML segments must join with matching strokes")
+        return first.copy(toX = last.toX, paragraphWrap = if (fixed) null else PdfLineWrap(top, top + height))
+    }
+
+    private fun joinedRuleAttributes(node: XmlElement, allowed: Set<String>, root: Boolean = false) {
+        focus(node)
+        requireThat(node.attributes.all { (key, value) -> when {
+            key.namespaceURI.isEmpty() -> key.localPart in allowed
+            key.namespaceURI == word14 && key.localPart == "anchorId" -> root && value.matches(Regex("[0-9A-Fa-f]{8}"))
+            key.namespaceURI == office && key.localPart == "spid" -> value.matches(Regex("_x0000_s[0-9]{1,9}"))
+            key.namespaceURI == office && key.localPart == "connectortype" -> !root && value == "straight"
+            key.namespaceURI == office && key.localPart == "gfxdata" -> value.length in 24..262_144 &&
+                value.startsWith("UEsDB") && value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "+/=" || it.isWhitespace() }
+            else -> false
+        } }, "Unsupported wrapped VML rule attributes")
     }
 
     private fun vmlGroup(group: XmlElement, page: PdfPage): List<PdfLineDrawing> {
