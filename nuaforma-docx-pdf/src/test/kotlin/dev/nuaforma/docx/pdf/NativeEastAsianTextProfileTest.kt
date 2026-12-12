@@ -92,6 +92,28 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `qualified Office Chinese faces follow their saved font slot and hint`() {
+        val text = "Ref01中国文字End01"
+        val exact = """<w:spacing w:line="360" w:lineRule="exact"/>"""
+        val automatic = """<w:spacing w:line="276" w:lineRule="auto"/>"""
+        for (family in listOf("KaiTi", "STKaiti", "STXihei")) {
+            val mixed = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="$family"/>
+                <w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>"""
+            for (spacing in listOf(exact, automatic)) {
+                val paragraph = read("Times New Roman", "center", text, runProperties = mixed, paragraphProperties = spacing)
+                assertTrue(paragraph.eastAsianCharacterWrapping)
+                val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+                assertEquals(listOf("Times-New-Roman", family, "Times-New-Roman"), runs.map { it.style.fontId })
+                assertEquals(spacing == automatic, runs[1].style.additionalLineLeading > 0f)
+            }
+            val hinted = mixed.replace("Times New Roman", family).replace(""" w:eastAsia="$family"""", """ w:eastAsia="$family" w:hint="eastAsia"""")
+            val paragraph = read(family, "left", text, runProperties = hinted)
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            assertTrue(paragraph.runs.filterIsInstance<PdfTextRun>().all { it.style.fontId == family })
+        }
+    }
+
+    @Test
     fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
         val text = "東京都（資料）"
         val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""

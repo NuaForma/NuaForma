@@ -1002,6 +1002,7 @@ internal class NativeDocxReader(
             var onlyTwelvePointCalibri = true
             var onlyExpandedArial = true
             var qualifiedEastAsianFontSelection = false
+            var officeChineseFontSelection = false
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
@@ -1009,7 +1010,8 @@ internal class NativeDocxReader(
                 val mixed = !scriptFaceResolved && mixedFonts(face)
                 val alternateEastAsianLanguage = face.eastAsianLanguageTag != null && face.eastAsianLanguageTag != face.languageTag
                 val eastAsianFamily = (face.eastAsianFamily ?: face.family).takeIf {
-                    !scriptFaceResolved && (face.eastAsianFamily != null || alternateEastAsianLanguage || it == "SimSun") &&
+                    !scriptFaceResolved && (face.eastAsianFamily != null || alternateEastAsianLanguage || it == "SimSun" ||
+                        WordEastAsianFontSelection.isQualifiedOfficeChineseFace(it)) &&
                         text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                 }
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
@@ -1034,22 +1036,31 @@ internal class NativeDocxReader(
                     if (segment.highAnsi) textStyle(face.copy(family = face.highAnsiFamily)) else run.style
 
                 val visible = if (eastAsianFamily != null) {
-                    check(eastAsianFamily in setOf("MS Gothic", "SimSun"),
+                    check(WordEastAsianFontSelection.isQualifiedFace(eastAsianFamily),
                         "A separate East Asian face used by visible text is outside this profile")
+                    val officeChineseFace = WordEastAsianFontSelection.isQualifiedOfficeChineseFace(eastAsianFamily)
+                    val officeChineseSpacing = officeChineseFace &&
+                        geometry.automatic?.multiple in setOf(1f, 1.15f) && geometry.minimum == null &&
+                        geometry.textAlignment == null && !face.bold && !face.italic &&
+                        (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
+                        run.style.size in 8f..16f
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
                         geometry.textAlignment == null && !face.bold && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun")) &&
                         run.style.size in 8f..14f
                     check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields &&
-                        (geometry.line != null || singleLineSpacing) &&
+                        (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
+                    officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
-                        if (geometry.line == null && eastAsianFamily == "SimSun") {
+                        if (officeChineseSpacing) {
+                            style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
+                        } else if (geometry.line == null && eastAsianFamily == "SimSun") {
                             // Word centers the automatic line box for SimSun even though
                             // SimSun's metrics put its line gap above the baseline.
                             val metricScale = 184f / 220f
@@ -1308,7 +1319,7 @@ internal class NativeDocxReader(
                     link == null && pendingDestinations.isEmpty() && storedFormat == null &&
                     contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
                 val ordinaryEastAsianHint = directBodyText && fontHint == "eastAsia" && sameDirectLatinFace &&
-                    runFonts.value("eastAsia") in setOf("MS Gothic", "SimSun") && contents.all { node ->
+                    WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
                             point in 0x20..0x7E || point <= 0xFFFF && WordEastAsianFontSelection.usesEastAsianSlot(point)
                         } }
@@ -1990,8 +2001,11 @@ internal class NativeDocxReader(
                         "word/styles.xml")
                 }
             }
-            val eastAsian = allowEastAsianText && alignment == PdfAlignment.LEFT && geometry.direction == null &&
-                (geometry.automatic?.multiple ?: 1f) == 1f && geometry.textAlignment == null &&
+            val wrappingOfficeChinese = officeChineseFontSelection && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER) &&
+                (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
+            val ordinaryEastAsianWrapping = alignment == PdfAlignment.LEFT && (geometry.automatic?.multiple ?: 1f) == 1f
+            val eastAsian = allowEastAsianText && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
+                geometry.direction == null && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         run.navigation == null &&

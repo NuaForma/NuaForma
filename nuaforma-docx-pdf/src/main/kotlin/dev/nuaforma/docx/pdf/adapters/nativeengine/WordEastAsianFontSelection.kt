@@ -9,6 +9,17 @@ internal object WordEastAsianFontSelection {
     private val scripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
         Character.UnicodeScript.KATAKANA)
 
+    private val officeChineseLineHeights = mapOf("STXihei" to 1079f / 1000, "STKaiti" to 1120f / 1000, "KaiTi" to 1f)
+
+    fun isQualifiedOfficeChineseFace(family: String?): Boolean = family in officeChineseLineHeights
+
+    // Word adds 30 percent of the font's natural height to these fonts' automatic line boxes.
+    fun officeChineseLeading(family: String, pointSize: Float): Float =
+        pointSize * officeChineseLineHeights.getValue(family) * .3f
+
+    fun isQualifiedFace(family: String?): Boolean = family == "MS Gothic" || family == "SimSun" ||
+        isQualifiedOfficeChineseFace(family)
+
     fun usesEastAsianSlot(point: Int): Boolean = Character.UnicodeScript.of(point) in scripts ||
         point in 0x3000..0x303F || point in 0xFF01..0xFF60 || point == 0x30FC
 
