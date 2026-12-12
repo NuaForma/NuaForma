@@ -1016,7 +1016,8 @@ internal class NativeDocxReader(
                     check(eastAsianFamily in setOf("MS Gothic", "SimSun"),
                         "A separate East Asian face used by visible text is outside this profile")
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
-                        geometry.textAlignment == null && lineGrid == null && !face.bold && !face.italic &&
+                        geometry.textAlignment == null && (lineGrid == null || lineGrid.value("type") == "linesAndChars") &&
+                        !face.bold && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun")) &&
                         run.style.size in 8f..14f
                     check(topLevelBody && currentNoteKind == null && !fields && (geometry.line != null || singleLineSpacing) &&
@@ -2035,6 +2036,18 @@ internal class NativeDocxReader(
             val printableRuns = if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
+            val gridTracking = lineGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
+            val finalRuns = if (gridTracking == 0) printableRuns else {
+                source.current = lineGrid
+                check(topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
+                    alignment == PdfAlignment.LEFT && label == null && contents == null && lineDrawings.isEmpty() &&
+                    printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
+                        run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
+                        run.style.fontFeatures == PdfFontFeatures() }, "Document character grid requires ordinary horizontal body text")
+                printableRuns.filterIsInstance<PdfTextRun>().map { run ->
+                    run.copy(style = run.style.withCharacterSpacing(gridTracking / 4096f))
+                }
+            }
             val justifiedDecimalRuler = label?.useParagraphTabStops == true && numberFormat == "decimal" &&
                 onlyTwelvePointCalibri && geometry.automatic?.multiple?.let { it in .9f..1.1f } == true
             val eligibleForWordSpaceCompression = modernTableAlignment && alignment == PdfAlignment.JUSTIFY &&
@@ -2064,7 +2077,7 @@ internal class NativeDocxReader(
                 label.style.baselineShift == 0f && emittedTextRuns > 0 && printableRuns.all { run ->
                     run is PdfTextRun && run.style.size == label.style.size && run.style.baselineShift == 0f && run.style.runBorder == null
                 }
-            return PdfParagraph(printableRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
+            return PdfParagraph(finalRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
                 tabs, automaticLineSpacing, geometry.direction), label,
@@ -5820,6 +5833,15 @@ internal class NativeDocxReader(
             if (footnoteRestart == "eachSect") sourceNotes.restartFootnoteNumbering()
             val geometry = readGeometry(section); page = geometry.first; margins = geometry.second
             sectionGrid = section.one("docGrid")
+            val characterGrid = sectionGrid?.takeIf {
+                it.value("type") == "linesAndChars" && it.value("charSpace")?.toIntOrNull() != 0
+            }
+            if (characterGrid != null) {
+                source.current = characterGrid
+                check(content.all { block -> block.name == QName(word, "p") && block.descendants().none { node ->
+                    node.name.namespaceURI == word && node.name.localPart in setOf("pict", "drawing", "framePr", "fldChar", "fldSimple")
+                } }, "Document character grid requires ordinary body paragraphs")
+            }
             val columns = section.one("cols")?.let { definition ->
                 source.current = definition
                 val saved = definition.elements()

@@ -40,11 +40,13 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     fun normalizeGrid(node: XmlElement, reject: () -> Nothing): Boolean {
         leaf(node, setOf("type", "linePitch", "charSpace"), reject)
         val type = node.attribute(word, "type")
-        if (type !in setOf(null, "default", "lines")) reject()
+        if (type !in setOf(null, "default", "lines", "linesAndChars")) reject()
         val pitch = node.attribute(word, "linePitch")?.let { it.toIntOrNull() ?: reject() }
         val characterSpace = node.attribute(word, "charSpace")?.let { it.toIntOrNull() ?: reject() }
         if (type == "lines" && (pitch == null || pitch !in 20..288_000 || characterSpace !in setOf(null, 0))) reject()
-        return type == "lines"
+        if (type == "linesAndChars" && (pitch == null || pitch !in 20..288_000 ||
+                characterSpace == null || characterSpace !in -8192..8192)) reject()
+        return type in setOf("lines", "linesAndChars")
     }
 
     fun validatePrintSwitchesSource(root: XmlElement, reject: (XmlElement) -> Nothing) =
@@ -479,14 +481,23 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     }
 
     private fun normalizeGrids(parts: Map<String, XmlElement>, failure: (String, XmlElement) -> NativeDocxReadException): Boolean {
+        val hasRunGridSwitches by lazy {
+            parts.values.any { part -> part.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart == "rPr" && wordChild(node, "snapToGrid") != null
+            } }
+        }
         var active = false
         for ((name, root) in parts) for (section in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "sectPr" }) {
             val grids = section.elements().filter { it.name.namespaceURI == word && it.name.localPart == "docGrid" }
             if (grids.size > 1) throw failure(name, grids[1])
             for (grid in grids) {
                 context.checkActive()
-                if (normalizeGrid(grid) { throw failure(name, grid) }) active = true
-                else section.children.remove(grid)
+                if (normalizeGrid(grid) { throw failure(name, grid) }) {
+                    if (grid.attribute(word, "type") == "linesAndChars" &&
+                        grid.attribute(word, "charSpace")?.toIntOrNull() != 0 && hasRunGridSwitches) throw failure(name, grid)
+                    active = true
+                } else section.children.remove(grid)
             }
         }
         return active

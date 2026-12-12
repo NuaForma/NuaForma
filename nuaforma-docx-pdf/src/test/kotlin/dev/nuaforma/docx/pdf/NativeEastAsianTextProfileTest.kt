@@ -114,6 +114,26 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `horizontal character grid tracking remains active when paragraph line snapping is disabled`() {
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val text = "東京都（資料）"
+        val snapped = read("MS Gothic", "left", text, sectionProperties = grid)
+        val unsnapped = read("MS Gothic", "left", text, sectionProperties = grid,
+            paragraphProperties = """<w:snapToGrid w:val="false"/>""")
+        assertEquals(17.4f, snapped.lineGridPitch)
+        assertNull(unsnapped.lineGridPitch)
+        for (paragraph in listOf(snapped, unsnapped)) {
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            val style = (paragraph.runs.single() as PdfTextRun).style
+            assertEquals(3435f / 4096f, style.characterSpacing)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "left", text, sectionProperties = grid,
+                runProperties = """<w:rPr><w:snapToGrid w:val="false"/></w:rPr>""")
+        }
+    }
+
+    @Test
     fun `an unused East Asian default does not prevent an explicit supported run font`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""
@@ -134,7 +154,7 @@ class NativeEastAsianTextProfileTest {
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
-        defaultEastAsian: String? = null): PdfParagraph {
+        defaultEastAsian: String? = null, sectionProperties: String = ""): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -145,7 +165,8 @@ class NativeEastAsianTextProfileTest {
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()
         parts[document] = parts.getValue(document).decodeToString()
-            .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), paragraph).toByteArray()
+            .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), paragraph)
+            .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
         if (balance || settings.isNotEmpty()) {
             val types = "[Content_Types].xml"
             val relations = "word/_rels/document.xml.rels"
