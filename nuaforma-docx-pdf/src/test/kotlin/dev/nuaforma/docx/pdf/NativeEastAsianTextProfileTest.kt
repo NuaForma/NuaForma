@@ -81,8 +81,12 @@ class NativeEastAsianTextProfileTest {
         assertEquals(listOf("Ref01", "東京都（資料）", "End01"), runs.map { it.text })
         assertEquals(listOf("Arial", "MS-Gothic", "Arial"), runs.map { it.style.fontId })
         assertEquals("Arial", (read("Arial", "left", "Reference", runProperties = fonts).runs.single() as PdfTextRun).style.fontId)
+        val automatic = read("Arial", "left", text, runProperties = fonts)
+        assertTrue(automatic.eastAsianCharacterWrapping)
+        assertEquals(runs.map { it.style.fontId }, automatic.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
         assertThrows(NativeDocxReadException::class.java) {
-            read("Arial", "left", text, runProperties = fonts)
+            read("Arial", "left", text, runProperties = fonts,
+                paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""")
         }
     }
 

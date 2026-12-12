@@ -998,13 +998,25 @@ internal class NativeDocxReader(
                     if (segment.highAnsi) textStyle(face.copy(family = face.highAnsiFamily)) else run.style
 
                 val visible = if (eastAsianFamily != null) {
-                    check(topLevelBody && currentNoteKind == null && !fields && geometry.line != null &&
+                    val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
+                        geometry.textAlignment == null && lineGrid == null && !face.bold && !face.italic &&
+                        face.family.equals("Arial", ignoreCase = true) && run.style.size in 8f..14f
+                    check(topLevelBody && currentNoteKind == null && !fields && (geometry.line != null || singleLineSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         run.navigation == null && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
-                        "A separate East Asian font requires simple horizontal body text on an exact line")
+                        "A separate East Asian font requires qualified horizontal body text and line spacing")
                     separateEastAsianFont = true
-                    val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily))
+                    val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily)).let { style ->
+                        if (geometry.line == null && eastAsianFamily == "SimSun") {
+                            // Word centers the automatic line box for SimSun with Arial,
+                            // even though SimSun's metrics put its line gap above the baseline.
+                            val metricScale = 184f / 220f
+                            val centeredLeading = 2f * (220f / 256f + .148f - metricScale)
+                            style.withLineMetricSize(style.size * metricScale)
+                                .withAdditionalLineLeading(style.size * centeredLeading)
+                        } else style
+                    }
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject)
                         .map { it.text to if (it.eastAsian) eastAsianStyle else run.style }
                 } else if (symbolFont != null) {
