@@ -967,9 +967,8 @@ internal class NativeDocxReader(
                         activePart = provenance[run] ?: activePart
                         val display = run.elements().flatMap { child -> child.elements().filter { it.name.localPart == "t" } }
                             .flatMap { text -> text.children.filterIsInstance<XmlText>() }.joinToString("") { it.text }
-                        // Word stores five en spaces as the placeholder for a blank legacy text input.
-                        check(display.isNotEmpty() && display != "\u2002".repeat(5),
-                            "Text input field requires a stored current display value")
+                        // A saved blank legacy field can occupy five en spaces in Word's printed layout.
+                        check(display.isNotEmpty(), "Text input field requires a stored current display value")
                         return run.elements().flatMap { readRun(it, link, logicalLink) }
                     }
                     if (instruction.kind == "MERGEFIELD") {

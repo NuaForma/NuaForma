@@ -1,7 +1,9 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
@@ -78,31 +80,51 @@ class NativeRegularTextInputTest {
         support.rejectChanged(source, "word/document.xml", "fldChar") {
             it.replace(Regex("<w:ffData>.*?</w:ffData>", RegexOption.DOT_MATCHES_ALL), "")
         }
-        for (folder in listOf("body/regular-empty", "additional/five-en-spaces")) {
-            val output = ByteArrayOutputStream()
-            val failure = assertThrows(GenerationException::class.java) {
-                support.generate(support.bytes("/regular-text-inputs/$folder/a4/source.docx"), "standard", output)
-            }
-            assertEquals(0, output.size())
-            assertEquals(DiagnosticCodes.UNSUPPORTED_INPUT, failure.diagnostics.single().code)
-            assertEquals("word/document.xml", failure.diagnostics.single().part)
-            assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("fldChar"))
+        val output = ByteArrayOutputStream()
+        val failure = assertThrows(GenerationException::class.java) {
+            support.generate(support.bytes("/regular-text-inputs/body/regular-empty/a4/source.docx"), "standard", output)
         }
+        assertEquals(0, output.size())
+        assertEquals(DiagnosticCodes.UNSUPPORTED_INPUT, failure.diagnostics.single().code)
+        assertEquals("word/document.xml", failure.diagnostics.single().part)
+        assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("fldChar"))
     }
 
-    @Test
-    fun `five literal en spaces remain printable text outside a form field`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `saved blank form fields retain the same spacing as literal en spaces in Word`(paper: String) {
         val support = NativeWordFeatureSupport(temporary)
-        val bytes = support.generate(support.bytes("/regular-text-inputs/additional/five-en-control/a4/source.docx"), "standard")
-        Loader.loadPDF(bytes).use { pdf ->
-            assertEquals(1, pdf.numberOfPages)
-            val characters = StringBuilder()
-            object : PDFTextStripper() {
-                override fun processTextPosition(text: TextPosition) { characters.append(text.unicode) }
-            }.getText(pdf)
-            assertTrue(characters.contains("F00_BEFORE"))
-            assertTrue(characters.contains("F01_AFTER"))
-            assertEquals(5, characters.count { it == '\u2002' })
+        val fixture = "/regular-text-inputs/additional"
+        val markers = Regex("F[0-9]{2}_[A-Z]+")
+        val word = Loader.loadPDF(support.bytes("$fixture/five-en-spaces/$paper/word-reference.pdf")).use {
+            support.positions(it, markers)
+        }
+        assertEquals(setOf("F00_BEFORE", "F01_AFTER"), word.keys)
+        Loader.loadPDF(support.bytes("$fixture/five-en-control/$paper/word-reference.pdf")).use { control ->
+            assertEquals(word, support.positions(control, markers))
+        }
+        for (profile in if (paper == "a4") listOf("standard", "pdfa-3b") else listOf("standard")) {
+            Loader.loadPDF(support.generate(support.bytes("$fixture/five-en-spaces/$paper/source.docx"), profile)).use { field ->
+                Loader.loadPDF(support.generate(support.bytes("$fixture/five-en-control/$paper/source.docx"), profile)).use { control ->
+                    assertEquals(1, field.numberOfPages)
+                    val actual = support.positions(field, markers)
+                    assertEquals(word.keys, actual.keys)
+                    assertEquals(actual, support.positions(control, markers))
+                    for ((marker, expected) in word) {
+                        assertEquals(expected.page, actual.getValue(marker).page, marker)
+                    }
+                    val text = StringBuilder()
+                    object : PDFTextStripper() {
+                        override fun processTextPosition(textPosition: TextPosition) { text.append(textPosition.unicode) }
+                    }.getText(field)
+                    assertEquals(5, text.count { it == '\u2002' })
+                    assertImagesMatch(PDFRenderer(control).renderImageWithDPI(0, 96f), PDFRenderer(field).renderImageWithDPI(0, 96f)) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
         }
     }
 
