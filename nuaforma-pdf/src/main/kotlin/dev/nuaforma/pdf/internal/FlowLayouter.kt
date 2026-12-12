@@ -68,7 +68,7 @@ internal object FlowLayouter {
                         else -> true
                     }
                 }) checkFloatingTableOverlap(y, height)
-            placeLine(line, textLeft(), y, pages.last())
+            placeLine(line, textLeft(), y, pages.last(), bodyBottom = bottom)
         }
 
         fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
@@ -1137,8 +1137,14 @@ internal object FlowLayouter {
             paragraph.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
                 run.style.background == null && !run.style.underline && !run.style.strikethrough && run.style.runBorder == null }
 
-    internal fun placeLine(line: List<PositionedElement>, x: Float, top: Float, target: MutableList<PositionedElement>) {
-        target += line.map { translate(it, x, top) }
+    internal fun placeLine(line: List<PositionedElement>, x: Float, top: Float, target: MutableList<PositionedElement>,
+        bodyBottom: Float = Float.POSITIVE_INFINITY) {
+        target += line.map { element ->
+            val translated = translate(element, x, top)
+            val image = (translated as? PositionedImage)?.takeIf { it.clipAtBodyBottom } ?: return@map translated
+            val clip = image.clip?.takeIf { it.bottom > bodyBottom } ?: return@map image
+            image.copy(clip = clip.copy(bottom = bodyBottom))
+        }
     }
 
     internal fun translate(element: PositionedElement, x: Float, y: Float): PositionedElement = when (element) {

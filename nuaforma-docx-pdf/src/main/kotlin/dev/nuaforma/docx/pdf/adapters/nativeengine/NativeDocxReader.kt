@@ -1235,8 +1235,16 @@ internal class NativeDocxReader(
                 source.current = run
                 activePart = provenance[run] ?: activePart
                 if (face.verticalPosition != 0f) {
-                    check(contents.all { it.name.localPart in setOf("t", "noBreakHyphen", "footnoteReference", "endnoteReference", "footnoteRef", "endnoteRef") },
-                        "Word baseline positioning requires text or an ordinary note marker")
+                    val inlinePicture = contents.singleOrNull()?.takeIf { it.name == QName(word, "drawing") }
+                        ?.elements()?.singleOrNull()?.takeIf { it.name == QName(wp, "inline") }
+                        ?.elements()?.singleOrNull { it.name == QName(drawing, "graphic") }
+                        ?.elements()?.singleOrNull { it.name == QName(drawing, "graphicData") }
+                        ?.attribute("", "uri") == picture
+                    val clippedPicture = inlinePicture && topLevelBody && !fields && !tableCell && geometry.line != null &&
+                        geometry.direction == null && currentNoteKind == null && face.script == null
+                    check(clippedPicture || contents.all {
+                        it.name.localPart in setOf("t", "noBreakHyphen", "footnoteReference", "endnoteReference", "footnoteRef", "endnoteRef")
+                    }, "Word baseline positioning requires text, an ordinary note marker or a clipped inline picture")
                 }
                 return contents.mapNotNull { item -> when (item.name.localPart) {
                     "footnoteReference", "endnoteReference", "footnoteRef", "endnoteRef" -> {
@@ -1409,7 +1417,7 @@ internal class NativeDocxReader(
                         val padding = WordInlineImagePadding.inline(item) { origin, message -> source.current = origin; reject(message) }
                         PdfImageRun(picture.image).withPadding(padding.copy(right = padding.right + picture.blankRight,
                             bottom = padding.bottom + picture.blankBottom))
-                            .withLineClipping(true)
+                            .withLineClipping(true).withBaselineShift(face.verticalPosition)
                     } }
                     else -> reject("Unsupported run content")
                 } }.flatMap { inline ->
@@ -1587,6 +1595,14 @@ internal class NativeDocxReader(
                 content.size > 1 && content.count { it is PdfImageRun } == 1
             val ordinaryInlinePictureWithText = plainBodyPicture && geometry.automatic?.multiple == 1f &&
                 content.all { it is PdfImageRun || it is PdfTextRun && it.navigation == null }
+            val exactBodyPictureWithText = topLevelBody && !fields && !bodyCell && currentNoteKind == null &&
+                listEntry == null && contents == null && lineDrawings.isEmpty() && geometry.line != null &&
+                geometry.direction == null && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                content.firstOrNull() is PdfImageRun && content.drop(1).all { inline ->
+                    inline is PdfTextRun && inline.navigation == null ||
+                        inline is PdfTab && inline.navigation == null && !inline.style.underline &&
+                        !inline.style.strikethrough && inline.style.background == null && inline.style.runBorder == null
+                } && geometry.tabStops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
             val tabbedPicture = content.lastOrNull() as? PdfImageRun
             val tabbedWidth = tabbedPicture?.let { it.image.width + it.padding.left + it.padding.right }
             val savedDefaultTabs = parsed["word/settings.xml"]?.one("defaultTabStop") != null
@@ -1599,7 +1615,7 @@ internal class NativeDocxReader(
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
                 }
             check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak ||
-                ordinaryInlinePictureWithText || fitsTabbedPicture || twoFooterPictures || pageBandTabbedPicture,
+                ordinaryInlinePictureWithText || exactBodyPictureWithText || fitsTabbedPicture || twoFooterPictures || pageBandTabbedPicture,
                 "Mixed image/text paragraphs are outside the proof profile")
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
@@ -1826,7 +1842,11 @@ internal class NativeDocxReader(
                     run.text.codePoints().anyMatch { Character.UnicodeScript.of(it) in horizontalEastAsianScripts }
                 }
             val usesTabs = content.any { it is PdfTab }
-            val rawStops = geometry.tabStops
+            // Word preserves the hanging indent as a reachable left stop after a leading inline picture.
+            val rawStops = if (exactBodyPictureWithText && usesTabs && geometry.first < 0f && geometry.left > 0f &&
+                geometry.tabStops.none { kotlin.math.abs(it.position - geometry.left) < .001f }) {
+                (geometry.tabStops + PdfTabStop(geometry.left, PdfTabAlignment.LEFT)).sortedBy { it.position }
+            } else geometry.tabStops
             val stops = if (rawStops.size > PdfTabSettings.MAX_STOPS && usesTabs && topLevelBody &&
                 !uniformFonts && alignment == PdfAlignment.LEFT && geometry.direction == null && label == null) {
                 val lastReachablePosition = page.width + maxOf(0f, -geometry.right)

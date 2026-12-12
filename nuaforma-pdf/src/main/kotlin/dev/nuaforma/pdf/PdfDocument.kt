@@ -766,30 +766,40 @@ data class PdfParagraphFormat @JvmOverloads constructor(
 
 sealed interface PdfInline
 /** Inline object padding contributes to advance and line metrics without stretching its pixels. */
-class PdfImageRun private constructor(val image: PdfImage, val padding: PdfMargins, val clipToLine: Boolean) : PdfInline {
+class PdfImageRun private constructor(val image: PdfImage, val padding: PdfMargins, val clipToLine: Boolean,
+    val baselineShift: Float) : PdfInline {
 
-    constructor(image: PdfImage) : this(image, PdfMargins(0f, 0f, 0f, 0f), false)
+    constructor(image: PdfImage) : this(image, PdfMargins(0f, 0f, 0f, 0f), false, 0f)
 
-    fun withPadding(padding: PdfMargins): PdfImageRun = PdfImageRun(image, padding, clipToLine)
+    fun withPadding(padding: PdfMargins): PdfImageRun = PdfImageRun(image, padding, clipToLine, baselineShift)
 
     /** Limit painting to an exact line box while retaining source pixels and layout advances. */
-    fun withLineClipping(enabled: Boolean): PdfImageRun = PdfImageRun(image, padding, enabled)
+    fun withLineClipping(enabled: Boolean): PdfImageRun = PdfImageRun(image, padding, enabled, baselineShift)
 
-    fun copy(image: PdfImage = this.image): PdfImageRun = PdfImageRun(image, padding, clipToLine)
+    /** Move the picture above or below the baseline in a clipped exact-height line. Positive values raise the picture. */
+    fun withBaselineShift(points: Float): PdfImageRun =
+        if (points == baselineShift) this else PdfImageRun(image, padding, clipToLine, points)
+
+    fun copy(image: PdfImage = this.image): PdfImageRun = PdfImageRun(image, padding, clipToLine, baselineShift)
 
     operator fun component1(): PdfImage = image
 
-    override fun equals(other: Any?): Boolean = other is PdfImageRun && image == other.image && padding == other.padding && clipToLine == other.clipToLine
+    override fun equals(other: Any?): Boolean = other is PdfImageRun && image == other.image && padding == other.padding &&
+        clipToLine == other.clipToLine && baselineShift == other.baselineShift
 
     override fun hashCode(): Int {
         val hash = if (padding == PdfMargins(0f, 0f, 0f, 0f)) image.hashCode() else 31 * image.hashCode() + padding.hashCode()
-        return if (clipToLine) 31 * hash + true.hashCode() else hash
+        val clipped = if (clipToLine) 31 * hash + true.hashCode() else hash
+        return if (baselineShift == 0f) clipped else 31 * clipped + baselineShift.hashCode()
     }
 
-    override fun toString(): String = "PdfImageRun(image=$image" + (if (padding == PdfMargins(0f, 0f, 0f, 0f)) "" else ", padding=$padding") + (if (clipToLine) ", clipToLine=true" else "") + ")"
+    override fun toString(): String = "PdfImageRun(image=$image" +
+        (if (padding == PdfMargins(0f, 0f, 0f, 0f)) "" else ", padding=$padding") +
+        (if (clipToLine) ", clipToLine=true" else "") + (if (baselineShift == 0f) "" else ", baselineShift=$baselineShift") + ")"
 
     init {
         require(image.width + padding.left + padding.right <= 14_400f && image.height + padding.top + padding.bottom <= 14_400f) { "Inline image padding exceeds layout limits" }
+        require(baselineShift in -200f..200f) { "Invalid inline image baseline shift" }
     }
 
 }

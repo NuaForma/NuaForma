@@ -94,4 +94,51 @@ class PdfImagePaddingTest {
         assertEquals(PdfFailureCode.INVALID_RESOURCE, error.code)
     }
 
+    @Test
+    fun `signed inline image shifts preserve the text baseline and clip to exact line spacing`() {
+        val run = PdfImageRun(image()).withLineClipping(true)
+        val text = PdfTextRun("X", PdfTextStyle("regular", 12f))
+        val format = PdfParagraphFormat(exactLineHeight = 24f)
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+
+        fun render(shift: Float, following: PdfTextRun = text): Pair<List<Int>, Pair<Float, Float>> {
+            val shifted = run.withBaselineShift(shift)
+            assertEquals(shift, shifted.copy().baselineShift)
+            assertEquals(shift, shifted.withPadding(PdfMargins(1f, 2f, 3f, 4f)).baselineShift)
+            assertEquals(shift, shifted.withLineClipping(false).baselineShift)
+            val paragraph = PdfParagraph(listOf(shifted, following), 0f, 0f, format)
+            return Loader.loadPDF(PdfEngine().render(PdfDocument(page, listOf(paragraph), PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+                val raster = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+                val redRows = (0 until raster.height).filter { raster.getRGB(25, it) and 0xFFFFFF == 0xFF0000 }
+                val stripper = object : PDFTextStripper() {
+                    lateinit var position: TextPosition
+
+                    override fun processTextPosition(text: TextPosition) {
+                        position = text
+                        super.processTextPosition(text)
+                    }
+                }
+                stripper.getText(pdf)
+                redRows to (stripper.position.xDirAdj to stripper.position.yDirAdj)
+            }
+        }
+
+        val (unshifted, baseline) = render(0f)
+        val (raised, raisedBaseline) = render(8f)
+        val (lowered, loweredBaseline) = render(-8f)
+        assertTrue(unshifted.isNotEmpty())
+        assertEquals(unshifted.map { it - 8 }.filter { it >= 20 }, raised)
+        assertEquals(unshifted.map { it + 8 }.filter { it < 44 }, lowered)
+        assertEquals(baseline, raisedBaseline)
+        assertEquals(baseline, loweredBaseline)
+        val wrappedText = text.copy(text = "X wraps across several words in this exact-height paragraph.")
+        val (wrapped, _) = render(-8f, wrappedText)
+        assertEquals(unshifted.map { it + 8 }, wrapped)
+        val natural = PdfParagraph(listOf(run.withBaselineShift(8f), text))
+        val error = assertThrows(PdfRenderException::class.java) {
+            PdfEngine().render(PdfDocument(page, listOf(natural), PdfFlow()), FoundationLetter.fonts())
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+    }
+
 }

@@ -28,7 +28,7 @@ internal data class TabLinkArea(val offset: Float, val width: Float)
 internal data class TextBackground(val width: Float, val ascent: Float, val height: Float, val offset: Float = 0f)
 internal data class PositionedText(val text: String, val style: PdfTextStyle, val x: Float, val baseline: Float, val decoration: Boolean = false, val navigation: PdfTextNavigation? = null, val logicalOwner: String? = null, val span: PdfSpanSemantics? = null, val logicalOffset: Int? = null, val pageOffset: PdfParagraphPageOffset? = null, val trailingDecorationWidth: Float? = null, val requiresPhysicalBounds: Boolean = false, val background: TextBackground? = null,
     val physicalLeftOverhang: Float? = null, val tabLinkArea: TabLinkArea? = null, val checkHorizontalInk: Boolean = false, val runBorderBox: TextBackground? = null) : PositionedElement
-internal data class PositionedImage(val image: PdfImage, val x: Float, val top: Float, val foreground: Boolean = false, val pageOffset: PdfParagraphPageOffset? = null, val pageY: Boolean = false, val requiresPhysicalBounds: Boolean = false, val clip: RectangleClip? = null, val drawingOrder: PdfDrawingOrder? = null, val link: PdfLink.External? = null, val headerUnderlay: Boolean = false) : PositionedElement
+internal data class PositionedImage(val image: PdfImage, val x: Float, val top: Float, val foreground: Boolean = false, val pageOffset: PdfParagraphPageOffset? = null, val pageY: Boolean = false, val requiresPhysicalBounds: Boolean = false, val clip: RectangleClip? = null, val drawingOrder: PdfDrawingOrder? = null, val link: PdfLink.External? = null, val headerUnderlay: Boolean = false, val clipAtBodyBottom: Boolean = false) : PositionedElement
 internal data class RectangleClip(val left: Float, val top: Float, val right: Float, val bottom: Float) {
 
     fun translated(x: Float, y: Float) = RectangleClip(left + x, top + y, right + x, bottom + y)
@@ -117,6 +117,9 @@ internal object PageLayouter {
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL character spacing is not qualified")
                     val automaticSpacing = format.automaticLineSpacing != null || block.minimumLineHeight != null || block.lineGridPitch != null
+                    if (block.runs.any { it is PdfImageRun && it.baselineShift != 0f &&
+                            (format.exactLineHeight == null || automaticSpacing || !it.clipToLine) })
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline image baseline positioning requires clipped exact line spacing")
                     val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && rtlBodyIndent && block.lineGridPitch == null && block.runs.all { run ->
                         run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
                     } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
@@ -353,6 +356,7 @@ internal object PageLayouter {
                             val lineRuns = line.filter { it.lineBreak == null }.ifEmpty { line }.map { fragment ->
                                 fragment.lineBreak ?: fragment.vector ?: fragment.image?.let { image ->
                                     PdfImageRun(image).withPadding(fragment.imagePadding ?: PdfMargins(0f, 0f, 0f, 0f)).withLineClipping(fragment.imageClipToLine)
+                                        .withBaselineShift(fragment.imageBaselineShift)
                                 } ?: PdfTextRun(fragment.text, requireNotNull(fragment.style))
                             }
                             val tabbedPicture = lineRuns.filterIsInstance<PdfImageRun>().singleOrNull()?.takeIf {
@@ -465,11 +469,13 @@ internal object PageLayouter {
                             }
                             else if (vector != null) elements += PositionedVector(vector, x, baseline - vector.advanceHeight)
                             else if (fragment.image != null) elements += PositionedImage(fragment.image,
-                                x + (fragment.imagePadding?.left ?: 0f), baseline - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),
+                                x + (fragment.imagePadding?.left ?: 0f),
+                                baseline - fragment.imageBaselineShift - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),
                                 requiresPhysicalBounds = deferInkBounds || fragment.imagePadding?.let { it != PdfMargins(0f, 0f, 0f, 0f) } == true || fragment.imageClipToLine,
                                 clip = if (fragment.imageClipToLine && format.exactLineHeight != null)
                                     RectangleClip(x + (fragment.imagePadding?.left ?: 0f), top,
-                                        x + (fragment.imagePadding?.left ?: 0f) + fragment.image.width, top + height) else null)
+                                        x + (fragment.imagePadding?.left ?: 0f) + fragment.image.width, top + height) else null,
+                                clipAtBodyBottom = fragment.imageBaselineShift < 0f)
                             else {
                                 val style = requireNotNull(fragment.style)
                                 val tabUnderline = fragment.tab != null && style.underline
@@ -968,6 +974,13 @@ internal object PageLayouter {
                         }
                     }
                     flush(terminal = true)
+                    // A lowered picture can extend into a later line of its own paragraph.
+                    for (index in paragraphElementStart until elements.size) {
+                        val picture = elements[index] as? PositionedImage ?: continue
+                        val clip = picture.clip?.takeIf { picture.clipAtBodyBottom } ?: continue
+                        val bottom = minOf(top, picture.top + picture.image.height)
+                        if (bottom > clip.bottom) elements[index] = picture.copy(clip = clip.copy(bottom = bottom))
+                    }
                     val strokes = mutableListOf<PositionedElement>()
                     ParagraphLines.strokes(block, frame, width, paragraphTop, top - paragraphTop, true, true, strokes)
                     val decorations = strokes.map { FlowLayouter.translate(it, page.margins.left, 0f) }
@@ -1318,7 +1331,11 @@ internal object PageLayouter {
         return maxOf(widest, line)
     }
 
-    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null, val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0, val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null, val lineBreak: PdfLineBreak? = null, val hardBreak: PdfPageBreak? = null, val imagePadding: PdfMargins? = null, val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false) {
+    private data class Fragment(val text: String, val style: PdfTextStyle?, val metrics: TextMetrics, val image: PdfImage? = null,
+        val tab: PdfTab? = null, val paintOffset: Float = 0f, val decoration: Boolean = false, val sourceStart: Int = 0,
+        val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null,
+        val lineBreak: PdfLineBreak? = null, val hardBreak: PdfPageBreak? = null, val imagePadding: PdfMargins? = null,
+        val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false, val imageBaselineShift: Float = 0f) {
         val pageBreak: Boolean get() = hardBreak != null
         val discretionaryHyphen: Boolean get() = text.length == 1 && text[0] == softHyphen
 
@@ -1369,7 +1386,8 @@ internal object PageLayouter {
             }
             if (run is PdfImageRun) {
                 groups += mutableListOf(Fragment("\uFFFC", null, TextMetrics(run.image.width + run.padding.left + run.padding.right,
-                    run.image.height + run.padding.top + run.padding.bottom, 0f), run.image, imagePadding = run.padding, imageClipToLine = run.clipToLine))
+                    run.image.height + run.padding.top + run.padding.bottom, 0f), run.image, imagePadding = run.padding,
+                    imageClipToLine = run.clipToLine, imageBaselineShift = run.baselineShift))
                 previousSpace = null
                 sourceOffset++
                 continue
