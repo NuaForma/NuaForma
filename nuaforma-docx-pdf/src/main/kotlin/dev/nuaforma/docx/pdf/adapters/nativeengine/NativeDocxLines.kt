@@ -12,9 +12,89 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
 
-    fun isLine(node: XmlElement): Boolean = node.descendants().any {
+    fun isLine(node: XmlElement): Boolean = customLineGeometry(node) != null || node.descendants().any {
         it.name.namespaceURI == v && it.name.localPart == "line" ||
             it.name.namespaceURI == a && it.name.localPart == "prstGeom" && it.attribute("", "prst") == "line"
+    }
+
+    private fun XmlElement.onlyChild(namespace: String, local: String): XmlElement? =
+        elements().singleOrNull { it.name.namespaceURI == namespace && it.name.localPart == local }
+
+    private fun customLineGeometry(drawing: XmlElement): XmlElement? {
+        val shape = drawing.onlyChild(wp, "anchor")?.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")
+            ?.onlyChild(wps, "wsp") ?: return null
+        val properties = shape.onlyChild(wps, "spPr") ?: return null
+        val geometry = properties.onlyChild(a, "custGeom") ?: return null
+        val path = geometry.onlyChild(a, "pathLst")?.onlyChild(a, "path") ?: return null
+        val commands = path.elements()
+        if (properties.onlyChild(a, "noFill") == null || commands.size != 2 ||
+            commands[0].name.namespaceURI != a || commands[0].name.localPart != "moveTo" ||
+            commands[1].name.namespaceURI != a || commands[1].name.localPart != "lnTo") return null
+        val from = commands[0].onlyChild(a, "pt") ?: return null
+        val to = commands[1].onlyChild(a, "pt") ?: return null
+        return geometry.takeIf {
+            from.attribute("", "x") == "0" && from.attribute("", "y") == "0" && to.attribute("", "y") == "0" &&
+                to.attribute("", "x") == path.attribute("", "w") && path.attribute("", "w")?.toIntOrNull()?.let { it > 0 } == true
+        }
+    }
+
+    private fun validateCustomLine(geometry: XmlElement) {
+        attrs(geometry, emptySet())
+        val allowed = setOf("avLst", "gdLst", "ahLst", "cxnLst", "rect", "pathLst")
+        val children = geometry.elements()
+        requireThat(children.map { it.name.localPart }.distinct().size == children.size &&
+            children.all { it.name.namespaceURI == a && it.name.localPart in allowed }, "Unsupported custom line geometry")
+        for (child in children) {
+            when (child.name.localPart) {
+                "avLst", "ahLst" -> {
+                    attrs(child, emptySet())
+                    requireThat(child.elements().isEmpty(), "Custom line adjustments are not qualified")
+                }
+                "gdLst" -> validateLineConnectionGuides(child)
+                "cxnLst" -> validateLineConnections(child)
+                "rect" -> {
+                    attrs(child, setOf("l", "t", "r", "b"))
+                    requireThat(child.elements().isEmpty(), "Unsupported custom line text bounds")
+                }
+                "pathLst" -> {
+                    attrs(child, emptySet())
+                    val path = child.elements().single()
+                    attrs(path, setOf("w"))
+                    for (command in path.elements()) {
+                        attrs(command, emptySet())
+                        val point = command.onlyChild(a, "pt") ?: reject("Missing custom line point")
+                        attrs(point, setOf("x", "y"))
+                        requireThat(command.elements().size == 1 && point.elements().isEmpty(), "Unsupported custom line point")
+                    }
+                }
+            }
+        }
+    }
+
+    // Saved connector sites do not supply coordinates to the path.
+    private fun validateLineConnectionGuides(list: XmlElement) {
+        attrs(list, emptySet())
+        val guides = list.elements()
+        requireThat(guides.size <= 16, "Custom line connection guide budget exceeded")
+        for (guide in guides) {
+            attrs(guide, setOf("name", "fmla"))
+            requireThat(guide.name.namespaceURI == a && guide.name.localPart == "gd" && guide.elements().isEmpty(),
+                "Unsupported custom line connection guide")
+        }
+    }
+
+    private fun validateLineConnections(list: XmlElement) {
+        attrs(list, emptySet())
+        val connections = list.elements()
+        requireThat(connections.size <= 8, "Custom line connection budget exceeded")
+        for (site in connections) {
+            val position = site.onlyChild(a, "pos")
+            attrs(site, setOf("ang"))
+            requireThat(site.name.namespaceURI == a && site.name.localPart == "cxn" &&
+                site.elements().size == 1 && position != null, "Unsupported custom line connection site")
+            attrs(requireNotNull(position), setOf("x", "y"))
+            requireThat(position.elements().isEmpty(), "Unsupported custom line connection position")
+        }
     }
 
     fun borders(node: XmlElement, initial: PdfParagraphBorders?, theme: WordThemeColors): PdfParagraphBorders {
@@ -202,12 +282,18 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
                 reject(message)
             }
         }.orEmpty()
-        val passive = savedPaint.flatMap { it.descendants().toList() }.toSet()
+        val custom = customLineGeometry(node)
+        custom?.let(::validateCustomLine)
+        val passive = (savedPaint + listOfNotNull(custom)).flatMap { it.descendants().toList() }.toSet()
         val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
             wp14 to setOf("sizeRelH", "sizeRelV", "pctWidth", "pctHeight"))
-        anchor.descendants().firstOrNull { it !in passive && it.name.localPart !in allowed[it.name.namespaceURI].orEmpty() }?.let { unsupported ->
+        val customMetadata = setOf("spLocks", "round", "noAutofit")
+        anchor.descendants().firstOrNull {
+            it !in passive && it.name.localPart !in allowed[it.name.namespaceURI].orEmpty() &&
+                !(custom != null && it.name.namespaceURI == a && it.name.localPart in customMetadata)
+        }?.let { unsupported ->
             focus(unsupported)
             reject("Unsupported line effect, theme or geometry: ${unsupported.name.localPart.take(64)}")
         }
@@ -215,7 +301,19 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         fun one(ns: String, name: String): XmlElement = all.singleOrNull { it.name.namespaceURI == ns && it.name.localPart == name } ?: reject("Missing or duplicate line $name")
         requireThat(anchor.elements().count { it.name.namespaceURI == wp && it.name.localPart == "wrapNone" } == 1, "Only non-wrapping lines are qualified")
         one(a, "graphicData").let { requireThat(it.attribute("", "uri") == wps, "Unsupported line graphic payload") }
-        one(a, "prstGeom").let { requireThat(it.attribute("", "prst") == "line" && it.elements().all { child -> child.name.localPart == "avLst" && child.elements().isEmpty() }, "Unsupported line preset") }
+        if (custom == null) {
+            one(a, "prstGeom").let { requireThat(it.attribute("", "prst") == "line" && it.elements().all { child -> child.name.localPart == "avLst" && child.elements().isEmpty() }, "Unsupported line preset") }
+        } else {
+            requireThat(all.none { it.name.namespaceURI == a && it.name.localPart == "prstGeom" }, "Conflicting line geometry")
+            val shape = one(wps, "wsp")
+            val metadataParents = mapOf("spLocks" to shape.onlyChild(wps, "cNvSpPr"),
+                "round" to one(a, "ln"), "noAutofit" to shape.onlyChild(wps, "bodyPr"))
+            all.filter { it.name.localPart in customMetadata }.forEach {
+                attrs(it, emptySet())
+                requireThat(it.elements().isEmpty() && metadataParents[it.name.localPart]?.elements()?.contains(it) == true,
+                    "Unsupported custom line metadata")
+            }
+        }
         all.filter { it.name.localPart in setOf("headEnd", "tailEnd") }.forEach { end ->
             focus(end); attrs(end, setOf("type", "w", "len")); requireThat(end.attribute("", "type") in setOf(null, "none"), "Line arrows are not qualified")
         }
@@ -254,10 +352,14 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val rotation = transform.attribute("", "rot")?.let { it.toIntOrNull() ?: reject("Invalid line rotation") } ?: 0
         val angle = Math.toRadians(rotation / 60000.0)
         val dx = width / 2 * if (transform.attribute("", "flipH") in setOf("1", "true")) -1 else 1
-        val dy = height / 2 * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
+        val dy = if (custom != null) 0f else height / 2 * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
         val rx = (dx * kotlin.math.cos(angle) - dy * kotlin.math.sin(angle)).toFloat()
         val ry = (dx * kotlin.math.sin(angle) + dy * kotlin.math.cos(angle)).toFloat()
-        return PdfLineDrawing(x.first + width / 2 - rx, y.first + height / 2 - ry, x.first + width / 2 + rx, y.first + height / 2 + ry,
+        val customY = if (custom != null) -height / 2 else 0f
+        val localY = customY * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
+        val centerX = x.first + width / 2 - (localY * kotlin.math.sin(angle)).toFloat()
+        val centerY = y.first + height / 2 + (localY * kotlin.math.cos(angle)).toFloat()
+        return PdfLineDrawing(centerX - rx, centerY - ry, centerX + rx, centerY + ry,
             stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"))
     }
 

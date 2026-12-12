@@ -16,6 +16,56 @@ class NativeDocxLinesTest {
     private fun vml(style: String = "position:absolute", from: String = "1in,2cm", to: String = "144pt,20mm", extra: String = "", child: String = "") =
         xml("""<v:line from="$from" to="$to" style="$style" $extra>$child</v:line>""")
 
+    private fun customHorizontalLine(endpoint: Int = 9085, extraCommand: String = "") = """
+        <w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+          <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0"
+              locked="0" layoutInCell="1" allowOverlap="1">
+            <wp:simplePos x="0" y="0"/>
+            <wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV>
+            <wp:extent cx="1524000" cy="1270"/><wp:wrapNone/><wp:docPr id="1" name="Line"/>
+            <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+              <wps:wsp><wps:cNvSpPr><a:spLocks/></wps:cNvSpPr><wps:spPr>
+                <a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="1270"/></a:xfrm>
+                <a:custGeom><a:avLst/><a:gdLst><a:gd name="T0" fmla="*/ 0 w 9085"/></a:gdLst><a:ahLst/>
+                 <a:cxnLst><a:cxn ang="0"><a:pos x="T0" y="0"/></a:cxn></a:cxnLst>
+                 <a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="9085">
+                  <a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="$endpoint" y="0"/></a:lnTo>$extraCommand
+                 </a:path></a:pathLst></a:custGeom>
+                <a:noFill/><a:ln w="6096"><a:solidFill><a:srgbClr val="000000"/></a:solidFill>
+                 <a:prstDash val="solid"/><a:round/><a:headEnd/><a:tailEnd/></a:ln>
+              </wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
+            </a:graphicData></a:graphic>
+          </wp:anchor>
+        </w:drawing>
+    """.trimIndent()
+
+    @Test
+    fun `saved horizontal custom line uses its literal path rather than connector guides`() {
+        val drawing = ConversionXml(GenerationContext()).read(customHorizontalLine().toByteArray())
+        assertTrue(reader.isLine(drawing))
+        val line = reader.drawing(drawing, page).single()
+        assertEquals(72f, line.fromX, .001f)
+        assertEquals(192f, line.toX, .001f)
+        assertEquals(100f, line.fromY, .001f)
+        assertEquals(100f, line.toY, .001f)
+        assertEquals(.48f, line.stroke.width, .001f)
+    }
+
+    @Test
+    fun `closed or partial custom paths are not interpreted as full width lines`() {
+        val parser = ConversionXml(GenerationContext())
+        assertFalse(reader.isLine(parser.read(customHorizontalLine(endpoint = 9000).toByteArray())))
+        assertFalse(reader.isLine(parser.read(customHorizontalLine(extraCommand = "<a:close/>").toByteArray())))
+        val unstroked = customHorizontalLine().replace("<a:path w=\"9085\">", "<a:path w=\"9085\" stroke=\"0\">")
+        assertThrows(IllegalArgumentException::class.java) {
+            reader.drawing(parser.read(unstroked.toByteArray()), page)
+        }
+    }
+
     @Test fun `VML physical units default anchors and explicit page or paragraph coordinates resolve`() {
         val default = reader.drawing(vml(), page).single()
         assertEquals(132f, default.fromX); assertEquals(72 / 2.54f * 2, default.fromY, .001f)
