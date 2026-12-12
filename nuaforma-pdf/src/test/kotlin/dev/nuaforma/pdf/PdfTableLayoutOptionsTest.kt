@@ -177,6 +177,48 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `an unwrapped cell path can cross an intact row on its physical page`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val line = PdfParagraph(listOf(PdfTextRun("Cell", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val outline = PdfFillPath(PdfPathPoint(0f, 0f), listOf(PdfFillPathSegment.LineTo(PdfPathPoint(12f, 4f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 8f))))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        fun place(offset: Float): PositionedRectangle {
+            val shape = PdfCellPath(25f, offset, 12f, 8f, outline, PdfColor(0, 0, 0), null, PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+            val rows = listOf(PdfTableRow(listOf(PdfTableCell(listOf(line)))),
+                PdfTableRow(listOf(PdfTableCell(listOf(line.withCellPaths(listOf(shape)))))))
+            val table = PdfTable(listOf(70f), rows, cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+            val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+            val output = mutableListOf<PositionedElement>()
+            TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+            return output.filterIsInstance<PositionedRectangle>().single { it.fillPath != null }
+        }
+
+        assertEquals(54f, place(-5f).top)
+        assertEquals(74f, place(15f).top)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { place(-60f) }.code)
+    }
+
+    @Test
+    fun `omitting a cell paragraph mark keeps the drawing without adding a line`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val line = PdfParagraph(listOf(PdfTextRun("Cell", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val outline = PdfFillPath(PdfPathPoint(0f, 0f), listOf(PdfFillPathSegment.LineTo(PdfPathPoint(12f, 4f)),
+            PdfFillPathSegment.LineTo(PdfPathPoint(0f, 8f))))
+        val shape = PdfCellPath(25f, -5f, 12f, 8f, outline, PdfColor(0, 0, 0), null, PdfDrawingOrder(PdfDrawingLayer.FOREGROUND))
+        val mark = line.copy(runs = listOf(PdfTextRun(" ", style))).withCellPaths(listOf(shape))
+        val cell = PdfTableCell(listOf(line, mark)).withOmittedTrailingEmptyParagraph(true)
+        val table = PdfTable(listOf(70f), listOf(PdfTableRow(listOf(cell))), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+
+        assertEquals(14f, layout.height)
+        assertEquals(54f, output.filterIsInstance<PositionedRectangle>().single { it.fillPath != null }.top)
+    }
+
+    @Test
     fun `a narrow omitted first slot retains its own border coordinates`() {
         val layout = narrowMixedBorderLayout()
         val target = mutableListOf<PositionedElement>()
