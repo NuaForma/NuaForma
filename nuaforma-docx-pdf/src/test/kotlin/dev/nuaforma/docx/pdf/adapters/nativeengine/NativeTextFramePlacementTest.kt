@@ -305,6 +305,28 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a borderless automatic height frame keeps its explicit horizontal Chinese text`() {
+        val text = "中文标题 FrameText 示例"
+        val content = """<w:txbxContent><w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr>
+            <w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
+            <w:sz w:val="20"/></w:rPr><w:t>$text</w:t></w:r></w:p></w:txbxContent>""".trimIndent()
+        val frame = inline.replace("<a:noAutofit/>", "<a:spAutoFit/>")
+            .replace(Regex("<a:ln\\b[^>]*>.*?</a:ln>", RegexOption.DOT_MATCHES_ALL), "<a:ln><a:noFill/></a:ln>")
+            .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", RegexOption.DOT_MATCHES_ALL), content)
+        val source = document.replace(floating, frame)
+            .replaceFirst(Regex("</w:drawing></w:r><w:r>.*?F00_BODY</w:t></w:r>"), "</w:drawing></w:r>")
+
+        assertEquals(text, read(source).paragraphs.single().runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        val automatic = source.replace("w:line=\"280\" w:lineRule=\"exact\"", "w:line=\"276\" w:lineRule=\"auto\"")
+            .replace("Times New Roman", "SimSun")
+        val printed = read(automatic).paragraphs.single()
+        assertEquals(1.15f, printed.format.automaticLineSpacing?.multiple)
+        assertEquals(text, printed.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        rejected(source.replace("<a:spAutoFit/>", "<a:noAutofit/>"),
+            "Non-default font hints require qualified horizontal text or an explicit Hebrew direction")
+    }
+
+    @Test
     fun `inline frames keep a leading soft line break and tolerate unpainted terminal space`() {
         val props = """<w:pPr><w:spacing w:before="120" w:after="80" w:line="240" w:lineRule="auto"/></w:pPr>"""
         val plain = document.replace(floating, inline)

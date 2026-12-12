@@ -840,6 +840,7 @@ internal class NativeDocxReader(
             lineGrid: XmlElement? = null, characterGrid: XmlElement? = lineGrid,
             allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
             blankSectionMark: Boolean = false,
+            inlineEastAsianFrame: Boolean = false,
             frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             val ordinaryEastAsianCell = bodyCell && allowEastAsianText
@@ -1052,12 +1053,16 @@ internal class NativeDocxReader(
                         (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
                         run.style.size in 8f..16f
                     val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
+                    val frameFont = inlineEastAsianFrame && eastAsianFamily == "SimSun" &&
+                        face.family in setOf("SimSun", "Times New Roman") && !face.bold && !face.italic &&
+                        geometry.alignment == PdfAlignment.LEFT && run.style.size in 8f..14f &&
+                        run.navigation == null && geometry.textAlignment == null
                     val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
-                        simSunAndTimes && geometry.automatic?.multiple == 1.15f) && geometry.minimum == null &&
+                        (simSunAndTimes || frameFont) && geometry.automatic?.multiple == 1.15f) && geometry.minimum == null &&
                         geometry.textAlignment == null && !face.bold && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") || simSunAndTimes) &&
                         run.style.size in 8f..14f
-                    check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields &&
+                    check((topLevelBody || ordinaryEastAsianCell || frameFont) && currentNoteKind == null && !fields &&
                         (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         preservesEastAsianDestinations(run.navigation) && run.style.fontFeatures == PdfFontFeatures() &&
@@ -1325,10 +1330,13 @@ internal class NativeDocxReader(
                             char in ' '..'~' || sameDirectLatinFace && char in '\u00C0'..'\u00FF' && char.isLetter()
                         } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotBlank() } }
-                val directBodyText = topLevelBody && currentNoteKind == null && !fields && geometry.direction == null &&
+                val directHorizontalText = currentNoteKind == null && !fields && geometry.direction == null &&
                     link == null && pendingDestinations.isEmpty() && storedFormat == null &&
                     contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
-                val ordinaryEastAsianHint = directBodyText && fontHint == "eastAsia" && sameDirectLatinFace &&
+                val directBodyText = topLevelBody && directHorizontalText
+                val directFrameFont = inlineEastAsianFrame && directHorizontalText && runFonts?.value("eastAsia") == "SimSun" &&
+                    ascii in setOf("SimSun", "Times New Roman")
+                val ordinaryEastAsianHint = (directBodyText || directFrameFont) && fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
                             point in 0x20..0x7E || point <= 0xFFFF && WordEastAsianFontSelection.usesEastAsianSlot(point)
@@ -2064,8 +2072,9 @@ internal class NativeDocxReader(
             val wrappingOfficeChinese = officeChineseFontSelection && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER) &&
                 (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
             val ordinaryEastAsianWrapping = alignment == PdfAlignment.LEFT &&
-                ((geometry.automatic?.multiple ?: 1f) == 1f || mixedSimSunLineSpacing && geometry.automatic?.multiple == 1.15f)
-            val eastAsian = allowEastAsianText && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
+                ((geometry.automatic?.multiple ?: 1f) == 1f ||
+                    (mixedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
+            val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
@@ -5121,8 +5130,11 @@ internal class NativeDocxReader(
                 WordFramePaint.stroke(line, themeColors) { origin, message -> source.current = origin; reject(message) }
             } else null
             val frameTextColor by lazy { WordFramePaint.textThemeColor(qualifiedStyle, themeColors) }
+            val eastAsianInline = inline && autoFit == PdfTextBoxAutoFit.HEIGHT && border == null &&
+                rotation == 0f && textAxisRotation == 0f && bodyProps.attribute("", "anchor") in setOf(null, "t")
             val paragraphs = content?.elements()?.map {
-                readParagraph(it, partRelations, fields, allowPageBreak = false, frameTextColor = { frameTextColor })
+                readParagraph(it, partRelations, fields, allowPageBreak = false, inlineEastAsianFrame = eastAsianInline,
+                    frameTextColor = { frameTextColor })
             }
                 ?: run {
                     val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
