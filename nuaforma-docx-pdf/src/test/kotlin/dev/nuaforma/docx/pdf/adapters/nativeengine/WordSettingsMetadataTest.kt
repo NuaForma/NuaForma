@@ -117,6 +117,24 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `extra underline descent is inactive for western text but qualified separately for East Asian text`() {
+        val western = """<w:p><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>Underlined text</w:t></w:r></w:p>"""
+        val setting = """<w:compat><w:spaceForUL/></w:compat>"""
+        val off = """<w:compat><w:spaceForUL w:val="off"/></w:compat>"""
+        assertTrue(normalize(setting, western).elements().single().elements().isEmpty())
+        val asian = western.replace("Underlined text", "漢字").replace("single", "double")
+        val forced = western.replace("<w:u ", """<w:rFonts w:hint="eastAsia"/><w:u """)
+        val dynamicContent = "<w:fldSimple w:instr=\"DOCPROPERTY Example\"/>"
+        for (content in listOf(asian, forced, dynamicContent)) {
+            assertThrows(NativeDocxReadException::class.java) { normalize(setting, content) }
+            assertTrue(normalize(off, content).elements().single().elements().isEmpty())
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            normalize("""<w:compat><w:spaceForUL w:val="maybe"/></w:compat>""", western)
+        }
+    }
+
+    @Test
     fun `width balancing is inert for western text and cannot silently change East Asian spacing`() {
         val western = """<w:p><w:r><w:t>Mixed ordinary text 123, left and right.</w:t></w:r></w:p>"""
         val wide = listOf("Text　Text", "Text Ａ", "Text 가나다", "Text 漢字")

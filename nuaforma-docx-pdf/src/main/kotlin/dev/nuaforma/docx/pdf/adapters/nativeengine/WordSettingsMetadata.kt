@@ -244,6 +244,15 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                     }
                 }
             }
+            "spaceForUL" -> !containsWordNode { node ->
+                when (node.name.localPart) {
+                    "t" -> node.children.filterIsInstance<XmlText>().any { hasFarEastLayoutRisk(it.text) }
+                    "lvlText" -> node.attribute(word, "val")?.let(::hasFarEastLayoutRisk) == true
+                    "rFonts" -> node.attribute(word, "hint") == "eastAsia"
+                    "fldSimple", "instrText", "sym" -> true
+                    else -> false
+                }
+            }
             "doNotLeaveBackslashAlone" -> !containsWordNode { node ->
                 node.name.localPart in setOf("fldSimple", "instrText", "sym") ||
                     node.name.localPart == "t" && containsText(node) { it == '\\' }
@@ -556,7 +565,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 toggle(setting, word, ::reject)
                 // Applying numbering in the editor can select a different style. Rendering reads the saved style.
                 root.children.remove(setting)
-            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "doNotLeaveBackslashAlone",
+            } else if (setting.name.localPart in setOf("balanceSingleByteDoubleByteWidth", "spaceForUL", "doNotLeaveBackslashAlone",
                     "useAltKinsokuLineBreakRules", "shapeLayoutLikeWW8", "doNotSuppressIndentation",
                     "doNotAutofitConstrainedTables", "autofitToFirstFixedWidthCell", "displayHangulFixedWidth",
                     "doNotVertAlignCellWithSp", "doNotBreakConstrainedForcedTable", "cachedColBalance")) {
