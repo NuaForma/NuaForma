@@ -56,6 +56,36 @@ class PdfTextRelativeTableTest {
         }
     }
 
+    @Test
+    fun `a heading stays with the first whole row of a full-width floating table with colored edges`() {
+        val colors = listOf(PdfColor(128, 16, 32), PdfColor(48, 96, 64))
+        val horizontal = PdfEdgeStroke(PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val rows = (1..3).map { row ->
+            PdfTableRow(colors.mapIndexed { column, color ->
+                val edge = PdfEdgeStroke(PdfBorder(.5f, color))
+                PdfTableCell(listOf(paragraph("Cell-$row-$column")), borders = PdfCellBorders(top = horizontal, bottom = horizontal, right = edge))
+            }, allowSplit = true, minimumHeight = 17f)
+        }
+        val table = PdfTable(listOf(140f, 140f), rows, cellMargins = PdfMargins(0f, 5f, 0f, 5f), border = null)
+            .withTextRelativeTopOffset(4.05f)
+            .withFullWidthAnchorWrap(true)
+        val heading = PdfParagraph(listOf(PdfTextRun("Heading", style)), 0f, 0f,
+            format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+
+        for ((precedingLines, expected) in listOf(
+            17 to listOf(listOf("Heading", "Cell-1-0", "Cell-2-0", "Cell-3-0")),
+            19 to listOf(listOf("Heading", "Cell-1-0", "Cell-2-0"), listOf("Cell-3-0")),
+            21 to listOf(emptyList(), listOf("Heading", "Cell-1-0", "Cell-2-0", "Cell-3-0")),
+        )) {
+            val blocks = List(precedingLines) { paragraph("Before") } + heading + table
+            val layouts = DocumentLayouter.plain(PdfDocument(page, blocks, PdfFlow()), measure, PdfRenderControl()).pages
+            assertEquals(expected, layouts.map { layout ->
+                DocumentLayouter.texts(layout.elements).map { it.text }
+                    .filter { it == "Heading" || it.startsWith("Cell-") && it.endsWith("-0") }.toList()
+            })
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `a full-width anchored table continues after its first visible rows or moves with its offset`(reserve: Boolean) {

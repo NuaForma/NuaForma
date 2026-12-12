@@ -76,8 +76,16 @@ internal object ParagraphKeeps {
                         if (first != 0) unsupported("Keep-with-next at a repeating table header is not qualified")
                         if (measured.cells.any { it.placement.cell.rowSpan > 1 })
                             unsupported("Keep-with-next at a splitting table with vertical merges is not qualified")
-                        if (measured.customBorders && !measured.consistentBorders)
+                        if (measured.customBorders && !measured.consistentBorders) {
+                            val offset = block.textRelativeTopOffset
+                            val whole = measured.heights[first]
+                            val fullWidth = measured.table.leftIndent <= .001f &&
+                                measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
+                            if (block.fullWidthAnchorWrap && offset != null && offset >= 0f && fullWidth && flatTextTable &&
+                                row.minimumHeight?.let { it >= whole - .001f } == true)
+                                return Group(full + offset + whole + measured.closing, index)
                             unsupported("Keep-with-next at a splitting row with conflicting table borders is not qualified")
+                        }
                         TableLayouter.firstFragmentHeight(measured, first) ?: run {
                             val whole = measured.heights[first] + measured.closing
                             if (availableOnCurrentPage == null || full + whole > availableOnCurrentPage + .001f)
