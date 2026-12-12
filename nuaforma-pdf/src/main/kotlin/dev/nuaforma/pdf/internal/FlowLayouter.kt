@@ -908,7 +908,7 @@ internal object FlowLayouter {
         measurer: TextMeasurer, footer: Boolean = false, numbering: PdfPageNumbering = PdfPageNumbering()): Pair<List<PositionedElement>, Float> {
         val width = page.width - page.margins.left - page.margins.right
         val onlyParagraph = band.blocks.singleOrNull() as? PdfParagraph
-        if (band.reserveContentSpace && onlyParagraph != null) {
+        if (band.reserveContentSpace && onlyParagraph != null && onlyParagraph.anchoredImages.isEmpty()) {
             val height = compressedEmptyBandHeight(onlyParagraph, measurer)
             if (height != null) {
                 ParagraphBounds.check(onlyParagraph, page)
@@ -959,6 +959,7 @@ internal object FlowLayouter {
         val floatingImages = mutableListOf<Pair<PdfAnchoredImage, Float>>()
         val cellPictures = mutableListOf<PageBandObjects.CellPicture>()
         val floatingBoxes = mutableListOf<Pair<PdfTextBox, Float>>()
+        val compressedHostHeight = if (!footer && band.reserveContentSpace) compressedHeaderArtHeight(band, measurer) else null
         val wrappedFooterPicture = if (footer && band.reserveContentSpace && band.blocks.size == 2) {
             val owner = band.blocks.first() as? PdfParagraph
             val following = band.blocks.last() as? PdfParagraph
@@ -1011,6 +1012,11 @@ internal object FlowLayouter {
                     if (block.format.pageBreakBefore) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside page bands are unsupported")
                     if (block.runs.any { it is PdfPageBreak }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside page bands are not qualified")
                     ParagraphBounds.check(block, page)
+                    if (compressedHostHeight != null) {
+                        floatingImages += block.anchoredImages.map { it to top }
+                        top += compressedHostHeight
+                        continue
+                    }
                     val marginAllowance = if (block.anchoredImages.isEmpty()) page.margins.right else 0f
                     val p = paragraph(resolve(block).copy(anchoredImages = emptyList()), width, measurer,
                         previous = band.blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
@@ -1088,10 +1094,23 @@ internal object FlowLayouter {
         return elements to top
     }
 
+    private fun compressedHeaderArtHeight(band: PdfPageBand, measurer: TextMeasurer): Float? {
+        val owner = band.blocks.lastOrNull() as? PdfParagraph ?: return null
+        val frames = band.blocks.dropLast(1)
+        if (owner.minimumLineHeight != null || frames.isEmpty() && owner.anchoredImages.isEmpty()) return null
+        if (frames.any { it !is PdfTextBox || it.anchor != PdfBoxAnchor.PAGE || it.wrap != PdfBoxWrap.NONE ||
+                it.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND }) return null
+        if (owner.anchoredImages.any { image ->
+                image.anchor != PdfBoxAnchor.PAGE || image.wrap != PdfImageWrap.NONE || image.link != null ||
+                    image.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND
+            }) return null
+        return compressedEmptyBandHeight(owner, measurer)
+    }
+
     private fun compressedEmptyBandHeight(paragraph: PdfParagraph, measurer: TextMeasurer): Float? {
         val multiple = paragraph.format.automaticLineSpacing?.multiple ?: return null
         if (multiple >= 1f || paragraph.format.pageBreakBefore || paragraph.format.textDirection != null ||
-            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f || paragraph.anchoredImages.isNotEmpty() ||
+            paragraph.spaceBefore != 0f || paragraph.spaceAfter != 0f ||
             paragraph.lineGridPitch != null || paragraph.format.outlineLevel != null || !unprintedBandAnchor(paragraph)) return null
         val run = paragraph.runs.singleOrNull() as? PdfTextRun ?: return null
         if (run.semantics != null || paragraph.minimumLineStyle?.let { it != run.style } == true) return null

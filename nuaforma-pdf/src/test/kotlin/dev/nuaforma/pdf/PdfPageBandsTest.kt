@@ -2,6 +2,8 @@ package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.FlowLayouter
 import dev.nuaforma.pdf.internal.PageLayout
+import dev.nuaforma.pdf.internal.PositionedBox
+import dev.nuaforma.pdf.internal.PositionedImage
 import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
@@ -46,6 +48,37 @@ class PdfPageBandsTest {
         val painted = blank.withBackground(PdfColor(255, 255, 0))
         for (blocks in listOf(arrayOf(visible), arrayOf(painted), arrayOf(blank, p("Footer")))) {
             val error = assertThrows(PdfRenderException::class.java) { content(*blocks) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
+    @Test
+    fun `a compressed header mark keeps fixed artwork and its actual reservation`() {
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
+        val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(14f / 240f))
+        val pixels = FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png")
+        val image = PdfAnchoredImage(PdfImage(pixels, 12f, 12f), 45f, 9f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 2))
+        val frame = PdfTextBox(80f, 6f, 50f, 20f, listOf(p("Frame")), PdfBoxAnchor.PAGE,
+            padding = PdfMargins(0f, 0f, 0f, 0f))
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 1))
+        val blank = p(" ").copy(format = format, anchoredImages = listOf(image))
+
+        fun content(vararg blocks: PdfBlock) = FlowLayouter.bandContent(
+            PdfPageBand(29.5f, 20f, blocks.toList()).withContentReservation(), page, 1, 1, 1, metrics)
+
+        for (blocks in listOf(listOf(blank), listOf(frame, blank.copy(anchoredImages = emptyList())), listOf(frame, blank))) {
+            val (items, height) = content(*blocks.toTypedArray())
+            assertEquals(.7f, height, .001f)
+            assertTrue(items.none { it is PositionedText })
+            assertEquals(if (frame in blocks) 6f else null, items.filterIsInstance<PositionedBox>().singleOrNull()?.top)
+            val hasPicture = blocks.filterIsInstance<PdfParagraph>().single().anchoredImages.isNotEmpty()
+            assertEquals(if (hasPicture) 9f else null, items.filterIsInstance<PositionedImage>().singleOrNull()?.top)
+        }
+        val visible = p("Visible").copy(format = format, anchoredImages = listOf(image))
+        val relative = blank.copy(anchoredImages = listOf(image.copy(anchor = PdfBoxAnchor.PARAGRAPH)))
+        for (owner in listOf(visible, relative)) {
+            val error = assertThrows(PdfRenderException::class.java) { content(frame, owner) }
             assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
         }
     }
