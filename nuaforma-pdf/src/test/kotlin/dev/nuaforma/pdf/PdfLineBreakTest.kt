@@ -154,6 +154,18 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `East Asian justification distributes only wrapped lines between consecutive characters`() {
+        val source = paragraph(PdfTextRun("東京都日本", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(listOf("東京都", "日本"), lines.map { line -> line.joinToString("") { it.text } })
+        assertEquals(25f, lines[0].last().x - lines[0].first().x, .01f)
+        assertEquals(10f, lines[1].last().x - lines[1].first().x, .01f)
+    }
+
+    @Test
     fun `ideographic spaces keep their advance in qualified East Asian text`() {
         val ordinary = paragraph(PdfTextRun("A\u3000B", style))
         val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }

@@ -277,8 +277,21 @@ internal object PageLayouter {
                     val justifyAfterDefaultTab = defaultTabHyphenation && format.alignment == PdfAlignment.JUSTIFY &&
                         format.textDirection == null && !block.eastAsianCharacterWrapping &&
                         block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
-                    val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
+                    val justifyEastAsian = block.eastAsianCharacterWrapping && format.textDirection == null &&
+                        format.alignment == PdfAlignment.JUSTIFY &&
+                        block.runs.all { run -> run is PdfTextRun &&
+                            run.text.all { !it.isSurrogate() && EastAsianLineBreaks.eastAsian(it.code) } &&
+                            !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
+                    val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules)
+                    // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
+                    val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
+                        if (fragment.text.length <= 1) listOf(fragment) else fragment.text.mapIndexed { index, character ->
+                            val text = character.toString()
+                            fragment.copy(text = text, metrics = measurer.measure(text, requireNotNull(fragment.style)),
+                                sourceStart = fragment.sourceStart + index)
+                        }
+                    } } else words
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
@@ -470,6 +483,8 @@ internal object PageLayouter {
                             else List(line.size) { 0 }
                         val spaceCount = stretch.sum()
                         val extraPerSpace = if (spaceCount == 0) 0f else remaining / spaceCount
+                        val extraPerCharacter = if (justify && justifyEastAsian && line.size > 1 && remaining > 0f)
+                            remaining / (line.size - 1) else 0f
                         if (rtlJustification && spaceCount == 0) x += remaining
                         val lineStartX = x
                         if (line.all { it.lineBreak != null }) {
@@ -488,7 +503,8 @@ internal object PageLayouter {
                             }
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {
                             if (fragment.lineBreak != null) continue
-                            val extra = stretch[fragmentIndex] * extraPerSpace
+                            val extra = stretch[fragmentIndex] * extraPerSpace +
+                                if (fragmentIndex < line.lastIndex) extraPerCharacter else 0f
                             val vector = fragment.vector
                             if (vector is PdfHorizontalRuleRun) {
                                 val ink = vector.ink

@@ -1055,7 +1055,9 @@ internal class NativeDocxReader(
                     val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
                     val frameFont = inlineEastAsianFrame && eastAsianFamily == "SimSun" &&
                         face.family in setOf("SimSun", "Times New Roman") && !face.bold && !face.italic &&
-                        geometry.alignment == PdfAlignment.LEFT && run.style.size in 8f..14f &&
+                        (geometry.alignment == PdfAlignment.LEFT || geometry.alignment == PdfAlignment.JUSTIFY &&
+                            face.family == "SimSun" && text.all { WordEastAsianFontSelection.usesEastAsianSlot(it.code) }) &&
+                        run.style.size in 8f..14f &&
                         run.navigation == null && geometry.textAlignment == null
                     val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
                         (simSunAndTimes || frameFont) && geometry.automatic?.multiple == 1.15f) && geometry.minimum == null &&
@@ -2071,7 +2073,13 @@ internal class NativeDocxReader(
             } else false
             val wrappingOfficeChinese = officeChineseFontSelection && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER) &&
                 (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
-            val ordinaryEastAsianWrapping = alignment == PdfAlignment.LEFT &&
+            val justifiedEastAsianFrame = inlineEastAsianFrame && alignment == PdfAlignment.JUSTIFY &&
+                qualifiedEastAsianFontSelection
+            check(!justifiedEastAsianFrame || content.all { run -> run is PdfTextRun &&
+                run.text.all { WordEastAsianFontSelection.usesEastAsianSlot(it.code) } &&
+                run.style.characterSpacing == 0f && run.style.runBorder == null },
+                "Justified Chinese frame text requires unshaped text without Latin spacing")
+            val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (mixedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
