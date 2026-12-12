@@ -165,12 +165,19 @@ class NativeEastAsianTextProfileTest {
     fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
         val text = "東京都（資料）"
         val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""
-        for (spacing in listOf("", exactLine)) {
+        val defaultLeading = """<w:spacing w:line="276" w:lineRule="auto"/>"""
+        for (spacing in listOf("", defaultLeading, exactLine)) {
             val paragraph = read("SimSun", "left", text, paragraphProperties = spacing)
             assertTrue(paragraph.eastAsianCharacterWrapping)
             val run = paragraph.runs.single() as PdfTextRun
             assertEquals(text, run.text)
             assertEquals("SimSun", run.style.fontId)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("SimSun", "left", "$text ABC", paragraphProperties = defaultLeading)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("SimSun", "left", text, paragraphProperties = defaultLeading.replace("276", "300"))
         }
     }
 
