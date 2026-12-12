@@ -336,6 +336,13 @@ class NativeFullWidthFloatingTableTest {
         assertEquals(20f, positions[2] - positions[0], .001f)
         assertEquals(positions[0], positions[3], .001f)
         assertEquals(positions[0], positions[4], .001f)
+        val flowMarkers = Regex("BEFORE_TABLE|AFTER_TABLE")
+        val referenceFlow = Loader.loadPDF(support.generate(input(3000), "standard")).use { support.positions(it, flowMarkers) }
+        Loader.loadPDF(support.generate(input(721), "standard")).use { pdf ->
+            assertEquals(referenceFlow, support.positions(pdf, flowMarkers))
+            val table = support.positions(pdf, Regex("FIRST_CELL")).getValue("FIRST_CELL")
+            assertTrue(table.y < referenceFlow.getValue("BEFORE_TABLE").y)
+        }
         fun drawing(top: Int) = """<w:p><w:r><w:pict><v:line xmlns:v="urn:schemas-microsoft-com:vml"
             style="position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"
             from="80pt,${top}pt" to="280pt,${top}pt" strokeweight="1pt" strokecolor="#204060"/></w:pict></w:r></w:p>"""
@@ -403,7 +410,7 @@ class NativeFullWidthFloatingTableTest {
         }
         assertEquals(10f, positions[1] - positions[0], .001f)
         assertEquals((insideLeadingBlank - 800) / 20f, positions[2] - positions[1], .001f)
-        assertThrows(GenerationException::class.java) { support.generate(input(600, visiblePrefix = true), "standard") }
+        assertThrows(GenerationException::class.java) { support.generate(input(insideLeadingBlank, visiblePrefix = true), "standard") }
         assertThrows(GenerationException::class.java) { support.generate(input(0), "standard") }
     }
 

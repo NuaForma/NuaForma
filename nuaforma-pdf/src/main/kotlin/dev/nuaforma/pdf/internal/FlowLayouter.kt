@@ -692,12 +692,12 @@ internal object FlowLayouter {
                         val height = measured.contentEnd + measured.closing
                         val existing = floatingTables[pages.lastIndex].orEmpty()
                         val start = if (block.pageRelativeTopOffset != null) {
-                            val clearPageStart = offset >= 1f && offset < top - .001f && policy.bands.isEmpty() &&
-                                pages.last().all { item ->
+                            val clearPageStart = offset >= 1f && policy.bands.isEmpty() &&
+                                (offset + height <= page.margins.top + .001f || pages.last().all { item ->
                                     item is PositionedText && item.text.isBlank() && !item.decoration &&
                                         item.navigation == null && item.background == null && item.style.background == null &&
                                         item.style.runBorder == null && !item.style.underline && !item.style.strikethrough
-                                }
+                                })
                             if (offset < top - .001f && !clearPageStart)
                                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
                             offset
