@@ -154,6 +154,21 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `custom line start and end rules preserve complete marked groups across styled runs`() {
+        val paragraph = paragraph(PdfTextRun("東京都", style), PdfTextRun("（日本語）", style.copy(color = PdfColor(10, 20, 30))),
+            format = PdfParagraphFormat(rightIndent = 140f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+        val controlled = paragraph.withEastAsianLineBreakRules(PdfEastAsianLineBreakRules("）", "（")).copy(spaceAfter = 0f)
+
+        fun lines(value: PdfParagraph) = layout(value).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values
+            .map { row -> row.joinToString("") { it.text } }
+
+        assertEquals(listOf("東京都（", "日本語）"), lines(paragraph))
+        assertEquals(listOf("東京都", "（日本", "語）"), lines(controlled))
+        assertEquals(80f, PageLayouter.unwrappedTextWidth(controlled, measure), .01f)
+    }
+
+    @Test
     fun `extra line leading expands natural height without changing preceding glyph advances`() {
         val larger = style.withAdditionalLineLeading(4f).copy()
         assertEquals(4f, larger.additionalLineLeading)

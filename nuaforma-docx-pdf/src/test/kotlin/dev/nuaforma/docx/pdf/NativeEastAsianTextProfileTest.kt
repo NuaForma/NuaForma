@@ -40,23 +40,55 @@ class NativeEastAsianTextProfileTest {
         }
     }
 
-    private fun read(family: String, alignment: String, sample: String, balance: Boolean = false): PdfParagraph {
+    @Test
+    fun `custom line start and end rules are applied to matching tagged horizontal text`() {
+        val saved = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="）"/>"""
+        val language = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:lang w:val="zh-CN" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent()
+        val text = "北京市（教育資料）"
+        val wrapped = read("MS Gothic", "left", text, settings = saved, runProperties = language)
+        assertTrue(wrapped.eastAsianCharacterWrapping)
+        assertEquals("（", wrapped.eastAsianLineBreakRules?.cannotEndLine)
+        assertEquals("）", wrapped.eastAsianLineBreakRules?.cannotStartLine)
+        val disabled = read("MS Gothic", "left", text, settings = saved, runProperties = language,
+            paragraphProperties = """<w:kinsoku w:val="false"/>""")
+        assertTrue(disabled.eastAsianCharacterWrapping)
+        assertNull(disabled.eastAsianLineBreakRules)
+
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "left", text, settings = saved)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "left", text, settings = saved, runProperties = language.replace(""" w:eastAsia="MS Gothic"""", ""))
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "left", text, settings = saved.replace("zh-CN\" w:val=\"）", "ja-JP\" w:val=\"）"),
+                runProperties = language)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Gothic", "both", text, settings = saved, runProperties = language)
+        }
+    }
+
+    private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
+        settings: String = "", runProperties: String = "", paragraphProperties: String = ""): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         parts[styles] = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).toByteArray()
         val document = "word/document.xml"
-        val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/></w:pPr><w:r><w:t>$sample</w:t></w:r></w:p>"""
+        val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
+            <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), paragraph).toByteArray()
-        if (balance) {
+        if (balance || settings.isNotEmpty()) {
             val types = "[Content_Types].xml"
             val relations = "word/_rels/document.xml.rels"
             parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
                 """<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>""").toByteArray()
             parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
                 """<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>""").toByteArray()
-            parts["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}"><w:compat>
-                <w:balanceSingleByteDoubleByteWidth/></w:compat></w:settings>""".toByteArray()
+            val compatibility = if (balance) "<w:compat><w:balanceSingleByteDoubleByteWidth/></w:compat>" else ""
+            parts["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}">$settings$compatibility</w:settings>""".toByteArray()
         }
         return NativeDocxReader(GenerationContext()) { _, _, _ -> "test" }.read(PdfFixture.zip(parts)).blocks.single() as PdfParagraph
     }

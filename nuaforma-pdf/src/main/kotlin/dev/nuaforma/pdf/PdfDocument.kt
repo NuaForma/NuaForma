@@ -847,6 +847,22 @@ data class PdfConditionalPageNumber(
     internal val maximumTextLength: Int get() = maxOf(prefix.length + 5 + suffix.length, otherText.length)
 }
 
+/** Prohibit specific characters at the start or end of an automatically wrapped East Asian line. */
+data class PdfEastAsianLineBreakRules(val cannotStartLine: String = "", val cannotEndLine: String = "") {
+    init {
+        require(listOf(cannotStartLine, cannotEndLine).all { list ->
+            list.length <= 512 && list.codePoints().noneMatch { point ->
+                Character.isISOControl(point) || Character.isWhitespace(point) || point in 0xD800..0xDFFF
+            }
+        }) { "Invalid East Asian line-break characters" }
+    }
+
+    private val starts = cannotStartLine.codePoints().toArray().toSet()
+    private val ends = cannotEndLine.codePoints().toArray().toSet()
+
+    internal fun permitsBoundary(left: Int, right: Int): Boolean = left !in ends && right !in starts
+}
+
 class PdfParagraph private constructor(
     runs: List<PdfInline>,
     val spaceBefore: Float,
@@ -868,7 +884,7 @@ class PdfParagraph private constructor(
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
         val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
         val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
-        val listMarkerAffectsLineHeight: Boolean = true)
+        val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -926,6 +942,11 @@ class PdfParagraph private constructor(
 
     fun withEastAsianCharacterWrapping(enabled: Boolean): PdfParagraph =
         if (enabled == eastAsianCharacterWrapping) this else withDecoration(decoration.copy(eastAsianCharacterWrapping = enabled))
+
+    val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = decoration.eastAsianLineBreakRules
+
+    fun withEastAsianLineBreakRules(rules: PdfEastAsianLineBreakRules?): PdfParagraph =
+        if (rules == eastAsianLineBreakRules) this else withDecoration(decoration.copy(eastAsianLineBreakRules = rules))
 
     /** Require each explicit line to fit without additional wrapping, including resolved fields. */
     val explicitLineBreaksOnly: Boolean = decoration.explicitLineBreaksOnly

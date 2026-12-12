@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import dev.nuaforma.pdf.PdfEastAsianLineBreakRules
 
 /** Editing metadata and compatibility switches whose dependent constructs remain separately qualified. */
 internal class WordSettingsMetadata(private val context: GenerationContext) {
@@ -13,7 +14,10 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
         val justifySoftLineBreaks: Boolean = true, val gutterAtTop: Boolean = false,
         val ignoreNumberingIndentTab: Boolean = false, val preserveSameStyleSpacingInTables: Boolean = false,
         val splitPageBreakAndParagraphMark: Boolean = false, val ignoreTextBoxVerticalAlignment: Boolean = false,
-        val ansiKerningPairs: Boolean = false, val doNotHyphenateCapitals: Boolean = false)
+        val ansiKerningPairs: Boolean = false, val doNotHyphenateCapitals: Boolean = false,
+        val eastAsianLineBreaks: EastAsianLineBreaks? = null)
+
+    data class EastAsianLineBreaks(val language: String, val rules: PdfEastAsianLineBreakRules, val source: XmlElement)
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
     private val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -432,7 +436,31 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
                 }
             }
         }
-        return formatting.copy(gutterAtTop = gutterAtTop)
+        val eastAsianLineBreaks = normalizeEastAsianLineBreaks(settings) { failure(part, it) }
+        return formatting.copy(gutterAtTop = gutterAtTop, eastAsianLineBreaks = eastAsianLineBreaks)
+    }
+
+    private fun normalizeEastAsianLineBreaks(settings: XmlElement,
+        failure: (XmlElement) -> NativeDocxReadException): EastAsianLineBreaks? {
+        val nodes = settings.elements().filter { it.name.localPart in setOf("noLineBreaksBefore", "noLineBreaksAfter") }
+        val first = nodes.firstOrNull() ?: return null
+        val language = "zh-CN"
+        val values = mutableMapOf<String, String>()
+        for (node in nodes) {
+            context.checkActive()
+            val name = node.name.localPart
+            if (node.name.namespaceURI != word || name in values ||
+                !node.attribute(word, "lang").equals(language, ignoreCase = true)) throw failure(node)
+            leaf(node, setOf("lang", "val")) { throw failure(node) }
+            values[name] = node.attribute(word, "val") ?: throw failure(node)
+        }
+        val rules = try {
+            PdfEastAsianLineBreakRules(values["noLineBreaksBefore"].orEmpty(), values["noLineBreaksAfter"].orEmpty())
+        } catch (_: IllegalArgumentException) {
+            throw failure(first)
+        }
+        settings.children.removeAll(nodes.toSet())
+        return EastAsianLineBreaks(language, rules, first)
     }
 
     /** A line-only grid never adjusts horizontal paragraph indents. */

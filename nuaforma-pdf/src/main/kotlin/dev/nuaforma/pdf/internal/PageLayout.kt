@@ -274,7 +274,7 @@ internal object PageLayouter {
                         format.textDirection == null && !block.eastAsianCharacterWrapping &&
                         block.runs.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
                     val groups = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
-                        defaultTabHyphenation)
+                        defaultTabHyphenation, block.eastAsianLineBreakRules)
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
                         label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
@@ -1143,7 +1143,8 @@ internal object PageLayouter {
     }
 
     internal fun unwrappedTextWidth(paragraph: PdfParagraph, measurer: TextMeasurer): Float =
-        maximumLineWidth(words(paragraph.runs, measurer, false, paragraph.eastAsianCharacterWrapping))
+        maximumLineWidth(words(paragraph.runs, measurer, false, paragraph.eastAsianCharacterWrapping,
+            eastAsianRules = paragraph.eastAsianLineBreakRules))
 
     internal data class IntrinsicWidths(val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
 
@@ -1157,7 +1158,8 @@ internal object PageLayouter {
             simpleInteriorTabWidths(paragraph, tabIndex, measurer)?.let { return it }
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
-        val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping)
+        val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping,
+            eastAsianRules = paragraph.eastAsianLineBreakRules)
         var widestDottedFiller = 0f
         val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { !it.isBreakSpace() } } }.maxOfOrNull { group ->
             val full = group.sumOf { it.metrics.width.toDouble() }.toFloat()
@@ -1390,7 +1392,7 @@ internal object PageLayouter {
     }
 
     private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean,
-                      defaultTabHyphenation: Boolean = false): List<List<Fragment>> {
+                      defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1399,7 +1401,7 @@ internal object PageLayouter {
         val horizontalEastAsian = eastAsianWrap && !bidi && shaped.none {
             it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
         }
-        val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped) else null
+        val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped, eastAsianRules) else null
         val terminalBorderSpaces by lazy(LazyThreadSafetyMode.NONE) { terminalBorderedSpaces(shaped) }
         for ((runIndex, run) in shaped.withIndex()) {
             if (run is PdfPageField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields require page-band resolution")

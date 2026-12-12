@@ -585,7 +585,8 @@ internal class NativeDocxReader(
 
         fun resolveRun(property: XmlElement?, initial: Face, characterBase: Face? = null,
             ordinaryLatinOnly: Boolean = false, allowVisibleBorder: Boolean = false): Face {
-            val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew, allowVisibleBorder)
+            val face = runProperties(property, initial, themeFonts, themeColors, characterBase, ordinaryLatinOnly, hasHebrew,
+                allowVisibleBorder, formatting.eastAsianLineBreaks?.language)
             val noProof = proofingOverrides?.get(property) ?: return face
             return face.copy(noProof = noProof)
         }
@@ -880,7 +881,8 @@ internal class NativeDocxReader(
                 // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
                 val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
-                val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline)
+                val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
+                    formatting.eastAsianLineBreaks != null)
                 if (legacyTableHierarchy && tableJustification && property === normalStyle?.one("pPr") &&
                     property.one("jc")?.value("val") == "left") resolved.copy(alignment = result.alignment) else resolved
             }
@@ -1339,6 +1341,22 @@ internal class NativeDocxReader(
                         }
                         if (text.isEmpty()) return@mapNotNull null
                         check('\u00AD' !in text, "Use a Word soft-hyphen control for discretionary hyphenation")
+                        if (geometry.kinsoku != false) formatting.eastAsianLineBreaks?.let { settings ->
+                            val wordEastAsianText = text.codePoints().anyMatch { point ->
+                                val script = Character.UnicodeScript.of(point)
+                                script in horizontalEastAsianScripts || script == Character.UnicodeScript.HANGUL
+                            }
+                            if (wordEastAsianText || face.languageTag.equals(settings.language, ignoreCase = true)) {
+                                val directFonts = properties?.one("rFonts")
+                                val directLanguage = properties?.one("lang")?.value("eastAsia")
+                                if (directFonts?.value("eastAsia") != face.family ||
+                                    !directLanguage.equals(settings.language, ignoreCase = true)) {
+                                    source.current = settings.source
+                                    throw source.failure("Custom East Asian line breaks require a directly marked East Asian language and font",
+                                        "word/settings.xml")
+                                }
+                            }
+                        }
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
                         val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew && directHebrewText &&
@@ -1879,6 +1897,23 @@ internal class NativeDocxReader(
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
                     run.text.codePoints().anyMatch { Character.UnicodeScript.of(it) in horizontalEastAsianScripts }
                 }
+            val eastAsianLineBreaks = formatting.eastAsianLineBreaks?.takeIf { geometry.kinsoku != false }?.let { settings ->
+                val runs = content.filterIsInstance<PdfTextRun>()
+                val hasRelevantText = runs.any { run ->
+                    run.style.languageTag.equals(settings.language, ignoreCase = true) ||
+                        run.text.codePoints().anyMatch { point -> Character.UnicodeScript.of(point) in horizontalEastAsianScripts }
+                }
+                if (!hasRelevantText) null else {
+                    if (!eastAsian || runs.any { run ->
+                            !run.style.languageTag.equals(settings.language, ignoreCase = true) ||
+                                run.text.any(Char::isWhitespace)
+                        }) {
+                        source.current = settings.source
+                        throw source.failure("Custom East Asian line breaks require uniformly tagged horizontal text", "word/settings.xml")
+                    }
+                    settings.rules
+                }
+            }
             val usesTabs = content.any { it is PdfTab }
             // Word preserves the hanging indent as a reachable left stop after a leading inline picture.
             val rawStops = if (clippedBodyPictureWithText && usesTabs && geometry.first < 0f && geometry.left > 0f &&
@@ -1999,6 +2034,7 @@ internal class NativeDocxReader(
                 .withOverwideLeadingSpaceWrapping(modernTableAlignment && bodyCell && !fields && !complexText &&
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
+                .withEastAsianLineBreakRules(eastAsianLineBreaks)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly)
         }
 
@@ -6376,7 +6412,7 @@ internal class NativeDocxReader(
 
     private fun runProperties(property: XmlElement?, initial: Face, themeFonts: Map<String, String>,
         themeColors: WordThemeColors, characterBase: Face?, ordinaryLatinOnly: Boolean, hasHebrew: Boolean,
-        allowVisibleBorder: Boolean): Face {
+        allowVisibleBorder: Boolean, customEastAsianLanguage: String?): Face {
         if (property == null) return initial
         val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         children(property, setOf("rStyle", "rFonts", "sz", "b", "i", "color", "lang", "szCs", "bCs", "iCs", "rtl", "u", "vertAlign", "position", "vanish", "webHidden", "strike", "kern", "spacing", "dstrike", "w", "highlight", "shd", "caps", "smallCaps", "bdr"), setOf(word14 to "ligatures", WordTextOutline.NS to "textOutline"))
@@ -6478,7 +6514,11 @@ internal class NativeDocxReader(
             }
         }
         property.one("lang")?.let {
-            attributes(it, if (hasHebrew) setOf("val", "bidi", "eastAsia") else setOf("val"))
+            attributes(it, when {
+                hasHebrew -> setOf("val", "bidi", "eastAsia")
+                customEastAsianLanguage != null -> setOf("val", "eastAsia")
+                else -> setOf("val")
+            })
             check(it.elements().isEmpty() && it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid run language")
             it.value("bidi")?.let { language ->
                 check(language.equals("he", ignoreCase = true) || language.equals("he-IL", ignoreCase = true),
@@ -6486,7 +6526,8 @@ internal class NativeDocxReader(
                 result = result.copy(hebrewLanguageTag = if (language.length == 2) "he" else "he-IL")
             }
             it.value("eastAsia")?.let { language ->
-                check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true),
+                check(language.isNotBlank() && language.equals(it.value("val"), ignoreCase = true) &&
+                    (hasHebrew || language.equals(customEastAsianLanguage, ignoreCase = true)),
                     "Separate East Asian run language metadata is outside this proof")
             }
             it.value("val")?.let { language ->
@@ -6567,9 +6608,10 @@ internal class NativeDocxReader(
         val alignment: PdfAlignment = PdfAlignment.LEFT, val left: Float = 0f, val right: Float = 0f, val first: Float = 0f,
         val keepWithNext: Boolean = false, val keepLines: Boolean = false, val widowControl: Boolean = true, val pageBreakBefore: Boolean = false, val outline: Int? = null, val listTab: Float? = null, val tabStops: List<PdfTabStop> = emptyList(), val automatic: PdfAutomaticLineSpacing? = PdfAutomaticLineSpacing(), val contextual: Boolean = false, val direction: PdfTextDirection? = null, val borders: PdfParagraphBorders? = null,
         val beforeLines: Float? = null, val afterLines: Float? = null, val textAlignment: XmlElement? = null,
-        val snapToGrid: Boolean = true)
+        val snapToGrid: Boolean = true, val kinsoku: Boolean? = null)
 
-    private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors, allowsBodyOutline: Boolean): Geometry {
+    private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors,
+        allowsBodyOutline: Boolean, hasCustomEastAsianLineBreaks: Boolean): Geometry {
         NativeCellPagination.validateProperties(property) { node, message ->
             source.current = node
             activePart = provenance[node] ?: activePart
@@ -6591,7 +6633,9 @@ internal class NativeDocxReader(
         property.one("kinsoku")?.let { node ->
             children(node, emptySet())
             check(node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid paragraph line-breaking preference")
-            check(!flag(node), "Active East Asian prohibited line breaks are not qualified")
+            val enabled = flag(node)
+            check(!enabled || hasCustomEastAsianLineBreaks, "Active East Asian prohibited line breaks are not qualified")
+            result = result.copy(kinsoku = enabled)
         }
         property.one("snapToGrid")?.let { result = result.copy(snapToGrid = flag(it)) }
         property.one("bidi")?.let { check(it.elements().isEmpty(), "Invalid paragraph direction"); result = result.copy(direction = if (flag(it)) PdfTextDirection.RIGHT_TO_LEFT else PdfTextDirection.LEFT_TO_RIGHT) }

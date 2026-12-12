@@ -1,5 +1,6 @@
 package dev.nuaforma.pdf.internal
 
+import dev.nuaforma.pdf.PdfEastAsianLineBreakRules
 import dev.nuaforma.pdf.PdfInline
 import dev.nuaforma.pdf.PdfTextRun
 import java.util.BitSet
@@ -11,7 +12,7 @@ internal object EastAsianLineBreaks {
 
     fun isUnshapedScript(script: Character.UnicodeScript): Boolean = script in unshapedScripts
 
-    fun offsets(runs: List<PdfInline>): BitSet {
+    fun offsets(runs: List<PdfInline>, rules: PdfEastAsianLineBreakRules?): BitSet {
         val breaks = BitSet()
         var sourceOffset = 0
         val sequence = StringBuilder()
@@ -19,23 +20,24 @@ internal object EastAsianLineBreaks {
             PageLayouter.checkCancellation()
             if (run is PdfTextRun) sequence.append(run.text)
             else {
-                add(sequence, sourceOffset, breaks)
+                add(sequence, sourceOffset, breaks, rules)
                 sourceOffset += sequence.length + 1
                 sequence.setLength(0)
             }
         }
-        add(sequence, sourceOffset, breaks)
+        add(sequence, sourceOffset, breaks, rules)
         return breaks
     }
 
-    private fun add(sequence: CharSequence, offset: Int, result: BitSet) {
+    private fun add(sequence: CharSequence, offset: Int, result: BitSet, rules: PdfEastAsianLineBreakRules?) {
         if (sequence.isEmpty() || sequence.codePoints().noneMatch { isUnshapedScript(Character.UnicodeScript.of(it)) }) return
         var left = Character.codePointAt(sequence, 0)
         var boundary = Character.charCount(left)
         while (boundary < sequence.length) {
             if (boundary % 1024 < 2) PageLayouter.checkCancellation()
             val right = Character.codePointAt(sequence, boundary)
-            if (eastAsian(left) || eastAsian(right)) result.set(offset + boundary)
+            if ((eastAsian(left) || eastAsian(right)) && rules?.permitsBoundary(left, right) != false)
+                result.set(offset + boundary)
             left = right
             boundary += Character.charCount(right)
         }
