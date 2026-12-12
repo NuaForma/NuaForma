@@ -115,6 +115,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Japanese and Traditional Chinese retain their language and parenthesis line breaks`() {
+        for (locale in listOf("ja-JP", "zh-TW")) {
+            val properties = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/>
+                <w:lang w:val="en-US" w:eastAsia="$locale"/></w:rPr>""".trimIndent()
+            val text = "Ref01東京都（資料）End01"
+            val paragraph = read("Arial", "left", text, runProperties = properties)
+            val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+            assertEquals(listOf("en-US", locale, "en-US"), runs.map { it.style.languageTag })
+            assertEquals("（", paragraph.eastAsianLineBreakRules?.cannotEndLine)
+            assertEquals("）", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+            assertEquals(paragraph.eastAsianLineBreakRules, read("Arial", "left", text, runProperties = properties,
+                paragraphProperties = "<w:kinsoku/>").eastAsianLineBreakRules)
+            assertNull(read("Arial", "left", text, runProperties = properties,
+                paragraphProperties = """<w:kinsoku w:val="false"/>""").eastAsianLineBreakRules)
+        }
+    }
+
+    @Test
     fun `explicit East Asian hint keeps unambiguous ASCII and East Asian font slots`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val hinted = fonts.replace("/></w:rPr>", """ w:hint="eastAsia"/></w:rPr>""")
