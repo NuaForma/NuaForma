@@ -78,6 +78,24 @@ class NativeFixedPercentTableTest {
     }
 
     @Test
+    fun `legacy automatic percentage grids retain complete mixed horizontal rules`() {
+        val table = read("5000", compatibility = "14", narrowPage = true,
+            percentCells = true, mixedBorders = true, automatic = true)
+        assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+        assertEquals(-4f, table.leftIndent, .01f)
+        assertEquals(228f, table.columnWidths.sum(), .01f)
+        assertEquals(4f, table.rightOverflow, .01f)
+        assertEquals(1, table.repeatedHeaderRows)
+        assertEquals(2, table.rows.first().cells.single().columnSpan)
+        assertEquals(3f, table.rows.first().cells.single().borders?.top?.border?.width)
+        assertEquals(1f, table.rows[1].cells.first().borders?.top?.border?.width)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("5000", compatibility = "14", narrowPage = true,
+                percentCells = true, mixedBorders = true, automatic = true, cellWidth = 2100)
+        }
+    }
+
+    @Test
     fun `a wide legacy fixed grid can corroborate an overwide percentage`() {
         val table = read("5030", compatibility = "14", narrowPage = true,
             percentCells = true, mixedBorders = true, indent = 0, cellEdgePadding = 126, wideGrid = true)

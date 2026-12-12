@@ -4363,6 +4363,7 @@ internal class NativeDocxReader(
                 var savedFullWidthBorderGrid = false
                 var legacySavedMergedBorderGrid = false
                 var floatingCompleteColorGrid = false
+                var legacyPercentageOverhang: Pair<Float, Float>? = null
                 if (customBorders) {
                     val cellEdges = rows.flatMap { it.cells }.flatMap { cell ->
                         val edges = cell.borders!!
@@ -4455,8 +4456,17 @@ internal class NativeDocxReader(
                         modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
                     val legacyMixedHorizontalRules = passiveLegacyInnerRules &&
                         cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f }
-                    val fixedPercentageCellRules = legacyFixedPercentageGrid && border == null &&
-                        !hasVerticalMerges && headerCount <= 1 && styles.map { it.color }.distinct().size == 1 &&
+                    val legacyAutomaticPercentageGrid = automaticLayout && !naturalWidths && wordCompatibilityMode == "14" &&
+                        depth == 0 && !fields && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                        preferredTableWidth?.percent == 100f && !hasRaisedCellBorders &&
+                        regions.indentation()?.let { it.value("type") == "dxa" && it.value("w") == "0" } != false &&
+                        rows.any { row -> row.cells.any { it.columnSpan == widths.size } } &&
+                        rows.all { row -> row.exactHeight == null && row.cells.all { cell ->
+                            (cell.columnSpan == 1 || cell.columnSpan == widths.size) && cell.blocks.all { it is PdfParagraph }
+                        } } && WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
+                    val percentageCellRules = (legacyFixedPercentageGrid || legacyAutomaticPercentageGrid) &&
+                        border == null && !hasVerticalMerges && headerCount <= 1 &&
+                        styles.map { it.color }.distinct().size == 1 &&
                         rows.all { row -> row.cells.all { cell ->
                             cell.borders?.let { edges ->
                                 edges.left == edges.right &&
@@ -4465,6 +4475,16 @@ internal class NativeDocxReader(
                                     }
                             } == true
                         } }
+                    if (percentageCellRules && legacyAutomaticPercentageGrid) {
+                        val first = rows.first()
+                        val left = (first.cells.first().margins ?: padding).left
+                        val right = (first.cells.last().margins ?: padding).right
+                        check(left <= page.margins.left && right <= page.margins.right &&
+                            rows.all { row -> (row.cells.first().margins ?: padding).left == left &&
+                                (row.cells.last().margins ?: padding).right == right },
+                            "Legacy automatic percentage outlines require consistent outer cell margins")
+                        legacyPercentageOverhang = left to right
+                    }
                     val legacyFineCellGrid = depth == 0 && !fields && !modernTableAlignment && layout == "fixed" &&
                         position == null && !regions.active && !rowExceptionBorders && headerFlags.none { it } &&
                         alignment == PdfTableAlignment.LEFT && border?.width == .5f && tableBorders.keys == borderNames.toSet() &&
@@ -4478,7 +4498,7 @@ internal class NativeDocxReader(
                         floatingColorEdges || floatingCompleteColorGrid ||
                         mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                         legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
-                        fixedPercentageCellRules || legacyFineCellGrid ||
+                        percentageCellRules || legacyFineCellGrid ||
                         fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
                         completeBodyCellOutlines && !sparseBorders && border == null ||
                         automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
@@ -4763,17 +4783,26 @@ internal class NativeDocxReader(
                     centeredOverhang > 0f && !pageAnchored && savedCenterExpansion > 0f &&
                     centeredHalfOverhang + savedCenterExpansion <= minOf(page.margins.left + physicalIndent - centeredEdge,
                         page.margins.right - physicalIndent - centeredEdge)
-                return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
+                // Word counts the outer cell padding outside the text-area percentage.
+                val renderedWidths = legacyPercentageOverhang?.let { (left, right) ->
+                    val target = contentWidth + left + right
+                    val scale = target / widths.sum()
+                    widths.map { it * scale }
+                } ?: widths
+                val renderedIndent = legacyPercentageOverhang?.let { -it.first } ?: positionedIndent
+                val renderedWidth = if (legacyPercentageOverhang == null) finalTableWidth else PdfPreferredWidth.points(renderedWidths.sum())
+                return PdfTable(renderedWidths, layoutRows, padding, defaultBorder, count, renderedIndent,
                     when {
                         naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                         automaticLayout && overwidePercent == null && !singleBandRule && !savedAnchoredWidth &&
                             !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline &&
-                            !legacySavedMergedBorderGrid && !legacyStyledPercentageGrid ->
+                            !legacySavedMergedBorderGrid && !legacyStyledPercentageGrid && legacyPercentageOverhang == null ->
                             PdfTableWidthPolicy.AUTO_FIT
                         else -> PdfTableWidthPolicy.FIXED
                     },
-                    preferredWidth = finalTableWidth)
-                        .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow, centeredBandOverflow))
+                    preferredWidth = renderedWidth)
+                        .withRightOverflow(maxOf(legacyOverflow, fixedOverflow, savedGridOverflow, pageBandOverflow, centeredBandOverflow,
+                            legacyPercentageOverhang?.second ?: 0f))
                         .withAlignment(alignment)
                         // Until the anchor starts, Word can retain body content above the wide centered table.
                         .let { result ->
