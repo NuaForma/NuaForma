@@ -81,6 +81,35 @@ class NativeDocxLinesTest {
         }
     }
 
+    @Test
+    fun `nested VML line groups match a flattened group including stroke order`() {
+        fun line(from: String, to: String, color: String, width: String = "1pt") =
+            """<v:line style="position:absolute" from="$from" to="$to" strokecolor="$color" strokeweight="$width"/>"""
+        val outer = """<v:group coordsize="600,500" coordorigin="100,200"
+            style="position:absolute;margin-left:100pt;margin-top:100pt;width:180pt;height:150pt;z-index:-1;
+            mso-position-horizontal-relative:page;mso-position-vertical-relative:page">"""
+        val sibling = line("130,260", "670,560", "#496A35")
+        val inner = """<v:group coordsize="300,200" coordorigin="50,10"
+            style="position:absolute;left:200;top:270;width:300;height:200">"""
+        val deepest = """<v:group coordsize="200,200" style="position:absolute;left:100;top:60;width:100;height:100">"""
+        val nested = outer + sibling + inner + line("50,10", "350,210", "#1654B7", "1.5pt") +
+            deepest + line("0,200", "200,0", "#B34521", "2pt") + "</v:group></v:group></v:group>"
+        val flat = outer + sibling + line("200,270", "500,470", "#1654B7", "1.5pt") +
+            line("250,420", "350,320", "#B34521", "2pt") + "</v:group>"
+        assertEquals(reader.drawing(xml(flat), page), reader.drawing(xml(nested), page))
+
+        for (invalid in listOf(
+            nested.replace("left:200;", "left:99;"),
+            nested.replace("left:100;top:60", "left:300;top:60"),
+            nested.replace("left:100;top:60", "left:100;top:60;z-index:2"),
+            nested.replace("200,0", "201,0"),
+            nested.replace(deepest, deepest + deepest + deepest).replace("</v:group></v:group></v:group>",
+                "</v:group></v:group></v:group></v:group></v:group>"),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { reader.drawing(xml(invalid), page) }
+        }
+    }
+
     @Test fun `border cascade replaces individual edges and nil clears inherited decoration`() {
         fun borders(content: String) = ConversionXml(GenerationContext()).read("""<w:pBdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">$content</w:pBdr>""".toByteArray())
         val top = reader.borders(borders("<w:top w:val=\"single\"/>"), null, noTheme)

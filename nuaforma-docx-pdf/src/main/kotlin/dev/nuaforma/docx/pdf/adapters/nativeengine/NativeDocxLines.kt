@@ -76,11 +76,6 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     }
 
     private fun vmlGroup(group: XmlElement, page: PdfPage): List<PdfLineDrawing> {
-        val lines = group.elements()
-        requireThat(lines.isNotEmpty() && lines.all { it.name.namespaceURI == v && it.name.localPart == "line" } &&
-            group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() },
-            "VML line groups require line members only")
-        requireThat(lines.size <= 32, "Paragraph line budget exceeded")
         attrs(group, setOf("id", "style", "coordsize", "coordorigin"))
         val css = vmlStyle(group)
         requireThat(css.keys.all { it in vmlPlacement || it in setOf("width", "height") } && css["position"] == "absolute" &&
@@ -93,23 +88,57 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         requireThat(width > 0 && height > 0 && left >= 0 && top >= 0 && left + width <= page.width && top + height <= page.height,
             "VML line group exceeds the physical page")
         val z = css["z-index"]?.let { it.toLongOrNull() ?: reject("Invalid VML line group stacking order") } ?: 0
+        val result = mutableListOf<PdfLineDrawing>()
+        appendGroupLines(group, lineGroupGeometry(group, left, top, width, height), z < 0, 1, result)
+        return result
+    }
+
+    private data class LineGroupGeometry(val left: Float, val top: Float, val width: Float, val height: Float,
+                                         val originX: Int, val originY: Int, val unitsWide: Int, val unitsHigh: Int) {
+        fun contains(x: Int, y: Int): Boolean = x in originX..originX + unitsWide && y in originY..originY + unitsHigh
+        fun x(point: Int): Float = left + (point - originX) * width / unitsWide
+        fun y(point: Int): Float = top + (point - originY) * height / unitsHigh
+    }
+
+    private fun lineGroupGeometry(group: XmlElement, left: Float, top: Float, width: Float, height: Float): LineGroupGeometry {
         val (unitsWide, unitsHigh) = groupPoint(group.attribute("", "coordsize"))
         requireThat(unitsWide > 0 && unitsHigh > 0, "Invalid VML line group coordinate size")
         val (originX, originY) = groupPoint(group.attribute("", "coordorigin") ?: "0,0")
-        return lines.map { child ->
+        return LineGroupGeometry(left, top, width, height, originX, originY, unitsWide, unitsHigh)
+    }
+
+    private fun appendGroupLines(group: XmlElement, geometry: LineGroupGeometry, behindText: Boolean, depth: Int,
+                                 output: MutableList<PdfLineDrawing>) {
+        focus(group)
+        requireThat(depth <= 4, "VML line group nesting exceeds its limit")
+        val members = group.elements()
+        requireThat(members.isNotEmpty() && members.all { it.name.namespaceURI == v && it.name.localPart in setOf("line", "group") } &&
+            group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() }, "VML line groups require line members only")
+        requireThat(members.size <= 32, "Paragraph line budget exceeded")
+        for (child in members) {
             focus(child)
-            attrs(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
-            requireThat(vmlStyle(child) == mapOf("position" to "absolute"), "Unsupported grouped VML line transform")
-
-            fun point(name: String): Pair<Float, Float> {
-                val (x, y) = groupPoint(child.attribute("", name))
-                requireThat(x in originX..originX + unitsWide && y in originY..originY + unitsHigh, "VML line leaves its coordinate group")
-                return (left + (x - originX) * width / unitsWide) to (top + (y - originY) * height / unitsHigh)
+            if (child.name.localPart == "group") {
+                attrs(child, setOf("id", "style", "coordsize", "coordorigin"))
+                val css = vmlStyle(child)
+                requireThat(css.keys == setOf("position", "left", "top", "width", "height") && css["position"] == "absolute",
+                    "Unsupported nested VML line group transform")
+                val (left, top) = groupPoint("${css["left"]},${css["top"]}")
+                val (width, height) = groupPoint("${css["width"]},${css["height"]}")
+                requireThat(width > 0 && height > 0 && geometry.contains(left, top) &&
+                    geometry.contains(left + width, top + height), "Nested VML line group leaves its parent coordinates")
+                val nested = lineGroupGeometry(child, geometry.x(left), geometry.y(top),
+                    width * geometry.width / geometry.unitsWide, height * geometry.height / geometry.unitsHigh)
+                appendGroupLines(child, nested, behindText, depth + 1, output)
+            } else {
+                requireThat(output.size < 32, "Paragraph line budget exceeded")
+                attrs(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
+                requireThat(vmlStyle(child) == mapOf("position" to "absolute"), "Unsupported grouped VML line transform")
+                val (x0, y0) = groupPoint(child.attribute("", "from"))
+                val (x1, y1) = groupPoint(child.attribute("", "to"))
+                requireThat(geometry.contains(x0, y0) && geometry.contains(x1, y1), "VML line leaves its coordinate group")
+                output += PdfLineDrawing(geometry.x(x0), geometry.y(y0), geometry.x(x1), geometry.y(y1), vmlStroke(child),
+                    pageX = true, pageY = true, behindText = behindText)
             }
-
-            val from = point("from")
-            val to = point("to")
-            PdfLineDrawing(from.first, from.second, to.first, to.second, vmlStroke(child), pageX = true, pageY = true, behindText = z < 0)
         }
     }
 
