@@ -440,7 +440,8 @@ class PdfTable private constructor(
     private data class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
         val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
         val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null,
-        val sideAnchorClearance: Float? = null, val reflowEarlierText: Boolean = false)
+        val sideAnchorClearance: Float? = null, val reflowEarlierText: Boolean = false,
+        val savedCenteredGrid: List<Float> = emptyList())
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -520,6 +521,27 @@ class PdfTable private constructor(
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(sideAnchorClearance = points))
     }
+
+    /** Retain the saved grid of a centered floating table if its preferred columns cannot fit the text. */
+    fun withSavedCenteredGrid(widths: List<Float>): PdfTable {
+        require(fullWidthAnchorWrap && textRelativeTopOffset != null && !reflowEarlierText &&
+            widths.size == columnWidths.size && widths.all { it.isFinite() && it > 0f } &&
+            widths.sum() in columnWidths.sum()..14_400f) { "Invalid saved centered table grid" }
+        return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
+            semantics, preferredWidth, overflow.copy(savedCenteredGrid = widths.toList()))
+    }
+
+    internal val savedCenteredGrid: List<Float> get() =
+        overflow.savedCenteredGrid.takeIf { fullWidthAnchorWrap && textRelativeTopOffset != null && !reflowEarlierText }.orEmpty()
+
+    internal fun useSavedCenteredGrid(): PdfTable {
+        val extra = (savedCenteredGrid.sum() - columnWidths.sum()) / 2f
+        return PdfTable(savedCenteredGrid, rows, cellMargins, border, repeatedHeaderRows, leftIndent - extra, widthPolicy,
+            semantics, preferredWidth, overflow.copy(right = rightOverflow + extra, savedCenteredGrid = emptyList()))
+    }
+
+    internal fun withStructure(rows: List<PdfTableRow>, semantics: PdfBlockSemantics?): PdfTable =
+        PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth, overflow)
 
     val columnWidths: List<Float> = Collections.unmodifiableList(ArrayList(columnWidths))
     val rows: List<PdfTableRow> = Collections.unmodifiableList(ArrayList(rows))

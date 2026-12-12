@@ -4736,6 +4736,11 @@ internal class NativeDocxReader(
                 val sideClearance = position?.value("leftFromText")?.toIntOrNull()?.div(20f)?.takeIf { clearance ->
                     floatingMarginOffset != null && positionedIndent > clearance && positionedIndent + savedWidth + clearance >= contentWidth
                 }
+                val savedCenterExpansion = (savedWidths.sum() - savedWidth) / 2f
+                val savedCenteredGrid = automaticLayout && centeredFloatingGrid != null && floatingCompleteColorGrid &&
+                    centeredOverhang > 0f && !pageAnchored && savedCenterExpansion > 0f &&
+                    centeredHalfOverhang + savedCenterExpansion <= minOf(page.margins.left + physicalIndent - centeredEdge,
+                        page.margins.right - physicalIndent - centeredEdge)
                 return PdfTable(widths, layoutRows, padding, defaultBorder, count, positionedIndent,
                     when {
                         naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
@@ -4759,6 +4764,7 @@ internal class NativeDocxReader(
                                     savedWidth >= contentWidth - 1f)
                                 .withSideAnchorClearance(sideClearance)
                         }
+                        .let { result -> if (savedCenteredGrid) result.withSavedCenteredGrid(savedWidths) else result }
             }
 
             return finishTable()

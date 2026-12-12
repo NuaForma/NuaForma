@@ -52,21 +52,15 @@ internal object DocumentTransforms {
                 is PdfTable -> {
                     if (block.anchoredTopOffset != null && (scope != Scope.BODY || document.flow == null))
                         unsupported("Floating tables require the main body flow")
-                    listOf(PdfTable(block.columnWidths, block.rows.mapIndexed { rowIndex, row ->
-                    PdfTableRow(row.cells.mapIndexed { cellIndex, cell ->
-                        cell.withBlocks(blocks(cell.blocks, semanticChildId(key, "r$rowIndex-c$cellIndex"), Scope.CELL))
-                    }, row.allowSplit, row.splitOversized, row.minimumHeight)
-                        .withOmittedColumns(row.omittedLeadingColumns, row.omittedTrailingColumns)
-                        .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
-                        .withExactHeight(row.exactHeight)
-                }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .let { table -> when {
-                        block.pageRelativeTopOffset != null -> table.withPageRelativeTopOffset(block.pageRelativeTopOffset)
-                        block.fullWidthAnchorWrap ->
-                            table.withFullWidthAnchorWrap(requireNotNull(block.textRelativeTopOffset), block.reflowEarlierText)
-                        else -> table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace)
-                    } }
-                    .withSideAnchorClearance(block.sideAnchorClearance))
+                    val rows = block.rows.mapIndexed { rowIndex, row ->
+                        PdfTableRow(row.cells.mapIndexed { cellIndex, cell ->
+                            cell.withBlocks(blocks(cell.blocks, semanticChildId(key, "r$rowIndex-c$cellIndex"), Scope.CELL))
+                        }, row.allowSplit, row.splitOversized, row.minimumHeight)
+                            .withOmittedColumns(row.omittedLeadingColumns, row.omittedTrailingColumns)
+                            .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
+                            .withExactHeight(row.exactHeight)
+                    }
+                    listOf(block.withStructure(rows, metadata(block, key, PdfSemanticRole.TABLE)))
                 }
             }
         }

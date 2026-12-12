@@ -736,6 +736,41 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a centered automatic table retains saved columns when a word cannot fit its preferred column`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = -1600))
+        val base = entries.getValue(part).decodeToString()
+        val grid = Regex("""<w:gridCol w:w="(\d+)"/>""").findAll(base).map { it.groupValues[1].toInt() }.toList()
+        val preferred = listOf(1200, grid.sum() - 1200)
+        val saved = listOf(2000, grid.sum() - 1850)
+        val borders = """<w:tcBorders><w:top w:val="single" w:sz="4" w:color="1D4F2B"/>
+            <w:bottom w:val="nil"/><w:left w:val="single" w:sz="4" w:color="A6A6A5"/></w:tcBorders>"""
+        val columns = Regex("""<w:gridCol w:w="\d+"/>""")
+        val cells = Regex("""<w:tcW w:type="dxa" w:w="\d+"/>""")
+        fun source(layout: String, word: String): ByteArray {
+            var column = 0
+            var cell = 0
+            val xml = base.replace("w:tblpY=\"1\"", """w:horzAnchor="margin" w:tblpXSpec="center" w:tblpY="732"""")
+                .replace("""w:tblLayout w:type="fixed"""", """w:tblLayout w:type="$layout"""")
+                .replace(columns) { """<w:gridCol w:w="${saved[column++]}"/>""" }
+                .replace(cells) { """<w:tcW w:type="dxa" w:w="${preferred[cell++]}"/>$borders""" }
+                .replace("FIRST_CELL", "ORIGIN")
+                .replaceFirst("</w:tc>", paragraph(word) + "</w:tc>")
+            return PdfFixture.zip(entries + (part to xml.toByteArray()))
+        }
+        fun secondColumnOffset(input: ByteArray): Float =
+            Loader.loadPDF(support.generate(input, "standard")).use { pdf ->
+                val positions = support.positions(pdf, Regex("ORIGIN|SECOND_CELL"))
+                positions.getValue("SECOND_CELL").x - positions.getValue("ORIGIN").x
+            }
+
+        assertEquals(60f, secondColumnOffset(source("autofit", "SHORT")), .1f)
+        assertEquals(100f, secondColumnOffset(source("autofit", "WWWWWWWW")), .1f)
+        assertEquals(60f, secondColumnOffset(source("autofit", "W".repeat(40))), .1f)
+    }
+
+    @Test
     fun `centered anchored tables can occupy both margins while staying within the physical page`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

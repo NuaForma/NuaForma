@@ -5,11 +5,34 @@ import dev.nuaforma.pdf.*
 internal object TableWidthResolver {
 
     fun resolve(table: PdfTable, measurer: TextMeasurer, availableWidth: Float): PdfTable {
+        if (table.savedCenteredGrid.isNotEmpty()) return savedCenteredWidth(table, measurer)
         if (table.alignment == PdfTableAlignment.LEFT) return widths(table, measurer, availableWidth)
         val measured = widths(positioned(table, 0f), measurer, availableWidth)
         val remainder = availableWidth - measured.columnWidths.sum()
         val origin = if (table.alignment == PdfTableAlignment.CENTER) remainder / 2 else remainder - rightStroke(measured) / 2
         return positioned(measured, origin + table.leftIndent)
+    }
+
+    private fun savedCenteredWidth(table: PdfTable, measurer: TextMeasurer): PdfTable {
+        val alternative = table.savedCenteredGrid
+        var requiresSavedGrid = false
+        for (placement in table.placements()) {
+            PageLayouter.checkCancellation()
+            val cell = placement.cell
+            val margins = cell.margins ?: table.cellMargins
+            val columns = placement.column until placement.column + cell.columnSpan
+            val preferredWidth = columns.sumOf { table.columnWidths[it].toDouble() }.toFloat() - margins.left - margins.right
+            val savedWidth = columns.sumOf { alternative[it].toDouble() }.toFloat() - margins.left - margins.right
+            if (savedWidth <= 0f) return table
+            for (block in cell.printableBlocks) {
+                if (block !is PdfParagraph || block.runs.any { it !is PdfTextRun && it !is PdfLineBreak } ||
+                    block.anchoredImages.isNotEmpty() || block.format.textDirection != null) return table
+                val minimum = PageLayouter.intrinsicWidths(block, measurer).minimum
+                if (minimum > savedWidth + .001f) return table
+                if (minimum > preferredWidth + .001f) requiresSavedGrid = true
+            }
+        }
+        return if (requiresSavedGrid) table.useSavedCenteredGrid() else table
     }
 
     private fun positioned(table: PdfTable, indent: Float): PdfTable {
