@@ -15,6 +15,15 @@ import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfDrawingOrder
+import dev.nuaforma.pdf.PdfFillPath
+import dev.nuaforma.pdf.PdfFillPathSegment
+import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfParagraphFormat
+import dev.nuaforma.pdf.PdfPathPoint
+import dev.nuaforma.pdf.PdfTextBox
+import dev.nuaforma.pdf.PdfTextRun
+import dev.nuaforma.pdf.PdfTextStyle
 import dev.nuaforma.pdf.PdfImageWrap
 import dev.nuaforma.pdf.PdfLineDrawing
 import dev.nuaforma.pdf.PdfLineStroke
@@ -33,6 +42,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         private const val vml = "urn:schemas-microsoft-com:vml"
         private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         private const val word10 = "urn:schemas-microsoft-com:office:word"
+        private const val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         private const val office = "urn:schemas-microsoft-com:office:office"
         private const val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -51,11 +61,19 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                     group.attribute("", "style")?.contains("mso-position-vertical-relative:page") == true
             } == true
 
+        fun matchesBodyRectangles(picture: XmlElement): Boolean {
+            if (picture.name != QName(word, "pict")) return false
+            val group = picture.elements().singleOrNull() ?: return false
+            return group.name == QName(vml, "group") && group.elements().any { it.name == QName(vml, "rect") } &&
+                group.elements().all { it.name in setOf(QName(vml, "rect"), QName(vml, "group"), QName(word10, "wrap")) }
+        }
+
         fun headerOrder(zIndex: Int, child: Int = 0): PdfDrawingOrder =
             PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, (zIndex + 134_217_728L) * 16 + child)
     }
 
     private data class ViewBox(val x: Int, val y: Int, val width: Int, val height: Int)
+    private data class Bounds(val left: Float, val top: Float, val width: Float, val height: Float)
     private data class PaintedPath(val fill: Color, val path: Path2D.Double)
     data class HeaderArt(val images: List<PdfAnchoredImage>, val edge: PdfLineDrawing?)
 
@@ -81,6 +99,135 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             }
         }
         return rasterize(view, width, height, density = 12f, paths, inspect)
+    }
+
+    fun readBodyRectangles(picture: XmlElement, page: PdfPage, owner: String, fontId: String,
+        reject: (XmlElement, String) -> Nothing): List<PdfTextBox> {
+        val group = picture.elements().single()
+        val css = style(group, reject)
+        val positions = setOf("position", "margin-left", "margin-top", "width", "height", "z-index",
+            "mso-position-horizontal-relative", "mso-position-vertical-relative")
+        val vertical = css["mso-position-vertical-relative"]
+        val members = group.elements().filter { it.name != QName(word10, "wrap") }
+        val flatRectangles = members.all { it.name == QName(vml, "rect") }
+        if (!matchesBodyRectangles(picture) || picture.attributes.isNotEmpty() || !blank(picture) || !blank(group) ||
+            !bodyRectangleAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), flatRectangles, root = true) ||
+            css.keys.any { it !in positions } || css["position"] != "absolute" || css["mso-position-horizontal-relative"] != "page" ||
+            vertical !in setOf(null, "text", "page")) reject(group, "Unsupported geometry for a VML body rectangle group")
+        val wrapping = group.elements().singleOrNull { it.name == QName(word10, "wrap") }
+            ?: reject(group, "A VML body rectangle group requires an explicit page anchor")
+        if (!blank(wrapping) || wrapping.elements().isNotEmpty() || wrapping.attribute("", "anchorx") != "page" ||
+            wrapping.attribute("", "type") !in setOf(null, "none") ||
+            wrapping.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("anchorx", "type") })
+            reject(wrapping, "A VML background group must not wrap text")
+        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 }
+            ?: reject(group, "A VML body rectangle group requires background stacking")
+
+        fun position(name: String): Float = css[name]?.takeIf { it == "0" || it.endsWith("pt") }?.removeSuffix("pt")
+            ?.toFloatOrNull()?.takeIf { it in 0f..page.width }
+            ?: reject(group, "Invalid VML rectangle group position")
+        val bounds = Bounds(position("margin-left"), position("margin-top"), position("width"), position("height"))
+        if (bounds.width < 2f || bounds.height !in 2f..120f || bounds.left + bounds.width > page.width ||
+            bounds.top + bounds.height > page.height) reject(group, "VML body rectangle group exceeds its supported bounds")
+        val anchor = if (vertical == "page") PdfBoxAnchor.PAGE else PdfBoxAnchor.PARAGRAPH
+        val placeholder = PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(fontId, 1f))),
+            0f, 0f, PdfParagraphFormat(exactLineHeight = 1.5f))
+        val result = mutableListOf<PdfTextBox>()
+
+        fun add(bounds: Bounds, fill: PdfColor, path: PdfFillPath) {
+            if (result.size >= 16 || bounds.left < 0f || bounds.left + bounds.width > page.width ||
+                bounds.top < 0f || bounds.top + bounds.height > page.height)
+                reject(group, "A VML rectangle leaves its supported drawing area")
+            result += PdfTextBox(bounds.left, bounds.top, bounds.width, bounds.height, listOf(placeholder), anchor,
+                padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withBackgroundPath(path).withAnchorParagraph(owner)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE, result.size.toLong()))
+        }
+
+        fun visit(node: XmlElement, view: ViewBox, parent: Bounds, depth: Int) {
+            context.checkActive()
+            val inner = style(node, reject)
+            val isGroup = node.name == QName(vml, "group")
+            val shapeProperties = if (isGroup) emptySet() else setOf("visibility", "mso-wrap-style", "v-text-anchor")
+            if (!blank(node) || inner.keys.any { it !in setOf("position", "left", "top", "width", "height") && it !in shapeProperties } ||
+                inner["position"] != "absolute" || inner["visibility"] !in setOf(null, "visible") ||
+                inner["mso-wrap-style"] !in setOf(null, "square") || inner["v-text-anchor"] !in setOf(null, "top"))
+                reject(node, "Unsupported positioning within a VML body rectangle group")
+            val x = coordinate(inner["left"] ?: "0", node, reject) - view.x
+            val y = coordinate(inner["top"] ?: "0", node, reject) - view.y
+            val width = coordinate(inner["width"], node, reject)
+            val height = coordinate(inner["height"], node, reject)
+            if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > view.width || y + height > view.height)
+                reject(node, "VML body artwork leaves its coordinate group")
+            val scaleX = parent.width / view.width
+            val scaleY = parent.height / view.height
+            val placed = Bounds(parent.left + x * scaleX, parent.top + y * scaleY, width * scaleX, height * scaleY)
+            if (placed.width < 2f || placed.height < 2f) reject(node, "VML body artwork is smaller than the supported frame")
+            if (isGroup) {
+                if (depth >= 2 || node.elements().size !in 1..8 ||
+                    node.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("id", "style", "coordorigin", "coordsize") })
+                    reject(node, "Unsupported nested VML body rectangle group")
+                val innerView = viewBox(node, reject, implicitOrigin = true)
+                for (member in node.elements()) visit(member, innerView, placed, depth + 1)
+                return
+            }
+            val paint = node.elements().singleOrNull()
+            if (node.name != QName(vml, "rect") || node.elements().size > 1 ||
+                paint != null && (paint.name != QName(vml, "path") || !blank(paint) || paint.elements().isNotEmpty() ||
+                    paint.attributes != mapOf(QName("shadowok") to "f")) ||
+                !bodyRectangleAttributes(node, setOf("id", "style", "fillcolor", "filled", "stroked", "strokecolor", "strokeweight"), flatRectangles)
+            ) reject(node, "Unsupported paint in a VML body rectangle group")
+            fun paintEnabled(name: String): Boolean = when (node.attribute("", name)) {
+                null, "t", "true", "1" -> true
+                "f", "false", "0" -> false
+                else -> reject(node, "Invalid VML rectangle paint switch")
+            }
+            if (paintEnabled("filled")) {
+                val fill = color(node, reject)
+                add(placed, PdfColor(fill.red, fill.green, fill.blue), rectangleOutline(placed.width, placed.height))
+            }
+            if (paintEnabled("stroked")) {
+                val raw = node.attribute("", "strokecolor") ?: "#000000"
+                val ink = raw.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }?.drop(1)?.toInt(16)?.let(::Color)
+                    ?: reject(node, "Unsupported VML rectangle stroke color")
+                val stroke = points(node.attribute("", "strokeweight") ?: ".75pt", node, reject)
+                if (stroke > minOf(4f, placed.width / 2f, placed.height / 2f)) reject(node, "Unsupported VML rectangle stroke width")
+                val outlined = Bounds(placed.left - stroke / 2, placed.top - stroke / 2, placed.width + stroke, placed.height + stroke)
+                add(outlined, PdfColor(ink.red, ink.green, ink.blue), rectangleOutline(outlined.width, outlined.height, stroke))
+            }
+        }
+        if (members.size !in 2..8) reject(group, "Unsupported VML body rectangle group size")
+        val outerView = viewBox(group, reject)
+        for (member in members) visit(member, outerView, bounds, 1)
+        if (result.isEmpty()) reject(group, "A VML body rectangle group has no visible paint")
+        return result
+    }
+
+    private fun bodyRectangleAttributes(node: XmlElement, visible: Set<String>, flatRectangles: Boolean, root: Boolean = false): Boolean =
+        node.attributes.all { (key, value) ->
+            when {
+                key.namespaceURI.isEmpty() -> key.localPart in visible
+                !flatRectangles -> false
+                else -> when (key) {
+                    QName(word14, "anchorId") -> root && value.length == 8 && value.all { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }
+                    QName(office, "allowincell") -> root && value in setOf("f", "false", "0")
+                    QName(office, "spid") -> value.matches(Regex("_x0000_s[0-9]{1,9}"))
+                    // This is alternate drawing data for editing. The explicit flat VML rectangles supply all paint.
+                    QName(office, "gfxdata") -> value.length in 24..262_144 && value.startsWith("UEsDB") &&
+                        value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "+/=" || it.isWhitespace() }
+                    else -> false
+                }
+            }
+        }
+
+    private fun rectangleOutline(width: Float, height: Float, stroke: Float? = null): PdfFillPath {
+        val start = PdfPathPoint(0f, 0f)
+        val contour = mutableListOf(PdfPathPoint(width, 0f), PdfPathPoint(width, height), PdfPathPoint(0f, height))
+        if (stroke != null) {
+            val inside = PdfPathPoint(stroke, stroke)
+            contour += listOf(start, inside, PdfPathPoint(stroke, height - stroke),
+                PdfPathPoint(width - stroke, height - stroke), PdfPathPoint(width - stroke, stroke), inside, start)
+        }
+        return PdfFillPath(start, contour.map { PdfFillPathSegment.LineTo(it) })
     }
 
     fun readHeader(picture: XmlElement, page: PdfPage, inspect: Boolean, png: (String) -> ByteArray?,
@@ -309,13 +456,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             header.int in 1..512 && header.int in 1..512
     }
 
-    private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing): ViewBox {
+    private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing, implicitOrigin: Boolean = false): ViewBox {
         fun pair(name: String): List<Int> {
             val parts = node.attribute("", name)?.split(',', limit = 3)
             if (parts?.size != 2) reject(node, "Invalid VML polygon coordinate view box")
             return parts.map { coordinate(it, node, reject) }
         }
-        val (x, y) = pair("coordorigin")
+        val (x, y) = if (implicitOrigin && node.attribute("", "coordorigin") == null) listOf(0, 0) else pair("coordorigin")
         val (width, height) = pair("coordsize")
         if (minOf(width, height) == 0) reject(node, "Invalid VML polygon coordinate view box")
         return ViewBox(x, y, width, height)

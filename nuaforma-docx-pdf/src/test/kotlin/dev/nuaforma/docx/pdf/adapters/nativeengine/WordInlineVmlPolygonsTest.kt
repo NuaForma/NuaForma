@@ -2,6 +2,8 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfBoxAnchor
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
@@ -57,6 +59,59 @@ class WordInlineVmlPolygonsTest {
         assertThrows(IllegalArgumentException::class.java) { picture(left = 95) }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0c15,15,20,20,100,100xe") }
         assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0l20,30,101,100xe", inspect = true) }
+    }
+
+    @Test
+    fun `background rectangles retain nested placement and outline order for page and text anchors`() {
+        val xml = """
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <v:group coordorigin="10,20" coordsize="100,100"
+                style="position:absolute;margin-left:40pt;margin-top:15pt;width:200pt;height:60pt;
+                z-index:-10;mso-position-horizontal-relative:page">
+                <v:rect style="position:absolute;left:10;top:20;width:50;height:50" fillcolor="#76bac9" stroked="f"/>
+                <v:group coordsize="100,100" style="position:absolute;left:60;top:70;width:50;height:50">
+                  <v:rect style="position:absolute;left:10;top:10;width:80;height:60" filled="f" strokecolor="#287823" strokeweight="1pt"/>
+                </v:group>
+                <w10:wrap anchorx="page"/>
+              </v:group>
+            </w:pict>
+        """.trimIndent()
+        fun read(source: String) = WordInlineVmlPolygons(context).readBodyRectangles(
+            ConversionXml(context).read(source.toByteArray()), PdfPage(600f, 840f, PdfMargins(80f, 55f, 42f, 55f)),
+            "owner", "regular"
+        ) { _, reason -> throw IllegalArgumentException(reason) }
+        for (anchor in listOf(PdfBoxAnchor.PARAGRAPH, PdfBoxAnchor.PAGE)) {
+            val source = if (anchor == PdfBoxAnchor.PAGE) xml.replace("horizontal-relative:page", "horizontal-relative:page;mso-position-vertical-relative:page") else xml
+            val (fill, stroke) = read(source)
+            assertEquals(anchor, fill.anchor)
+            assertEquals(anchor, stroke.anchor)
+            assertEquals("owner", stroke.anchorParagraphId)
+            assertEquals(40f, fill.left, .001f)
+            assertEquals(15f, fill.top, .001f)
+            assertEquals(PdfColor(118, 186, 201), fill.fill)
+            assertEquals(149.5f, stroke.left, .001f)
+            assertEquals(47.5f, stroke.top, .001f)
+            assertEquals(81f, stroke.width, .001f)
+            assertEquals(19f, stroke.height, .001f)
+            assertEquals(PdfColor(40, 120, 35), stroke.fill)
+            assertEquals(PdfDrawingLayer.BACKGROUND, stroke.drawingOrder?.layer)
+            assertEquals(1L, stroke.drawingOrder?.tieBreak)
+        }
+        assertThrows(IllegalArgumentException::class.java) { read(xml.replace("<w10:wrap", "<w10:wrap type=\"square\"")) }
+        assertThrows(IllegalArgumentException::class.java) { read(xml.replace("width:80", "width:95")) }
+
+        val office = """xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""""
+        val editing = """o:gfxdata="UEsDBAAAAAAAAAAAAAAAAAAA" o:spid="_x0000_s1026""""
+        val flat = xml.replace(Regex("<v:group coordsize=\"100,100\".*?</v:group>", RegexOption.DOT_MATCHES_ALL),
+            """<v:rect style="position:absolute;left:65;top:75;width:35;height:25" filled="f" strokecolor="#287823"/>""")
+        val withEditing = flat.replace("<w:pict ", "<w:pict $office ")
+            .replaceFirst("<v:group ", """<v:group $editing o:allowincell="f" w14:anchorId="07F9B012" """)
+        assertEquals(read(flat).map { it.backgroundPath }, read(withEditing).map { it.backgroundPath })
+        assertThrows(IllegalArgumentException::class.java) { read(withEditing.replace("UEsDB", "not-a-zip")) }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(xml.replace("<w:pict ", "<w:pict $office ").replaceFirst("<v:group ", "<v:group $editing "))
+        }
     }
 
     @Test

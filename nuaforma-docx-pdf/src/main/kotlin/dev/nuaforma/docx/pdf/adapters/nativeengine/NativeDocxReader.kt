@@ -5641,7 +5641,8 @@ internal class NativeDocxReader(
                         val eligibleMarginGroup = leadingMarginFrames.takeIf { marginGroupOpen && frames.size == 1 &&
                             images.isEmpty() && paragraph.runs.all { run -> run is PdfTextRun } && paragraph.contents == null &&
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
-                        val placedBoxes = boxes.mapNotNull { drawing ->
+                        val vmlBodyGroup = boxes.singleOrNull()?.takeIf { !fields && WordInlineVmlPolygons.matchesBodyRectangles(it) }
+                        val placedBoxes = boxes.filterNot { it === vmlBodyGroup }.mapNotNull { drawing ->
                             if (!fields && WordBodyRectangleGroup.matches(drawing)) {
                                 source.current = drawing
                                 check(bodyOwner != null && frames.size == 1 && paragraph.format.textDirection == null &&
@@ -5685,7 +5686,18 @@ internal class NativeDocxReader(
                                 laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame, bodyOwner = bodyOwner,
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
                                 isolatedCoverFrame = isolatedCoverFrame, emptyHeaderHost = emptyHeaderHost)
-                        }
+                        } + vmlBodyGroup?.let { drawing ->
+                            source.current = drawing
+                            val owner = paragraph.semantics?.id
+                            val font = paragraph.runs.filterIsInstance<PdfTextRun>().firstOrNull()?.style?.fontId
+                            check(owner != null && font != null && frames.size == 1 && paragraph.spaceBefore == 0f &&
+                                paragraph.lines.isEmpty() && paragraph.runs.all { it is PdfTextRun } && !paragraph.format.pageBreakBefore,
+                                "A VML background group requires one ordinary body anchor")
+                            inlineVmlPolygons.readBodyRectangles(drawing, page, requireNotNull(owner), requireNotNull(font)) { node, message ->
+                                source.current = node
+                                reject(message)
+                            }
+                        }.orEmpty()
                         marginGroupOpen = marginGroupOpen && leadingMarginFrames.size > earlierMarginFrameCount &&
                             unprintedBand(listOf(paragraph), allowOutlineMetadata = true)
                         val savedBandHost = fields && root.name.localPart in setOf("ftr", "hdr") && root.elements().size == 1 &&
