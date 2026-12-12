@@ -1412,8 +1412,8 @@ internal object PageLayouter {
         val before = left?.text?.lastOrNull() ?: return 0f
         val after = right?.text?.firstOrNull() ?: return 0f
         return when {
-            before in '0'..'9' && EastAsianLineBreaks.canJustifyCharacter(after.code) -> spacing.afterNumber
-            after in '0'..'9' && EastAsianLineBreaks.canJustifyCharacter(before.code) -> spacing.beforeNumber
+            before in '0'..'9' && EastAsianLineBreaks.isUnshapedScript(Character.UnicodeScript.of(after.code)) -> spacing.afterNumber
+            after in '0'..'9' && EastAsianLineBreaks.isUnshapedScript(Character.UnicodeScript.of(before.code)) -> spacing.beforeNumber
             else -> 0f
         }
     }

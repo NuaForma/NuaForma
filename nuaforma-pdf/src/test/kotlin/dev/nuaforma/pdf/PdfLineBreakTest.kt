@@ -197,6 +197,18 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `space after a number can wrap an ideograph without adding a gap after a fullwidth colon`() {
+        val source = paragraph(PdfTextRun("東：12京王", style),
+            format = PdfParagraphFormat(rightIndent = 129f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianNumberSpacing(PdfEastAsianNumberSpacing(2.5f, 2f))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values
+
+        assertEquals(62f, PageLayouter.unwrappedTextWidth(source, measure), .01f)
+        assertEquals(listOf("東：12", "京王"), lines.map { line -> line.joinToString("") { it.text } })
+    }
+
+    @Test
     fun `ideographic spaces keep their advance in qualified East Asian text`() {
         val ordinary = paragraph(PdfTextRun("A\u3000B", style))
         val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }

@@ -471,12 +471,18 @@ class NativeEastAsianTextProfileTest {
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
         val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
             <w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
-        val paragraph = read("Times New Roman", "both", "1.1. 中文文字", settings = compatibility, runProperties = fonts,
+        val paragraph = read("Times New Roman", "both", "1.1. 中文：中，文字", settings = compatibility, runProperties = fonts,
             paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""", inCell = true, hideCellMark = true)
         assertTrue(paragraph.eastAsianCharacterWrapping)
-        assertEquals(PdfEastAsianNumberSpacing(0f, 0f), paragraph.eastAsianNumberSpacing)
-        assertEquals("、。", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+        assertEquals(PdfEastAsianNumberSpacing(2.5f, 2f), paragraph.eastAsianNumberSpacing)
+        assertEquals("、。，：", paragraph.eastAsianLineBreakRules?.cannotStartLine)
         assertEquals(listOf("Times-New-Roman", "SimSun"), paragraph.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
+
+        fun left(kinsoku: String) = read("Times New Roman", "left", "中文：中，文字", settings = compatibility,
+            runProperties = fonts, paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>$kinsoku""",
+            inCell = true, hideCellMark = true)
+        assertEquals("、。，：", left("").eastAsianLineBreakRules?.cannotStartLine)
+        assertNull(left("""<w:kinsoku w:val="false"/>""").eastAsianLineBreakRules)
     }
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
