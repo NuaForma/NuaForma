@@ -56,6 +56,22 @@ class NativeDocxLinesTest {
     }
 
     @Test
+    fun `a two-point custom stroke has no fill area and keeps the inactive default text warp`() {
+        val parser = ConversionXml(GenerationContext())
+        val implicit = customHorizontalLine(endpoint = 6800).replace("<a:noFill/>", "")
+            .replace("<a:noAutofit/>", """<a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/>""")
+        val drawing = parser.read(implicit.toByteArray())
+        assertTrue(reader.isLine(drawing))
+        val explicit = reader.drawing(parser.read(customHorizontalLine(endpoint = 6800).toByteArray()), page)
+        assertEquals(explicit, reader.drawing(drawing, page))
+        assertThrows(IllegalArgumentException::class.java) {
+            reader.drawing(parser.read(implicit.replace("textNoShape", "textCircle").toByteArray()), page)
+        }
+        val textShape = implicit.replace("</wps:spPr>", "</wps:spPr><wps:txbx/>")
+        assertFalse(reader.isLine(parser.read(textShape.toByteArray())))
+    }
+
+    @Test
     fun `closed or out of bounds custom paths are not interpreted as lines`() {
         val parser = ConversionXml(GenerationContext())
         assertFalse(reader.isLine(parser.read(customHorizontalLine(endpoint = 9200).toByteArray())))

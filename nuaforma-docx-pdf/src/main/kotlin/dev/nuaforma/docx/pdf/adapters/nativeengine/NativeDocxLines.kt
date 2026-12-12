@@ -23,13 +23,19 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     private data class CustomLine(val geometry: XmlElement, val endFraction: Float)
 
     private fun customLineGeometry(drawing: XmlElement): CustomLine? {
-        val shape = drawing.onlyChild(wp, "anchor")?.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")
+        val anchor = drawing.onlyChild(wp, "anchor") ?: return null
+        val shape = anchor.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")
             ?.onlyChild(wps, "wsp") ?: return null
         val properties = shape.onlyChild(wps, "spPr") ?: return null
         val geometry = properties.onlyChild(a, "custGeom") ?: return null
         val path = geometry.onlyChild(a, "pathLst")?.onlyChild(a, "path") ?: return null
         val commands = path.elements()
-        if (properties.onlyChild(a, "noFill") == null || commands.size != 2 ||
+        val openStroke = properties.onlyChild(a, "ln") != null && shape.onlyChild(wps, "txbx") == null &&
+            shape.onlyChild(wps, "style") == null &&
+            properties.elements().all { it.name.namespaceURI == a && it.name.localPart in setOf("xfrm", "custGeom", "ln") } &&
+            (anchor.onlyChild(wp, "wrapTopAndBottom") != null ||
+                anchor.onlyChild(wp, "positionV")?.attribute("", "relativeFrom") == "page")
+        if ((properties.onlyChild(a, "noFill") == null && !openStroke) || commands.size != 2 ||
             commands[0].name.namespaceURI != a || commands[0].name.localPart != "moveTo" ||
             commands[1].name.namespaceURI != a || commands[1].name.localPart != "lnTo") return null
         val from = commands[0].onlyChild(a, "pt") ?: return null
@@ -286,7 +292,18 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         }.orEmpty()
         val custom = customLineGeometry(node)
         custom?.geometry?.let(::validateCustomLine)
-        val passive = (savedPaint + listOfNotNull(custom?.geometry)).flatMap { it.descendants().toList() }.toSet()
+        val passiveWarp = custom?.let {
+            val body = anchor.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")?.onlyChild(wps, "wsp")?.onlyChild(wps, "bodyPr")
+            body?.onlyChild(a, "prstTxWarp")?.also { warp ->
+                attrs(warp, setOf("prst"))
+                val adjustment = warp.onlyChild(a, "avLst")
+                requireThat(warp.attribute("", "prst") == "textNoShape" && warp.elements().size == 1 && adjustment != null,
+                    "Custom lines cannot apply a text warp")
+                attrs(requireNotNull(adjustment), emptySet())
+                requireThat(adjustment.elements().isEmpty(), "Custom lines cannot apply text-warp adjustments")
+            }
+        }
+        val passive = (savedPaint + listOfNotNull(custom?.geometry, passiveWarp)).flatMap { it.descendants().toList() }.toSet()
         val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "wrapTopAndBottom", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
