@@ -54,6 +54,23 @@ class InlineTextFrameLayoutTest {
     }
 
     @Test
+    fun `opted in wide frames start at the text edge and stay within the physical page`() {
+        val padding = PdfMargins(4f, 5f, 6f, 3f)
+        for (alignment in PdfAlignment.entries) {
+            val host = paragraph(PdfParagraphFormat(alignment = alignment, leftIndent = 70f, rightIndent = 45f))
+                .withInlineFrameMarginOverflow(true)
+            assertEquals(InlineTextFrameLayout.Line(93f, 4f, 34f),
+                InlineTextFrameLayout.measure(frame.withInlineParagraph(host, padding), host, page, metrics))
+        }
+        val edge = paragraph(PdfParagraphFormat(leftIndent = 120f)).withInlineFrameMarginOverflow(true)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            InlineTextFrameLayout.measure(frame.withInlineParagraph(edge, padding), edge, page, metrics)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        assertEquals("Inline text frame exceeds the page width; required=68.0 pt; available=60.0 pt", failure.message)
+    }
+
+    @Test
     fun `inline frame model refuses visible content and floating frame combinations`() {
         val host = paragraph()
         val text = frame.paragraphs.single()

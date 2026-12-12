@@ -66,6 +66,7 @@ internal object NativePdfFailureDiagnostics {
         "Floating table exceeds its anchor page",
         "Inline image exceeds physical left boundary",
         "Inline text frame exceeds the line width",
+        "Inline text frame exceeds the page width",
         "Inline image exceeds physical right boundary",
         "Inline image exceeds physical top boundary",
         "Inline image exceeds physical bottom boundary",

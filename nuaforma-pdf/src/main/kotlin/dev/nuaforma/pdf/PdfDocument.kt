@@ -944,7 +944,8 @@ class PdfParagraph private constructor(
         val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
         val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
         val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null,
-        val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null)
+        val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
+        val inlineFrameMarginOverflow: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -996,6 +997,12 @@ class PdfParagraph private constructor(
 
     fun withOverwideLeadingSpaceWrapping(enabled: Boolean): PdfParagraph =
         if (enabled == wrapOverwideLeadingSpaces) this else withDecoration(decoration.copy(wrapOverwideLeadingSpaces = enabled))
+
+    /** Let a single inline frame use the right margin while its geometry fits on the physical page. */
+    internal val inlineFrameMarginOverflow: Boolean = decoration.inlineFrameMarginOverflow
+
+    fun withInlineFrameMarginOverflow(enabled: Boolean): PdfParagraph =
+        if (enabled == inlineFrameMarginOverflow) this else withDecoration(decoration.copy(inlineFrameMarginOverflow = enabled))
 
     /** Allow horizontal line breaks between full-width East Asian characters. */
     val eastAsianCharacterWrapping: Boolean = decoration.eastAsianCharacterWrapping

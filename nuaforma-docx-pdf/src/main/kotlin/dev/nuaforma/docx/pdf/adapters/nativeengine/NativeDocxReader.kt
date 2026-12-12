@@ -5455,13 +5455,14 @@ internal class NativeDocxReader(
                     "Inline text frames require fixed unrotated body geometry")
                 val inlineFrame = frame(0f, 0f, PdfBoxAnchor.PARAGRAPH)
                 val host = if (inlineHost.borders == PdfParagraphBorders()) inlineHost.copy(borders = null) else inlineHost
+                val frameHost = host.withInlineFrameMarginOverflow(true)
                 if (autoFit == PdfTextBoxAutoFit.HEIGHT) {
                     check(inlineFrame.border == null && inlineFrame.verticalAlignment == PdfVerticalAlignment.TOP,
                         "Inline autofit requires a borderless top-aligned frame")
-                    return inlineFrame.withAutoFit(autoFit).withInlineParagraph(host, exterior)
+                    return inlineFrame.withAutoFit(autoFit).withInlineParagraph(frameHost, exterior)
                 }
                 return inlineFrame.withVisibleTextOverflow(inlineFrame.verticalAlignment == PdfVerticalAlignment.TOP &&
-                    bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(host, exterior)
+                    bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false")).withInlineParagraph(frameHost, exterior)
             }
 
             val (savedLeft, horizontalPageAlignment) = horizontal(width)

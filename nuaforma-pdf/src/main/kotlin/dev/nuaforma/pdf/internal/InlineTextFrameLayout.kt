@@ -28,10 +28,17 @@ internal object InlineTextFrameLayout {
         val advance = maxOf(inlineHeight, natural, paragraph.minimumLineHeight ?: 0f)
         val left = page.margins.left + format.leftIndent + format.firstLineIndent
         val available = page.width - page.margins.right - format.rightIndent - left
-        val remaining = available - resolved.width - pad.left - pad.right
-        if (remaining < -.001f) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
-            "Inline text frame exceeds the line width; required=${resolved.width + pad.left + pad.right} pt; available=$available pt")
-        val offset = when (format.alignment) {
+        val required = resolved.width + pad.left + pad.right
+        val remaining = available - required
+        val offset = if (remaining < -.001f) {
+            if (!paragraph.inlineFrameMarginOverflow) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                "Inline text frame exceeds the line width; required=$required pt; available=$available pt")
+            val physical = page.width - left
+            if (required > physical + .001f) throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                "Inline text frame exceeds the page width; required=$required pt; available=$physical pt")
+            // Word starts a frame wider than its line at the left text edge, even for centered or right alignment.
+            0f
+        } else when (format.alignment) {
             // A single frame has no gaps to expand on its line.
             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
             PdfAlignment.CENTER -> remaining / 2f
