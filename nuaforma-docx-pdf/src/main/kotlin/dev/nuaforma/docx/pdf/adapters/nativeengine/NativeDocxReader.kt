@@ -1060,7 +1060,7 @@ internal class NativeDocxReader(
                         face.family in setOf("SimSun", "Times New Roman") && !face.bold && !face.italic &&
                         (geometry.alignment == PdfAlignment.LEFT || geometry.alignment == PdfAlignment.JUSTIFY &&
                             text.all { WordEastAsianFontSelection.usesEastAsianSlot(it.code) ||
-                                simSunFrame && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) }) &&
+                                simSunFrame && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) || it in '0'..'9' }) &&
                         run.style.size in 8f..14f &&
                         run.navigation == null && geometry.textAlignment == null
                     val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
@@ -2055,7 +2055,18 @@ internal class NativeDocxReader(
                     "Document line grid requires ordinary single-spaced body text")
                 twips(grid.value("linePitch"))
             }
-            val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null) {
+            val eastAsianNumericFrame = inlineEastAsianFrame && qualifiedEastAsianFontSelection &&
+                alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                geometry.direction == null && geometry.textAlignment == null && geometry.minimum == null &&
+                geometry.automatic?.multiple in setOf(1f, 1.15f) &&
+                content.all { run -> run is PdfTextRun &&
+                    run.text.all { it in '0'..'9' || WordEastAsianFontSelection.usesEastAsianSlot(it.code) ||
+                        simSunFrameQuotes && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) } &&
+                    run.navigation == null && run.style.characterSpacing == 0f && run.style.runBorder == null &&
+                    run.style.baselineShift == 0f && run.style.fontFeatures == PdfFontFeatures() } &&
+                content.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '0'..'9' } } &&
+                content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().size == 1
+            val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame) {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
@@ -2085,7 +2096,8 @@ internal class NativeDocxReader(
                 qualifiedEastAsianFontSelection
             check(!justifiedEastAsianFrame || content.all { run -> run is PdfTextRun &&
                 run.text.all { WordEastAsianFontSelection.usesEastAsianSlot(it.code) ||
-                    simSunFrameQuotes && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) } &&
+                    simSunFrameQuotes && WordEastAsianFontSelection.isSimSunFrameQuote(it.code) ||
+                    eastAsianNumericFrame && it in '0'..'9' } &&
                 run.style.characterSpacing == 0f && run.style.runBorder == null },
                 "Justified Chinese frame text requires unshaped text without Latin spacing")
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame) &&
@@ -2289,6 +2301,10 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
+                .withEastAsianNumberSpacing(if (eastAsian && eastAsianNumericFrame) {
+                    if (automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) PdfEastAsianNumberSpacing(0f, 0f)
+                    else (content.first() as PdfTextRun).style.size.let { size -> PdfEastAsianNumberSpacing(size / 4f, size / 5f) }
+                } else null)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine)
         }
 

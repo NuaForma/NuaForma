@@ -893,6 +893,13 @@ data class PdfEastAsianLineBreakRules(val cannotStartLine: String = "", val cann
     internal fun permitsBoundary(left: Int, right: Int): Boolean = left !in ends && right !in starts
 }
 
+/** Automatic spacing in points at the boundary between East Asian text and an ASCII number. */
+data class PdfEastAsianNumberSpacing(val beforeNumber: Float, val afterNumber: Float) {
+    init {
+        require(beforeNumber in 0f..72f && afterNumber in 0f..72f) { "Invalid East Asian number spacing" }
+    }
+}
+
 class PdfParagraph private constructor(
     runs: List<PdfInline>,
     val spaceBefore: Float,
@@ -914,7 +921,8 @@ class PdfParagraph private constructor(
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
         val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
         val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
-        val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null)
+        val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null,
+        val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -977,6 +985,11 @@ class PdfParagraph private constructor(
 
     fun withEastAsianLineBreakRules(rules: PdfEastAsianLineBreakRules?): PdfParagraph =
         if (rules == eastAsianLineBreakRules) this else withDecoration(decoration.copy(eastAsianLineBreakRules = rules))
+
+    val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = decoration.eastAsianNumberSpacing
+
+    fun withEastAsianNumberSpacing(value: PdfEastAsianNumberSpacing?): PdfParagraph =
+        if (value == eastAsianNumberSpacing) this else withDecoration(decoration.copy(eastAsianNumberSpacing = value))
 
     /** Require each explicit line to fit without additional wrapping, including resolved fields. */
     val explicitLineBreaksOnly: Boolean = decoration.explicitLineBreaksOnly

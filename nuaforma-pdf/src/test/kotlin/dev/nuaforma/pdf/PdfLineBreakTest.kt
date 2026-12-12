@@ -166,6 +166,21 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `automatic East Asian number gaps stay between words on the same line`() {
+        val source = paragraph(PdfTextRun("東12京大", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianNumberSpacing(PdfEastAsianNumberSpacing(beforeNumber = 3f, afterNumber = 2f))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(55f, PageLayouter.unwrappedTextWidth(source, measure), .01f)
+        assertEquals(listOf("東", "12"), lines[0].map { it.text })
+        assertEquals(15f, lines[0][1].x - lines[0][0].x, .01f)
+        assertEquals(listOf("京", "大"), lines[1].map { it.text })
+        assertEquals(lines[0][0].x, lines[1][0].x, .01f)
+    }
+
+    @Test
     fun `ideographic spaces keep their advance in qualified East Asian text`() {
         val ordinary = paragraph(PdfTextRun("A\u3000B", style))
         val unsupported = assertThrows(PdfRenderException::class.java) { layout(ordinary) }

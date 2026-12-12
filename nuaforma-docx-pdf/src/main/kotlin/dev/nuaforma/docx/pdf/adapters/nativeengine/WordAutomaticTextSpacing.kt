@@ -53,8 +53,11 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     }
 
     fun explicitlyDisabled(properties: List<XmlElement>): Boolean = listOf("autoSpaceDE", "autoSpaceDN").all { name ->
-        properties.asReversed().firstNotNullOfOrNull { spacing[it]?.get(name) } == false
+        explicitlyDisabled(properties, name)
     }
+
+    fun explicitlyDisabled(properties: List<XmlElement>, name: String): Boolean =
+        properties.asReversed().firstNotNullOfOrNull { spacing[it]?.get(name) } == false
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
         eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {
