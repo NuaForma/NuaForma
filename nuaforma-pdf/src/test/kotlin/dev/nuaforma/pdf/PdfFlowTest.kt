@@ -102,6 +102,29 @@ class PdfFlowTest {
         }
     }
 
+    @Test
+    fun `a trailing break preserves its paragraph mark in the next unequal column`() {
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+        val columnBreak = PdfPageBreak(style).withColumnAdvance().withFollowingParagraphMark(style)
+        val first = paragraph("A").copy(runs = paragraph("A").runs + columnBreak)
+        val second = paragraph("B").copy(runs = paragraph("B").runs + columnBreak)
+        val sequence = PdfPageSequence(page, listOf(first, second, paragraph("C")), PdfFlow()).withBodyColumns(columns)
+
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            val positions = mutableMapOf<String, Triple<Int, Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = Triple(currentPageNo, text.xDirAdj, text.yDirAdj)
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(2, pdf.numberOfPages)
+            val (_, left, top) = positions.getValue("A")
+            assertEquals(Triple(1, 100f, top + 14f), positions.getValue("B"))
+            assertEquals(Triple(2, left, top + 14f), positions.getValue("C"))
+        }
+    }
+
     @Test fun `shaped column text uses searchable adjusted text operations`() {
         val kerned = style.withFontFeatures(PdfFontFeatures(PdfKerning.PAIRS))
         val blocks = (1..16).map { index ->

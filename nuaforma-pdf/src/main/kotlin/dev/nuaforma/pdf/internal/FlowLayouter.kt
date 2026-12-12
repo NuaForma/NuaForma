@@ -274,7 +274,13 @@ internal object FlowLayouter {
                         continue
                     }
                     if (inColumns && columns?.firstWidth != null) {
-                        if (format.keepWithNext || block.runs.drop(if (leadingPageBreak) 1 else 0).any { it is PdfPageBreak })
+                        val terminal = (block.runs.lastOrNull() as? PdfPageBreak)?.takeIf {
+                            !leadingPageBreak && it.advancesColumn && it.followingParagraphMark != null
+                        }
+                        val interior = block.runs.drop(if (leadingPageBreak) 1 else 0).dropLast(if (terminal == null) 0 else 1)
+                        if (format.keepWithNext || interior.any { it is PdfPageBreak } ||
+                            terminal != null && (format.keepLines || block.borders != null || block.background != null ||
+                                block.endDestinations.isNotEmpty()))
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Unequal columns require whole paragraphs without chained keep or internal breaks")
                         var failedAtFreshFirstColumn = false
                         while (true) {
@@ -283,12 +289,28 @@ internal object FlowLayouter {
                             val measured = measureParagraph(blockIndex, region)
                             val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                             val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
-                            if (fits(spacing + measured.height())) {
+                            val end = if (terminal == null) measured.lines.size else {
+                                val breakAt = measured.columnBreakAfter.singleOrNull()
+                                if (breakAt != measured.lines.lastIndex - 1 || measured.breakAfter.size != 1)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "A terminal column break requires one following paragraph mark")
+                                measured.lines.lastIndex
+                            }
+                            val required = spacing + measured.height(0, end)
+                            if (fits(required)) {
                                 top += spacing
-                                for ((index, line) in measured.lines.withIndex()) {
-                                    val height = measured.heights[index]
-                                    placeBodyLine(line, top, height)
+                                for (i in 0 until end) {
+                                    val height = measured.heights[i]
+                                    placeBodyLine(measured.lines[i], top, height)
                                     top += height
+                                }
+                                if (terminal != null) {
+                                    nextPage(explicitBreak = true, advanceColumn = true)
+                                    // Word keeps the empty paragraph mark at the top of the new column.
+                                    val markHeight = measured.heights[end]
+                                    if (!fits(markHeight))
+                                        fail(PdfFailureCode.CONTENT_OVERFLOW, "Column break paragraph mark does not fit; " +
+                                            "required=${markHeight} pt; available=${bottom - top} pt")
+                                    top += markHeight
                                 }
                                 top += block.spaceAfter
                                 after = block.spaceAfter
@@ -299,7 +321,7 @@ internal object FlowLayouter {
                             if (top <= page.margins.top + .001f) {
                                 if (columnIndex == 1 && failedAtFreshFirstColumn)
                                     fail(PdfFailureCode.CONTENT_OVERFLOW, "A whole paragraph exceeds the available unequal column height; " +
-                                        "required=${spacing + measured.height()} pt; available=${bottom - top} pt")
+                                        "required=$required pt; available=${bottom - top} pt")
                                 if (columnIndex == 0) failedAtFreshFirstColumn = true
                             }
                             nextPage()
