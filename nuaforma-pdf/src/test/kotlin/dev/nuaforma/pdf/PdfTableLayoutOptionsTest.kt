@@ -66,6 +66,27 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a wrapping table moves a clear exact blank line below its raised position`() {
+        val page = PdfPage(200f, 260f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val line = PdfParagraphFormat(exactLineHeight = 14f)
+        val before = PdfParagraph(listOf(PdfTextRun("Before", style)), format = line)
+        val after = PdfParagraph(listOf(PdfTextRun("After", style)), format = line)
+        val exactBlank = blank.copy(spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 60f))
+        val bodyTable = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(text.copy(format = line)))))))
+        fun position(previous: PdfParagraph, offset: Float) = FlowLayouter.layout(PdfDocument(page,
+            listOf(before, previous, bodyTable.withFullWidthAnchorWrap(offset), after),
+            PdfFlow()), measurer).single().elements.filterIsInstance<PositionedText>().associate { it.text to it.baseline }
+
+        val normal = position(exactBlank, 4f)
+        val raised = position(exactBlank, -30f)
+        assertEquals(34f, normal.getValue("Cell") - raised.getValue("Cell"), .001f)
+        assertEquals(26f, raised.getValue("After") - normal.getValue("After"), .001f)
+        assertThrows(PdfRenderException::class.java) { position(exactBlank.copy(runs = text.runs), -30f) }
+        assertThrows(PdfRenderException::class.java) { position(blank.copy(format = line), -30f) }
+    }
+
+    @Test
     fun `a square cell picture snaps to the print margin while an unwrapped picture crops at the page edge`() {
         val wrapped = placeCellPicture(-26f, PdfImageWrap.BOTH)
         assertEquals(20f, wrapped.x, .001f)

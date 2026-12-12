@@ -413,6 +413,14 @@ internal class NativeDocxReader(
         val bodyTableAnchors by lazy {
             body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
         }
+        fun pageMarginTableAnchor(anchor: XmlElement): Boolean {
+            val clearance = anchor.value("leftFromText")?.toIntOrNull()
+            return anchor.value("vertAnchor") == "page" && anchor.value("horzAnchor") == "margin" &&
+                anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
+                clearance in 20..180 && anchor.value("rightFromText")?.toIntOrNull() == clearance &&
+                anchor.value("tblpY")?.toIntOrNull() in 0..32767
+        }
+
         fun marginTableAnchor(anchor: XmlElement): Boolean {
             val vertical = anchor.value("vertAnchor")
             val horizontal = anchor.value("tblpXSpec")
@@ -422,12 +430,10 @@ internal class NativeDocxReader(
                 anchor.value("rightFromText") == "180"
         }
         val sequentialMarginTables by lazy {
-            val textRelative = bodyTableAnchors.all { it.value("vertAnchor") == "text" }
-            bodyTableAnchors.size in 2..16 && bodyTableAnchors.all(::marginTableAnchor) &&
+            (bodyTableAnchors.all(::marginTableAnchor) || bodyTableAnchors.all(::pageMarginTableAnchor)) &&
+                bodyTableAnchors.size in 2..16 &&
                 body.descendants().none {
-                    it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference") ||
-                        !textRelative && (it.name.namespaceURI == wp && it.name.localPart == "anchor" ||
-                            it.name.namespaceURI == word && it.name.localPart == "pict")
+                    it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
                 }
         }
         children(body, setOf("p", "tbl", "sectPr"))
@@ -2712,20 +2718,25 @@ internal class NativeDocxReader(
                 body.elements().takeWhile { it !== table }.lastOrNull()?.let { previous ->
                     previous.name == javax.xml.namespace.QName(word, "p") && previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
                 } == true && blankFlowToPageBreak(table)
-            val pageAnchored = position?.let { anchor ->
-                val sideClearance = anchor.value("leftFromText")?.toIntOrNull()
-                anchor.value("vertAnchor") == "page" && horizontalAnchor == "margin" &&
-                    anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left") &&
-                    sideClearance in 20..180 && anchor.value("rightFromText")?.toIntOrNull() == sideClearance &&
-                    anchor.value("tblpY")?.toIntOrNull() in 0..32767
-            } == true
+            val pageAnchored = position?.let(::pageMarginTableAnchor) == true
+            val upwardWrappingTable = position != null && !fields && depth == 0 && modernTableAlignment && ranges.size == 1 &&
+                position.value("tblpY")?.toIntOrNull() in -1439..-1 &&
+                position.value("vertAnchor") == "text" && horizontalAnchor == "margin" &&
+                position.value("tblpX") == null && position.value("tblpXSpec") in setOf(null, "left") &&
+                position.value("leftFromText") == "180" && position.value("rightFromText") == "180" &&
+                overlap?.value("val") == "never" &&
+                body.elements().takeWhile { it !== table }.lastOrNull()?.let { previous ->
+                    previous.name == javax.xml.namespace.QName(word, "p") &&
+                        previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") } &&
+                        previous.one("pPr")?.one("spacing")?.value("lineRule") == "exact"
+                } == true
             val edgeAlignment = position?.takeIf { !fixedBlankMarginTable && horizontalAnchor in setOf(null, "margin") && it.value("tblpX") == null }
                 ?.let { anchor ->
                     when (anchor.value("tblpXSpec")) {
                         "left" -> PdfTableAlignment.LEFT
                         "right" -> PdfTableAlignment.RIGHT
                         null -> PdfTableAlignment.LEFT.takeIf {
-                            pageAnchored || sequentialMarginTables ||
+                                pageAnchored || sequentialMarginTables || upwardWrappingTable ||
                                 horizontalAnchor == null && (anchor.value("tblpY")?.toIntOrNull() ?: 0) > 1
                         }
                         else -> null
@@ -2764,10 +2775,13 @@ internal class NativeDocxReader(
                         check(pageAnchored || fixedBlankMarginTable || leftClearance == 180 && (edgeAlignment != null || horizontalAnchor == "margin" || floatingMarginOffset != null),
                             "The text-relative horizontal anchor has unsupported positioning or side clearance")
                         check(overlap == null || overlap.value("val") == "never", "Overlapping floating tables are not qualified")
-                        val saved = anchor.value("tblpY")?.toIntOrNull()?.takeIf { it in 0..32767 || fixedBlankMarginTable }
+                        val saved = anchor.value("tblpY")?.toIntOrNull()?.takeIf {
+                            it in 0..32767 || fixedBlankMarginTable || upwardWrappingTable
+                        }
                             ?: reject("Invalid text-relative table top offset")
                         // Word stores the compatibility distance one twentieth of a point above the displayed offset.
-                        if (pageAnchored) saved / 20f else if (fixedBlankMarginTable) (saved - 1) / 20f else (saved - 1).coerceAtLeast(0) / 20f
+                        if (pageAnchored) saved / 20f else if (fixedBlankMarginTable || upwardWrappingTable) (saved - 1) / 20f
+                        else (saved - 1).coerceAtLeast(0) / 20f
                     }
                     null -> {
                         val rule = overlap ?: reject("A full-width text-relative table needs a nonoverlap rule")
@@ -4422,7 +4436,7 @@ internal class NativeDocxReader(
                         else "Text-relative tables require a fixed left-aligned table inside ordinary body flow")
                     // The flow renderer checks the painted bounds of text-relative tables and drawings
                     // on their actual page. Preserve the source restriction for the other anchor profiles.
-                    val checksArtworkInFlow = floatingOffset != null && !pageAnchored
+                    val checksArtworkInFlow = floatingOffset != null
                     val otherObjects = !fixedBlankMarginTable && !checksArtworkInFlow &&
                         (floatingOffset == null || edgeAlignment != null) && body.descendants().any {
                         it.name.namespaceURI == wp && it.name.localPart == "anchor" || it.name.namespaceURI == word && it.name.localPart == "pict"
@@ -4534,6 +4548,7 @@ internal class NativeDocxReader(
                         // Until the anchor starts, Word can retain body content above the wide centered table.
                         .let { result ->
                             if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
+                            else if (upwardWrappingTable) result.withFullWidthAnchorWrap(requireNotNull(floatingOffset))
                             else result.withTextRelativeTopOffset(floatingOffset,
                                 centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
                                 .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)

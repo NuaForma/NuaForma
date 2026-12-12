@@ -279,6 +279,13 @@ class NativeFullWidthFloatingTableTest {
         assertEquals(positions[0], positions[1], .001f)
         assertEquals(20f, positions[2] - positions[0], .001f)
         assertEquals(positions[0], positions[3], .001f)
+        fun drawing(top: Int) = """<w:p><w:r><w:pict><v:line xmlns:v="urn:schemas-microsoft-com:vml"
+            style="position:absolute;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"
+            from="80pt,${top}pt" to="280pt,${top}pt" strokeweight="1pt" strokecolor="#204060"/></w:pict></w:r></w:p>"""
+        Loader.loadPDF(support.generate(input(3000, drawing(30)), "standard")).use { pdf ->
+            assertEquals(positions[0], support.positions(pdf, Regex("FIRST_CELL")).getValue("FIRST_CELL").y, .001f)
+        }
+        assertThrows(GenerationException::class.java) { support.generate(input(3000, drawing(153)), "standard") }
         for (invalid in listOf(input(3000, clearance = 141, right = 140), input(3000, clearance = 19))) {
             assertThrows(NativeDocxReadException::class.java) {
                 NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(invalid)

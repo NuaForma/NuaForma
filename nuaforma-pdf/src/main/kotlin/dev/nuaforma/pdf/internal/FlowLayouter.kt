@@ -44,6 +44,7 @@ internal object FlowLayouter {
         val paragraphCache = mutableMapOf<Int, MeasuredParagraph>()
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val pageAnchoredTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
         val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
@@ -688,7 +689,7 @@ internal object FlowLayouter {
                         } else if (block.fullWidthAnchorWrap && existing.size == wrapping.size) {
                             WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
                         } else top + offset
-                        if (offset < 0f) {
+                        val relocatedBlankHeight = if (offset < 0f) {
                             val previous = document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph
                             val emptyAnchor = previous != null && previous.listLabel == null && previous.anchoredImages.isEmpty() &&
                                 previous.lines.isEmpty() && previous.borders == null && previous.background == null &&
@@ -700,7 +701,15 @@ internal object FlowLayouter {
                                 -offset > measuredAt(blockIndex - 1).height() + .001f ||
                                 exclusions[pages.lastIndex].orEmpty().any { (left, right) -> start < right - .001f && start + height > left + .001f })
                                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward floating table offset requires clear space in its blank anchor paragraph")
-                        }
+                            if (block.fullWidthAnchorWrap) {
+                                val blank = requireNotNull(previous)
+                                if (blank.format.exactLineHeight == null || blank.spaceBefore != 0f || blank.spaceAfter != 0f ||
+                                    blank.format.keepLines || blank.format.keepWithNext || blank.format.pageBreakBefore ||
+                                    activeColumns != null || start + height + measuredAt(blockIndex - 1).height() > bottom + .001f)
+                                    fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward wrapping table requires one exact blank anchor line on the same page")
+                                measuredAt(blockIndex - 1).height()
+                            } else 0f
+                        } else 0f
                         val available = bottom - start
                         val spansFullWidth = measured.table.leftIndent <= .001f &&
                             measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
@@ -731,6 +740,8 @@ internal object FlowLayouter {
                             TableLayouter.slice(measured, 0f, measured.contentEnd, left, start, pages.last())
                             val exclusion = start to start + height
                             floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                            if (block.pageRelativeTopOffset != null)
+                                pageAnchoredTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                             block.sideAnchorClearance?.let { clearance ->
                                 val right = left + measured.table.columnWidths.sum()
                                 if (left - clearance <= page.margins.left + .001f || right + clearance < page.width - page.margins.right - .001f)
@@ -747,6 +758,11 @@ internal object FlowLayouter {
                             }
                             if (block.reserveAnchoredTableSpace) {
                                 top = start + height
+                                after = 0f
+                            }
+                            if (relocatedBlankHeight != 0f) {
+                                // The wrapping table displaces the blank line that would have intersected its body.
+                                top = start + height + relocatedBlankHeight
                                 after = 0f
                             }
                             continue
@@ -883,7 +899,29 @@ internal object FlowLayouter {
             }
         }
         return pages.mapIndexed { index, elements ->
+            val anchored = pageAnchoredTables[index].orEmpty()
+            if (anchored.isNotEmpty() && elements.any { item -> overlapsPageAnchoredTable(item, anchored) })
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
             PageLayout(pageGeometry?.invoke(index) ?: page, ParagraphLines.connect(elements))
+        }
+    }
+
+    private fun overlapsPageAnchoredTable(item: PositionedElement, anchors: List<Pair<Float, Float>>): Boolean {
+        fun intersects(top: Float, bottom: Float): Boolean = anchors.any { (start, end) ->
+            top < end - .001f && bottom > start + .001f
+        }
+        return when (item) {
+            is PositionedBox -> {
+                val height = maxOf(item.box.height, item.contentHeight)
+                val bleed = if (item.box.rotation == 0f) 0f else item.box.width / 2f + height / 2f
+                intersects(item.top - bleed, item.top + height + bleed)
+            }
+            is PositionedImage -> intersects(maxOf(item.top, item.clip?.top ?: item.top),
+                minOf(item.top + item.image.height, item.clip?.bottom ?: item.top + item.image.height))
+            is PositionedStroke -> item.layer != StrokeLayer.FLOW &&
+                intersects(minOf(item.top, item.endY) - item.stroke.extent / 2f, maxOf(item.top, item.endY) + item.stroke.extent / 2f)
+            is PositionedRectangle -> item.drawingOrder != null && intersects(item.top, item.top + item.height)
+            else -> false
         }
     }
 

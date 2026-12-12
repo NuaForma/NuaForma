@@ -504,6 +504,12 @@ class PdfTable private constructor(
             semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled))
     }
 
+    /** Position a full-width wrapping table relative to the body flow in points. */
+    fun withFullWidthAnchorWrap(points: Float): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
+        repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth,
+        overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = false, fullWidthAnchorWrap = true,
+            pageRelativeTopOffset = null, sideAnchorClearance = null))
+
     fun withSideAnchorClearance(points: Float?): PdfTable {
         if (points == sideAnchorClearance) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
@@ -533,7 +539,11 @@ class PdfTable private constructor(
         require(repeatedHeaderRows in 0..minOf(4, this.rows.size - 1)) { "Invalid repeated table headers" }
         require(leftIndent.isFinite() && leftIndent in -14_400f..14_400f) { "Invalid table indentation" }
         require(rightOverflow.isFinite() && rightOverflow in 0f..14_400f) { "Invalid right table overflow" }
-        val minimumAnchorOffset = if (pageRelativeTopOffset == null && !reserveAnchoredTableSpace && !fullWidthAnchorWrap && sideAnchorClearance == null) -4f else 0f
+        val minimumAnchorOffset = when {
+            pageRelativeTopOffset != null || reserveAnchoredTableSpace || sideAnchorClearance != null -> 0f
+            fullWidthAnchorWrap -> -72f
+            else -> -4f
+        }
         require(anchoredTopOffset == null || anchoredTopOffset.isFinite() && anchoredTopOffset in minimumAnchorOffset..14_400f &&
             widthPolicy == PdfTableWidthPolicy.FIXED && alignment == PdfTableAlignment.LEFT) {
             if (pageRelativeTopOffset != null) "Invalid page-relative table position" else "Invalid text-relative table position"

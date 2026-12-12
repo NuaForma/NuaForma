@@ -60,9 +60,11 @@ internal object DocumentTransforms {
                         .withMergedCellContinuation(row.continuationParagraph, row.continuationTopBorder)
                         .withExactHeight(row.exactHeight)
                 }, block.cellMargins, block.border, block.repeatedHeaderRows, block.leftIndent, block.widthPolicy, metadata(block, key, PdfSemanticRole.TABLE), block.preferredWidth).withRightOverflow(block.rightOverflow).withAlignment(block.alignment)
-                    .let { table -> block.pageRelativeTopOffset?.let(table::withPageRelativeTopOffset)
-                        ?: table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace) }
-                    .withFullWidthAnchorWrap(block.fullWidthAnchorWrap)
+                    .let { table -> when {
+                        block.pageRelativeTopOffset != null -> table.withPageRelativeTopOffset(block.pageRelativeTopOffset)
+                        block.fullWidthAnchorWrap -> table.withFullWidthAnchorWrap(requireNotNull(block.textRelativeTopOffset))
+                        else -> table.withTextRelativeTopOffset(block.textRelativeTopOffset, block.reserveAnchoredTableSpace)
+                    } }
                     .withSideAnchorClearance(block.sideAnchorClearance))
                 }
             }
