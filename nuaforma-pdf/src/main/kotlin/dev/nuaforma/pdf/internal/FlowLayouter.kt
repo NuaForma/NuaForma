@@ -74,8 +74,7 @@ internal object FlowLayouter {
             placeLine(line, textLeft(), y, pages.last(), bodyBottom = bottom)
         }
 
-        fun measureParagraph(index: Int, textPage: PdfPage?): MeasuredParagraph {
-            val block = document.blocks[index] as PdfParagraph
+        fun measureParagraph(index: Int, textPage: PdfPage?, block: PdfParagraph = document.blocks[index] as PdfParagraph): MeasuredParagraph {
             val columns = regionFor(index)
             ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
             val unanchored = if (textPage != null && columns != null && ImageFlow.fixedColumnPictures(block, columns).isNotEmpty())
@@ -409,15 +408,25 @@ internal object FlowLayouter {
                             !leadingPageBreak && it.advancesColumn && it.followingParagraphMark != null
                         }
                         val interior = block.runs.drop(if (leadingPageBreak) 1 else 0).dropLast(if (terminal == null) 0 else 1)
-                        if (format.keepWithNext || interior.any { it is PdfPageBreak } ||
+                        val innerBreak = interior.withIndex().singleOrNull { it.value is PdfPageBreak }
+                        val splitAt = innerBreak?.takeIf { marker ->
+                            val pageBreak = marker.value as PdfPageBreak
+                            terminal == null && !leadingPageBreak && marker.index in 1 until block.runs.lastIndex &&
+                                pageBreak.advancesColumn && pageBreak.followingParagraphMark == null && !format.keepLines &&
+                                block.listLabel == null && block.borders == null && block.background == null && block.contents == null &&
+                                block.endDestinations.isEmpty() && block.anchoredImages.isEmpty() && block.lines.isEmpty() && frames.isEmpty() &&
+                                interior.all { it is PdfTextRun || it is PdfTab || it is PdfPageBreak }
+                        }?.index
+                        if (format.keepWithNext || splitAt == null && interior.any { it is PdfPageBreak } ||
                             terminal != null && (format.keepLines || block.borders != null || block.background != null ||
                                 block.endDestinations.isNotEmpty()))
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Unequal columns require whole paragraphs without chained keep or internal breaks")
+                        val firstPart = if (splitAt == null) block else block.copy(runs = block.runs.take(splitAt))
                         var failedAtFreshFirstColumn = false
                         while (true) {
                             PageLayouter.checkCancellation()
                             val region = PdfPage(columns.width(page, columnIndex), page.height, page.margins.copy(left = 0f, right = 0f))
-                            val measured = measureParagraph(blockIndex, region)
+                            val measured = measureParagraph(blockIndex, region, firstPart)
                             val forcedStart = format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                             val spacing = ParagraphSpacing.before(block, after, top <= page.margins.top + .001f, forcedStart)
                             val end = if (terminal == null) measured.lines.size else {
@@ -453,6 +462,20 @@ internal object FlowLayouter {
                                         fail(PdfFailureCode.CONTENT_OVERFLOW, "Column break paragraph mark does not fit; " +
                                             "required=${markHeight} pt; available=${bottom - top} pt")
                                     top += markHeight
+                                } else if (splitAt != null) {
+                                    nextPage(explicitBreak = true, advanceColumn = true)
+                                    val continuation = block.copy(runs = block.runs.drop(splitAt + 1), format = format.copy(firstLineIndent = 0f))
+                                    val destination = PdfPage(columns.width(page, columnIndex), page.height, page.margins.copy(left = 0f, right = 0f))
+                                    val continued = measureParagraph(blockIndex, destination, continuation)
+                                    val requiredContinuation = continued.height()
+                                    if (!fits(requiredContinuation))
+                                        fail(PdfFailureCode.CONTENT_OVERFLOW, "Column break continuation exceeds remaining area height; " +
+                                            "required=$requiredContinuation pt; available=${bottom - top} pt")
+                                    for ((i, line) in continued.lines.withIndex()) {
+                                        val height = continued.heights[i]
+                                        placeBodyLine(line, top, height)
+                                        top += height
+                                    }
                                 }
                                 top += block.spaceAfter
                                 after = block.spaceAfter

@@ -104,6 +104,7 @@ internal object NativePdfFailureDiagnostics {
         "Text frame crosses a physical page side",
         "Text frame crosses the physical page top or bottom",
         "Line box exceeds remaining area height",
+        "Column break continuation exceeds remaining area height",
         "Line ascent exceeds space above baseline",
         "Line descent exceeds space below baseline",
         "Tab alignment moves behind current text",

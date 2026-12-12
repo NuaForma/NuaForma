@@ -223,6 +223,32 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `a column break within a paragraph retains spacing and drops its first line indent in the next column`() {
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        val source = paragraph("B")
+        val boundary = source.copy(runs = source.runs + columnBreak + paragraph("C").runs, spaceBefore = 10.55f, spaceAfter = 9f,
+            format = source.format.copy(leftIndent = 9f, firstLineIndent = 12f))
+        val sequence = PdfPageSequence(page, listOf(paragraph("A"), boundary, paragraph("D")), PdfFlow()).withBodyColumns(columns)
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val positions = mutableMapOf<String, Pair<Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = text.xDirAdj to text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            val (_, top) = positions.getValue("A")
+
+            assertEquals(41f, positions.getValue("B").first, .001f)
+            assertEquals(top + 24.55f, positions.getValue("B").second, .001f)
+            assertEquals(109f to top, positions.getValue("C"))
+            assertEquals(100f to top + 23f, positions.getValue("D"))
+        }
+    }
+
+    @Test
     fun `successive column regions reset their widths and resume below the preceding region`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         fun nextColumn(text: String) = paragraph(text).let { it.copy(runs = listOf(columnBreak) + it.runs) }
