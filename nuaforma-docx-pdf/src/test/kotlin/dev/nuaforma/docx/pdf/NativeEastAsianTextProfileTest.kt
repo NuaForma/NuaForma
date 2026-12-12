@@ -72,6 +72,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a saved East Asian language inherited by matching direct fonts keeps custom line breaking`() {
+        val rules = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="）"/>"""
+        val fonts = """<w:rFonts w:ascii="STXihei" w:hAnsi="STXihei" w:eastAsia="STXihei"/>"""
+        val language = """<w:lang w:val="en-US" w:eastAsia="zh-CN"/>"""
+        val sample = "甲乙丙丁）资料甲（乙丙丁）"
+        val baseline = read("STXihei", "left", sample, settings = rules, runProperties = "<w:rPr>$fonts$language</w:rPr>")
+        val inherited = read("STXihei", "left", sample, settings = rules, runProperties = "<w:rPr>$fonts</w:rPr>",
+            defaultEastAsianLanguage = "zh-CN")
+        assertEquals(baseline.runs, inherited.runs)
+        assertEquals(baseline.eastAsianLineBreakRules, inherited.eastAsianLineBreakRules)
+        assertEquals("）", inherited.eastAsianLineBreakRules?.cannotStartLine)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("STXihei", "left", sample, settings = rules, runProperties = "<w:rPr>$fonts</w:rPr>",
+                defaultEastAsianLanguage = "ja-JP")
+        }
+    }
+
+    @Test
     fun `separate East Asian font slots split a mixed text run on an exact body line`() {
         val fonts = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Gothic"/></w:rPr>"""
         val exactLine = """<w:spacing w:line="360" w:lineRule="exact"/>"""
@@ -106,6 +124,9 @@ class NativeEastAsianTextProfileTest {
                 assertEquals(listOf("Times-New-Roman", family, "Times-New-Roman"), runs.map { it.style.fontId })
                 assertEquals(spacing == automatic, runs[1].style.additionalLineLeading > 0f)
             }
+            val bold = read("Times New Roman", "center", text,
+                runProperties = mixed.replace("</w:rPr>", "<w:b/></w:rPr>"), paragraphProperties = automatic)
+            assertTrue(bold.runs.filterIsInstance<PdfTextRun>()[1].style.additionalLineLeading > 0f)
             val hinted = mixed.replace("Times New Roman", family).replace(""" w:eastAsia="$family"""", """ w:eastAsia="$family" w:hint="eastAsia"""")
             val paragraph = read(family, "left", text, runProperties = hinted)
             assertTrue(paragraph.eastAsianCharacterWrapping)
@@ -255,13 +276,18 @@ class NativeEastAsianTextProfileTest {
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
-        defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false): PdfParagraph {
+        defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
+        defaultEastAsianLanguage: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
-        parts[styles] = (defaultEastAsian?.let {
+        val fontStyle = defaultEastAsian?.let {
             storedFont.replaceFirst("""w:hAnsi="$family"/>""", """w:hAnsi="$family" w:eastAsia="$it"/>""")
-        } ?: storedFont).toByteArray()
+        } ?: storedFont
+        parts[styles] = (defaultEastAsianLanguage?.let {
+            fontStyle.replace("</w:rPr></w:rPrDefault>",
+                """<w:lang w:val="en-US" w:eastAsia="$it"/></w:rPr></w:rPrDefault>""")
+        } ?: fontStyle).toByteArray()
         val document = "word/document.xml"
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             <w:r>$runProperties<w:t>$sample</w:t></w:r></w:p>""".trimIndent()

@@ -1041,7 +1041,7 @@ internal class NativeDocxReader(
                     val officeChineseFace = WordEastAsianFontSelection.isQualifiedOfficeChineseFace(eastAsianFamily)
                     val officeChineseSpacing = officeChineseFace &&
                         geometry.automatic?.multiple in setOf(1f, 1.15f) && geometry.minimum == null &&
-                        geometry.textAlignment == null && !face.bold && !face.italic &&
+                        geometry.textAlignment == null && !face.italic &&
                         (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
                         run.style.size in 8f..16f
                     val singleLineSpacing = geometry.automatic?.multiple == 1f && geometry.minimum == null &&
@@ -1438,10 +1438,16 @@ internal class NativeDocxReader(
                             if (wordEastAsianText || face.languageTag.equals(settings.language, ignoreCase = true)) {
                                 val directFonts = properties?.one("rFonts")
                                 val directLanguage = properties?.one("lang")?.value("eastAsia")
-                                if (directFonts?.value("eastAsia") != face.family ||
-                                    !directLanguage.equals(settings.language, ignoreCase = true)) {
+                                val directlyMarked = directFonts?.value("eastAsia") == face.family &&
+                                    directLanguage.equals(settings.language, ignoreCase = true)
+                                val effectiveFont = face.eastAsianFamily ?: face.family
+                                val inheritedLanguage = directLanguage == null &&
+                                    face.eastAsianLanguageTag.equals(settings.language, ignoreCase = true) &&
+                                    directFonts?.value("eastAsia") == effectiveFont &&
+                                    WordEastAsianFontSelection.isQualifiedFace(effectiveFont)
+                                if (!directlyMarked && !inheritedLanguage) {
                                     source.current = settings.source
-                                    throw source.failure("Custom East Asian line breaks require a directly marked East Asian language and font",
+                                    throw source.failure("Custom East Asian line breaks require a matching East Asian language and font",
                                         "word/settings.xml")
                                 }
                             }
