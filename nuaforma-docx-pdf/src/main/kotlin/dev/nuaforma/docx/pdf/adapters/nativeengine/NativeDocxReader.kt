@@ -2269,7 +2269,8 @@ internal class NativeDocxReader(
                 if (bodyCell) {
                     check(policy in setOf(PdfImageWrap.NONE, PdfImageWrap.BOTH) && link == null &&
                         relativeSizes.isEmpty() && sourceOrder.layer == PdfDrawingLayer.FOREGROUND &&
-                        anchor.attribute("", "layoutInCell") in setOf("1", "true") && vertical.first >= 0f,
+                        anchor.attribute("", "layoutInCell") in setOf("1", "true") &&
+                        (policy == PdfImageWrap.NONE || vertical.first >= 0f),
                         "Body cell pictures require fixed foreground offsets and rectangular or no wrapping")
                     val distance = PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
                         number(anchor.attribute("", "distR") ?: "0") / 12700,
@@ -2404,9 +2405,9 @@ internal class NativeDocxReader(
 
         fun readBodyCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
-                                  allowPicture: Boolean): PdfParagraph {
+                                  allowPicture: Boolean, allowWrappedPicture: Boolean): PdfParagraph {
             if (allowPicture) {
-                val pictureRun = paragraph.elements().singleOrNull { candidate ->
+                val pictureRuns = paragraph.elements().filter { candidate ->
                     candidate.name.namespaceURI == word && candidate.name.localPart == "r" &&
                         candidate.one("rPr")?.elements()?.all {
                             it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs")
@@ -2418,17 +2419,25 @@ internal class NativeDocxReader(
                                     drawing.descendants().any { it.name.namespaceURI == picture && it.name.localPart == "pic" }
                             } == true
                 }
-                if (pictureRun != null) {
-                    val picture = pictureRun.elements().single { it.name.localPart == "drawing" }
+                if (pictureRuns.isNotEmpty()) {
+                    source.current = paragraph
+                    check(pictureRuns.size <= 8, "Too many floating pictures in a table paragraph")
                     val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
-                        it.children.addAll(paragraph.children.filterNot { child -> child === pictureRun })
+                        it.children.addAll(paragraph.children.filterNot { child -> pictureRuns.any { it === child } })
                     }
                     numbering.alias(paragraph, plain)
                     neighbors[plain] = neighbors[paragraph] ?: (null to null)
                     val text = readParagraph(plain, partRelations, false, cellStyles, allowPageBreak = false,
                         tableCell = true, lineGrid = lineGrid)
-                    val anchor = requireNotNull(readAnchoredImage(picture, partRelations, cellRelative = true))
-                    return text.copy(anchoredImages = listOf(anchor))
+                    val anchors = pictureRuns.map { run ->
+                        val picture = run.elements().single { it.name.localPart == "drawing" }
+                        val anchor = requireNotNull(readAnchoredImage(picture, partRelations, cellRelative = true))
+                        source.current = picture
+                        check(anchor.wrap == PdfImageWrap.NONE || allowWrappedPicture && pictureRuns.size == 1,
+                            "Wrapped cell pictures require a single anchor in the first paragraph of the leading cell")
+                        anchor
+                    }
+                    return text.copy(anchoredImages = anchors)
                 }
             }
             val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }
@@ -3623,8 +3632,9 @@ internal class NativeDocxReader(
                                         mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                             it.value("val") in setOf(null, "continue")
                                         } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
-                                        allowPicture = depth == 0 && position == null && column == 0 && blockIndex == 0 &&
-                                            cp.one("vMerge") == null && hideMark == null && cp.one("textDirection") == null)).let { paragraph ->
+                                        allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
+                                            cp.one("textDirection") == null,
+                                        allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null)).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {

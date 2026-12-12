@@ -385,7 +385,7 @@ internal object NoteFlowLayouter {
                                         if (!TableLayouter.canFragmentRow(table, index) || calls.isNotEmpty() &&
                                             (!table.consistentBorders || table.rowCells(index).any { cell ->
                                                 cell.placement.cell.verticalAlignment != PdfVerticalAlignment.TOP ||
-                                                    cell.picture != null || cell.rectangle != null ||
+                                                    cell.pictures.isNotEmpty() || cell.rectangle != null ||
                                                     cell.placement.cell.blocks.any { it !is PdfParagraph }
                                             }))
                                             unsupported("Splitting a table row across pages with notes is not qualified")

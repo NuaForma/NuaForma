@@ -134,6 +134,27 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `unwrapped pictures in several cells follow their owning paragraph offsets`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)
+        val line = PdfParagraph(listOf(PdfTextRun("Cell", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 14f))
+        val first = PdfAnchoredImage.inTableCell(image, 30f, 2f, PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 1))
+        val second = PdfAnchoredImage.inTableCell(image, 20f, -4f, PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 2))
+        val cells = listOf(PdfTableCell(listOf(line.copy(anchoredImages = listOf(first)), line)),
+            PdfTableCell(listOf(line, line.copy(anchoredImages = listOf(second)))))
+        val row = PdfTableRow(cells, minimumHeight = 40f)
+        val table = PdfTable(listOf(70f, 80f), listOf(row), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val layout = TableLayouter.measure(table, measurer, 160f, bodyPage = page)
+        val output = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, output)
+        val pictures = output.filterIsInstance<PositionedImage>()
+
+        assertEquals(listOf(50f to 47f, 110f to 55f), pictures.map { it.x to it.top })
+        assertEquals(listOf(first.drawingOrder, second.drawingOrder), pictures.map { it.drawingOrder })
+    }
+
+    @Test
     fun `a narrow omitted first slot retains its own border coordinates`() {
         val layout = narrowMixedBorderLayout()
         val target = mutableListOf<PositionedElement>()
