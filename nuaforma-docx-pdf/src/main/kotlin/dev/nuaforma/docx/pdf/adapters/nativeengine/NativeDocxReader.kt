@@ -2850,12 +2850,10 @@ internal class NativeDocxReader(
                 position.value("vertAnchor") == "text" && horizontalAnchor == "margin" &&
                 position.value("tblpX") == null && position.value("tblpXSpec") in setOf(null, "left") &&
                 position.value("leftFromText") == "180" && position.value("rightFromText") == "180" &&
-                overlap?.value("val") == "never" &&
-                body.elements().takeWhile { it !== table }.lastOrNull()?.let { previous ->
-                    previous.name == javax.xml.namespace.QName(word, "p") &&
-                        previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") } &&
-                        previous.one("pPr")?.one("spacing")?.value("lineRule") == "exact"
-                } == true
+                (overlap == null || overlap.value("val") == "never") &&
+                body.elements().takeWhile { it !== table }.lastOrNull()?.name.let { previous ->
+                    previous == null || previous == javax.xml.namespace.QName(word, "p")
+                }
             val edgeAlignment = position?.takeIf { !fixedBlankMarginTable && horizontalAnchor in setOf(null, "margin") && it.value("tblpX") == null }
                 ?.let { anchor ->
                     when (anchor.value("tblpXSpec")) {
@@ -4520,7 +4518,9 @@ internal class NativeDocxReader(
                     PdfTableAlignment.RIGHT -> spareWidth + legacyAnchorOverflow
                     else -> null
                 }
-                val leftPageOverhang = pageAnchored && !centeredFloating && !automaticLayout && spareWidth < 0f
+                val fixedLeftTextAnchor = position?.let(::marginTableAnchor) == true &&
+                    position.value("vertAnchor") == "text" && !centeredFloating
+                val leftAnchorOverhang = (pageAnchored && !centeredFloating || fixedLeftTextAnchor) && !automaticLayout && spareWidth < 0f
                 if (position != null) {
                     source.current = position
                     val floating = bodyTableAnchors
@@ -4540,14 +4540,15 @@ internal class NativeDocxReader(
                             page.margins.right >= legacyAnchorOverflow + maxOf((border?.width ?: 0f) / 2f, rightStroke / 2f),
                             "A margin-aligned floating table cannot extend beyond the physical page")
                     }
-                    if (leftPageOverhang) {
+                    if (leftAnchorOverhang) {
                         val largestRightEdge = rows.maxOf { row -> row.cells.lastOrNull()?.borders?.right?.border?.width ?: 0f } / 2f
-                        val availablePageWidth = contentWidth + page.margins.right - requireNotNull(edgeOffset) - maxOf(halfBorder, largestRightEdge)
+                        val availablePageWidth = contentWidth + page.margins.right - (edgeOffset ?: 0f) - maxOf(halfBorder, largestRightEdge)
+                        val coordinate = if (pageAnchored) "Page" else "Text"
                         check(savedWidth <= availablePageWidth + .001f,
-                            "Page-relative table exceeds the right page edge; required=$savedWidth pt; available=$availablePageWidth pt")
+                            "$coordinate-relative table exceeds the right page edge; required=$savedWidth pt; available=$availablePageWidth pt")
                     }
                     val widthFits = when {
-                        leftPageOverhang -> true
+                        leftAnchorOverhang -> true
                         fixedBlankMarginTable -> spareWidth >= 24f
                         floatingCompleteColorGrid -> spareWidth + page.margins.right >= halfBorder - .001f
                         edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
@@ -4603,7 +4604,7 @@ internal class NativeDocxReader(
                 }
                 val fixedOverflow = when {
                     centeredOverhang > 0f -> centeredOverhang
-                    leftPageOverhang -> -spareWidth
+                    leftAnchorOverhang -> -spareWidth
                     edgeOffset != null && floatingCompleteColorGrid ->
                         maxOf(legacyAnchorOverflow, edgeOffset + widths.sum() - contentWidth)
                     edgeOffset != null -> legacyAnchorOverflow
@@ -4689,10 +4690,10 @@ internal class NativeDocxReader(
                         // Until the anchor starts, Word can retain body content above the wide centered table.
                         .let { result ->
                             if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
-                            else if (upwardWrappingTable) result.withFullWidthAnchorWrap(requireNotNull(floatingOffset))
+                            else if (upwardWrappingTable) result.withFullWidthAnchorWrap(requireNotNull(floatingOffset), reflowEarlierText = true)
                             else result.withTextRelativeTopOffset(floatingOffset,
                                 centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
-                                .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null)
+                                .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null || leftAnchorOverhang)
                                 .withSideAnchorClearance(sideClearance)
                         }
             }

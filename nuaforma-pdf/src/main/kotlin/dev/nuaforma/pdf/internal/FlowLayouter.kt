@@ -50,7 +50,8 @@ internal object FlowLayouter {
         val pageAnchoredTablePaint = mutableMapOf<Int, MutableList<IntRange>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
-        val trackPageTableLines = document.blocks.any { it is PdfTable && it.pageRelativeTopOffset != null }
+        val trackPageTableLines = document.blocks.any { it is PdfTable &&
+            (it.pageRelativeTopOffset != null || it.reflowEarlierText) }
         val placedBodyLines = mutableListOf<PlacedBodyLine>()
         var bodyLinePage = -1
         val attachedFrames = document.blocks.filterIsInstance<PdfTextBox>()
@@ -750,6 +751,14 @@ internal object FlowLayouter {
                         val anchorLeftAllowance = if (block.pageRelativeTopOffset != null) .501f else .001f
                         val spansFullWidth = measured.table.leftIndent <= anchorLeftAllowance &&
                             measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
+                        val previous = if (offset < 0f) document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph else null
+                        val emptyAnchor = previous != null && previous.listLabel == null && previous.anchoredImages.isEmpty() &&
+                            previous.lines.isEmpty() && previous.borders == null && previous.background == null &&
+                            previous.pageOffset == null && previous.endDestinations.isEmpty() && previous.runs.all { run ->
+                                run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                                    !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
+                            }
+                        val reflowEarlierText = block.reflowEarlierText && !emptyAnchor
                         val start = if (block.pageRelativeTopOffset != null) {
                             val clearPageStart = offset >= 1f && policy.bands.isEmpty() &&
                                 (offset + height <= page.margins.top + .001f || pages.last().all { item ->
@@ -784,17 +793,31 @@ internal object FlowLayouter {
                                 } else fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page-relative tables require a position at or below preceding body flow")
                             }
                             offset
+                        } else if (reflowEarlierText) {
+                            val candidate = top + offset
+                            val firstLine = if (bodyLinePage == pages.lastIndex) placedBodyLines.firstOrNull { line ->
+                                line.top < candidate + height - .001f && line.top + line.height > candidate + .001f
+                            } else null
+                            val elements = pages.last()
+                            if (!spansFullWidth || policy.bands.isNotEmpty() || pageGeometry != null || activeColumns != null ||
+                                candidate < 1f || floatingTables[pages.lastIndex].orEmpty().isNotEmpty() ||
+                                exclusions[pages.lastIndex].orEmpty().isNotEmpty() ||
+                                firstLine == null && elements.isNotEmpty() ||
+                                firstLine != null && !elements.subList(firstLine.firstElement, elements.size).all(::plainBodyText))
+                                fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward wrapping table requires unobstructed ordinary body text")
+                            val displacement = firstLine?.let { candidate + height - it.top } ?: 0f
+                            if (maxOf(top + displacement, candidate + height) > bottom + .001f) {
+                                nextPage()
+                                (top + offset).takeIf { it >= 1f }
+                                    ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward wrapping table exceeds the physical page")
+                            } else {
+                                if (firstLine != null) displaceBodyText(elements, firstLine.firstElement, displacement)
+                                candidate
+                            }
                         } else if (block.fullWidthAnchorWrap && floatingTables[pages.lastIndex].orEmpty().size == wrapping.size) {
                             WrappedFrameParagraphs.firstClearPosition(wrapping, top + offset, height)
                         } else top + offset
-                        val relocatedBlankHeight = if (offset < 0f) {
-                            val previous = document.blocks.getOrNull(blockIndex - 1) as? PdfParagraph
-                            val emptyAnchor = previous != null && previous.listLabel == null && previous.anchoredImages.isEmpty() &&
-                                previous.lines.isEmpty() && previous.borders == null && previous.background == null &&
-                                previous.pageOffset == null && previous.endDestinations.isEmpty() && previous.runs.all { run ->
-                                    run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
-                                        !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
-                                }
+                        val relocatedBlankHeight = if (offset < 0f && !reflowEarlierText) {
                             if (!emptyAnchor || start < page.margins.top - .001f ||
                                 -offset > measuredAt(blockIndex - 1).height() + .001f ||
                                 exclusions[pages.lastIndex].orEmpty().any { (left, right) -> start < right - .001f && start + height > left + .001f })

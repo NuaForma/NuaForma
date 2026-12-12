@@ -440,7 +440,7 @@ class PdfTable private constructor(
     private data class TableOptions(val right: Float, val alignment: PdfTableAlignment = PdfTableAlignment.LEFT,
         val textRelativeTopOffset: Float? = null, val reserveAnchoredTableSpace: Boolean = false,
         val fullWidthAnchorWrap: Boolean = false, val pageRelativeTopOffset: Float? = null,
-        val sideAnchorClearance: Float? = null)
+        val sideAnchorClearance: Float? = null, val reflowEarlierText: Boolean = false)
 
     @JvmOverloads constructor(
         columnWidths: List<Float>, rows: List<PdfTableRow>,
@@ -455,7 +455,7 @@ class PdfTable private constructor(
     /** Additional right-margin space in points; physical page and parent-cell bounds still apply. */
     val rightOverflow: Float = overflow.right
     val alignment: PdfTableAlignment = overflow.alignment
-    /** Top offset in points from body flow. An upward offset requires an empty preceding paragraph. */
+    /** Top offset in points from body flow. */
     val textRelativeTopOffset: Float? = overflow.textRelativeTopOffset
 
     /** Top of a full-width floating table, measured from the physical page edge in points. */
@@ -468,6 +468,7 @@ class PdfTable private constructor(
 
     /** A positioned table covering the body column may admit flow above and below it. */
     val fullWidthAnchorWrap: Boolean = overflow.fullWidthAnchorWrap
+    internal val reflowEarlierText: Boolean = overflow.reflowEarlierText
 
     /** Symmetric side clearance in points for text flowing beside a positioned table. */
     val sideAnchorClearance: Float? = overflow.sideAnchorClearance
@@ -488,27 +489,31 @@ class PdfTable private constructor(
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = reserveFlowSpace,
                 fullWidthAnchorWrap = fullWidthAnchorWrap && points != null && !reserveFlowSpace, pageRelativeTopOffset = null,
-                sideAnchorClearance = sideAnchorClearance.takeIf { points != null && !reserveFlowSpace }))
+                sideAnchorClearance = sideAnchorClearance.takeIf { points != null && !reserveFlowSpace },
+                reflowEarlierText = reflowEarlierText && points != null && points < 0f && !reserveFlowSpace))
     }
 
     fun withPageRelativeTopOffset(points: Float?): PdfTable {
         if (points == pageRelativeTopOffset && textRelativeTopOffset == null) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
             semantics, preferredWidth, overflow.copy(textRelativeTopOffset = null, reserveAnchoredTableSpace = false,
-                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points, sideAnchorClearance = null))
+                fullWidthAnchorWrap = points != null, pageRelativeTopOffset = points, sideAnchorClearance = null, reflowEarlierText = false))
     }
 
     fun withFullWidthAnchorWrap(enabled: Boolean): PdfTable {
         if (enabled == fullWidthAnchorWrap) return this
         return PdfTable(columnWidths, rows, cellMargins, border, repeatedHeaderRows, leftIndent, widthPolicy,
-            semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled))
+            semantics, preferredWidth, overflow.copy(fullWidthAnchorWrap = enabled, reflowEarlierText = enabled && reflowEarlierText))
     }
 
     /** Position a full-width wrapping table relative to the body flow in points. */
-    fun withFullWidthAnchorWrap(points: Float): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
+    fun withFullWidthAnchorWrap(points: Float): PdfTable = withFullWidthAnchorWrap(points, reflowEarlierText = false)
+
+    /** Allow an upward wrapping table to clear body text already placed on the same page. */
+    fun withFullWidthAnchorWrap(points: Float, reflowEarlierText: Boolean): PdfTable = PdfTable(columnWidths, rows, cellMargins, border,
         repeatedHeaderRows, leftIndent, widthPolicy, semantics, preferredWidth,
         overflow.copy(textRelativeTopOffset = points, reserveAnchoredTableSpace = false, fullWidthAnchorWrap = true,
-            pageRelativeTopOffset = null, sideAnchorClearance = null))
+            pageRelativeTopOffset = null, sideAnchorClearance = null, reflowEarlierText = reflowEarlierText))
 
     fun withSideAnchorClearance(points: Float?): PdfTable {
         if (points == sideAnchorClearance) return this
@@ -551,6 +556,9 @@ class PdfTable private constructor(
         require(pageRelativeTopOffset == null || fullWidthAnchorWrap) { "A page-relative table requires full-width wrapping" }
         require(!fullWidthAnchorWrap || anchoredTopOffset != null && !reserveAnchoredTableSpace) {
             "Full-width anchor wrap requires positioned flow without reserved height"
+        }
+        require(!reflowEarlierText || fullWidthAnchorWrap && textRelativeTopOffset != null && textRelativeTopOffset < 0f) {
+            "Reflow of earlier body text requires a negative text-relative wrapping table position"
         }
         require(sideAnchorClearance == null || sideAnchorClearance in 0f..72f && textRelativeTopOffset != null &&
             !reserveAnchoredTableSpace && !fullWidthAnchorWrap) { "Side wrapping requires a text-relative table and bounded clearance" }

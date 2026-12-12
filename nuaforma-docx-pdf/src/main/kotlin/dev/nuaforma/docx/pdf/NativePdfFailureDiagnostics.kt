@@ -153,6 +153,8 @@ internal object NativePdfFailureDiagnostics {
         "Changing page-band offsets after continuous columns requires the remaining body to fit on that page",
         "A wrapped line requires a separate body paragraph without other floating content",
         "A wrapped line must clear the text of its owning paragraph",
+        "An upward wrapping table requires unobstructed ordinary body text",
+        "An upward wrapping table exceeds the physical page",
         "A wrapped line in columns must stay within its anchor column",
         "Body columns require ordinary text or qualified drawings",
         "Successive column regions require ordinary body text",

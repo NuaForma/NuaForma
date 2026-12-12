@@ -208,7 +208,7 @@ class NativeFullWidthFloatingTableTest {
             .read(PdfFixture.zip(parts + (part to document.toByteArray())))
 
         val margin = anchor.replace("w:vertAnchor=", "w:horzAnchor=\"margin\" w:vertAnchor=")
-        for ((raw, expected) in listOf("0" to 0f, "1" to 0f, "41" to 2f, "32767" to 1638.3f)) {
+        for ((raw, expected) in listOf("-1" to -.1f, "0" to 0f, "1" to 0f, "41" to 2f, "32767" to 1638.3f)) {
             val table = read(xml.replace(anchor, margin.replace("tblpY=\"1\"", "tblpY=\"$raw\""))).blocks.filterIsInstance<PdfTable>().single()
             assertEquals(expected, table.textRelativeTopOffset)
         }
@@ -221,7 +221,7 @@ class NativeFullWidthFloatingTableTest {
             assertEquals(reason, problem.message)
         }
 
-        for (raw in listOf("-1", "32768", "1.5", "2147483648")) {
+        for (raw in listOf("-1440", "32768", "1.5", "2147483648")) {
             rejected(xml.replace(anchor, margin.replace("tblpY=\"1\"", "tblpY=\"$raw\"")), "Invalid text-relative table top offset")
         }
         rejected(xml.replace(anchor, margin.replace(" w:tblpY=\"1\"", "")), "Invalid text-relative table top offset")
@@ -362,10 +362,12 @@ class NativeFullWidthFloatingTableTest {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"
 
-        fun input(spareTwips: Int): ByteArray {
+        fun input(spareTwips: Int, textOffset: Int? = null): ByteArray {
             val entries = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = spareTwips))
+            val anchor = if (textOffset == null) """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="3000""""
+                else """w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="$textOffset""""
             val body = entries.getValue(part).decodeToString().replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
-                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="3000"""")
+                anchor)
             return PdfFixture.zip(entries + (part to body.toByteArray()))
         }
 
@@ -377,6 +379,18 @@ class NativeFullWidthFloatingTableTest {
         Loader.loadPDF(support.generate(valid, "standard")).use { pdf ->
             val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL"))
             assertEquals(table.columnWidths.first(), markers.getValue("SECOND_CELL").x - markers.getValue("FIRST_CELL").x, .01f)
+        }
+        for (offset in listOf(1, -119)) {
+            val textRelative = input(-720, textOffset = offset)
+            val lifted = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(textRelative)
+                .blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(36f, lifted.rightOverflow, .001f)
+            assertEquals((offset - 1) / 20f, lifted.textRelativeTopOffset)
+            Loader.loadPDF(support.generate(textRelative, "standard")).use { pdf ->
+                val markers = support.positions(pdf, Regex("FIRST_CELL|SECOND_CELL"))
+                assertEquals(lifted.columnWidths.first(),
+                    markers.getValue("SECOND_CELL").x - markers.getValue("FIRST_CELL").x, .01f)
+            }
         }
         val invalid = assertThrows(NativeDocxReadException::class.java) {
             NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(-2000))
@@ -425,9 +439,10 @@ class NativeFullWidthFloatingTableTest {
         val original = entries.getValue(part).decodeToString()
         val first = requireNotNull(Regex("<w:tbl>.*?</w:tbl>", RegexOption.DOT_MATCHES_ALL).find(original)).value
         val row = requireNotNull(Regex("<w:tr>.*?</w:tr>", RegexOption.DOT_MATCHES_ALL).find(first)).value
-        fun input(lines: Int, withTable: Boolean = true, anchor: Int = 721, between: Int = 0): ByteArray {
+        fun input(lines: Int, withTable: Boolean = true, anchor: Int = 721, between: Int = 0, textRelative: Boolean = false): ByteArray {
+            val relative = if (textRelative) "text" else "page"
             val table = first.replace("w:vertAnchor=\"text\" w:tblpY=\"1\"",
-                """w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="$anchor"""")
+                """w:vertAnchor="$relative" w:horzAnchor="margin" w:tblpY="$anchor"""")
                 .replace(row, row + row.replace("FIRST_CELL", "NEXT_CELL").replace("SECOND_CELL", "OTHER_CELL").repeat(5))
             val text = (1..lines).joinToString("") { paragraph("BEFORE_$it") }
             val second = if (between == 0) "" else (1..between).joinToString("") { paragraph("BETWEEN_$it") } +
@@ -466,6 +481,14 @@ class NativeFullWidthFloatingTableTest {
             assertTrue(placed.getValue("FIRST_CELL").y < placed.getValue("BETWEEN_1").y)
             assertTrue(placed.getValue("BETWEEN_1").y < placed.getValue("SECOND_TABLE").y)
             assertTrue(placed.getValue("SECOND_TABLE").y < placed.getValue("BETWEEN_20").y)
+        }
+        Loader.loadPDF(support.generate(input(6, anchor = -340, textRelative = true), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val placed = support.positions(pdf, Regex("BEFORE_1\\b|BEFORE_4\\b|BEFORE_5\\b|FIRST_CELL|AFTER_TABLE"))
+            assertEquals(baseline.getValue("BEFORE_1"), placed.getValue("BEFORE_1"))
+            assertTrue(placed.getValue("BEFORE_4").y < placed.getValue("FIRST_CELL").y)
+            assertTrue(placed.getValue("FIRST_CELL").y < placed.getValue("BEFORE_5").y)
+            assertTrue(placed.getValue("BEFORE_5").y < placed.getValue("AFTER_TABLE").y)
         }
     }
 
