@@ -355,6 +355,22 @@ class NativeEastAsianTextProfileTest {
         }
     }
 
+    @Test
+    fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
+            <w:b/><w:sz w:val="22"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        fun header(hideMark: Boolean) = read("Times New Roman", "left", "甲乙丙丁中文", settings = compatibility,
+            runProperties = fonts, inCell = true, hideCellMark = hideMark)
+
+        val visible = header(false)
+        val hidden = header(true)
+        assertTrue(hidden.eastAsianCharacterWrapping)
+        assertEquals(visible.runs, hidden.runs)
+        assertEquals("STXihei", (hidden.runs.single() as PdfTextRun).style.fontId)
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
