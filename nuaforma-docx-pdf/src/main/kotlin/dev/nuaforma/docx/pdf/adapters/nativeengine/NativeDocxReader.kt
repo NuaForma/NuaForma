@@ -1378,7 +1378,10 @@ internal class NativeDocxReader(
                 val directBodyText = topLevelBody && directHorizontalText
                 val directFrameFont = inlineEastAsianFrame && directHorizontalText && runFonts?.value("eastAsia") == "SimSun" &&
                     ascii in setOf("SimSun", "Times New Roman")
-                val ordinaryEastAsianHint = (directBodyText || directFrameFont) && fontHint == "eastAsia" && sameDirectLatinFace &&
+                val standaloneCellPunctuation = ordinaryEastAsianCell && directHorizontalText &&
+                    contents.all { node -> node.children.all { it is XmlText && it.text.all { char -> char in "、。" } } }
+                val ordinaryEastAsianHint = (directBodyText || directFrameFont || standaloneCellPunctuation) &&
+                    fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
                             point in 0x20..0x7E || point <= 0xFFFF && (WordEastAsianFontSelection.usesEastAsianSlot(point) ||

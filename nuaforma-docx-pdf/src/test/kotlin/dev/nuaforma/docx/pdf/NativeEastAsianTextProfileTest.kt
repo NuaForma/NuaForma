@@ -442,6 +442,28 @@ class NativeEastAsianTextProfileTest {
         assertThrows(NativeDocxReadException::class.java) { cell("""<w:br w:clear="all"/>""") }
     }
 
+    @Test
+    fun `standalone Chinese punctuation uses the same cell font with or without an East Asian hint`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+            <w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        val hinted = fonts.replace("""w:eastAsia="SimSun"/>""", """w:eastAsia="SimSun" w:hint="eastAsia"/>""")
+        fun cell(punctuation: String, punctuationFonts: String) = read("Times New Roman", "left",
+            "中文</w:t></w:r><w:r>$punctuationFonts<w:t>$punctuation</w:t></w:r><w:r>$fonts<w:t>文字",
+            settings = compatibility, runProperties = fonts, inCell = true, hideCellMark = true)
+
+        for (punctuation in listOf("、", "。")) {
+            val runs = cell(punctuation, hinted).runs.filterIsInstance<PdfTextRun>()
+            assertEquals(cell(punctuation, fonts).runs, runs)
+            assertEquals("SimSun", runs.single { it.text == punctuation }.style.fontId)
+        }
+        assertThrows(NativeDocxReadException::class.java) { cell("、é", hinted) }
+        assertThrows(NativeDocxReadException::class.java) {
+            cell("、", hinted.replace("""w:hAnsi="Times New Roman"""", """w:hAnsi="Courier New""""))
+        }
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
