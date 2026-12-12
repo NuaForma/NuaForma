@@ -128,10 +128,13 @@ internal object ParagraphKeeps {
 
 
 /** A hard break at the very start can put the whole paragraph on the next page. */
-internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = false): Boolean =
+internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = false, unequalColumns: Boolean = false): Boolean =
     (runs.firstOrNull() as? PdfPageBreak)?.let { first ->
         val following = runs.drop(1)
-        val ordinaryText = ordinaryBody && listLabel == null && first.followingParagraphMark == null &&
+        // Word places the label and text together in the destination column when the break comes first.
+        val columnList = unequalColumns && first.advancesColumn && first.destinations.isEmpty() && !format.pageBreakBefore &&
+            listLabel?.let { it.markerPicture == null && it.markerOutline == null } == true
+        val ordinaryText = ordinaryBody && (listLabel == null || columnList) && first.followingParagraphMark == null &&
             (format.automaticLineSpacing != null || format.exactLineHeight != null || minimumLineHeight != null) &&
             background == null && borders == null &&
             following.all { it is PdfTextRun } && following.any { it is PdfTextRun && it.text.isNotBlank() }

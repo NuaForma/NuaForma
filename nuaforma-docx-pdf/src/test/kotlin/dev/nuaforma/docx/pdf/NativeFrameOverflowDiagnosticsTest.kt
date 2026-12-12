@@ -35,6 +35,19 @@ class NativeFrameOverflowDiagnosticsTest {
     }
 
     @Test
+    fun unsupportedColumnExplanationsAreVisibleOnlyInDevelopment() {
+        for (reason in listOf("A continuous column region that returns to full width must fit on one page",
+            "Unequal columns require whole paragraphs without chained keep or internal breaks",
+            "A terminal column break requires one following paragraph mark",
+            "A paragraph split across unequal columns is not qualified")) {
+            val exception = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, reason)
+            assertEquals("UNSUPPORTED_TEXT: $reason",
+                NativePdfFailureDiagnostics.diagnostic(exception, LoggingMode.DEVELOPMENT).sourceContext?.explanation)
+            assertNull(NativePdfFailureDiagnostics.diagnostic(exception, LoggingMode.PRODUCTION).sourceContext)
+        }
+    }
+
+    @Test
     fun unknownTextAfterKnownReasonIsWithheld() {
         val original = PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
             "Text exceeds frame content height; required=134.5 pt; available=121.6 pt; EXTRA")

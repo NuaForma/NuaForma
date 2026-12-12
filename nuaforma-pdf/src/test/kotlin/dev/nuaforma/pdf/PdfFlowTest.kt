@@ -103,6 +103,41 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `a leading column break moves a list label with its text into the unequal column`() {
+        val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+        val format = PdfParagraphFormat(exactLineHeight = 14f, leftIndent = 18f, firstLineIndent = -12f)
+        val columnBreak = PdfPageBreak(style).withColumnAdvance()
+        val body = paragraph("Entry").runs
+
+        fun render(item: PdfParagraph) = PdfEngine().render(PdfDocument(listOf(
+            PdfPageSequence(page, listOf(paragraph("Left"), item, paragraph("Next")), PdfFlow()).withBodyColumns(columns),
+        )), FoundationLetter.fonts())
+
+        for ((ordinal, marker) in listOf(1 to "1.", null to "•")) {
+            val label = PdfListLabel(PdfListValue("example", 0, ordinal, marker), style, tabStop = 18f)
+            val item = PdfParagraph(listOf(columnBreak) + body, 0f, 0f, format, listLabel = label)
+            Loader.loadPDF(render(item)).use { pdf ->
+                val positions = mutableMapOf<String, Pair<Float, Float>>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        positions[text.unicode] = text.xDirAdj to text.yDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                assertEquals(106f, positions.getValue(marker.take(1)).first, .001f)
+                assertEquals(118f, positions.getValue("E").first, .001f)
+                assertEquals(positions.getValue("E").second, positions.getValue(marker.take(1)).second, .001f)
+                assertEquals(positions.getValue("L").second, positions.getValue("E").second, .001f)
+            }
+            val nonLeading = item.copy(runs = body + columnBreak + body)
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+                render(nonLeading)
+            }.code)
+        }
+    }
+
+    @Test
     fun `a trailing break preserves its paragraph mark in the next unequal column`() {
         val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
         val columnBreak = PdfPageBreak(style).withColumnAdvance().withFollowingParagraphMark(style)
