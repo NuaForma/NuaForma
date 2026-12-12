@@ -1079,6 +1079,9 @@ internal class NativeDocxReader(
                         (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
                         run.style.size in 8f..16f
                     val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
+                    val boldSimSunBody = topLevelBody && simSunAndTimes && geometry.automatic?.multiple == 1f &&
+                        geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        face.eastAsianLanguageTag == "zh-CN" && automaticTextSpacing.supportsSimplifiedChineseText(text)
                     val pureSimSunBody = topLevelBody && eastAsianFamily == "SimSun" && face.family == eastAsianFamily &&
                         geometry.alignment == PdfAlignment.LEFT && text.codePoints().allMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                     val frameFont = inlineEastAsianFrame && eastAsianFamily == "SimSun" &&
@@ -1090,7 +1093,7 @@ internal class NativeDocxReader(
                         run.navigation == null && geometry.textAlignment == null
                     val singleLineSpacing = (geometry.automatic?.multiple == 1f ||
                         (simSunAndTimes || pureSimSunBody || frameFont) && geometry.automatic?.multiple == 1.15f) && geometry.minimum == null &&
-                        geometry.textAlignment == null && !face.bold && !face.italic &&
+                        geometry.textAlignment == null && (!face.bold || boldSimSunBody) && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") || simSunAndTimes) &&
                         run.style.size in 8f..14f
                     check((topLevelBody || ordinaryEastAsianCell || frameFont) && currentNoteKind == null && !fields &&
@@ -2227,7 +2230,7 @@ internal class NativeDocxReader(
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
                 else if (parenthesizedLatinBody || justifiedChineseBody)
-                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，；）", cannotEndLine = "（")
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，：；）", cannotEndLine = "（")
                 else if (ordinaryChineseCell && content.filterIsInstance<PdfTextRun>().any { run ->
                         run.text.any { it in chineseCellClosingPunctuation || it in chineseCellOpeningPunctuation }
                     }) {

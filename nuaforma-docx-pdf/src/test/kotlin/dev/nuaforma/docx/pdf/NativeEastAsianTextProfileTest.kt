@@ -395,10 +395,22 @@ class NativeEastAsianTextProfileTest {
         val ordinary = chinese("")
         val disabled = chinese("""<w:overflowPunct w:val="0"/>""")
         assertTrue(ordinary.eastAsianCharacterWrapping)
-        assertEquals("、。，；）", ordinary.eastAsianLineBreakRules?.cannotStartLine)
+        assertEquals("、。，：；）", ordinary.eastAsianLineBreakRules?.cannotStartLine)
         assertTrue(ordinary.hangingEastAsianPunctuation)
         assertTrue(disabled.eastAsianCharacterWrapping)
         assertFalse(disabled.hangingEastAsianPunctuation)
+    }
+
+    @Test
+    fun `single-spaced bold body text keeps the separate SimSun font`() {
+        val paragraph = read("Times New Roman", "both", "甲乙：丙丁。",
+            defaultEastAsian = "STKaiti",
+            runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+                <w:b/><w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent(),
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""")
+
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals("SimSun", paragraph.runs.filterIsInstance<PdfTextRun>().single().style.fontId)
     }
 
     @Test
