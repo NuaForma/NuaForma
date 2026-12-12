@@ -631,6 +631,8 @@ An ordinary table can stay above a paragraph-anchored frame when it fits in the 
 
 A narrow floating table with a fixed saved grid can use the left margin when its anchor paragraph and the flow up to an explicit page break are blank. A small negative vertical offset uses space within the preceding blank paragraph.
 
+A nonoverlapping text-relative table that fills the body width can continue by rows across a page boundary. Its saved vertical offset applies where the first fragment starts. Continued rows use the normal top margin of the following page.
+
 A full-width body table anchored to the physical page and the left margin accepts equal side clearances from 1 to 9 points. On pages without headers or footers, its fixed position may precede unpainted blank body lines. Visible preceding content and other floating objects still require a separately qualified layout.
 
 A foreground text frame on a dedicated picture cover keeps its placement and stacking order. The picture's wrap is retained. An unused hidden zero-length Word selection at the end of the frame can be omitted from the PDF layout.

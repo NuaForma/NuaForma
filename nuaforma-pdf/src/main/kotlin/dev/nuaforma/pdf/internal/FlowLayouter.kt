@@ -479,7 +479,13 @@ internal object FlowLayouter {
                                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "An upward floating table offset requires clear space in its blank anchor paragraph")
                         }
                         val available = bottom - start
-                        if (height > available + .001f && !block.reserveAnchoredTableSpace) {
+                        val spansFullWidth = measured.table.leftIndent <= .001f &&
+                            measured.table.leftIndent + measured.table.columnWidths.sum() >= width - 1.001f
+                        // A nonoverlapping text-relative table that fills the column uses ordinary row
+                        // pagination at the page edge. Its saved offset applies only to its first fragment.
+                        val canContinueRows = block.fullWidthAnchorWrap && block.pageRelativeTopOffset == null &&
+                            offset >= 0f && spansFullWidth
+                        if (height > available + .001f && !block.reserveAnchoredTableSpace && !canContinueRows) {
                             fail(PdfFailureCode.CONTENT_OVERFLOW, "Floating table exceeds its anchor page; required=$height pt; available=$available pt")
                         }
                         fun intersects(top: Float, bottom: Float) = top < start + height - .001f && bottom > start + .001f
@@ -510,9 +516,8 @@ internal object FlowLayouter {
                                 sideTables.getOrPut(pages.lastIndex) { mutableListOf() } += ImageFlow.SideTable(bounds, clearance)
                             }
                             if (block.fullWidthAnchorWrap) {
-                                val right = measured.table.leftIndent + measured.table.columnWidths.sum()
                                 // The qualified Word anchors reserve at least one point of side clearance.
-                                if (measured.table.leftIndent > .001f || right < width - 1.001f)
+                                if (!spansFullWidth)
                                     fail(PdfFailureCode.UNSUPPORTED_TEXT, "A full-width wrapping table must cover the text column")
                                 wrappingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                                 exclusions.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion

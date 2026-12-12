@@ -7,6 +7,8 @@ import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class PdfTextRelativeTableTest {
     private val page = PdfPage(320f, 360f, PdfMargins(20f, 20f, 20f, 20f))
@@ -54,11 +56,14 @@ class PdfTextRelativeTableTest {
         }
     }
 
-    @Test
-    fun `a space-reserving anchored table continues after its first visible rows or moves with its offset`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a full-width anchored table continues after its first visible rows or moves with its offset`(reserve: Boolean) {
         val rows = (1..4).map { PdfTableRow(listOf(PdfTableCell(listOf(paragraph("Cell-$it"))))) }
-        val table = PdfTable(listOf(200f), rows, cellMargins = PdfMargins(0f, 5f, 0f, 5f), border = null)
-            .withTextRelativeTopOffset(1.8f, reserveFlowSpace = true)
+        val width = if (reserve) 200f else 280f
+        val table = PdfTable(listOf(width), rows, cellMargins = PdfMargins(0f, 5f, 0f, 5f), border = null)
+            .withTextRelativeTopOffset(1.8f, reserveFlowSpace = reserve)
+            .withFullWidthAnchorWrap(!reserve)
 
         for ((precedingLines, initialRows) in listOf(19 to 3, 22 to 0)) {
             val blocks = List(precedingLines) { paragraph("Before") } + table + paragraph("After")
