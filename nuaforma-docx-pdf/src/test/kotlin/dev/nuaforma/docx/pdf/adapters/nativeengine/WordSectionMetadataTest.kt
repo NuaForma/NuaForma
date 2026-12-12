@@ -127,7 +127,17 @@ class WordSectionMetadataTest {
         parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { content }.toByteArray()
         val sequence = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
         assertEquals(4, sequence.blocks.size)
-        assertEquals(PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 150f, endBlockIndex = 3), sequence.bodyColumns)
+        val expectedColumns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 150f, endBlockIndex = 3)
+        assertEquals(expectedColumns, sequence.bodyColumns)
+
+        val pageBreak = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="nextPage"/>""")
+        val prefix = """<w:p><w:r><w:t>Previous page</w:t></w:r></w:p><w:p><w:pPr>$geometry</w:pPr></w:p>"""
+        val suffix = """<w:p><w:pPr>$continuous</w:pPr></w:p><w:p><w:r><w:t>Next page</w:t></w:r></w:p>$pageBreak</w:body>"""
+        val surrounded = content.replaceFirst(geometry, pageBreak).replace("<w:body>", "<w:body>$prefix")
+            .replace("$continuous</w:body>", suffix)
+        parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { surrounded }.toByteArray()
+        val sequences = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences
+        assertEquals(listOf(null, expectedColumns, null), sequences.map { it.bodyColumns })
     }
 
     @Test
