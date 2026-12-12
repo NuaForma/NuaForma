@@ -77,6 +77,28 @@ class WordCellArrowTest {
     }
 
     @Test
+    fun `a shaded theme outline uses its reference color and a solid theme fill`() {
+        val line = """<a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>"""
+        val theme = xml.read("""<a:theme xmlns:a="$drawing"><a:themeElements>
+            <a:clrScheme><a:accent1><a:srgbClr val="4472C4"/></a:accent1></a:clrScheme>
+            <a:fmtScheme><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+            <a:lnStyleLst>$line$line$line</a:lnStyleLst></a:fmtScheme></a:themeElements></a:theme>""".encodeToByteArray())
+        val style = """<wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef>
+            <a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+            <a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"""
+        val shape = markup(line = "").replace("""<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>""", "")
+            .replace("<wps:bodyPr>", "$style<wps:bodyPr>")
+        val colors = WordThemeColors(theme, ::reject)
+        val result = WordCellArrow.read(xml.read(shape.encodeToByteArray()), theme, colors, ::reject)
+
+        assertEquals(PdfColor(68, 114, 196), result.fill)
+        assertEquals(PdfColor(47, 82, 143), result.border?.color)
+        assertThrows(IllegalArgumentException::class.java) {
+            WordCellArrow.read(xml.read(shape.replace("a:shade", "a:alpha").encodeToByteArray()), theme, colors, ::reject)
+        }
+    }
+
+    @Test
     fun `text properties saved on the separate drawing run preserve the surrounding cell text`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"

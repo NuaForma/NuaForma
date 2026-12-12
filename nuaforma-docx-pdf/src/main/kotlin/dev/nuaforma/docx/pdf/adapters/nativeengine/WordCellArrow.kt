@@ -124,9 +124,12 @@ internal object WordCellArrow {
                 else -> setOf("0", "1", "2", "3")
             }
             val color = reference.child(a, "schemeClr")
+            val outlined = color != null && reference.name.localPart == "lnRef" && reference.attribute("", "idx") in setOf("1", "2", "3") &&
+                WordFramePaint.qualifiedOutlineReference(color) && color.elements().none(::hasText)
+            val plain = color != null && color.attributes.keys == setOf(QName("val")) && color.children.isEmpty() &&
+                WordThemeColors.drawingSlot(color.attribute("", "val").orEmpty()) != null
             if (reference.attributes.keys != setOf(QName("idx")) || reference.attribute("", "idx") !in index || hasText(reference) ||
-                reference.elements().size != 1 || color == null || color.attributes.keys != setOf(QName("val")) ||
-                WordThemeColors.drawingSlot(color.attribute("", "val").orEmpty()) == null || color.children.isNotEmpty())
+                reference.elements().size != 1 || !plain && !outlined)
                 reject(reference, "Unsupported floating cell arrow theme reference")
         }
     }

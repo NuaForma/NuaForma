@@ -85,7 +85,7 @@ internal object WordFramePaint {
             color.name.localPart in setOf("srgbClr", "schemeClr") && properties.child(drawing, "noFill") == null
     }
 
-    private fun qualifiedOutlineReference(color: XmlElement): Boolean {
+    fun qualifiedOutlineReference(color: XmlElement): Boolean {
         if (color.name.namespaceURI != drawing || color.name.localPart != "schemeClr" || color.attributes.size != 1 ||
             hasText(color) || color.attribute("", "val")?.let(WordThemeColors::drawingSlot) == null) return false
         if (color.elements().isEmpty()) return true
