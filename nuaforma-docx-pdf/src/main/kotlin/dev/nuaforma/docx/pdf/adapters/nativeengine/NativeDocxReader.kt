@@ -1355,13 +1355,19 @@ internal class NativeDocxReader(
                 val ascii = runFonts?.value("ascii")
                 val sameDirectLatinFace = runFonts != null && geometry.direction == null && !ascii.isNullOrBlank() &&
                     ascii == runFonts.value("hAnsi") && runFonts.value("asciiTheme") == null && runFonts.value("hAnsiTheme") == null
-                val directHorizontalText = currentNoteKind == null && !fields && geometry.direction == null &&
-                    link == null && pendingDestinations.isEmpty() && storedFormat == null &&
-                    contents.all { it.name.localPart == "t" } && properties?.one("rStyle") == null
+                val directHorizontalRun = currentNoteKind == null && !fields && geometry.direction == null &&
+                    link == null && pendingDestinations.isEmpty() && storedFormat == null && properties?.one("rStyle") == null
+                val directHorizontalText = directHorizontalRun && contents.all { it.name.localPart == "t" }
                 // Word retains the Latin advance of standalone ASCII spaces in ordinary table text.
                 val standaloneWesternSpaces = bodyCell && directHorizontalText && sameDirectLatinFace && fontHint == "eastAsia" &&
                     contents.all { node -> node.children.all { it is XmlText && it.text.all { char -> char == ' ' } } } &&
                     contents.any { node -> node.children.any { it is XmlText && it.text.isNotEmpty() } }
+                // A saved font hint on a standalone wrapping marker does not change the line metrics.
+                val standaloneWrappingBreak = ordinaryEastAsianCell && directHorizontalRun && sameDirectLatinFace &&
+                    fontHint == "eastAsia" && contents.singleOrNull()?.let { marker ->
+                        marker.name == QName(word, "br") && marker.value("type") in setOf(null, "textWrapping") &&
+                            marker.value("clear") in setOf(null, "none")
+                    } == true
                 // Word keeps precomposed Latin-1 letters in the explicitly selected shared Latin face.
                 val ordinaryLatinOnly = standaloneWesternSpaces || fontHint in setOf("cs", "eastAsia") && storedFormat == null &&
                     contents.all { node -> node.name.localPart == "t" &&
@@ -1382,7 +1388,7 @@ internal class NativeDocxReader(
                         text.text.codePoints().anyMatch { point -> WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                             directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) }
                     } }
-                val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly,
+                val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly || standaloneWrappingBreak,
                     allowVisibleBorder = directBodyText, allowEastAsianHint = ordinaryEastAsianHint)
                 properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
                     source.current = border
@@ -2165,6 +2171,9 @@ internal class NativeDocxReader(
             val legacyChineseFullRow = legacyEastAsianFullRow && eastAsian && alignment == PdfAlignment.LEFT &&
                 content.all { run -> run is PdfTextRun && run.style.languageTag == "zh-CN" &&
                     run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
+            val chineseCellSoftBreak = ordinaryEastAsianCell && eastAsian && content.any { it is PdfLineBreak } &&
+                content.all { run -> run is PdfLineBreak || run is PdfTextRun && run.style.languageTag == "zh-CN" &&
+                    run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
@@ -2178,7 +2187,7 @@ internal class NativeDocxReader(
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
-                else if (legacyChineseFullRow) PdfEastAsianLineBreakRules(cannotStartLine = "、。") else null
+                else if (legacyChineseFullRow || chineseCellSoftBreak) PdfEastAsianLineBreakRules(cannotStartLine = "、。") else null
             } else null
             if (geometry.kinsoku == true && formatting.eastAsianLineBreaks == null && defaultEastAsianLineBreaks == null) {
                 val preference = paragraphChain.asReversed().firstNotNullOfOrNull { it.one("kinsoku") } ?: paragraph
@@ -2783,7 +2792,9 @@ internal class NativeDocxReader(
                                   allowEastAsianText: Boolean, legacyEastAsianFullRow: Boolean): PdfParagraph {
             val plainText = allowEastAsianText && paragraph.elements().all { node ->
                 node.name == QName(word, "pPr") || node.name == QName(word, "r") && node.elements().all { child ->
-                    child.name.namespaceURI == word && child.name.localPart in setOf("rPr", "t")
+                    child.name.namespaceURI == word && (child.name.localPart in setOf("rPr", "t") ||
+                        characterGrid == null && (child.name.localPart == "cr" || child.name.localPart == "br" &&
+                            child.value("type") in setOf(null, "textWrapping") && child.value("clear") in setOf(null, "none")))
                 }
             }
             if (characterGrid != null && !plainText) {

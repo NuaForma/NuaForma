@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
+import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTextRun
@@ -412,6 +413,33 @@ class NativeEastAsianTextProfileTest {
             cell("""<w:ind w:firstLineChars="100" w:firstLine="200"/>""", "Latin")
         }
         assertThrows(NativeDocxReadException::class.java) { cell("""<w:ind w:leftChars="100"/>""") }
+    }
+
+    @Test
+    fun `soft breaks preserve the original font across the lines of a Chinese cell`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val fonts = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="STXihei"/>
+            <w:b/><w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        fun cell(marker: String) = read("Times New Roman", "center", "中文</w:t>$marker<w:t>文字",
+            settings = compatibility, runProperties = fonts, inCell = true, hideCellMark = true, cellVerticalAlignment = "center")
+
+        for (marker in listOf("<w:br/>", """<w:br w:type="textWrapping"/>""", "<w:cr/>")) {
+            val paragraph = cell(marker)
+            val runs = paragraph.runs
+            assertInstanceOf(PdfLineBreak::class.java, runs[1])
+            assertEquals(listOf("中文", "文字"), runs.filterIsInstance<PdfTextRun>().map { it.text })
+            assertTrue(runs.filterIsInstance<PdfTextRun>().all { it.style.fontId == "STXihei" })
+            assertEquals("、。", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+        }
+        fun separate(markerFonts: String) = cell("</w:r><w:r>$markerFonts<w:br/></w:r><w:r>$fonts")
+        val hinted = fonts.replace("""w:eastAsia="STXihei"/>""", """w:eastAsia="STXihei" w:hint="eastAsia"/>""")
+        assertEquals(separate(fonts).runs, separate(hinted).runs)
+        assertThrows(NativeDocxReadException::class.java) {
+            separate(hinted.replace("""w:hAnsi="Times New Roman"""", """w:hAnsi="Courier New""""))
+        }
+        assertThrows(NativeDocxReadException::class.java) { cell("""<w:br w:type="page"/>""") }
+        assertThrows(NativeDocxReadException::class.java) { cell("""<w:br w:clear="all"/>""") }
     }
 
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
