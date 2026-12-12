@@ -5173,33 +5173,36 @@ internal class NativeDocxReader(
             }
         }
 
-        fun readFooterShapeGroup(drawing: XmlElement, partRelations: Map<String, String>): PdfTextBox {
-            val group = WordFooterShapeGroup.read(drawing, themeColors) { origin, message ->
+        fun readFilledShapeGroup(drawing: XmlElement, partRelations: Map<String, String>, pageRelative: Boolean): PdfTextBox {
+            val group = WordFilledShapeGroup.read(drawing, themeColors, pageRelative) { origin, message ->
                 source.current = origin
                 throw source.failure(message, provenance[origin] ?: activePart)
             }
             val frame = group.text
-            val left = page.margins.left + group.left
+            val left = group.left + if (pageRelative) 0f else page.margins.left
             val width = minOf(group.width, page.width - left)
             val leftPadding = frame.left + frame.padding.left
             val topPadding = frame.top + frame.padding.top
             val rightPadding = maxOf(0f, width - (frame.left + frame.width - frame.padding.right))
             val bottomPadding = maxOf(0f, group.height - (frame.top + frame.height - frame.padding.bottom))
-            check(left >= 0f && group.top >= 0f && width >= 1f && group.width - width <= 24f &&
+            val rightTolerance = if (pageRelative) .001f else 24f
+            check(left >= 0f && group.top >= 0f && width >= 1f && group.width - width <= rightTolerance,
+                "Grouped artwork exceeds the horizontal physical page")
+            check((!pageRelative || group.top + group.height <= page.height + .001f) &&
                 leftPadding + rightPadding < width && topPadding + bottomPadding < group.height,
-                "Grouped footer artwork exceeds the qualified page and text frame bounds")
+                "Grouped artwork exceeds the qualified page and text frame bounds")
             val paragraphs = frame.content.elements().dropLastWhile { it.elements().isEmpty() }
-            check(paragraphs.isNotEmpty(), "Grouped footer artwork requires printed text")
+            check(paragraphs.isNotEmpty(), "Grouped artwork requires printed text")
             val text = paragraphs.map { textParagraph ->
-                val line = readParagraph(textParagraph, partRelations, fields = true, allowPageBreak = false)
+                val line = readParagraph(textParagraph, partRelations, fields = !pageRelative, allowPageBreak = false)
                 check(line.format.alignment == PdfAlignment.LEFT && line.format.textDirection == null &&
                     line.runs.all { run -> run is PdfTextRun && run.navigation == null } &&
                     line.background == null && line.borders == null && line.lines.isEmpty() &&
                     line.listLabel == null && line.endDestinations.isEmpty(),
-                    "Grouped footer artwork requires ordinary left-aligned text")
-                line.withExplicitLineBreaksOnly(width < group.width)
+                    "Grouped artwork requires ordinary left-aligned text")
+                line.withExplicitLineBreaksOnly(!pageRelative && width < group.width)
             }
-            return PdfTextBox(left, group.top, width, group.height, text, PdfBoxAnchor.PARAGRAPH,
+            return PdfTextBox(left, group.top, width, group.height, text, if (pageRelative) PdfBoxAnchor.PAGE else PdfBoxAnchor.PARAGRAPH,
                 padding = PdfMargins(topPadding, rightPadding, bottomPadding, leftPadding), fill = group.fill)
                 .withBackgroundPath(group.path).withDrawingOrder(group.order).withVisibleTextOverflow(true)
         }
@@ -5381,7 +5384,18 @@ internal class NativeDocxReader(
                                 WordBodyRectangleGroup.read(drawing, page, themeColors, requireNotNull(bodyOwner)) { node, message ->
                                     source.current = node; reject(message)
                                 }
-                            } else if (fields && root.name.localPart == "ftr" && WordFooterShapeGroup.matches(drawing)) {
+                            } else if (!fields && WordFilledShapeGroup.matchesBody(drawing)) {
+                                val canPlaceBeforeHost = initialBody || unprintedBand(listOf(paragraph)) &&
+                                    !paragraph.format.pageBreakBefore && drawings.all { node ->
+                                        anchorWithWrap(node, "wrapNone")?.let(::verticalReference) == "page"
+                                    }
+                                val owner = paragraph.semantics?.id?.takeIf {
+                                    frames.size == 1 && images.isEmpty() && paragraph.runs.none { it is PdfPageBreak }
+                                }
+                                check(canPlaceBeforeHost || owner != null, "Fixed grouped artwork requires a qualified body anchor")
+                                val box = readFilledShapeGroup(drawing, partRelations, pageRelative = true)
+                                if (canPlaceBeforeHost) box else box.withAnchorParagraph(owner)
+                            } else if (fields && root.name.localPart == "ftr" && WordFilledShapeGroup.matches(drawing)) {
                                 source.current = drawing
                                 check(index == 0 && frames.size == 1 && images.isEmpty() && paragraph.format.textDirection == null &&
                                     paragraph.format.leftIndent == 0f && paragraph.format.firstLineIndent == 0f &&
@@ -5390,7 +5404,7 @@ internal class NativeDocxReader(
                                     root.elements().drop(1).all { remaining -> remaining.name == QName(word, "p") &&
                                         remaining.elements().all { it.name == QName(word, "pPr") } },
                                     "Grouped footer artwork requires an isolated anchor paragraph")
-                                readFooterShapeGroup(drawing, partRelations)
+                                readFilledShapeGroup(drawing, partRelations, pageRelative = false)
                             } else if (drawing.name.localPart == "pict") readBox(drawing, partRelations, fields)
                             else readDrawingBox(drawing, partRelations, fields, firstBodyParagraph, isolatedFooterFrames,
                                 isolatedBodyFrame = drawing === contourFrame || !fields && frames.size == 1 && images.isEmpty() &&

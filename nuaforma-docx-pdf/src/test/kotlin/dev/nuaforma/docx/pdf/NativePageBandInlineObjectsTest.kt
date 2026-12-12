@@ -5,12 +5,13 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
-import dev.nuaforma.docx.pdf.adapters.nativeengine.WordFooterShapeGroup
+import dev.nuaforma.docx.pdf.adapters.nativeengine.WordFilledShapeGroup
 import dev.nuaforma.docx.pdf.adapters.nativeengine.WordThemeColors
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -177,9 +178,9 @@ class NativePageBandInlineObjectsTest {
         fun drawing(source: String) = ConversionXml(GenerationContext()).read("<w:root $namespaces>$source</w:root>".toByteArray())
             .descendants().single { it.name.localPart == "drawing" }
         fun reject(node: XmlElement, detail: String): Nothing = error("${node.name.localPart}: $detail")
-        fun read(source: String) = WordFooterShapeGroup.read(drawing(source), WordThemeColors(null, ::reject), ::reject)
+        fun read(source: String) = WordFilledShapeGroup.read(drawing(source), WordThemeColors(null, ::reject), reject = ::reject)
 
-        assertTrue(WordFooterShapeGroup.matches(drawing(group)))
+        assertTrue(WordFilledShapeGroup.matches(drawing(group)))
         val optional = group.replace("<wp:wrapNone/>", """
             <wp:effectExtent l="0" t="0" r="12700" b="0"/><wp:wrapNone/><wp:cNvGraphicFramePr/>
         """.trimIndent()).replace("<wpg:wgp>", "<wpg:wgp><wpg:cNvGrpSpPr/>")
@@ -196,8 +197,8 @@ class NativePageBandInlineObjectsTest {
         assertEquals(base.height, qualified.height)
         assertEquals(base.left, qualified.left)
         assertEquals(base.top, qualified.top)
-        assertFalse(WordFooterShapeGroup.matches(drawing(group.replace("custGeom", "prstGeom"))))
-        assertFalse(WordFooterShapeGroup.matches(drawing(group.replace("wps:txbx>", "wps:other>"))))
+        assertFalse(WordFilledShapeGroup.matches(drawing(group.replace("custGeom", "prstGeom"))))
+        assertFalse(WordFilledShapeGroup.matches(drawing(group.replace("wps:txbx>", "wps:other>"))))
         val insetStyle = """<wps:bodyPr rot="0" vert="horz" anchor="t" wrap="square"
             lIns="12700" tIns="25400" rIns="38100" bIns="50800"><a:noAutofit/></wps:bodyPr>"""
         val explicitInsets = optional.replace("<wps:bodyPr/></wps:wsp></wpg:wgp>", "$insetStyle</wps:wsp></wpg:wgp>")
@@ -260,6 +261,64 @@ class NativePageBandInlineObjectsTest {
             val modified = optional.replaceFirst(original, replacement)
             assertTrue(modified != optional, replacement)
             assertThrows(IllegalStateException::class.java, { read(modified) }, replacement)
+        }
+    }
+
+    @Test
+    fun `a fixed body group prints its filled path through a transparent label`() {
+        val fixed = group.removePrefix("<w:r>").removeSuffix("</w:r>")
+            .replace("relativeFrom=\"column\"", "relativeFrom=\"page\"")
+            .replace("relativeFrom=\"paragraph\"><wp:posOffset>25400", "relativeFrom=\"page\"><wp:posOffset>9144000")
+            .replace("<a:graphic>", "<wp:cNvGraphicFramePr><a:graphicFrameLocks/></wp:cNvGraphicFramePr><a:graphic>")
+            .replace("<wpg:wgp>", "<wpg:wgp><wpg:cNvGrpSpPr><a:grpSpLocks/></wpg:cNvGrpSpPr>")
+            .replace("FOOTER ART", "SHAPE LABEL")
+        val support = NativeWordFeatureSupport(temporary)
+
+        fun document(drawing: String, onNextPage: Boolean = false): ByteArray {
+            val parts = PdfFixture.unzip(source()).toMutableMap()
+            val pageBreak = if (onNextPage) "<w:pPr><w:pageBreakBefore/></w:pPr>" else ""
+            val paragraph = """<w:p $namespaces xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                xmlns:wpg="${WordFilledShapeGroup.namespace}">$pageBreak<w:r><mc:AlternateContent>
+                <mc:Choice Requires="wpg">$drawing</mc:Choice><mc:Fallback><w:t>Unused fallback</w:t></mc:Fallback>
+                </mc:AlternateContent></w:r><w:r><w:t>Body anchor</w:t></w:r></w:p>"""
+            parts["word/document.xml"] = parts.getValue("word/document.xml").decodeToString()
+                .replaceFirst("</w:p>", "</w:p>$paragraph").toByteArray()
+            return PdfFixture.zip(parts)
+        }
+
+        fun render(drawing: String): BufferedImage {
+            val output = try {
+                support.generate(document(drawing), "standard")
+            } catch (error: GenerationException) {
+                throw AssertionError(error.diagnostics.joinToString { it.sourceContext?.explanation ?: it.code.toString() }, error)
+            }
+            return Loader.loadPDF(output).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val text = PDFTextStripper().getText(pdf)
+                assertTrue(text.contains("SHAPE LABEL"))
+                assertTrue(text.contains("Body anchor"))
+                assertFalse(text.contains("Unused fallback"))
+                PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            }
+        }
+
+        val explicit = render(fixed)
+        val implicit = render(fixed.replace("<a:prstGeom prst=\"rect\"/><a:noFill/>", "<a:prstGeom prst=\"rect\"/>"))
+        assertEquals(Color(0x3F, 0x2A, 0x56).rgb, implicit.getRGB(1000, 1450))
+        assertImagesMatch(explicit, implicit, "Transparent group label") {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        val moved = support.generate(document(fixed, onNextPage = true), "standard")
+        Loader.loadPDF(moved).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val renderer = PDFRenderer(pdf)
+            assertEquals(Color.WHITE.rgb, renderer.renderImageWithDPI(0, 144f).getRGB(1000, 1450))
+            assertEquals(Color(0x3F, 0x2A, 0x56).rgb, renderer.renderImageWithDPI(1, 144f).getRGB(1000, 1450))
+        }
+        assertThrows(GenerationException::class.java) {
+            support.generate(document(fixed.replace("<wp:posOffset>9144000", "<wp:posOffset>10160000")), "standard")
         }
     }
 

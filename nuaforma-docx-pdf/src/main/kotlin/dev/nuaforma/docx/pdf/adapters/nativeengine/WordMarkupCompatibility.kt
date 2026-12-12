@@ -89,10 +89,10 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     val group = branch.elements().singleOrNull()
                     val printGroup = when (story) {
                         document -> namespaces == listOf(WordBodyRectangleGroup.namespace) && group?.let {
-                            WordBodyRectangleGroup.matches(it) || WordHeaderDrawingGroup.matchesBodyStroke(it)
+                            WordBodyRectangleGroup.matches(it) || WordHeaderDrawingGroup.matchesBodyStroke(it) || WordFilledShapeGroup.matchesBody(it)
                         } == true
                         header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let(WordHeaderDrawingGroup::matches) == true
-                        footer -> namespaces == listOf(WordFooterShapeGroup.namespace) && group?.let(WordFooterShapeGroup::matches) == true
+                        footer -> namespaces == listOf(WordFilledShapeGroup.namespace) && group?.let(WordFilledShapeGroup::matches) == true
                         else -> false
                     }
                     if (chosen == null && (namespaces.all { it in understood } || printGroup)) chosen = branch

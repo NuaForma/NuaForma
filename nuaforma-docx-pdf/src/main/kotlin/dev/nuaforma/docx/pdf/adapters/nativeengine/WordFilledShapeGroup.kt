@@ -8,8 +8,8 @@ import dev.nuaforma.pdf.PdfFillPath
 import dev.nuaforma.pdf.PdfMargins
 import javax.xml.namespace.QName
 
-/** Fixed footer artwork consisting of a closed background path and one overlaid rectangular text frame. */
-internal object WordFooterShapeGroup {
+/** Fixed artwork consisting of a closed background path and one overlaid rectangular text frame. */
+internal object WordFilledShapeGroup {
     private const val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private const val a = "http://schemas.openxmlformats.org/drawingml/2006/main"
     const val namespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
@@ -33,21 +33,38 @@ internal object WordFooterShapeGroup {
             shapes[1].child(wsp, "txbx") != null
     }
 
-    fun read(drawing: XmlElement, colors: WordThemeColors, reject: (XmlElement, String) -> Nothing): Group {
+    fun matchesBody(drawing: XmlElement): Boolean {
+        val anchor = drawing.child(wp, "anchor") ?: return false
+        return matches(drawing) && anchor.child(wp, "wrapNone") != null &&
+            listOf("positionH", "positionV").all { anchor.child(wp, it)?.attribute("", "relativeFrom") == "page" }
+    }
+
+    fun read(drawing: XmlElement, colors: WordThemeColors, pageRelative: Boolean = false,
+             reject: (XmlElement, String) -> Nothing): Group {
+        val story = if (pageRelative) "body" else "footer"
+
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
-                reject(node, "Unsupported grouped footer geometry or paint: ${node.name.localPart}")
+                reject(node, "Unsupported grouped $story geometry or paint: ${node.name.localPart}")
         }
+
         fun one(node: XmlElement, ns: String, local: String) = node.child(ns, local)
-            ?: reject(node, "Missing or duplicate grouped footer $local")
+            ?: reject(node, "Missing or duplicate grouped $story $local")
+
         fun plain(node: XmlElement, allowed: Set<QName>, repeated: QName? = null) {
             val children = node.elements().map { it.name }
             valid(node, node.attributes.isEmpty() && children.size <= allowed.size + (if (repeated == null) 0 else 1) &&
                 children.all { it in allowed } && children.count { it != repeated } == children.filterNot { it == repeated }.toSet().size)
         }
         fun names(ns: String, vararg local: String): Set<QName> = local.map { QName(ns, it) }.toSet()
+
+        fun emptyEditingLock(node: XmlElement, name: String) {
+            plain(node, names(a, name))
+            node.child(a, name)?.let { plain(it, emptySet()) }
+        }
+
         fun number(node: XmlElement, attr: String) = node.attribute("", attr)?.toLongOrNull()?.takeIf { it in -12_700_000..12_700_000 }
-            ?: reject(node, "Invalid grouped footer coordinate")
+            ?: reject(node, "Invalid grouped $story coordinate")
         fun point(node: XmlElement, x: String, y: String): Point {
             valid(node, node.attributes.keys == setOf(QName(x), QName(y)) && node.elements().isEmpty())
             return Point(number(node, x), number(node, y))
@@ -57,7 +74,7 @@ internal object WordFooterShapeGroup {
             valid(node, node.attributes == mapOf(QName("relativeFrom") to reference) && node.elements().size == 1)
             val amount = saved.children.filterIsInstance<XmlText>().joinToString("") { it.text }.trim().toLongOrNull()
             if (saved.attributes.isNotEmpty() || saved.elements().isNotEmpty() || amount == null || amount !in -12_700_000..12_700_000)
-                reject(saved, "Invalid grouped footer offset")
+                reject(saved, "Invalid grouped $story offset")
             return amount / 12_700f
         }
 
@@ -80,9 +97,9 @@ internal object WordFooterShapeGroup {
             it.namespaceURI.isEmpty() && it.localPart in setOf("id", "name", "descr", "title")
         })
         drawingProperties(one(anchor, wp, "docPr"))
-        anchor.child(wp, "cNvGraphicFramePr")?.let { plain(it, emptySet()) }
-        val left = fixedOffset(one(anchor, wp, "positionH"), "column")
-        val top = fixedOffset(one(anchor, wp, "positionV"), "paragraph")
+        anchor.child(wp, "cNvGraphicFramePr")?.let { emptyEditingLock(it, "graphicFrameLocks") }
+        val left = fixedOffset(one(anchor, wp, "positionH"), if (pageRelative) "page" else "column")
+        val top = fixedOffset(one(anchor, wp, "positionV"), if (pageRelative) "page" else "paragraph")
         val extent = point(one(anchor, wp, "extent"), "cx", "cy")
         valid(anchor, extent.x in 12700..12_700_000 && extent.y in 12700..1_524_000)
         val graphic = one(anchor, a, "graphic")
@@ -91,7 +108,7 @@ internal object WordFooterShapeGroup {
         valid(data, data.attributes == mapOf(QName("uri") to wpg) && data.elements().size == 1)
         val group = one(data, wpg, "wgp")
         plain(group, names(wpg, "cNvGrpSpPr", "grpSpPr") + QName(wsp, "wsp"), repeated = QName(wsp, "wsp"))
-        group.child(wpg, "cNvGrpSpPr")?.let { plain(it, emptySet()) }
+        group.child(wpg, "cNvGrpSpPr")?.let { emptyEditingLock(it, "grpSpLocks") }
         val properties = one(group, wpg, "grpSpPr")
         plain(properties, names(a, "xfrm"))
         val groupTransform = one(properties, a, "xfrm")
@@ -115,10 +132,12 @@ internal object WordFooterShapeGroup {
             it.attributes.keys == setOf(QName("txBox")) && it.attribute("", "txBox") in setOf("1", "true")) }
         val painted = one(backdrop, wsp, "spPr")
         plain(painted, names(a, "xfrm", "custGeom", "solidFill", "ln"))
-        val fill = WordFramePaint.fill(painted, colors, reject) ?: reject(painted, "Grouped footer background requires a solid fill")
+        val fill = WordFramePaint.fill(painted, colors, reject) ?: reject(painted, "Grouped $story background requires a solid fill")
         val transparent = one(text, wsp, "spPr")
         plain(transparent, names(a, "xfrm", "prstGeom", "noFill", "ln"))
-        plain(one(transparent, a, "noFill"), emptySet())
+        val noFill = transparent.child(a, "noFill")
+        // A body text box with no shape style has the same transparent fill as an explicit noFill.
+        if (noFill != null || !pageRelative) plain(one(transparent, a, "noFill"), emptySet())
         val rectangle = one(transparent, a, "prstGeom")
         valid(rectangle, rectangle.attributes == mapOf(QName("prst") to "rect") && rectangle.elements().size <= 1 &&
             rectangle.elements().all { it.name == QName(a, "avLst") })
