@@ -143,6 +143,26 @@ class WordThemeScriptFontsTest {
     }
 
     @Test
+    fun `a table language is dormant when each East Asian run carries its own language`() {
+        fun overridden(runs: String) = WordThemeScriptFonts.tableEastAsianLanguageIsOverridden(
+            parse("""<w:p xmlns:w="$word">$runs</w:p>"""), GenerationContext())
+        val direct = """<w:r><w:rPr><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t>中文</w:t></w:r>"""
+        assertTrue(overridden(direct + """<w:r><w:t>Latin content</w:t></w:r>"""))
+        assertFalse(overridden(direct + """<w:r><w:t>追加</w:t></w:r>"""))
+        assertFalse(overridden(direct.replace("zh-CN", "en-US")))
+        assertFalse(overridden(direct + """<w:fldSimple w:instr="DOCPROPERTY Example"/>"""))
+    }
+
+    @Test
+    fun `localized Office Chinese names retain the same qualified line metrics`() {
+        for ((localized, canonical) in listOf("华文楷体" to "STKaiti", "华文细黑" to "STXihei", "楷体" to "KaiTi")) {
+            assertTrue(WordEastAsianFontSelection.isQualifiedFace(localized))
+            assertEquals(WordEastAsianFontSelection.officeChineseLeading(canonical, 11f),
+                WordEastAsianFontSelection.officeChineseLeading(localized, 11f))
+        }
+    }
+
+    @Test
     fun `missing and mismatched locales do not select a script or override explicit defaults`() {
         val family = parse("""<a:minorFont xmlns:a="$drawing"><a:latin typeface="Latin"/><a:cs typeface="Explicit"/>
             <a:ea typeface=""/><a:font script="Hans" typeface="Simplified"/><a:font script="Hant" typeface="Traditional"/>

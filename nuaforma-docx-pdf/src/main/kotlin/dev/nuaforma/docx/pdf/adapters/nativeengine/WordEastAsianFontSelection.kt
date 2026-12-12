@@ -10,12 +10,16 @@ internal object WordEastAsianFontSelection {
         Character.UnicodeScript.KATAKANA)
 
     private val officeChineseLineHeights = mapOf("STXihei" to 1079f / 1000, "STKaiti" to 1120f / 1000, "KaiTi" to 1f)
+    private val officeChineseNames = mapOf("华文细黑" to "STXihei", "华文楷体" to "STKaiti", "楷体" to "KaiTi")
 
-    fun isQualifiedOfficeChineseFace(family: String?): Boolean = family in officeChineseLineHeights
+    fun isQualifiedOfficeChineseFace(family: String?): Boolean = family != null && chineseMetricsFamily(family) in officeChineseLineHeights
 
     // Word adds 30 percent of the font's natural height to these fonts' automatic line boxes.
     fun officeChineseLeading(family: String, pointSize: Float): Float =
-        pointSize * officeChineseLineHeights.getValue(family) * .3f
+        pointSize * officeChineseLineHeights.getValue(chineseMetricsFamily(family)) * .3f
+
+    // Keep the requested resource name. Only the line metrics are shared by these saved names.
+    private fun chineseMetricsFamily(family: String): String = officeChineseNames[family] ?: family
 
     fun isQualifiedFace(family: String?): Boolean = family == "MS Gothic" || family == "SimSun" ||
         isQualifiedOfficeChineseFace(family)

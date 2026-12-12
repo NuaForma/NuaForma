@@ -68,6 +68,20 @@ internal object WordThemeScriptFonts {
     }
 
     fun tableEastAsianAliasIsOverridden(paragraph: XmlElement, context: GenerationContext): Boolean =
+        tableEastAsianSettingIsOverridden(paragraph, context) { properties ->
+            val fonts = properties?.child("rFonts")
+            val directRole = fonts?.attribute(word, "eastAsiaTheme")
+            if (directRole == null) !fonts?.attribute(word, "eastAsia").isNullOrBlank()
+            else directRole in setOf("majorEastAsia", "minorEastAsia")
+        }
+
+    fun tableEastAsianLanguageIsOverridden(paragraph: XmlElement, context: GenerationContext): Boolean =
+        tableEastAsianSettingIsOverridden(paragraph, context) { properties ->
+            properties?.child("lang")?.attribute(word, "eastAsia")?.lowercase(Locale.ROOT) in setOf("zh-cn", "zh-tw", "ja-jp")
+        }
+
+    private fun tableEastAsianSettingIsOverridden(paragraph: XmlElement, context: GenerationContext,
+                                                   hasOverride: (XmlElement?) -> Boolean): Boolean =
         paragraph.descendants().none { node ->
             context.checkActive()
             node.name.namespaceURI == word && when (node.name.localPart) {
@@ -76,11 +90,7 @@ internal object WordThemeScriptFonts {
                     val text = node.elements().filter { it.name == QName(word, "t") }
                         .flatMap { it.children.filterIsInstance<XmlText>() }
                     val mayUseEastAsian = text.any { run -> run.text.any { it.code > 0x7f } }
-                    val fonts = node.child("rPr")?.child("rFonts")
-                    val directRole = fonts?.attribute(word, "eastAsiaTheme")
-                    val directFace = fonts?.attribute(word, "eastAsia")
-                    mayUseEastAsian && (if (directRole == null) directFace.isNullOrBlank()
-                        else directRole !in setOf("majorEastAsia", "minorEastAsia"))
+                    mayUseEastAsian && !hasOverride(node.child("rPr"))
                 }
                 else -> false
             }
