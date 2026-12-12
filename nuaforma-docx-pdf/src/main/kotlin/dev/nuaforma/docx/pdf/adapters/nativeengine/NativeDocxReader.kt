@@ -4727,7 +4727,9 @@ internal class NativeDocxReader(
                             else if (upwardWrappingTable) result.withFullWidthAnchorWrap(requireNotNull(floatingOffset), reflowEarlierText = true)
                             else result.withTextRelativeTopOffset(floatingOffset,
                                 centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)
-                                .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null || leftAnchorOverhang)
+                                .withFullWidthAnchorWrap(centeredOverhang > 0f || edgeOffset != null || leftAnchorOverhang ||
+                                    floatingCompleteColorGrid && !centeredFloating && positionedIndent <= .001f &&
+                                    savedWidth >= contentWidth - 1f)
                                 .withSideAnchorClearance(sideClearance)
                         }
             }

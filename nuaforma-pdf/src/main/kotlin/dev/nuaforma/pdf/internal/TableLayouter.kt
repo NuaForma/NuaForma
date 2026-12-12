@@ -608,6 +608,17 @@ internal object TableLayouter {
 
         val above = layout.rowCells(row - 1)
         val below = layout.rowCells(row)
+        // A page break can separate equal or one-sided strokes without mixing colors across columns.
+        if (!repeatedHeader && table.border == null && above.size == below.size && above.zip(below).all { (upper, lower) ->
+                val upperEdges = upper.placement.cell.borders ?: return@all false
+                val lowerEdges = lower.placement.cell.borders ?: return@all false
+                val bottom = upperEdges.bottom
+                val top = lowerEdges.top
+                upper.placement.column == lower.placement.column &&
+                    listOfNotNull(bottom, top).all { it.lineStyle == PdfLineStyle.SOLID && it.border.width / 2f <= layout.closing + .001f } &&
+                    (bottom == null || top == null || bottom.border == top.border)
+            }) return true
+
         fun border(cell: Cell, top: Boolean): PdfBorder? {
             val edges = cell.placement.cell.borders ?: return table.border
             return (if (top) edges.top else edges.bottom)?.border

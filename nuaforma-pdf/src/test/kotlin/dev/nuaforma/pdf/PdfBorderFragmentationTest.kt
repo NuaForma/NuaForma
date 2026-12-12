@@ -109,6 +109,34 @@ class PdfBorderFragmentationTest {
         assertTrue(failure.message.orEmpty().contains("Conflicting custom table borders across pages"))
     }
 
+    @Test fun `page breaks retain independent column colors and absent horizontal edges`() {
+        val green = PdfEdgeStroke(PdfBorder(.5f, PdfColor(29, 79, 43)))
+        val teal = PdfEdgeStroke(PdfBorder(.5f, PdfColor(21, 96, 130)))
+        val gray = PdfEdgeStroke(PdfBorder(.5f, PdfColor(166, 166, 165)))
+        fun cell(marker: String, edge: PdfEdgeStroke, top: Boolean, bottom: Boolean) =
+            PdfTableCell(listOf(paragraph(marker)),
+                borders = PdfCellBorders(edge.takeIf { top }, gray, edge.takeIf { bottom }, gray))
+
+        for (closed in listOf(false, true)) {
+            val rows = (1..4).map { row ->
+                val top = closed || row == 1
+                val bottom = closed || row == 4
+                PdfTableRow(listOf(cell("Left$row", green, top, bottom), cell("Right$row", teal, top, bottom)),
+                    minimumHeight = 46f)
+            }
+            val table = PdfTable(listOf(85f, 85f), rows, border = null)
+            val page = PdfPage(240f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+            val blocks = (1..5).map { paragraph("Before$it") } + table
+            Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, PdfFlow()), FoundationLetter.fonts())).use { pdf ->
+                assertEquals(2, pdf.numberOfPages)
+                val first = PDFTextStripper().apply { endPage = 1 }.getText(pdf)
+                val second = PDFTextStripper().apply { startPage = 2 }.getText(pdf)
+                assertTrue("Left1" in first && "Right1" in first && "Left2" !in first)
+                for (row in 2..4) assertTrue("Left$row" in second && "Right$row" in second)
+            }
+        }
+    }
+
     @Test fun `fragment state stays request local with a shared engine and fonts`() {
         val engine=PdfEngine();val fonts=FoundationLetter.fonts();val pool=Executors.newFixedThreadPool(3)
         try {
