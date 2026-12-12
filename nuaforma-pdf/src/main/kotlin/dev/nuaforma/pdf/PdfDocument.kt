@@ -867,7 +867,8 @@ class PdfParagraph private constructor(
         val justifySoftLineBreaks: Boolean = true, val eastAsianCharacterWrapping: Boolean = false,
         val explicitLineBreaksOnly: Boolean = false, val cellRectangle: PdfCellRectangle? = null,
         val pictureSpacingStyle: PdfTextStyle? = null, val justifiedSpaceCompression: Float = 0f,
-        val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList())
+        val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
+        val listMarkerAffectsLineHeight: Boolean = true)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -950,6 +951,12 @@ class PdfParagraph private constructor(
 
     fun withCellPaths(paths: List<PdfCellPath>): PdfParagraph =
         if (paths == cellPaths) this else withDecoration(decoration.copy(cellPaths = paths))
+
+    val listMarkerAffectsLineHeight: Boolean get() = decoration.listMarkerAffectsLineHeight
+
+    /** Keep the painted marker on the text baseline while letting the body text determine its line box. */
+    fun withListMarkerAffectsLineHeight(enabled: Boolean): PdfParagraph =
+        if (enabled == listMarkerAffectsLineHeight) this else withDecoration(decoration.copy(listMarkerAffectsLineHeight = enabled))
 
     /** Break an oversized unshaped word at grapheme boundaries after ordinary wrapping. */
     fun withLongWordBreaking(enabled: Boolean): PdfParagraph = withDecoration(decoration.copy(breakLongWords = enabled))

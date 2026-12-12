@@ -1688,7 +1688,10 @@ internal class NativeDocxReader(
                     it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
                 } && kotlin.math.abs(stops.first().position - geometry.left + .05f) < .001f &&
                     kotlin.math.abs(stops.last().position - geometry.left - .05f) < .001f
-                val savedBodyBulletIndent = wordCompatibilityMode == null && topLevelBody && !bodyCell && !fields &&
+                val modernCourierBullet = modernTableAlignment && entry.value.text == "o" &&
+                    selected.family.equals("Courier New", true) && selected.highAnsiFamily.equals("Courier New", true) &&
+                    !selected.bold && !selected.italic
+                val savedBodyBulletIndent = (wordCompatibilityMode == null || modernCourierBullet) && topLevelBody && !bodyCell && !fields &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
                     entry.level.one("numFmt")?.value("val") == "bullet" && geometry.direction == null &&
                     geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
@@ -1698,7 +1701,7 @@ internal class NativeDocxReader(
                     (stops.isEmpty() || roundedIndentStops) && content.all { it is PdfTextRun }
                 // In compatibility mode 15 Word ignores this legacy switch. In older modes it
                 // uses the explicit numbering stop or the default grid when the switch is on.
-                // The saved body bullet profile uses the indentation with no mode declaration.
+                // Modern Word also uses the saved hanging indent for the default Courier o marker.
                 val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment && !savedBodyBulletIndent
                 val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent ||
                     explicitOrdinalHanging && geometry.direction == null && geometry.first < 0f ||
@@ -1958,6 +1961,14 @@ internal class NativeDocxReader(
                 justifiedDecimalRuler || onlyTwelvePointCalibri && geometry.automatic?.multiple == 1.5f -> .235f
                 else -> 0f
             }
+            val markerFonts = listEntry?.level?.one("rPr")?.one("rFonts")
+            val markerUsesBodyHeight = modernTableAlignment && topLevelBody && !fields && geometry.automatic != null &&
+                geometry.direction == null && base.family.equals("Arial", true) && numberFormat == "bullet" &&
+                label?.value?.text == "o" && label.markerPicture == null && label.markerOutline == null &&
+                markerFonts?.value("ascii").equals("Courier New", true) && markerFonts?.value("hAnsi") in setOf(null, "Courier New") &&
+                label.style.baselineShift == 0f && emittedTextRuns > 0 && printableRuns.all { run ->
+                    run is PdfTextRun && run.style.size == label.style.size && run.style.baselineShift == 0f && run.style.runBorder == null
+                }
             return PdfParagraph(printableRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
@@ -1970,6 +1981,7 @@ internal class NativeDocxReader(
                 }, geometry.outline), contents = contents, borders = geometry.borders, lines = lineDrawings)
                 .withSpacing(PdfParagraphSpacing(automaticBefore, modernTableAlignment, automaticAfter))
                 .withPageOffset(pageOffset)
+                .withListMarkerAffectsLineHeight(!markerUsesBodyHeight)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
                 .withMinimumLineStyle(if (splitTerminalMark || content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&

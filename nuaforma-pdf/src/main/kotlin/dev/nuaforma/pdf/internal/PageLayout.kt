@@ -403,8 +403,13 @@ internal object PageLayouter {
                         val lineStart = elements.size
                         val metricLine = if (automatic != null) line.filter { it.image != null || it.vector != null ||
                             it.lineBreak != null || it.text.any { character -> !character.isBreakSpace() } }.ifEmpty { line } else line
-                        val ascent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.ascent else it.metrics.naturalAscent }, if (firstLine) (if (automatic == null) marker?.ascent else marker?.naturalAscent) ?: 0f else 0f)
-                        val descent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.descent else it.metrics.naturalDescent }, if (firstLine) (if (automatic == null) marker?.descent else marker?.naturalDescent) ?: 0f else 0f)
+                        val markerUsesBodyBox = automatic != null && label != null && !block.listMarkerAffectsLineHeight &&
+                            label.markerPicture == null && label.markerOutline == null
+                        val markerMetrics = marker.takeIf { firstLine && !markerUsesBodyBox }
+                        val ascent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.ascent else it.metrics.naturalAscent },
+                            (if (automatic == null) markerMetrics?.ascent else markerMetrics?.naturalAscent) ?: 0f)
+                        val descent = maxOf(metricLine.maxOf { if (automatic == null) it.metrics.descent else it.metrics.naturalDescent },
+                            (if (automatic == null) markerMetrics?.descent else markerMetrics?.naturalDescent) ?: 0f)
                         val height = automatic?.first ?: format.exactLineHeight ?: (ascent + descent) * 1.2f
                         val availableHeight = bottom - top
                         if (height > availableHeight + .001f)
@@ -442,7 +447,7 @@ internal object PageLayouter {
                             else if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
                             else PositionedText(markerText, label.style, markerX, baseline, logicalOwner = block.semantics?.id,
                                 span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) },
-                                logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds,
+                                logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds || markerUsesBodyBox,
                                 background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
                                 physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
                         }
@@ -1085,7 +1090,9 @@ internal object PageLayouter {
                 PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
             is PdfTextRun -> it.style; is PdfTab -> it.style; is PdfLineBreak -> it.style; is PdfPageBreak -> it.style; is PdfPageField -> it.style
             else -> throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Automatic inline image spacing is not qualified")
-        } } + listOfNotNull(p.listLabel?.takeIf { it.markerPicture == null }?.style)
+        } } + listOfNotNull(p.listLabel?.takeIf {
+            it.markerPicture == null && (p.listMarkerAffectsLineHeight || it.markerOutline != null)
+        }?.style)
         val metrics = styles.map { style ->
             val measured = measurer.measure("", style)
             style.runBorder?.let { border ->

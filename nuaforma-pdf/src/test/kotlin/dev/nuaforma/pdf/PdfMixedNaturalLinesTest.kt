@@ -48,6 +48,27 @@ class PdfMixedNaturalLinesTest {
     }
 
     @Test
+    fun `a painted list marker can share the body text baseline without enlarging its line`() {
+        val bodyStyle = PdfTextStyle("body", 10f)
+        val markerStyle = PdfTextStyle("marker", 10f)
+        val marker = PdfListLabel(PdfListValue("list", 0, 1, "o"), markerStyle, useIndentAsImplicitTab = true)
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Body", bodyStyle)), 0f, 0f,
+            PdfParagraphFormat(leftIndent = 25f, firstLineIndent = -20f, automaticLineSpacing = PdfAutomaticLineSpacing()), marker)
+        val fonts = TextMeasurer { text, style ->
+            if (style.fontId == "marker") TextMetrics(text.length * 5f, 9f, 4f) else TextMetrics(text.length * 5f, 8f, 2f)
+        }
+        val ordinary = FlowLayouter.paragraph(paragraph, 120f, fonts)
+        val aligned = FlowLayouter.paragraph(paragraph.withListMarkerAffectsLineHeight(false), 120f, fonts)
+        val positioned = aligned.lines.single().filterIsInstance<PositionedText>()
+
+        assertEquals(13f, ordinary.height())
+        assertEquals(10f, aligned.height())
+        assertEquals(listOf("o", "Body"), positioned.map { it.text })
+        assertEquals(listOf(8f, 8f), positioned.map { it.baseline })
+        assertEquals(listOf(5f, 25f), positioned.map { it.x })
+    }
+
+    @Test
     fun `automatic multiples and exact line boxes preserve their policies`() {
         val doubled = mixed().copy(format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(2f)))
         assertEquals(listOf(20f, 40f, 20f), FlowLayouter.paragraph(doubled, 40f, measurer).heights)

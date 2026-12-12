@@ -90,7 +90,7 @@ class NativeListTabTest {
           <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
         </w:numbering>""".trimIndent()
 
-        fun label(tabs: String, indent: Int = 454, mode: String = "") = run {
+        fun label(tabs: String, indent: Int = 454, mode: String = "", family: String? = null) = run {
             val settings = originalSettings.replace(Regex("""<w:compat\b.*?</w:compat>""", RegexOption.DOT_MATCHES_ALL), "")
                 .replace("</w:settings>", "<w:compat><w:doNotUseIndentAsNumberingTabStop/>$mode</w:compat></w:settings>")
             val item = """<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>$tabs
@@ -98,7 +98,9 @@ class NativeListTabTest {
             val body = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL)) {
                 "<w:body>$item$section</w:body>"
             }
-            val parts = base + mapOf("word/settings.xml" to settings.toByteArray(), "word/numbering.xml" to definitions.toByteArray(),
+            val numbering = if (family == null) definitions else definitions.replace("•", "o")
+                .replace("</w:lvl>", """<w:rPr><w:rFonts w:ascii="$family" w:hAnsi="$family"/></w:rPr></w:lvl>""")
+            val parts = base + mapOf("word/settings.xml" to settings.toByteArray(), "word/numbering.xml" to numbering.toByteArray(),
                 "word/document.xml" to body.toByteArray())
             val blocks = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).blocks
             requireNotNull((blocks.single() as PdfParagraph).listLabel)
@@ -116,6 +118,14 @@ class NativeListTabTest {
         assertEquals(false, label("", indent = 455).useIndentAsImplicitTab)
         val legacy = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/>"""
         assertEquals(false, label("", mode = legacy).useIndentAsImplicitTab)
+        val modern = legacy.replace("14", "15")
+        assertEquals(true, label("", mode = modern, family = "Courier New").useIndentAsImplicitTab)
+        assertEquals(true, label(rounded, mode = modern, family = "Courier New").useIndentAsImplicitTab)
+        assertEquals(false, label("", mode = modern, family = "Arial").useIndentAsImplicitTab)
+        assertEquals(false, label("", mode = legacy, family = "Courier New").useIndentAsImplicitTab)
+        val modernExplicit = label("""<w:tabs><w:tab w:val="num" w:pos="660"/></w:tabs>""", mode = modern, family = "Courier New")
+        assertEquals(33f, modernExplicit.tabStop)
+        assertEquals(false, modernExplicit.useIndentAsImplicitTab)
     }
 
     @Test
