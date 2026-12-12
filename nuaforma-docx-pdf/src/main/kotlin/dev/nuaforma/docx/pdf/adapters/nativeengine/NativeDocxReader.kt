@@ -1372,6 +1372,14 @@ internal class NativeDocxReader(
                                 source.current = origin
                                 throw source.failure(message, provenance[origin] ?: activePart)
                             }).withLineClipping(true)
+                        } else if (WordHeaderDrawingGroup.matchesBodyStroke(item)) {
+                            check(topLevelBody && currentNoteKind == null && geometry.direction == null && link == null &&
+                                pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
+                                "Inline stroke groups require ordinary left-to-right body text")
+                            WordHeaderDrawingGroup.bodyStroke(item, themeColors) { origin, message ->
+                                source.current = origin
+                                throw source.failure(message, provenance[origin] ?: activePart)
+                            }
                         } else if (vectorReader.isVector(item)) {
                         check(link == null && pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
                             "Navigation or text decorations on inline vectors are not qualified")
@@ -5046,7 +5054,8 @@ internal class NativeDocxReader(
                 run.elements().filter { drawing -> drawing.name == QName(word, "drawing") &&
                     drawing.elements().singleOrNull { it.name == QName(wp, "inline") }?.descendants()
                         ?.any { it.name == QName(frameNamespace, "wsp") } == true &&
-                    !vectorReader.isVector(drawing) && !WordInlineRectangle.matches(drawing)
+                    !vectorReader.isVector(drawing) && !WordInlineRectangle.matches(drawing) &&
+                    !WordHeaderDrawingGroup.matchesBodyStroke(drawing)
                 }.map { run to it }
             }.singleOrNull() ?: return null
             val (ownerRun, drawingNode) = inlineDrawing

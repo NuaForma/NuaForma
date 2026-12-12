@@ -457,7 +457,12 @@ internal object PageLayouter {
                             if (fragment.lineBreak != null) continue
                             val extra = stretch[fragmentIndex] * extraPerSpace
                             val vector = fragment.vector
-                            if (vector is PdfHorizontalRuleRun) elements += PositionedStroke(x, baseline, x + vector.width, baseline, vector.stroke)
+                            if (vector is PdfHorizontalRuleRun) {
+                                val ink = vector.ink
+                                val inkX = x + (ink?.left ?: 0f)
+                                val inkY = baseline - (ink?.rise ?: 0f)
+                                elements += PositionedStroke(inkX, inkY, inkX + (ink?.length ?: vector.width), inkY, vector.stroke)
+                            }
                             else if (vector != null) elements += PositionedVector(vector, x, baseline - vector.advanceHeight)
                             else if (fragment.image != null) elements += PositionedImage(fragment.image,
                                 x + (fragment.imagePadding?.left ?: 0f), baseline - fragment.image.height - (fragment.imagePadding?.bottom ?: 0f),

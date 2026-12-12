@@ -31,8 +31,29 @@ internal object WordHeaderDrawingGroup {
         return presets.isNotEmpty() && presets.distinct().size == presets.size && presets.all { it in setOf("rect", "line") }
     }
 
+    fun matchesBodyStroke(drawing: XmlElement): Boolean {
+        val group = drawing.group() ?: return false
+        val shape = group.child(wsp, "wsp") ?: return false
+        val properties = shape.child(wsp, "spPr") ?: return false
+        return shape.child(wsp, "txbx") == null && properties.child(a, "custGeom") != null &&
+            properties.child(a, "ln") != null
+    }
+
+    fun bodyStroke(drawing: XmlElement, theme: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfHorizontalRuleRun {
+        val group = read(drawing, theme, null, reject, bodyStroke = true)
+        val rule = group.rule ?: reject(drawing, "Inline stroke group requires one horizontal stroke")
+        val width = group.width + group.effect.left + group.effect.right
+        // Word reserves the left effect in flow and includes it in the group's paint offset.
+        val ink = PdfHorizontalRuleInk(2f * group.effect.left + rule.left, rule.right - rule.left,
+            group.height + group.effect.bottom - rule.top)
+        return PdfHorizontalRuleRun(width, rule.stroke, ink)
+    }
+
     fun read(drawing: XmlElement, theme: WordThemeColors, themeDefinition: XmlElement?,
-             reject: (XmlElement, String) -> Nothing): Group {
+             reject: (XmlElement, String) -> Nothing): Group = read(drawing, theme, themeDefinition, reject, bodyStroke = false)
+
+    private fun read(drawing: XmlElement, theme: WordThemeColors, themeDefinition: XmlElement?,
+        reject: (XmlElement, String) -> Nothing, bodyStroke: Boolean): Group {
         fun valid(node: XmlElement, condition: Boolean, message: String) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node, message)
         }
@@ -50,6 +71,12 @@ internal object WordHeaderDrawingGroup {
                 "Unsupported inline header group coordinate")
             return Point(number(node, first), number(node, second))
         }
+        fun blankLock(node: XmlElement, lock: String): Boolean =
+            node.attributes.isEmpty() && node.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                (node.elements().isEmpty() || bodyStroke &&
+                node.elements().singleOrNull()?.let { leaf ->
+                    leaf.name == QName(a, lock) && leaf.attributes.isEmpty() && leaf.children.isEmpty()
+                } == true)
         fun plainPreset(geometry: XmlElement) {
             outline(geometry, a, setOf("avLst"))
             valid(geometry, geometry.attributes.keys == setOf(QName("prst")) &&
@@ -70,19 +97,19 @@ internal object WordHeaderDrawingGroup {
             }, "Unsupported inline header group drawing metadata")
         }
         inline.child(wp, "cNvGraphicFramePr")?.let {
-            valid(it, it.attributes.isEmpty() && it.elements().isEmpty(), "Unsupported inline header group frame properties")
+            valid(it, blankLock(it, "graphicFrameLocks"), "Unsupported inline group frame properties")
         }
         val extent = point(child(inline, wp, "extent"), "cx", "cy")
         val zero = Point(0.0, 0.0)
         val effect = inline.child(wp, "effectExtent")?.let { WordInlineImagePadding.read(it, reject) } ?: PdfMargins(0f, 0f, 0f, 0f)
-        valid(inline, effect.left == 0f && effect.top == 0f && effect.right <= 4f && effect.bottom <= 4f,
-            "Inline header group effect extent exceeds its print allowance")
+        valid(inline, effect.top == 0f && effect.right <= 4f && effect.bottom <= 4f &&
+            (if (bodyStroke) effect.left <= 4f else effect.left == 0f), "Inline group effect extent exceeds its print allowance")
         val children = group.elements()
         val shapes = children.filter { it.name == QName(wsp, "wsp") }
         val groupProperties = child(group, namespace, "grpSpPr")
         val metadata = group.child(namespace, "cNvGrpSpPr")
         valid(group, group.attributes.isEmpty() && shapes.size in 1..2 && children.all { it === groupProperties || it === metadata || it in shapes } &&
-            (metadata == null || metadata.attributes.isEmpty() && metadata.children.isEmpty()), "Unsupported grouped header objects")
+            (metadata == null || blankLock(metadata, "grpSpLocks")), "Unsupported grouped objects")
         outline(groupProperties, a, setOf("xfrm"))
         val transform = child(groupProperties, a, "xfrm")
         outline(transform, a, setOf("off", "ext", "chOff", "chExt"))
@@ -93,6 +120,13 @@ internal object WordHeaderDrawingGroup {
             point(child(transform, a, "ext"), "cx", "cy") == extent, "Unsupported inline header group transform")
         fun x(value: Double) = (value * extent.x / childSize.x / 12700).toFloat()
         fun y(value: Double) = (value * extent.y / childSize.y / 12700).toFloat()
+        if (bodyStroke) {
+            val shape = shapes.singleOrNull() ?: reject(group, "An inline stroke group requires exactly one shape")
+            if (childSize != extent || x(extent.x) + effect.left + effect.right > 1000f || y(extent.y) + effect.bottom > 8f)
+                reject(transform, "An inline stroke group must retain its saved scale and fit the line box")
+            val rule = bodyRule(shape, extent.x, extent.y, theme, reject)
+            return Group(x(extent.x), y(extent.y), effect, null, rule)
+        }
         var frame: Frame? = null
         var rule: Rule? = null
         for (shape in shapes) {
@@ -165,6 +199,89 @@ internal object WordHeaderDrawingGroup {
             }
         }
         return Group((extent.x / 12700).toFloat(), (extent.y / 12700).toFloat(), effect, frame, rule)
+    }
+
+    private fun bodyRule(shape: XmlElement, width: Double, height: Double, theme: WordThemeColors,
+        reject: (XmlElement, String) -> Nothing): Rule {
+        fun check(node: XmlElement, valid: Boolean) {
+            if (!valid || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+                reject(node, "Unsupported inline stroke property: ${node.name.localPart}")
+        }
+
+        fun one(node: XmlElement, ns: String, name: String) = node.child(ns, name)
+            ?: reject(node, "Missing or duplicate inline stroke $name")
+        fun only(node: XmlElement, ns: String, names: Set<String>) = check(node, node.attributes.isEmpty() &&
+            node.elements().size == names.size && node.elements().map { it.name }.toSet() == names.map { QName(ns, it) }.toSet())
+        val identity = shape.child(wsp, "cNvPr")
+        only(shape, wsp, setOf("cNvSpPr", "spPr", "bodyPr") + if (identity == null) emptySet() else setOf("cNvPr"))
+        identity?.let {
+            check(it, it.elements().isEmpty() && it.attributes.keys.all { key ->
+                key.namespaceURI.isEmpty() && key.localPart in setOf("id", "name", "descr", "title")
+            })
+        }
+        only(one(shape, wsp, "cNvSpPr"), a, emptySet())
+        val paint = one(shape, wsp, "spPr")
+        only(paint, a, setOf("xfrm", "custGeom", "ln"))
+        val local = one(paint, a, "xfrm")
+        only(local, a, setOf("off", "ext"))
+        val offset = one(local, a, "off")
+        val size = one(local, a, "ext")
+        val shapeY = offset.attribute("", "y")?.toLongOrNull()?.toDouble()?.takeIf { it in 0.0..height }
+            ?: reject(offset, "Invalid inline stroke vertical offset")
+        val savedHeight = size.attribute("", "cy")?.toLongOrNull()?.toDouble()
+        check(offset, offset.attributes.keys == setOf(QName("x"), QName("y")) &&
+            offset.attribute("", "x") == "0" && offset.elements().isEmpty())
+        check(size, size.attributes.keys == setOf(QName("cx"), QName("cy")) &&
+            size.attribute("", "cx")?.toLongOrNull()?.toDouble() == width &&
+            savedHeight != null && savedHeight in 0.0..(height - shapeY) && size.elements().isEmpty())
+        val geometry = one(paint, a, "custGeom")
+        val paths = one(geometry, a, "pathLst")
+        val path = one(paths, a, "path")
+        val geometryNames = setOf("avLst", "gdLst", "ahLst", "cxnLst", "rect", "pathLst")
+        check(geometry, geometry.attributes.isEmpty() && geometry.elements().map { it.name }.distinct().size == geometry.elements().size &&
+            geometry.elements().all { it.name.namespaceURI == a && it.name.localPart in geometryNames })
+        geometry.elements().filter { it !== paths }.forEach { leaf ->
+            val expected = if (leaf.name.localPart == "rect") listOf("l", "t", "r", "b").associate { QName(it) to it } else emptyMap()
+            check(leaf, leaf.attributes == expected && leaf.elements().isEmpty())
+        }
+        only(paths, a, setOf("path"))
+        val pathWidth = path.attribute("", "w")?.toLongOrNull()?.takeIf { it > 0 && it.toDouble() == width }
+            ?: reject(path, "Invalid inline stroke path width")
+        check(path, path.attributes.keys == setOf(QName("w")) &&
+            path.elements().map { it.name } == listOf(QName(a, "moveTo"), QName(a, "lnTo")))
+        val (move, segment) = path.elements()
+        for (command in listOf(move, segment)) only(command, a, setOf("pt"))
+        val start = move.elements().single()
+        val end = segment.elements().single()
+        check(start, start.attributes == mapOf(QName("x") to "0", QName("y") to "0") && start.elements().isEmpty())
+        val pathEnd = end.attribute("", "x")?.toLongOrNull()?.takeIf { it in 1270..pathWidth }
+            ?: reject(end, "Invalid inline stroke endpoint")
+        check(end, end.attributes.keys == setOf(QName("x"), QName("y")) &&
+            end.attribute("", "y") == "0" && end.elements().isEmpty())
+
+        val body = one(shape, wsp, "bodyPr")
+        val defaults = knownBodyDefaults + listOf("lIns", "rIns", "tIns", "bIns").associateWith { "0" }
+        check(body, body.attributes.all { (key, value) ->
+            key.namespaceURI.isEmpty() && (defaults[key.localPart] == value || key.localPart == "rtlCol" && value == "false")
+        } && body.elements().map { it.name } == listOf(QName(a, "prstTxWarp"), QName(a, "noAutofit")))
+        val (warp, fit) = body.elements()
+        check(warp, warp.attributes == mapOf(QName("prst") to "textNoShape") && warp.elements().singleOrNull()?.let {
+            it.name == QName(a, "avLst") && it.attributes.isEmpty() && it.children.isEmpty()
+        } == true)
+        check(fit, fit.attributes.isEmpty() && fit.elements().isEmpty())
+        val line = one(paint, a, "ln")
+        val dash = one(line, a, "prstDash")
+        val fill = one(line, a, "solidFill")
+        check(line, line.attributes.keys == setOf(QName("w")) && line.elements().size == 2)
+        check(dash, dash.attributes.keys == setOf(QName("val")) && dash.elements().isEmpty())
+        val solid = XmlElement(line.name, line.attributes, line.namespaces).also { it.children += fill }
+        val border = WordFramePaint.stroke(solid, theme, reject) ?: reject(line, "Missing inline group stroke")
+        val stroke = when (dash.attribute("", "val")) {
+            "solid" -> PdfLineStroke(border.width, border.color)
+            "sysDash" -> PdfLineStroke(border.width, border.color, PdfLineStyle.DASHED, border.width * 3f, border.width)
+            else -> reject(dash, "Unsupported inline group dash")
+        }
+        return Rule(0f, pathEnd / 12_700f, (shapeY / 12_700).toFloat(), stroke)
     }
 
     private fun XmlElement.group(): XmlElement? {

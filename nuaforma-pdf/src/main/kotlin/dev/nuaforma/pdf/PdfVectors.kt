@@ -8,9 +8,20 @@ sealed interface PdfInlineVector : PdfInline {
     val advanceHeight: Float
 }
 
-/** An opaque horizontal stroke on the text baseline, measured in points. */
-data class PdfHorizontalRuleRun(val width: Float, val stroke: PdfLineStroke) : PdfInlineVector {
-    init { require(width.isFinite() && width in .1f..1000f) { "Invalid inline rule width" } }
+/** Position and span of an inline rule's ink relative to the run origin and text baseline. */
+data class PdfHorizontalRuleInk(val left: Float, val length: Float, val rise: Float) {
+    init {
+        require(left in 0f..8f && length in .1f..1000f && rise in 0f..8f) { "Invalid inline rule ink geometry" }
+    }
+}
+
+/** An opaque horizontal stroke with its advance and ink measured in points. */
+data class PdfHorizontalRuleRun @JvmOverloads constructor(
+    val width: Float, val stroke: PdfLineStroke, val ink: PdfHorizontalRuleInk? = null,
+) : PdfInlineVector {
+    init {
+        require(width in .1f..1000f && (ink == null || ink.length <= width + .001f)) { "Invalid inline rule width" }
+    }
 
     override val advanceWidth: Float get() = width
     override val advanceHeight: Float get() = 0f

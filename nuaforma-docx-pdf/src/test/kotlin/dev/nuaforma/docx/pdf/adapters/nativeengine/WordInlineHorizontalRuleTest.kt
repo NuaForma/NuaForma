@@ -4,6 +4,8 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfHorizontalRuleInk
+import dev.nuaforma.pdf.PdfLineStyle
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -56,6 +58,44 @@ class WordInlineHorizontalRuleTest {
         assertEquals(50f, rule.width)
         assertEquals(2f, rule.stroke.width)
         assertEquals(PdfColor(18, 52, 86), rule.stroke.color)
+    }
+
+    @Test
+    fun `a grouped body stroke keeps independent inline advance and ink coordinates`() {
+        val group = WordHeaderDrawingGroup.namespace
+        val source = """
+            <w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="$drawing" xmlns:wps="$wps" xmlns:wpg="$group">
+              <wp:inline><wp:extent cx="635000" cy="6350"/>
+                <wp:effectExtent l="9525" t="0" r="1270" b="3175"/>
+                <a:graphic><a:graphicData uri="$group"><wpg:wgp>
+                  <wpg:cNvGrpSpPr><a:grpSpLocks/></wpg:cNvGrpSpPr>
+                  <wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="6350"/>
+                    <a:chOff x="0" y="0"/><a:chExt cx="635000" cy="6350"/></a:xfrm></wpg:grpSpPr>
+                  <wps:wsp><wps:cNvSpPr/><wps:spPr>
+                    <a:xfrm><a:off x="0" y="3175"/><a:ext cx="635000" cy="1270"/></a:xfrm>
+                    <a:custGeom><a:pathLst><a:path w="635000"><a:moveTo><a:pt x="0" y="0"/></a:moveTo>
+                      <a:lnTo><a:pt x="622300" y="0"/></a:lnTo></a:path></a:pathLst></a:custGeom>
+                    <a:ln w="6350"><a:solidFill><a:srgbClr val="123456"/></a:solidFill><a:prstDash val="sysDash"/></a:ln>
+                  </wps:spPr><wps:bodyPr><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/></wps:bodyPr>
+                  </wps:wsp>
+                </wpg:wgp></a:graphicData></a:graphic>
+              </wp:inline>
+            </w:drawing>
+        """.trimIndent()
+
+        fun readGroup(markup: String) = WordHeaderDrawingGroup.bodyStroke(xml(markup), WordThemeColors(null, ::reject), ::reject)
+
+        assertTrue(WordHeaderDrawingGroup.matchesBodyStroke(xml(source)))
+        val rule = readGroup(source)
+        assertEquals(50.85f, rule.advanceWidth, .001f)
+        assertEquals(PdfHorizontalRuleInk(1.5f, 49f, .5f), rule.ink)
+        assertEquals(PdfColor(18, 52, 86), rule.stroke.color)
+        assertEquals(PdfLineStyle.DASHED, rule.stroke.style)
+        assertEquals(1.5f, rule.stroke.dashOn)
+        assertThrows(IllegalStateException::class.java) { readGroup(source.replace("622300", "635001")) }
+        assertThrows(IllegalStateException::class.java) { readGroup(source.replace("textNoShape", "textCircle")) }
     }
 
     @Test
