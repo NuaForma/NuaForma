@@ -312,9 +312,12 @@ internal object TableLayouter {
                             pageBandCell = band && depth == 0)
                         if (p.lines.size > 1 && block.format.keepLines && !canKeepParagraphs)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
-                        top += ParagraphSpacing.before(block, after, blockIndex == 0)
+                        val before = ParagraphSpacing.before(block, after, blockIndex == 0)
+                        top += before
                         val paragraphTop = top
-                        if (!band) pictures += block.anchoredImages.map { CellPicture(it, paragraphTop) }
+                        if (!band) pictures += block.anchoredImages.map { image ->
+                            CellPicture(image, if (image.anchorBeforeParagraphSpacing) paragraphTop - before else paragraphTop)
+                        }
                         addPaths(block, paragraphTop)
                         block.cellRectangle?.let { shape ->
                             val row = table.rows[placement.row]

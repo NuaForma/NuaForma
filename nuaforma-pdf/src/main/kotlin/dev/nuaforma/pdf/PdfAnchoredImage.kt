@@ -135,8 +135,9 @@ class PdfAnchoredImage private constructor(
 
     init {
         require(!anchorAtCellContentTop || cellRelative && top >= 0f) { "A cell-content origin requires a nonnegative cell picture offset" }
-        require(!anchorBeforeParagraphSpacing || !cellRelative && anchor == PdfBoxAnchor.PARAGRAPH && wrap == PdfImageWrap.TOP_BOTTOM) {
-            "Measuring from before paragraph spacing requires a top-and-bottom body picture"
+        require(!anchorBeforeParagraphSpacing || anchor == PdfBoxAnchor.PARAGRAPH &&
+            (!cellRelative && wrap == PdfImageWrap.TOP_BOTTOM || cellRelative && wrap == PdfImageWrap.BOTH && !anchorAtCellContentTop)) {
+            "Measuring from before paragraph spacing requires a top-and-bottom body picture or a square-wrapped cell picture"
         }
         require(wrapInsets == null || wrap != PdfImageWrap.NONE && wrapInsets.left + wrapInsets.right < image.width &&
             wrapInsets.top + wrapInsets.bottom < image.height) { "Image wrapping insets leave no exclusion area" }

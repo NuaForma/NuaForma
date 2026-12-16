@@ -136,6 +136,36 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a square cell picture can anchor before its paragraph spacing`() {
+        val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 7f)
+        val line = PdfParagraphFormat(exactLineHeight = 14f)
+        val measure = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val picture = PdfAnchoredImage.inTableCell(image, 70f, 2f).copy(wrap = PdfImageWrap.BOTH)
+            .withAnchorBeforeParagraphSpacing(true)
+
+        fun place(before: Float, anchor: PdfAnchoredImage): List<PositionedElement> {
+            val host = PdfParagraph(listOf(PdfTextRun(" ", style)), spaceBefore = before, spaceAfter = 0f, format = line,
+                anchoredImages = listOf(anchor))
+            val caption = PdfParagraph(listOf(PdfTextRun("Caption", style)), spaceAfter = 0f, format = line)
+            val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(host, caption))))),
+                cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+            val layout = TableLayouter.measure(table, measure, 160f, bodyPage = page)
+            return mutableListOf<PositionedElement>().also { TableLayouter.slice(layout, 0f, layout.contentEnd, 20f, 45f, it) }
+        }
+
+        val unspaced = place(0f, picture)
+        val spaced = place(8f, picture)
+        val normal = place(8f, picture.withAnchorBeforeParagraphSpacing(false))
+        assertEquals(47f, unspaced.filterIsInstance<PositionedImage>().single().top, .001f)
+        assertEquals(47f, spaced.filterIsInstance<PositionedImage>().single().top, .001f)
+        assertEquals(55f, normal.filterIsInstance<PositionedImage>().single().top, .001f)
+        val initialCaption = unspaced.filterIsInstance<PositionedText>().single { it.text == "Caption" }
+        val movedCaption = spaced.filterIsInstance<PositionedText>().single { it.text == "Caption" }
+        assertEquals(8f, movedCaption.baseline - initialCaption.baseline, .001f)
+    }
+
+    @Test
     fun `overwide leading spaces advance one line only for an undecorated left-aligned cell prefix`() {
         val measured = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
         val format = PdfParagraphFormat(exactLineHeight = 14f)

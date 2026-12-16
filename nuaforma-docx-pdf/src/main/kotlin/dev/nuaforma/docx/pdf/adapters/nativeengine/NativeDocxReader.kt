@@ -3223,7 +3223,10 @@ internal class NativeDocxReader(
                                 check(image.anchorAtCellContentTop, "Only content-top cell pictures are qualified in a floating table")
                                 cellContentPictureAnchors.add(drawing.elements().single())
                             }
-                            images += image
+                            // A square-wrapped picture in an empty leading cell paragraph uses the origin before its spacing.
+                            val beforeSpacing = allowWrappedPicture && !image.anchorAtCellContentTop &&
+                                image.wrap == PdfImageWrap.BOTH && unprintedBand(listOf(text))
+                            images += image.withAnchorBeforeParagraphSpacing(beforeSpacing)
                         }
                     }
                     return text.copy(anchoredImages = images).withCellPaths(paths)
