@@ -555,7 +555,7 @@ internal object PageLayouter {
                             val gapWidths = if (rtlJustification && spaceCount > 0) line.indices
                                 .filter { stretch[it] > 0 }.associate { line[it].sourceStart to stretch[it] * extraPerSpace }
                             else emptyMap()
-                            for (run in BidiLine.visualRuns(paragraphBidi, slices)) {
+                            for (run in BidiLine.visualRuns(paragraphBidi, slices, measurer)) {
                                 val expansion = gapWidths[run.sourceStart]
                                 val width = measurer.measure(run.text, run.style).width + (expansion ?: 0f)
                                 elements += PositionedText(run.text, run.style, x, baseline, logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix }, requiresPhysicalBounds = deferInkBounds,

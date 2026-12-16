@@ -10,7 +10,7 @@ internal data class VisualTextRun(val text: String, val style: PdfTextStyle, val
 internal object BidiLine {
     private data class Token(val text: String, val slice: Int, val level: Byte, val sourceStart: Int)
 
-    fun visualRuns(paragraph: Bidi, slices: List<LogicalTextSlice>): List<VisualTextRun> {
+    fun visualRuns(paragraph: Bidi, slices: List<LogicalTextSlice>, measurer: TextMeasurer? = null): List<VisualTextRun> {
         val start = slices.first().sourceStart
         val end = slices.last().let { it.sourceStart + it.text.length }
         val line = paragraph.createLineBidi(start, end)
@@ -22,9 +22,20 @@ internal object BidiLine {
                 val point = slice.text.codePointAt(offset)
                 val length = Character.charCount(point)
                 val level = line.getLevelAt(slice.sourceStart + offset - start).toByte()
-                if (level.toInt() and 1 != 0 && Character.isMirrored(point))
-                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mirrored punctuation is outside the qualified bidi profile")
-                tokens += Token(slice.text.substring(offset, offset + length), index, level, slice.sourceStart + offset)
+                val original = slice.text.substring(offset, offset + length)
+                val visual = if (level.toInt() and 1 != 0 && Character.isMirrored(point)) {
+                    val paired = when (original) {
+                        "(" -> ")"
+                        ")" -> "("
+                        else -> null
+                    }
+                    // Mirroring must preserve advances already used when wrapping the paragraph.
+                    if (paired == null || measurer == null ||
+                        measurer.measure(original, slice.style).width != measurer.measure(paired, slice.style).width)
+                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mirrored punctuation is outside the qualified bidi profile")
+                    paired
+                } else original
+                tokens += Token(visual, index, level, slice.sourceStart + offset)
                 offset += length
             }
         }
