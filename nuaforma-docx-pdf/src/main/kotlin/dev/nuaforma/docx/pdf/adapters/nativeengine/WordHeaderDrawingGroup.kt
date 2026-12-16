@@ -210,37 +210,8 @@ internal object WordHeaderDrawingGroup {
             when (geometry.attribute("", "prst")) {
                 "rect" -> {
                     if (frame != null || size.y <= 0) reject(shape, "Invalid inline header group textbox")
-                    outline(shape, wsp, setOf("cNvPr", "cNvSpPr", "spPr", "txbx", "bodyPr"))
-                    outline(properties, a, setOf("xfrm", "prstGeom", "solidFill", "noFill", "ln"))
-                    val flags = child(shape, wsp, "cNvSpPr")
-                    valid(flags, flags.attributes.keys == setOf(QName("txBox")) && flags.attribute("", "txBox") in setOf("1", "true") &&
-                        flags.elements().isEmpty(), "Invalid grouped textbox metadata")
-                    val box = child(shape, wsp, "txbx")
-                    val content = child(box, w, "txbxContent")
-                    valid(box, box.attributes.isEmpty() && box.elements() == listOf(content) &&
-                        content.attributes.isEmpty() && content.elements().isNotEmpty() &&
-                        content.elements().all { it.name == QName(w, "p") }, "Unsupported grouped textbox content")
-                    val layout = child(shape, wsp, "bodyPr")
-                    val padding = setOf("lIns", "tIns", "rIns", "bIns")
-                    outline(layout, a, setOf("prstTxWarp", "noAutofit"))
-                    valid(layout, layout.attributes.all { (key, value) ->
-                        val default = knownBodyDefaults[key.localPart]
-                        key.namespaceURI.isEmpty() && (key.localPart in padding || default == value ||
-                            key.localPart in booleanBodyDefaults && if (default == "1") value == "true" else value == "false")
-                    } && layout.elements().all {
-                        if (it.name.localPart == "noAutofit") it.children.isEmpty() && it.attributes.isEmpty()
-                        else it.attributes == mapOf(QName("prst") to "textNoShape") && it.elements().all { list ->
-                            list.name == QName(a, "avLst") && list.children.isEmpty() && list.attributes.isEmpty()
-                        }
-                    }, "Unsupported grouped textbox layout")
-                    fun inset(name: String, fallback: Float) = if (layout.attribute("", name) == null) fallback else
-                        (number(layout, name) / 12700).toFloat().takeIf { it in 0f..72f } ?: reject(layout, "Invalid grouped textbox padding")
-                    val insets = PdfMargins(inset("tIns", 3.6f), inset("rIns", 7.2f), inset("bIns", 3.6f), inset("lIns", 7.2f))
-                    val line = properties.child(a, "ln")
-                    valid(properties, line == null || line.elements().singleOrNull()?.let { it.name == QName(a, "noFill") && it.children.isEmpty() &&
-                        it.attributes.isEmpty() } == true && line.attributes.keys.all { it == QName("w") }, "Grouped textbox outlines are outside the profile")
-                    frame = Frame(x(position.x), y(position.y), x(size.x), y(size.y), insets,
-                        WordFramePaint.fill(properties, theme, reject), content, layout.attribute("", "vertOverflow") == "overflow")
+                    frame = readFrame(shape, properties, x(position.x), y(position.y), x(size.x), y(size.y), theme,
+                        anchored = false, reject = reject)
                 }
                 "line" -> {
                     if (rule != null || size.y != 0.0) reject(shape, "Grouped header rules must be horizontal")
@@ -266,6 +237,91 @@ internal object WordHeaderDrawingGroup {
             }
         }
         return Group((extent.x / 12700).toFloat(), (extent.y / 12700).toFloat(), effect, frame, rule)
+    }
+
+    fun readFrame(shape: XmlElement, properties: XmlElement, left: Float, top: Float, width: Float, height: Float,
+                  theme: WordThemeColors, anchored: Boolean, reject: (XmlElement, String) -> Nothing): Frame {
+        fun valid(node: XmlElement, condition: Boolean, message: String) {
+            if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node, message)
+        }
+
+        fun outline(node: XmlElement, ns: String, allowed: Set<String>) {
+            val children = node.elements()
+            valid(node, children.all { it.name.namespaceURI == ns && it.name.localPart in allowed } &&
+                children.map { it.name }.distinct().size == children.size, "Unsupported grouped textbox property")
+        }
+
+        fun child(node: XmlElement, ns: String, name: String) = node.child(ns, name)
+            ?: reject(node, "Missing grouped textbox property: $name")
+
+        fun blankLeaf(node: XmlElement): Boolean =
+            node.attributes.isEmpty() && node.elements().isEmpty() && node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+
+        outline(shape, wsp, setOf("cNvPr", "cNvSpPr", "spPr", "txbx", "bodyPr"))
+        valid(shape, shape.attributes.isEmpty(), "Unsupported grouped textbox attributes")
+        val paintNames = setOf("xfrm", "prstGeom", "solidFill", "noFill", "ln")
+        outline(properties, a, if (anchored) paintNames + setOf("effectLst", "extLst") else paintNames)
+        valid(properties, properties.attributes.isEmpty() || anchored && properties.attributes == mapOf(QName("bwMode") to "auto"),
+            "Unsupported grouped textbox paint mode")
+        if (anchored) {
+            val preset = child(properties, a, "prstGeom")
+            outline(preset, a, setOf("avLst"))
+            valid(preset, preset.attributes == mapOf(QName("prst") to "rect") && preset.elements().all(::blankLeaf),
+                "Unsupported grouped textbox preset")
+            for (name in listOf("effectLst", "extLst")) properties.child(a, name)?.let {
+                valid(it, blankLeaf(it), "Unsupported grouped textbox effect")
+            }
+        }
+        val flags = child(shape, wsp, "cNvSpPr")
+        outline(flags, a, if (anchored) setOf("spLocks") else emptySet())
+        valid(flags, flags.attributes.keys == setOf(QName("txBox")) && flags.attribute("", "txBox") in setOf("1", "true"),
+            "Invalid grouped textbox metadata")
+        flags.child(a, "spLocks")?.let { lock ->
+            valid(lock, lock.elements().isEmpty() && lock.attributes.all { (key, value) ->
+                key == QName("noChangeArrowheads") && value in setOf("0", "1", "false", "true")
+            }, "Unsupported grouped textbox editing lock")
+        }
+        shape.child(wsp, "cNvPr")?.let { identity ->
+            valid(identity, identity.elements().isEmpty() && identity.attributes.keys.all {
+                it.namespaceURI.isEmpty() && it.localPart in setOf("id", "name", "descr", "title")
+            }, "Unsupported grouped textbox identity")
+        }
+        val box = child(shape, wsp, "txbx")
+        val content = child(box, w, "txbxContent")
+        valid(box, box.attributes.isEmpty() && box.elements() == listOf(content) &&
+            content.attributes.isEmpty() && content.elements().isNotEmpty() &&
+            (!anchored || content.elements().size <= 8) &&
+            content.elements().all { it.name == QName(w, "p") }, "Unsupported grouped textbox content")
+        val layout = child(shape, wsp, "bodyPr")
+        val padding = setOf("lIns", "tIns", "rIns", "bIns")
+        outline(layout, a, setOf("prstTxWarp", "noAutofit"))
+        valid(layout, layout.attributes.all { (key, value) ->
+            val default = knownBodyDefaults[key.localPart]
+            key.namespaceURI.isEmpty() && (
+                key.localPart in padding || default == value ||
+                    key.localPart in booleanBodyDefaults && (if (default == "1") value == "true" else value == "false") ||
+                    anchored && key.localPart == "upright" && value in setOf("1", "true")
+            )
+        } && layout.elements().all {
+            if (it.name.localPart == "noAutofit") blankLeaf(it)
+            else it.attributes == mapOf(QName("prst") to "textNoShape") && it.elements().all { list ->
+                list.name == QName(a, "avLst") && blankLeaf(list)
+            }
+        }, "Unsupported grouped textbox layout")
+
+        fun inset(name: String, fallback: Float): Float {
+            val value = layout.attribute("", name) ?: return fallback
+            return value.toLongOrNull()?.let { (it / 12700.0).toFloat() }?.takeIf { it in 0f..72f }
+                ?: reject(layout, "Invalid grouped textbox padding")
+        }
+
+        val insets = PdfMargins(inset("tIns", 3.6f), inset("rIns", 7.2f), inset("bIns", 3.6f), inset("lIns", 7.2f))
+        val line = properties.child(a, "ln")
+        valid(properties, line == null || line.elements().singleOrNull()?.let {
+            it.name == QName(a, "noFill") && blankLeaf(it)
+        } == true && line.attributes.keys.all { it == QName("w") }, "Grouped textbox outlines are outside the profile")
+        return Frame(left, top, width, height, insets, WordFramePaint.fill(properties, theme, reject), content,
+            layout.attribute("", "vertOverflow") == "overflow")
     }
 
     private fun bodyRule(shape: XmlElement, width: Double, height: Double, theme: WordThemeColors,

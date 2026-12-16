@@ -6211,7 +6211,7 @@ internal class NativeDocxReader(
                                 paragraph.lines.isEmpty() && paragraph.endDestinations.isEmpty(),
                                 "Grouped page-band pictures require an empty leading anchor paragraph")
                             val headerPage = page.takeIf { headerPictureGroup != null }
-                            val group = WordPageBandPictureGroup.read(bandPictureGroup, source::alias, headerPage) { node, message ->
+                            val group = WordPageBandPictureGroup.read(bandPictureGroup, source::alias, headerPage, themeColors) { node, message ->
                                 source.current = node
                                 reject(message)
                             }
@@ -6228,7 +6228,15 @@ internal class NativeDocxReader(
                                 PdfAnchoredImage(resolved.image, left, group.top + picture.top, anchor, PdfImageWrap.NONE)
                                     .withDrawingOrder(group.order.copy(tieBreak = childIndex.toLong()))
                             }
-                            return@flatMapIndexed listOf(paragraph.copy(anchoredImages = anchored, lines = group.rules))
+                            val textFrames = group.frames.map { frame ->
+                                val contents = frame.content.elements().map { child ->
+                                    readParagraph(child, partRelations, fields = true, allowPageBreak = false)
+                                }
+                                PdfTextBox(frame.left, frame.top, frame.width, frame.height, contents, PdfBoxAnchor.PAGE,
+                                    padding = frame.padding, fill = frame.fill).withVisibleTextOverflow(frame.visibleTextOverflow)
+                                    .withDrawingOrder(group.order)
+                            }
+                            return@flatMapIndexed textFrames + paragraph.copy(anchoredImages = anchored, lines = group.rules)
                         }
                         val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
                         val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&

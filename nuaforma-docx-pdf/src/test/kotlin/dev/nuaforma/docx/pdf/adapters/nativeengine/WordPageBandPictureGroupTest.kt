@@ -95,6 +95,31 @@ class WordPageBandPictureGroupTest {
     }
 
     @Test
+    fun `a grouped textbox keeps its strict print bounds and physical text padding`() {
+        val box = """<wps:wsp><wps:cNvSpPr txBox="1"><a:spLocks noChangeArrowheads="1"/></wps:cNvSpPr>
+            <wps:spPr bwMode="auto"><a:xfrm><a:off x="124" y="24"/><a:ext cx="51" cy="24"/></a:xfrm>
+            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="E9EFD0"/></a:solidFill>
+            <a:ln><a:noFill/></a:ln><a:effectLst/><a:extLst/></wps:spPr>
+            <wps:txbx><w:txbxContent><w:p><w:r><w:t>Header label</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+            <wps:bodyPr upright="1" lIns="36195" tIns="36195" rIns="36195" bIns="36195"><a:noAutofit/></wps:bodyPr>
+            </wps:wsp>""".trimIndent()
+        val mixed = xml.replace("</wpg:wgp>", box + "</wpg:wgp>")
+        assertTrue(WordPageBandPictureGroup.matchesHeader(parse(mixed)))
+        val frame = read(mixed).frames.single()
+        assertEquals(listOf(332f, 22f, 51f, 24f), listOf(frame.left, frame.top, frame.width, frame.height))
+        assertEquals(PdfMargins(2.85f, 2.85f, 2.85f, 2.85f), frame.padding)
+        assertEquals(PdfColor(233, 239, 208), frame.fill)
+        assertEquals("txbxContent", frame.content.name.localPart)
+        for (invalid in listOf(
+            mixed.replace("""x="124" y="24"""", """x="54" y="24""""),
+            mixed.replace("noAutofit", "spAutoFit"),
+            mixed.replace("E9EFD0", "bogus"),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
+    }
+
+    @Test
     fun `full-width square wrapping reserves its bottom edge and unwrapped pictures reserve nothing`() {
         val lowered = xml.replace("254000", "1016000")
         fun fullWidth(markup: String) = markup.replace("2286000", "6096000")

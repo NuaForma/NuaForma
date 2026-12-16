@@ -24,7 +24,7 @@ internal object WordPageBandPictureGroup {
 
     data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float)
     data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>,
-                     val rules: List<PdfLineDrawing>, val minimumBodyOffset: Float)
+                     val rules: List<PdfLineDrawing>, val frames: List<WordHeaderDrawingGroup.Frame>, val minimumBodyOffset: Float)
     private data class Point(val x: Long, val y: Long)
     private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
                             val width: Double, val height: Double) {
@@ -47,7 +47,7 @@ internal object WordPageBandPictureGroup {
     fun matchesHeader(drawing: XmlElement): Boolean =
         group(drawing)?.elements()?.filterNot { it.name in rootMetadata }?.let { members ->
             members.isNotEmpty() && members.all { member ->
-                member.name == picture || isRule(member) || member.name == subgroup &&
+                member.name == picture || isRule(member) || isFrame(member) || member.name == subgroup &&
                     member.elements().filterNot { it.name in nestedMetadata }.let { nested ->
                         nested.isNotEmpty() && nested.all { it.name == picture || isRule(it) }
                     }
@@ -58,8 +58,12 @@ internal object WordPageBandPictureGroup {
         node.name == QName(wsp, "wsp") &&
             node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "line"
 
+    private fun isFrame(node: XmlElement): Boolean =
+        node.name == QName(wsp, "wsp") && node.child(wsp, "txbx") != null &&
+            node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "rect"
+
     fun read(drawing: XmlElement, alias: (XmlElement, XmlElement) -> Unit, headerPage: PdfPage? = null,
-             reject: (XmlElement, String) -> Nothing): Group {
+             theme: WordThemeColors? = null, reject: (XmlElement, String) -> Nothing): Group {
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Unsupported page-band picture group geometry: ${node.name.localPart}")
@@ -162,9 +166,11 @@ internal object WordPageBandPictureGroup {
         fun drawingMembers(container: XmlElement, root: Boolean): List<XmlElement> {
             val allowedMetadata = if (root) rootMetadata else nestedMetadata
             val (metadata, members) = container.elements().partition { it.name in allowedMetadata }
-            valid(container, container.attributes.isEmpty() && members.size in 1..4 &&
+            val memberLimit = if (root && headerPage != null) 9 else 4
+            valid(container, container.attributes.isEmpty() && members.size in 1..memberLimit &&
+                members.count { it.name == subgroup } <= 4 &&
                 metadata.map { it.name }.distinct().size == metadata.size && members.all {
-                    it.name == picture || headerPage != null && (isRule(it) || root && it.name == subgroup)
+                    it.name == picture || headerPage != null && (isRule(it) || root && (isFrame(it) || it.name == subgroup))
                 })
             container.child(wpg, "cNvGrpSpPr")?.let { frame ->
                 val locks = if (headerPage == null) emptySet() else names(a, "grpSpLocks")
@@ -216,6 +222,7 @@ internal object WordPageBandPictureGroup {
         val outer = view(transform, 0.0, 0.0, extent.x / emusPerPoint, extent.y / emusPerPoint)
         val pictures = mutableListOf<Picture>()
         val rules = mutableListOf<PdfLineDrawing>()
+        val frames = mutableListOf<WordHeaderDrawingGroup.Frame>()
         fun addMember(member: XmlElement, viewport: View) {
             if (member.name == picture) {
                 pictures += mapPicture(member, viewport)
@@ -225,6 +232,17 @@ internal object WordPageBandPictureGroup {
             val shape = one(member, wsp, "spPr")
             val local = one(shape, a, "xfrm")
             val size = point(one(local, a, "ext"), "cx", "cy")
+            if (isFrame(member)) {
+                valid(member, frames.isEmpty())
+                plain(local, names(a, "off", "ext"))
+                val offset = localOrigin(local, viewport, size, 0)
+                val frame = WordHeaderDrawingGroup.readFrame(member, shape,
+                    (viewport.left + viewport.x(offset.x)).toFloat(), (viewport.top + viewport.y(offset.y)).toFloat(),
+                    viewport.x(size.x).toFloat(), viewport.y(size.y).toFloat(),
+                    theme ?: WordThemeColors(null, reject), anchored = true, reject = reject)
+                frames += frame
+                return
+            }
             val offset = point(one(local, a, "off"), "x", "y")
             val dx = offset.x - viewport.origin.x
             val dy = offset.y - viewport.origin.y
@@ -257,12 +275,19 @@ internal object WordPageBandPictureGroup {
             val page = requireNotNull(headerPage)
             valid(group, left + minX >= 0 && left + maxX <= page.width && top + minY >= 0 && top + maxY < page.height - page.margins.bottom &&
                 pictures.none { image -> image.left < maxX && image.left + image.width > minX &&
-                    image.top < maxY && image.top + image.height > minY })
+                    image.top < maxY && image.top + image.height > minY } &&
+                frames.none { frame -> frame.left < maxX && frame.left + frame.width > minX &&
+                    frame.top < maxY && frame.top + frame.height > minY })
         }
         val pageRules = rules.map {
             it.copy(fromX = it.fromX + left, fromY = it.fromY + top, toX = it.toX + left, toY = it.toY + top)
         }
-        return Group(left, top, order, pictures, pageRules, minimumBodyOffset)
+        val pageFrames = frames.map { frame ->
+            valid(group, pictures.none { image -> frame.left < image.left + image.width && frame.left + frame.width > image.left &&
+                frame.top < image.top + image.height && frame.top + frame.height > image.top })
+            frame.copy(left = left + frame.left, top = top + frame.top)
+        }
+        return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset)
     }
 
     private fun validateIdentity(node: XmlElement, reject: (XmlElement, String) -> Nothing) {
