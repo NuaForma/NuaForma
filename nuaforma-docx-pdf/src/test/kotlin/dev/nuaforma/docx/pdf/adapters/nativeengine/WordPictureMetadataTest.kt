@@ -86,6 +86,18 @@ class WordPictureMetadataTest {
         )) assertThrows(NativeDocxReadException::class.java) { normalize(fill = unsupported) }
     }
 
+    @Test
+    fun `validated empty picture effects have no print behavior`() {
+        val saved = """<a:extLst><a:ext uri="{AF507438-7753-43E0-B8FC-AC1667EBCBE1}">
+            <a14:hiddenEffects><a:effectLst/></a14:hiddenEffects></a:ext></a:extLst>""".trimIndent()
+        for (markup in listOf("<a:effectLst/>", "<a:effectLst/>" + saved)) {
+            assertFalse(normalize(fill = markup).descendants().any { it.name.localPart in setOf("effectLst", "extLst") })
+        }
+        val visible = "<a:effectLst><a:outerShdw/></a:effectLst>"
+        assertTrue(normalize(fill = visible).descendants().any { it.name.localPart == "outerShdw" })
+        assertThrows(NativeDocxReadException::class.java) { normalize(fill = visible + saved) }
+    }
+
     private fun shadow(attributes: String = "") =
         """<a:extLst><a:ext uri="{53640926-AAD7-44D8-BBD7-CCE9431645EC}"><a14:shadowObscured $attributes/></a:ext></a:extLst>"""
 

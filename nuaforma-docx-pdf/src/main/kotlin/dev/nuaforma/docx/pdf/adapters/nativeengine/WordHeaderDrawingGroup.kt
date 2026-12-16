@@ -268,8 +268,9 @@ internal object WordHeaderDrawingGroup {
             outline(preset, a, setOf("avLst"))
             valid(preset, preset.attributes == mapOf(QName("prst") to "rect") && preset.elements().all(::blankLeaf),
                 "Unsupported grouped textbox preset")
+            val savedPaint = WordFramePaint.passivePaintMetadata(properties, reject)
             for (name in listOf("effectLst", "extLst")) properties.child(a, name)?.let {
-                valid(it, blankLeaf(it), "Unsupported grouped textbox effect")
+                valid(it, it in savedPaint || blankLeaf(it), "Unsupported grouped textbox effect")
             }
         }
         val flags = child(shape, wsp, "cNvSpPr")
@@ -278,7 +279,8 @@ internal object WordHeaderDrawingGroup {
             "Invalid grouped textbox metadata")
         flags.child(a, "spLocks")?.let { lock ->
             valid(lock, lock.elements().isEmpty() && lock.attributes.all { (key, value) ->
-                key == QName("noChangeArrowheads") && value in setOf("0", "1", "false", "true")
+                key.namespaceURI.isEmpty() && key.localPart in setOf("noChangeArrowheads", "noChangeShapeType") &&
+                    value in setOf("0", "1", "false", "true")
             }, "Unsupported grouped textbox editing lock")
         }
         shape.child(wsp, "cNvPr")?.let { identity ->

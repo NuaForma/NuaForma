@@ -110,6 +110,16 @@ class WordPageBandPictureGroupTest {
         assertEquals(PdfMargins(2.85f, 2.85f, 2.85f, 2.85f), frame.padding)
         assertEquals(PdfColor(233, 239, 208), frame.fill)
         assertEquals("txbxContent", frame.content.name.localPart)
+        val saved = mixed.replace("""noChangeArrowheads="1"""", """noChangeArrowheads="1" noChangeShapeType="1"""")
+            .replace("<a:extLst/>", """<a:extLst xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
+               <a:ext uri="{AF507438-7753-43E0-B8FC-AC1667EBCBE1}"><a14:hiddenEffects><a:effectLst/></a14:hiddenEffects></a:ext>
+               </a:extLst>""".trimIndent())
+        val savedFrame = read(saved).frames.single()
+        assertEquals(frame.padding, savedFrame.padding)
+        assertEquals(frame.fill, savedFrame.fill)
+        assertThrows(IllegalArgumentException::class.java) {
+            read(saved.replace("<a14:hiddenEffects><a:effectLst/>", "<a14:hiddenEffects><a:effectLst><a:outerShdw/></a:effectLst>"))
+        }
         for (invalid in listOf(
             mixed.replace("""x="124" y="24"""", """x="54" y="24""""),
             mixed.replace("noAutofit", "spAutoFit"),

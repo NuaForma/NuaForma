@@ -59,7 +59,7 @@ internal object WordPictureMetadata {
                 parent.isName(PIC, "spPr") -> {
                     inactiveShadowList(parent, reject)?.let { parent.children.remove(it) }
                     val savedPaint = WordFramePaint.passivePaintMetadata(parent, reject)
-                    parent.children.removeAll(savedPaint.filter { it.isName(A, "extLst") }.toSet())
+                    parent.children.removeAll(savedPaint)
                     noFill(parent, picture.elements().none { it.isName(PIC, "style") }, reject)
                 }
                 parent.isName(A, "blip") -> localDpi(parent, reject)
