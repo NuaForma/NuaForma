@@ -470,16 +470,23 @@ class NativeEastAsianTextProfileTest {
     fun `a Chinese footnote keeps its font slots and hanging tab`() {
         val note = read("Times New Roman", "left", "Footnote reference", defaultEastAsian = "STKaiti",
             defaultEastAsianLanguage = "zh-CN",
+            settings = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/>
+                <w:noLineBreaksBefore w:lang="zh-CN" w:val="。：）.:"/>""".trimIndent(),
             noteParagraph = """<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/>
                 <w:ind w:left="284" w:hanging="284"/></w:pPr>
                 <w:r><w:footnoteRef/></w:r><w:r><w:tab/></w:r>
                 <w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
-                <w:sz w:val="18"/></w:rPr><w:t>甲乙（ABC）丙丁。</w:t></w:r></w:p>""".trimIndent())
+                <w:sz w:val="18"/></w:rPr><w:t>甲乙X/2048丙丁2024年（https://example.invalid/a_b/）。</w:t></w:r></w:p>""".trimIndent())
 
         assertTrue(note.eastAsianCharacterWrapping)
         assertTrue(note.hangingEastAsianPunctuation)
         assertEquals(14.2f, note.format.tabs?.stops?.single()?.position)
-        assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun"), note.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
+        val runs = note.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(listOf("X/2048", "2024", "https://example.invalid/a_b/"),
+            runs.filter { it.style.fontId == "Times-New-Roman" }.map { it.text })
+        assertEquals("。：）.:", note.eastAsianLineBreakRules?.cannotStartLine)
+        assertEquals(2.25f, note.eastAsianLatinSpacing?.beforeLatin)
+        assertEquals(1.8f, note.eastAsianNumberSpacing?.afterNumber)
     }
 
     private fun chineseList(sample: String, withFootnote: Boolean): PdfParagraph =

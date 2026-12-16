@@ -10,6 +10,7 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val names = setOf("autoSpaceDE", "autoSpaceDN", "textAlignment")
     private val parenthesizedLatinWord = Regex("（[A-Za-z0-9]+）")
+    private val footnoteWebAddress = Regex("https?://[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._/-]*)?")
     private val spacing = IdentityHashMap<XmlElement, MutableMap<String, Boolean>>()
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
@@ -68,9 +69,23 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
 
     fun supportsSimplifiedChineseText(text: String, allowCurlyQuotes: Boolean = false): Boolean =
         text.isNotEmpty() && text.all {
-            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN || it in "、。，：；（）" ||
+            simplifiedChineseCharacter(it) ||
                 allowCurlyQuotes && WordEastAsianFontSelection.isFrameQuote(it.code)
         }
+
+    fun supportsMixedChineseFootnote(text: String): Boolean {
+        val withoutAddresses = text.replace(footnoteWebAddress, "A")
+        return withoutAddresses.isNotEmpty() && withoutAddresses.withIndex().all { (index, char) ->
+            simplifiedChineseCharacter(char) || asciiLetterOrDigit(char) ||
+                char == '/' && withoutAddresses.getOrNull(index - 1)?.let(::asciiLetterOrDigit) == true &&
+                    withoutAddresses.getOrNull(index + 1)?.let(::asciiLetterOrDigit) == true
+        }
+    }
+
+    private fun simplifiedChineseCharacter(char: Char): Boolean =
+        Character.UnicodeScript.of(char.code) == Character.UnicodeScript.HAN || char in "、。，：；（）"
+
+    private fun asciiLetterOrDigit(char: Char): Boolean = char in 'A'..'Z' || char in 'a'..'z' || char in '0'..'9'
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
         eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {

@@ -2173,11 +2173,10 @@ internal class NativeDocxReader(
                 "Chinese footnote text requires a decimal label followed by ordinary text or an initial tab")
             val chineseNoteCharacters = if (chineseNoteText)
                 content.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.trimStart(' ') else ""
-            val noteHasParenthesizedLatin = automaticTextSpacing.hasParenthesizedLatinWords(chineseNoteCharacters)
-            check(!chineseNoteText || noteHasParenthesizedLatin || automaticTextSpacing.supportsSimplifiedChineseText(chineseNoteCharacters),
-                "Automatic spacing in a Chinese footnote requires ordinary Han text or parenthesized Latin text")
+            check(!chineseNoteText || automaticTextSpacing.supportsMixedChineseFootnote(chineseNoteCharacters),
+                "Automatic spacing in a Chinese footnote requires ordinary Han or Latin text and numbers")
             val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame &&
-                !parenthesizedLatinBody && !noteHasParenthesizedLatin) {
+                !parenthesizedLatinBody && !chineseNoteText) {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
@@ -2258,7 +2257,8 @@ internal class NativeDocxReader(
                             val matching = run.style.languageTag.equals(settings.language, ignoreCase = true) &&
                                 run.text.none(Char::isWhitespace)
                             val ordinaryLatin = qualifiedEastAsianFontSelection && settings.language.equals("zh-CN", ignoreCase = true) &&
-                                run.text.all { it in ' '..'~' && it !in settings.rules.cannotStartLine && it !in settings.rules.cannotEndLine }
+                                run.text.all { it in ' '..'~' && (chineseNoteText ||
+                                    it !in settings.rules.cannotStartLine && it !in settings.rules.cannotEndLine) }
                             val chineseQuote = chineseQuoteBody && run.text.all { WordEastAsianFontSelection.isFrameQuote(it.code) }
                             !matching && !ordinaryLatin && !chineseQuote
                         }) {
@@ -2471,6 +2471,11 @@ internal class NativeDocxReader(
                     if (size == null || automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) {
                         PdfEastAsianNumberSpacing(0f, 0f)
                     } else PdfEastAsianNumberSpacing(size / 4f, size / 5f)
+                } else if (chineseNoteText && !automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) {
+                    PdfEastAsianNumberSpacing(9f / 4f, 9f / 5f)
+                } else null)
+                .withEastAsianLatinSpacing(if (chineseNoteText && !automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDE")) {
+                    PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine)
         }

@@ -282,6 +282,37 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `Han to Latin spacing and number spacing apply independently without a line-start gap`() {
+        val source = paragraph(PdfTextRun("甲A乙2丙", style))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLatinSpacing(PdfEastAsianLatinSpacing(2f, 1f))
+            .withEastAsianNumberSpacing(PdfEastAsianNumberSpacing(3f, 1.5f))
+
+        assertEquals(57.5f, PageLayouter.unwrappedTextWidth(source, measure), .01f)
+        val lines = FlowLayouter.paragraph(source, 35f, measure).lines.map { it.filterIsInstance<PositionedText>() }
+        assertEquals(listOf("甲A乙", "2丙"), lines.map { line -> line.joinToString("") { it.text } })
+        assertEquals(12f, lines[0][1].x - lines[0][0].x, .01f)
+        assertEquals(lines[0][0].x, lines[1][0].x, .01f)
+        assertEquals(11.5f, lines[1][1].x - lines[1][0].x, .01f)
+    }
+
+    @Test
+    fun `a leading footnote tab can share a line with hanging Chinese punctuation`() {
+        val label = PdfTextRun("1", style, semantics = PdfSpanSemantics("note-label", PdfSemanticRole.LABEL))
+        val source = paragraph(label, PdfTab(style), PdfTextRun("東京都，", style),
+            format = PdfParagraphFormat(exactLineHeight = 10f,
+                tabs = PdfTabSettings(listOf(PdfTabStop(15f, PdfTabAlignment.LEFT)), 36f)))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "，"))
+            .withHangingEastAsianPunctuation(true)
+
+        val measured = FlowLayouter.paragraph(source, 46f, measure, permitMarginOverflow = true, rightMarginAllowance = 10f)
+
+        assertEquals(1, measured.lines.size)
+        assertEquals("1 東京都，", measured.lines.single().filterIsInstance<PositionedText>().joinToString("") { it.text })
+    }
+
+    @Test
     fun `justified Chinese lines keep consecutive ellipses together at their original advance`() {
         val source = paragraph(PdfTextRun("東京……日本語", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 125f, exactLineHeight = 10f))

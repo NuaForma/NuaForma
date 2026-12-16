@@ -922,6 +922,13 @@ data class PdfEastAsianNumberSpacing(val beforeNumber: Float, val afterNumber: F
     }
 }
 
+/** Automatic spacing in points at the boundary between East Asian text and a Latin letter. */
+data class PdfEastAsianLatinSpacing(val beforeLatin: Float, val afterLatin: Float) {
+    init {
+        require(beforeLatin in 0f..72f && afterLatin in 0f..72f) { "Invalid East Asian Latin spacing" }
+    }
+}
+
 class PdfParagraph private constructor(
     runs: List<PdfInline>,
     val spaceBefore: Float,
@@ -945,6 +952,7 @@ class PdfParagraph private constructor(
         val wrapOverwideLeadingSpaces: Boolean = false, val cellPaths: List<PdfCellPath> = emptyList(),
         val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null,
         val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
+        val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
         val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
@@ -1019,6 +1027,11 @@ class PdfParagraph private constructor(
 
     fun withEastAsianNumberSpacing(value: PdfEastAsianNumberSpacing?): PdfParagraph =
         if (value == eastAsianNumberSpacing) this else withDecoration(decoration.copy(eastAsianNumberSpacing = value))
+
+    val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = decoration.eastAsianLatinSpacing
+
+    fun withEastAsianLatinSpacing(value: PdfEastAsianLatinSpacing?): PdfParagraph =
+        if (value == eastAsianLatinSpacing) this else withDecoration(decoration.copy(eastAsianLatinSpacing = value))
 
     /** Permit a fullwidth closing parenthesis or ideographic period to hang at a wrapped East Asian line edge. */
     val hangingEastAsianPunctuation: Boolean = decoration.hangingEastAsianPunctuation
