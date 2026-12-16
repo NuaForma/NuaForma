@@ -37,7 +37,6 @@ internal object FlowLayouter {
         var completedColumnBottom = top
         var columnStartPage = 0
         var activeColumns: PdfBodyColumns? = null
-        var balancedSecondColumnStart = -1
         var returnedToFullWidth = false
         var keepFollowingOnSamePage = false
         var after = 0f
@@ -167,33 +166,33 @@ internal object FlowLayouter {
 
         fun fits(height: Float) = top + height <= bottom + 0.001f
 
-        fun balancedSplit(columns: PdfBodyColumns): Int {
+        fun balancedBottom(columns: PdfBodyColumns): Float {
             val end = requireNotNull(columns.endBlockIndex)
             val start = columns.firstBlockIndex
-            val count = end - start
-            val leftCount = count / 2 + count % 2
-            val ordinaryLines = "Balanced columns require uniform single-line paragraphs without inter-paragraph spacing"
+            val ordinaryLines = "Balanced columns require uniform lines without inter-paragraph spacing or keep rules"
+            var lineCount = 0
+            var lineHeight = 0f
             for (index in start until end) {
                 PageLayouter.checkCancellation()
                 val block = document.blocks[index] as? PdfParagraph ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
                 if (block.spaceBefore != 0f || block.spaceAfter != 0f || block.format.keepWithNext ||
                     block.format.pageBreakBefore || block.background != null || block.borders != null ||
                     block.anchoredImages.isNotEmpty() || block.lines.isNotEmpty() || block.listLabel != null ||
-                    block.runs.any { it !is PdfTextRun })
+                    block.contents != null || block.semantics?.id in attachedFrames ||
+                    block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-            }
-            val height = measuredAt(start).height()
-            for (index in start until end) {
-                PageLayouter.checkCancellation()
                 val measured = measuredAt(index)
-                if (measured.lines.size != 1 || measured.height() != height)
+                if (index == start) lineHeight = measured.heights.first()
+                if (measured.heights.any { it != lineHeight } ||
+                    measured.lines.size > 1 && (block.format.keepLines || block.format.widowControl))
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
+                lineCount += measured.lines.size
             }
-            val required = leftCount * height
+            val required = (lineCount / 2 + lineCount % 2) * lineHeight
             if (!fits(required))
                 fail(PdfFailureCode.CONTENT_OVERFLOW,
                     "Balanced columns exceed the available body area; required=${required} pt; available=${bottom - top} pt")
-            return (start + leftCount).takeIf { it < end } ?: -1
+            return top + required
         }
 
         fun freshHeight(required: Float = 0f): Float {
@@ -234,7 +233,7 @@ internal object FlowLayouter {
                 width = fullWidth
                 columnIndex = 0
                 activeColumns = null
-                balancedSecondColumnStart = -1
+                if (endingColumns.balance) bottom = page.height - page.margins.bottom
                 returnedToFullWidth = true
                 keepFollowingOnSamePage = endingColumns.keepFollowingBlocksOnSamePage
             }
@@ -246,9 +245,8 @@ internal object FlowLayouter {
                 columnTop = top
                 completedColumnBottom = top
                 columnStartPage = pages.lastIndex
-                if (openingColumns.balance) balancedSecondColumnStart = balancedSplit(openingColumns)
+                if (openingColumns.balance) bottom = balancedBottom(openingColumns)
             }
-            if (blockIndex == balancedSecondColumnStart) nextPage(advanceColumn = true)
             val columns = activeColumns
             val inColumns = columns != null
             when (block) {
@@ -689,7 +687,7 @@ internal object FlowLayouter {
                         placeBodyLine(line, y, height)
                     }
 
-                    val compactHeight = if (blockIndex > protectedThrough && exclusions[pages.lastIndex].isNullOrEmpty())
+                    val compactHeight = if (columns?.balance != true && blockIndex > protectedThrough && exclusions[pages.lastIndex].isNullOrEmpty())
                         naturalHeightAtPageEnd(measured) else null
                     if (compactHeight != null && !fits(before + measured.heights.first()) && fits(before + compactHeight)) {
                         placeOwnedLine(measured.lines.single(), top + before, compactHeight)
@@ -697,7 +695,7 @@ internal object FlowLayouter {
                         after = block.spaceAfter
                         continue
                     }
-                    val compactExact = suppressExactBottomLeading && format.exactLineHeight != null && format.textDirection == null &&
+                    val compactExact = columns?.balance != true && suppressExactBottomLeading && format.exactLineHeight != null && format.textDirection == null &&
                         blockIndex > protectedThrough && !format.keepLines && !format.keepWithNext && !activeFrame && frames.isEmpty() &&
                         block.borders == null && block.background == null && block.lines.isEmpty() && block.listLabel == null
                     fun inkFits(index: Int, available: Float): Boolean = compactExact &&

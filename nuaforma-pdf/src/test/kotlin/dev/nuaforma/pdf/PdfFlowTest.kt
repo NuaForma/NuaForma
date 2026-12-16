@@ -348,6 +348,37 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `equal columns can balance the lines of one paragraph across both columns`() {
+        val runs = "ABCDE".flatMapIndexed { index, letter ->
+            val text = PdfTextRun(letter.toString(), style)
+            if (index == 0) listOf(text) else listOf(PdfLineBreak(style), text)
+        }
+        val opening = paragraph("A")
+        val source = opening.copy(runs = runs, format = opening.format.copy(widowControl = false))
+        val columns = PdfBodyColumns(2, 20f, endBlockIndex = 1, balance = true)
+        fun render(first: PdfParagraph) = PdfEngine().render(
+            PdfDocument(listOf(PdfPageSequence(page, listOf(first, paragraph("Z")), PdfFlow()).withBodyColumns(columns))),
+            FoundationLetter.fonts())
+
+        Loader.loadPDF(render(source)).use { pdf ->
+            val origins = mutableMapOf<String, Pair<Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    origins[text.unicode] = text.xDirAdj to text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(1, pdf.numberOfPages)
+            val (left, top) = origins.getValue("A")
+            assertEquals(left to top + 28f, origins.getValue("C"))
+            assertEquals((page.width / 2 + 10f) to top, origins.getValue("D"))
+            assertEquals(left to top + 42f, origins.getValue("Z"))
+        }
+        val keep = source.copy(format = source.format.copy(keepLines = true))
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { render(keep) }.code)
+    }
+
+    @Test
     fun `changed band geometry preserves the column page and refuses to reuse those bands after a later page break`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         val left = paragraph("L")
