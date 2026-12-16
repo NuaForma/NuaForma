@@ -1894,11 +1894,21 @@ internal class NativeDocxReader(
                 markStyle?.size == firstText.style.size && markStyle.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
                 runs.all { it is PdfTextRun && it.style.fontId == firstText.style.fontId && it.style.size == firstText.style.size &&
                     it.style.baselineShift == 0f && it.style.additionalLineLeading == 0f } && runs.any { it is PdfTextRun && it.text.isNotBlank() }
-            val usesHebrewPrintedMetrics = topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
+            val ordinaryHebrewMetrics = topLevelBody && !fields && currentNoteKind == null &&
                 geometry.automatic != null && geometry.minimum == null && directHebrewText &&
-                markFace?.rtl == true && markStyle?.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
+                markStyle?.additionalLineLeading == 0f && markStyle.baselineShift == 0f &&
                 runs.all { it is PdfTextRun && it.navigation == null && it.semantics == null &&
                     it.style.baselineShift == 0f && it.style.runBorder == null }
+            val directMark = direct?.one("rPr")
+            val markFonts = directMark?.one("rFonts")
+            val hebrewListMark = markFace?.hebrewFace?.takeIf { face ->
+                ordinaryHebrewMetrics && numberFormat in setOf("decimal", "hebrew1") &&
+                    !markFonts?.value("cs").isNullOrBlank() && directMark.one("szCs") != null &&
+                    face.family != null && face.size != null
+            }
+            // Ordinary Hebrew lists use the printed line and the marker, rather than a Latin paragraph mark on every line.
+            val usesHebrewPrintedMetrics = ordinaryHebrewMetrics &&
+                (listEntry == null && markFace.rtl == true || hebrewListMark != null)
             val minimumMarkStyle = markStyle.takeUnless {
                 usesModernPrintedMetrics || usesOfficeChinesePrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
             }
@@ -1987,8 +1997,6 @@ internal class NativeDocxReader(
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
                     it is PdfPageBreak || it is PdfTab || it is PdfNoteCall }, "This inline list content is outside the qualified profile")
                 val markerProperties = entry.level.one("rPr")
-                val directMark = direct?.one("rPr")
-                val markFonts = directMark?.one("rFonts")
                 val markLatinFamily = markFonts?.value("ascii")
                 val alphabeticOrDecimalMarker = numberFormat in setOf("decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter")
                 val markerFonts = markerProperties?.one("rFonts")
@@ -2007,11 +2015,18 @@ internal class NativeDocxReader(
                     directMark.elements().all { it.name.namespaceURI == word && it.name.localPart in
                         setOf("rFonts", "b", "bCs", "i", "iCs", "sz", "szCs", "lang", "noProof", "highlight") }
                 // Word resolves marker typography from the paragraph mark, then applies explicit list-level formatting.
-                val markerBase = if (markerUsesMarkFont) markFace ?: base else base
+                val markerUsesHebrewMark = hebrewListMark != null && markerFontIsImplicit &&
+                    markerProperties?.one("sz") == null && markerProperties?.one("szCs") == null
+                val markerBase = if (markerUsesMarkFont || markerUsesHebrewMark) markFace ?: base else base
                 val markerFace = resolveRun(markerProperties, markerBase.copy(highlight = markerBaseHighlight))
-                val markerSegments = if (mixedFonts(markerFace)) WordLatinFontSelection.segments(entry.value.text, context, ::reject, ::fontRunsBound) else emptyList()
+                val printableMarker = if (markerUsesHebrewMark) {
+                    val script = markerFace.hebrewFace
+                    markerFace.copy(family = script.family, highAnsiFamily = script.family, size = script.size,
+                        bold = script.bold, italic = script.italic, languageTag = markerFace.hebrewLanguageTag ?: markerFace.languageTag)
+                } else markerFace
+                val markerSegments = if (mixedFonts(printableMarker)) WordLatinFontSelection.segments(entry.value.text, context, ::reject, ::fontRunsBound) else emptyList()
                 check(markerSegments.size <= 1, "Mixed font selection within one list label is not qualified")
-                val selected = if (markerSegments.singleOrNull()?.highAnsi == true) markerFace.copy(family = markerFace.highAnsiFamily) else markerFace
+                val selected = if (markerSegments.singleOrNull()?.highAnsi == true) printableMarker.copy(family = printableMarker.highAnsiFamily) else printableMarker
                 check(!(markerFace.capitals || markerFace.smallCaps) || entry.value.text.none(Char::isLowerCase), "Capitalized list markers are not qualified")
                 check(markerFace.highlight == null || entry.suffix != PdfListSuffix.SPACE || entry.alignment == PdfAlignment.LEFT,
                     "A highlighted space suffix with centered or right-aligned numbering is not qualified")

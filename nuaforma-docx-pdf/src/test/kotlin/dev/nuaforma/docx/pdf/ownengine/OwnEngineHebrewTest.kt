@@ -128,6 +128,35 @@ class OwnEngineHebrewTest {
         }.code)
     }
 
+    @Test fun `implicit right to left list markers use the paragraph mark complex script face`() {
+        val source = mutate("word/document.xml") { xml ->
+            xml.replaceRange(Regex("<w:pPr>.*?</w:pPr>", RegexOption.DOT_MATCHES_ALL).find(xml)!!.range, """
+                <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:bidi/>
+                <w:spacing w:line="240" w:lineRule="auto"/><w:jc w:val="left"/>
+                <w:rPr><w:rFonts w:cs="Hebrew Reference" w:hint="cs"/><w:b w:val="0"/><w:bCs w:val="0"/>
+                <w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:pPr>
+            """.trimIndent())
+        }
+        for (format in listOf("decimal", "hebrew1")) {
+            for (implicit in listOf(true, false)) {
+                val numbered = mutate("word/numbering.xml", source) { xml ->
+                    val properties = if (implicit) """<w:rPr><w:rFonts w:hint="default"/></w:rPr>""" else
+                        """<w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"/><w:sz w:val="20"/></w:rPr>"""
+                    Regex("<w:rPr>.*?</w:rPr>", RegexOption.DOT_MATCHES_ALL).replaceFirst(xml, properties)
+                        .replace("w:val=\"decimal\"", "w:val=\"$format\"")
+                }
+                val first = NativeDocxReader(GenerationContext()) { family, _, _ ->
+                    when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+                }.read(numbered).blocks.filterIsInstance<PdfParagraph>().first()
+                val label = requireNotNull(first.listLabel)
+                assertEquals(if (implicit) "hebrew" else "latin", label.style.fontId)
+                assertEquals(if (implicit) 18f else 10f, label.style.size)
+                assertNull(first.minimumLineStyle)
+                assertTrue(first.runs.filterIsInstance<PdfTextRun>().all { it.style.fontId == "latin" })
+            }
+        }
+    }
+
     @Test fun `justified Hebrew paragraphs retain their indents and Word soft-break policy`() {
         val source = mutate("word/document.xml") { xml ->
             val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
