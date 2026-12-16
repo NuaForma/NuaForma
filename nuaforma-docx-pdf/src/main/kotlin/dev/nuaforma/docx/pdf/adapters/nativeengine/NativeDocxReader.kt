@@ -1797,7 +1797,7 @@ internal class NativeDocxReader(
                     markFonts.value("ascii") == family && markFonts.value("hAnsi") == family
                 when {
                     emptyChineseMark && family == "SimSun" -> simSunAutomaticLineStyle(style)
-                    emptyChineseMark && family != null && WordEastAsianFontSelection.isQualifiedOfficeChineseFace(family) ->
+                    emptyChineseMark && WordEastAsianFontSelection.isQualifiedOfficeChineseFace(family) ->
                         style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(family, style.size))
                     else -> style
                 }
@@ -1954,7 +1954,7 @@ internal class NativeDocxReader(
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
                     geometry.left > 0f && geometry.first < 0f && geometry.listTab == null && stops.isEmpty() &&
                     directLeft?.div(20f) == geometry.left &&
-                    directIndent?.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first
+                    directIndent.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first
                 // In compatibility mode 15 Word ignores this legacy switch. In older modes it
                 // uses the explicit numbering stop or the default grid when the switch is on.
                 // Modern Word also uses the saved hanging indent for the default Courier o marker.
@@ -2520,6 +2520,7 @@ internal class NativeDocxReader(
             isolatedHeaderPicture: Boolean = false, cellRelative: Boolean = false, singleBodyPicture: Boolean = false,
             footer: Boolean = false, trailingPicturePair: Boolean = false,
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
+            backgroundCoverPicture: Boolean = false,
             isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
             headerPictureOrigin: Float? = null): PdfAnchoredImage? {
             source.current = node
@@ -2697,7 +2698,7 @@ internal class NativeDocxReader(
                     check(hasMatchingSquareWrapDistances(wrap, anchor), "Unsupported square wrapping effect")
                     when (wrap.attribute("", "wrapText")) {
                         "left" -> PdfImageWrap.LEFT; "right" -> PdfImageWrap.RIGHT; "largest" -> PdfImageWrap.LARGEST
-                        "bothSides" -> PdfImageWrap.BOTH
+                        "bothSides" -> if (backgroundCoverPicture) PdfImageWrap.NONE else PdfImageWrap.BOTH
                         else -> reject("Unsupported square wrapping side")
                     }
                 }
@@ -2765,7 +2766,8 @@ internal class NativeDocxReader(
                 (vertical.second == PdfBoxAnchor.PAGE || isolatedFooterPicture && vertical.first >= 0f),
                 "Page-band floating image wrapping is outside the qualified profile")
             // Square wrapping is drawn in front of the text layer even if Word saved a behind-text editing flag.
-            val order = if (wrap.name.localPart == "wrapSquare" || bodyContour) sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
+            val order = if (wrap.name.localPart == "wrapSquare" && !backgroundCoverPicture || bodyContour)
+                sourceOrder.copy(layer = PdfDrawingLayer.FOREGROUND) else sourceOrder
             check(order.layer != PdfDrawingLayer.BACKGROUND || policy == PdfImageWrap.NONE, "Wrapped background pictures are not qualified")
             val properties = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart == "docPr" }
             val docPr = properties.singleOrNull()
@@ -2862,7 +2864,7 @@ internal class NativeDocxReader(
                         position.attribute("", "relativeFrom") == "page" &&
                             position.elements().singleOrNull()?.name?.localPart == "posOffset"
                     }
-                val canClip = bottomContour || clipsAtFooterEdge ||
+                val canClip = backgroundCoverPicture || bottomContour || clipsAtFooterEdge ||
                     policy == PdfImageWrap.NONE && (pageBand || pageFixed && bodyBackdrop)
                 if (bottomContour) check(pageFixed && fitsHeight && horizontal in -.5f..0f,
                     "A bottom picture may only clip a small saved right-alignment effect")
@@ -5050,7 +5052,7 @@ internal class NativeDocxReader(
             laterHeaderFrame: Boolean = false, isolatedHeaderFrame: Boolean = false,
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null,
-            isolatedCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
+            isolatedCoverFrame: Boolean = false, backgroundCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
             blankHeaderBackdropHost: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
@@ -5135,12 +5137,12 @@ internal class NativeDocxReader(
             val wrapPolicy = wrapping.singleOrNull()
             val headerContour = wrapPolicy?.takeIf { it.name == QName(wp, "wrapTight") &&
                 blankHeaderBackdropHost && order?.layer == PdfDrawingLayer.BACKGROUND }
-            val foregroundCover = isolatedCoverFrame && order?.layer == PdfDrawingLayer.FOREGROUND
-            val coverSquare = foregroundCover && wrapPolicy?.name?.localPart == "wrapSquare" &&
+            val coverFrame = isolatedCoverFrame && (order?.layer == PdfDrawingLayer.FOREGROUND || backgroundCoverFrame)
+            val coverSquare = coverFrame && wrapPolicy?.name?.localPart == "wrapSquare" &&
                 wrapPolicy.attribute("", "wrapText") == "bothSides" && wrapPolicy.elements().isEmpty() &&
                 wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                 hasMatchingSquareWrapDistances(wrapPolicy, anchor)
-            val coverOverlay = coverSquare || foregroundCover && wrapPolicy?.name?.localPart == "wrapNone"
+            val coverOverlay = coverSquare || coverFrame && wrapPolicy?.name?.localPart == "wrapNone"
             // On a dedicated picture cover, the empty paragraph has no text to wrap around the overlaid frame.
             val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || it === headerContour }
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
@@ -5340,7 +5342,13 @@ internal class NativeDocxReader(
             }
             check(transform.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart == "rot" }, "Flipped frames are unsupported")
             val origin = one(transform, drawing, "off")
-            check(origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0", "Unsupported local transform")
+            // Word positions this cover overlay using its explicit anchor, independently of the saved local origin.
+            val savedCoverOrigin = backgroundCoverFrame && origin.attributes.size == 2 && origin.elements().isEmpty() &&
+                origin.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && listOf("x", "y").all { name ->
+                    origin.attribute("", name)?.toLongOrNull() in -182_880_000L..182_880_000L
+                }
+            check(savedCoverOrigin || origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0",
+                "Unsupported local transform")
             val size = one(transform, drawing, "ext")
             val geometry = one(props, drawing, "prstGeom")
             val rounding = if (geometry.attribute("", "prst") == "roundRect") {
@@ -5392,27 +5400,27 @@ internal class NativeDocxReader(
                 check(textRotation == "0" && (textDirection == "horz" || textAxisRotation != 0f) &&
                     bodyProps.attribute("", "wrap") == "square", "Unsupported text direction")
                 check(bodyProps.attribute("", "vertOverflow") in setOf(null, "overflow"), "Unsupported fixed frame overflow policy")
-                WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f) { origin, message ->
+                WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f, reject = { origin, message ->
                     source.current = origin
                     reject(message)
-                }
+                }, allowImplicitFixed = backgroundCoverFrame)
             }
             val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
             content?.let {
                 children(it, setOf("p"))
                 if (coverOverlay) NativeDocxBookmarks(context).omitTerminalFrameSelection(it, parsed.values)
-                if (inline && rotation == 0f && autoFit == null) {
-                    // The drawing's horizontal body mode controls layout in a fixed inline frame.
+                if ((inline || backgroundCoverFrame && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
+                    // The drawing's horizontal body mode controls layout for these fixed frames.
                     for (paragraph in it.elements()) {
                         val properties = paragraph.one("pPr") ?: continue
                         val directions = properties.elements().filter { child -> child.name == QName(word, "textDirection") }
                         if (directions.isEmpty()) continue
                         source.current = directions.getOrNull(1) ?: directions.first()
-                        check(directions.size == 1, "Duplicate inline frame paragraph direction")
+                        check(directions.size == 1, "Duplicate frame paragraph direction")
                         val direction = directions.single()
                         attributes(direction, setOf("val")); children(direction, emptySet())
                         check(direction.value("val") == "btLr" && direction.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() },
-                            "Unsupported inline frame paragraph direction")
+                            "Unsupported frame paragraph direction")
                         properties.children.remove(direction)
                     }
                 }
@@ -6150,6 +6158,15 @@ internal class NativeDocxReader(
                                 } && (geometry?.attribute("", "cx")?.toLongOrNull() ?: 0) / 12_700f >= page.width * .95f &&
                                     (geometry?.attribute("", "cy")?.toLongOrNull() ?: 0) / 12_700f >= page.height * .95f
                             } == true
+                        val backgroundCoverFrame = isolatedCoverFrame && run {
+                            val picture = images.single().elements().single()
+                            val overlay = boxes.single().elements().singleOrNull()
+                            val pictureOrder = picture.attribute("", "relativeHeight")?.toLongOrNull()
+                            val frameOrder = overlay?.attribute("", "relativeHeight")?.toLongOrNull()
+                            picture.attribute("", "behindDoc") in setOf("1", "true") &&
+                                overlay?.attribute("", "behindDoc") in setOf("1", "true") &&
+                                pictureOrder != null && frameOrder != null && frameOrder > pictureOrder
+                        }
                         val firstHeaderParagraph = fields && root.name.localPart == "hdr" && index == 0 &&
                             paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty()
                         val firstHeaderFrame = firstHeaderParagraph && frames.size == 1 && boxes.singleOrNull()?.name?.localPart == "drawing"
@@ -6242,7 +6259,8 @@ internal class NativeDocxReader(
                                 laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame,
                                 bodyOwner = bodyOwner ?: ellipseOwner?.takeIf { WordBodyEllipse.matchesDrawing(drawing) },
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
-                                isolatedCoverFrame = isolatedCoverFrame, emptyHeaderHost = emptyHeaderHost,
+                                isolatedCoverFrame = isolatedCoverFrame, backgroundCoverFrame = backgroundCoverFrame,
+                                emptyHeaderHost = emptyHeaderHost,
                                 blankHeaderBackdropHost = firstHeaderParagraph && blankAnchorHost && root.elements().size == 1 &&
                                     boxes.size in 1..2 && images.isEmpty())
                         } + vmlBodyGroup?.let { drawing ->
@@ -6311,6 +6329,7 @@ internal class NativeDocxReader(
                                         frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||
                                             frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND)
                                     }),
+                                backgroundCoverPicture = backgroundCoverFrame,
                                 isolatedCoverPicture = isolatedCoverFrame && placedBoxes.singleOrNull()?.let { frame ->
                                     frame.wrap == PdfBoxWrap.NONE && frame.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND
                                 } == true && paragraph.endDestinations.isEmpty() &&

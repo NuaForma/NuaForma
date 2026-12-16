@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfTextBoxAutoFit
+import javax.xml.namespace.QName
 
 /** Inactive text anchoring flags cannot silently change a frame's text placement. */
 internal object WordFrameTextMetadata {
@@ -50,8 +51,11 @@ internal object WordFrameTextMetadata {
         }
     }
 
-    fun validateFixed(node: XmlElement, unrotated: Boolean, reject: (XmlElement, String) -> Nothing) {
+    fun validateFixed(node: XmlElement, unrotated: Boolean, reject: (XmlElement, String) -> Nothing,
+        allowImplicitFixed: Boolean = false) {
         val child = node.elements().singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "noAutofit" }
+            ?: XmlElement(QName(drawing, "noAutofit"), mutableMapOf(), node.namespaces)
+                .takeIf { allowImplicitFixed && unrotated && node.elements().isEmpty() }
             ?: reject(node, "Frame autofitting is unsupported")
         val hasAdditionalPolicy = node.elements().size != 1 ||
             node.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in bodyGeometry + "vertOverflow" }

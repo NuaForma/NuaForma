@@ -114,7 +114,7 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
-    fun `a foreground overlay on a dedicated picture cover retains only the picture wrapping`() {
+    fun `an overlay on a dedicated picture cover retains only the picture wrapping`() {
         val photoSource = requireNotNull(javaClass.getResourceAsStream("/own-engine-anchored-images/left/source.docx"))
             .use { PdfFixture.unzip(it.readBytes()) }
         val photoDocument = photoSource.getValue(part).decodeToString()
@@ -129,8 +129,8 @@ class NativeTextFramePlacementTest {
             .replace("relativeHeight=\"0\"", "relativeHeight=\"262144\"")
         val preamble = photoDocument.substringBefore("<w:body>").replace("<w:document ",
             """<w:document xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" """)
-        fun readCover(extraText: String = "", picture: String = photo, following: String = section): PdfDocument {
-            val body = "<w:p><w:pPr>$section</w:pPr>$picture<w:r><w:drawing>$box</w:drawing></w:r>$extraText</w:p>" +
+        fun readCover(extraText: String = "", picture: String = photo, following: String = section, overlay: String = box): PdfDocument {
+            val body = "<w:p><w:pPr>$section</w:pPr>$picture<w:r><w:drawing>$overlay</w:drawing></w:r>$extraText</w:p>" +
                 "<w:p><w:r><w:t>Second page</w:t></w:r></w:p>$following"
             val xml = "$preamble<w:body>$body</w:body></w:document>"
             return NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
@@ -141,6 +141,20 @@ class NativeTextFramePlacementTest {
         assertEquals(PdfBoxWrap.NONE, cover.filterIsInstance<PdfTextBox>().single().wrap)
         assertEquals(PdfImageWrap.BOTH, cover.filterIsInstance<PdfParagraph>().single().anchoredImages.single().wrap)
         assertThrows(NativeDocxReadException::class.java) { readCover("<w:r><w:t>Visible cover flow</w:t></w:r>") }
+
+        val backgroundPhoto = photo.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+        val backgroundBox = box.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+            .replace("<a:off x=\"0\" y=\"0\"/>", "<a:off x=\"2831400\" y=\"3094200\"/>")
+            .replace("<a:noAutofit/>", "")
+            .replace("</w:pPr>", "<w:textDirection w:val=\"btLr\"/></w:pPr>")
+        val backgroundCover = readCover(picture = backgroundPhoto, overlay = backgroundBox).pageSequences.first().blocks
+        val overlay = backgroundCover.filterIsInstance<PdfTextBox>().single()
+        val backdrop = backgroundCover.filterIsInstance<PdfParagraph>().single().anchoredImages.single()
+        assertEquals(PdfDrawingLayer.BACKGROUND, overlay.drawingOrder?.layer)
+        assertEquals(PdfBoxWrap.NONE, overlay.wrap)
+        assertEquals(PdfDrawingLayer.BACKGROUND, backdrop.drawingOrder?.layer)
+        assertTrue(requireNotNull(overlay.drawingOrder).stackingOrder > requireNotNull(backdrop.drawingOrder).stackingOrder)
+        assertThrows(NativeDocxReadException::class.java) { readCover(picture = photo, overlay = backgroundBox) }
 
         val fullBleed = photo.replace("cx=\"7264400\" cy=\"10185400\"", "cx=\"7620000\" cy=\"11430000\"")
         val continuous = if (section.contains("<w:type ")) {
@@ -314,7 +328,7 @@ class NativeTextFramePlacementTest {
         val direction = """<w:textDirection w:val="btLr"/>"""
         val marked = inline.replaceFirst("<w:pPr>", "<w:pPr>$direction")
         assertEquals(frame.paragraphs.single().runs, read(body.replace(inline, marked)).paragraphs.single().runs)
-        rejected(body.replace(inline, marked.replace(direction, direction + direction)), "Duplicate inline frame paragraph direction")
+        rejected(body.replace(inline, marked.replace(direction, direction + direction)), "Duplicate frame paragraph direction")
 
         val cases = listOf(
             inline.replace("<wp:inline>", "<wp:inline distT=\"1\">") to "Unsupported inline frame distances",
