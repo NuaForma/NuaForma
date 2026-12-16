@@ -1932,9 +1932,11 @@ internal class NativeDocxReader(
             val leadingPicture = content.firstOrNull() as? PdfImageRun
             val ordinaryPictureSpacing = geometry.alignment == PdfAlignment.LEFT && geometry.automatic?.multiple == 1f
             val leadingPictureWithNaturalText = leadingPicture != null &&
-                geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY)
+            val centeredTrailingPicture = content.lastOrNull() is PdfImageRun && geometry.alignment == PdfAlignment.CENTER
+            val edgePictureWithNaturalText = (leadingPictureWithNaturalText || centeredTrailingPicture) &&
                 geometry.automatic?.multiple in setOf(1f, 1.5f)
-            val ordinaryInlinePictureWithText = plainBodyPicture && (ordinaryPictureSpacing || leadingPictureWithNaturalText) &&
+            val ordinaryInlinePictureWithText = plainBodyPicture && (ordinaryPictureSpacing || edgePictureWithNaturalText) &&
                 content.all { it is PdfImageRun || it is PdfTextRun && it.navigation == null }
             val clippedBodyPictureWithText = topLevelBody && !fields && !bodyCell && currentNoteKind == null &&
                 listEntry == null && contents == null && lineDrawings.isEmpty() && leadingPicture != null &&
@@ -2550,7 +2552,7 @@ internal class NativeDocxReader(
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withPictureSpacingStyle(base.takeIf { topLevelBody && !fields && lineGrid == null &&
                     direct?.one("spacing")?.value("line") != null && (geometry.automatic?.multiple ?: 1f) > 1f &&
-                    content.singleOrNull() is PdfImageRun }?.let(::textStyle))
+                    (content.singleOrNull() is PdfImageRun || centeredTrailingPicture && ordinaryInlinePictureWithText) }?.let(::textStyle))
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
                 .withBackground(geometry.background)

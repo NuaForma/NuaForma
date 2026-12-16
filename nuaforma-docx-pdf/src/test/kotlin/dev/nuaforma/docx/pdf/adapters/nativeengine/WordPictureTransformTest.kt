@@ -2,8 +2,10 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
+import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfImageRun
 import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -36,6 +38,28 @@ class WordPictureTransformTest {
         assertEquals(.13f, run.image.crop.right, .001f)
         assertEquals(.14f, run.image.crop.bottom, .001f)
         assertEquals(96f, run.image.height + run.padding.bottom, .001f)
+    }
+
+    @Test
+    fun `a centered paragraph keeps its trailing picture and saved line spacing`() {
+        val source = requireNotNull(javaClass.getResourceAsStream("/picture-transform/a4-inline.docx")).use { it.readBytes() }
+        val parts = PdfFixture.unzip(source)
+        val part = "word/document.xml"
+        val original = parts.getValue(part).decodeToString()
+        val options = RegexOption.DOT_MATCHES_ALL
+        val drawing = requireNotNull(Regex("""<w:drawing>.*?</w:drawing>""", options).find(original)).value
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", options).find(original)).value
+        val paragraph = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+            <w:r><w:t>Centered inline picture</w:t></w:r><w:r>$drawing</w:r></w:p>"""
+        val xml = original.substringBefore("<w:body>") + "<w:body>$paragraph$section</w:body></w:document>"
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts + (part to xml.toByteArray())))
+        val body = model.blocks.filterIsInstance<PdfParagraph>().single()
+        assertEquals(PdfAlignment.CENTER, body.format.alignment)
+        assertEquals(1.5f, body.format.automaticLineSpacing?.multiple)
+        assertNotNull(body.pictureSpacingStyle)
+        assertEquals("Centered inline picture", (body.runs.first() as PdfTextRun).text)
+        assertInstanceOf(PdfImageRun::class.java, body.runs.last())
     }
 
     @Test
