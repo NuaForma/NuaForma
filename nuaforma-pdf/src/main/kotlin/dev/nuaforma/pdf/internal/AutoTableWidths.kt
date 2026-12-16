@@ -4,12 +4,15 @@ import dev.nuaforma.pdf.*
 
 /** Request-local intrinsic measurement and bounded preferred-width negotiation. */
 internal object AutoTableWidths {
-    private data class Constraint(val placement: TablePlacement, val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
+    private data class Constraint(val placement: TablePlacement, val minimum: Float, val maximum: Float,
+                                  val widestDottedFiller: Float, val savedSpanPicture: Boolean)
 
     fun resolve(table: PdfTable, measurer: TextMeasurer, availableWidth: Float): PdfTable {
         val available = minOf(14_400f, availableWidth - table.leftIndent + table.rightOverflow)
         if (!available.isFinite() || available <= 0f) overflow()
         val constraints = constraints(table, measurer, 0)
+        if (constraints.any { it.savedSpanPicture } && savedPictureGridFits(table, constraints, available))
+            return fixedTable(table, table.columnWidths)
         val padding = table.cellMargins.left + table.cellMargins.right
         val variedMargins = table.rows.any { row -> row.cells.any { it.margins != null && it.margins != table.cellMargins } }
         val minimum = MutableList(table.columnWidths.size) { if (variedMargins) .01f else padding + .01f }
@@ -48,9 +51,22 @@ internal object AutoTableWidths {
             val target = minOf(available, maxOf(protectedWidth, physical ?: preferred.sum(), fillerWidth))
             if (protectedWidth > target) fit(protected, minimum, target) else fit(preferred, protected, target)
         }
-        return PdfTable(widths, table.rows, table.cellMargins, table.border, table.repeatedHeaderRows,
-            table.leftIndent, semantics = table.semantics, preferredWidth = table.preferredWidth).withRightOverflow(table.rightOverflow).withAlignment(table.alignment)
+        return fixedTable(table, widths)
     }
+
+    private fun fixedTable(table: PdfTable, widths: List<Float>): PdfTable =
+        PdfTable(widths, table.rows, table.cellMargins, table.border, table.repeatedHeaderRows,
+            table.leftIndent, semantics = table.semantics, preferredWidth = table.preferredWidth)
+            .withRightOverflow(table.rightOverflow).withAlignment(table.alignment)
+
+    private fun savedPictureGridFits(table: PdfTable, constraints: List<Constraint>, available: Float): Boolean =
+        table.columnWidths.sum() <= available + .001f && constraints.all { constraint ->
+            val placement = constraint.placement
+            val cell = placement.cell
+            val saved = table.columnWidths.subList(placement.column, placement.column + cell.columnSpan).sum()
+            cell.rowSpan == 1 && cell.printableBlocks.all { it is PdfParagraph } && constraint.maximum <= saved + .001f &&
+                cell.preferredWidth?.points?.let { kotlin.math.abs(it - saved) <= .05f } == true
+        }
 
     private fun savedProtectedGridFits(table: PdfTable, constraints: List<Constraint>, available: Float): Boolean {
         val preferred = table.preferredWidth?.points ?: return false
@@ -128,12 +144,16 @@ internal object AutoTableWidths {
             var minimum = 0f
             var maximum = 0f
             var widestDottedFiller = 0f
+            var savedSpanPicture = false
             val reflowFillers = depth == 0 && table.columnWidths.size == 1 && !placement.cell.keepContentUnbroken &&
                 !placement.cell.protectPreferredWidth
             for (block in placement.cell.printableBlocks) {
                 val widths = when (block) {
                     is PdfParagraph -> {
-                        val result = PageLayouter.intrinsicWidths(block, measurer, reflowFillers, breakWebAddresses)
+                        val savedPicture = pictureFitsSavedSpan(table, placement, block, padding, depth)
+                        if (savedPicture) savedSpanPicture = true
+                        val text = if (savedPicture) block.copy(anchoredImages = emptyList()) else block
+                        val result = PageLayouter.intrinsicWidths(text, measurer, reflowFillers, breakWebAddresses)
                         if (result.widestDottedFiller > 0f) widestDottedFiller = maxOf(widestDottedFiller, result.widestDottedFiller + padding)
                         result.minimum to result.maximum
                     }
@@ -157,8 +177,22 @@ internal object AutoTableWidths {
                 maximum = maxOf(maximum, widths.second)
             }
             if (!minimum.isFinite() || !maximum.isFinite() || minimum + padding > 14_400f) overflow()
-            Constraint(placement, minimum + padding + .001f, maximum + padding + .001f, widestDottedFiller)
+            Constraint(placement, minimum + padding + .001f, maximum + padding + .001f, widestDottedFiller, savedSpanPicture)
         }
+    }
+
+    private fun pictureFitsSavedSpan(table: PdfTable, placement: TablePlacement, paragraph: PdfParagraph,
+                                    padding: Float, depth: Int): Boolean {
+        val picture = paragraph.anchoredImages.singleOrNull() ?: return false
+        val width = table.preferredWidth?.points ?: return false
+        val cell = placement.cell
+        // Word's full-width cell fixes the available width independently of its blank picture anchor.
+        if (depth != 0 || placement.column != 0 || cell.columnSpan != table.columnWidths.size || cell.rowSpan != 1 ||
+            cell.preferredWidth?.points != width || kotlin.math.abs(table.columnWidths.sum() - width) > .05f ||
+            !picture.cellRelative || picture.wrap != PdfImageWrap.BOTH || picture.left < 0f || picture.top < 0f ||
+            picture.link != null || picture.wrapInsets != null || !FlowLayouter.unprintedBandAnchor(paragraph.withBackground(null))) return false
+        val required = picture.left + picture.image.width + picture.distances.right
+        return required + padding <= width + .001f
     }
 
     private fun satisfy(widths: MutableList<Float>, placement: TablePlacement, required: Float, weights: List<Float>) {

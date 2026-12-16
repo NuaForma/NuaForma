@@ -43,6 +43,25 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
+    fun `a saved full-width cell measures its square-wrapped picture without changing column widths`() {
+        val width = PdfPreferredWidth.points(240f)
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 45f, 20f)
+        val picture = PdfAnchoredImage.inTableCell(image, 150f, 5f).copy(wrap = PdfImageWrap.BOTH)
+        fun source(anchor: PdfAnchoredImage?, preferred: PdfPreferredWidth = width): PdfTable {
+            val host = paragraph(" ").copy(anchoredImages = listOfNotNull(anchor)).withBackground(PdfColor(237, 241, 252))
+            return PdfTable(listOf(100f, 140f), listOf(
+                PdfTableRow(listOf(PdfTableCell(listOf(host), columnSpan = 2, preferredWidth = preferred))),
+                PdfTableRow(listOf(cell("One", PdfPreferredWidth.points(100f)), cell("Two", PdfPreferredWidth.points(140f)))),
+            ), widthPolicy = PdfTableWidthPolicy.AUTO_FIT, preferredWidth = width)
+        }
+        assertEquals(listOf(100f, 140f), TableWidthResolver.resolve(source(picture), measurer, 300f).columnWidths)
+        assertEquals(240f, TableWidthResolver.resolve(source(null), measurer, 300f).columnWidths.sum(), .001f)
+        assertThrows(PdfRenderException::class.java) {
+            TableWidthResolver.resolve(source(picture, PdfPreferredWidth.points(200f)), measurer, 300f)
+        }
+    }
+
+    @Test
     fun `automatic tabs measure wrapping and continuation lines independently`() {
         val style = PdfTextStyle("regular", 10f)
         val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f)

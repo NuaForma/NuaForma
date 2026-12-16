@@ -823,8 +823,14 @@ internal object TableLayouter {
         val clearLeft = imageLeft - anchor.distances.left - left - cell.margins.left
         if (square && cell.pieces.any { piece ->
                 piece.top < lowerEdge - .001f && piece.top + piece.height > wrapTop + .001f &&
-                    piece.elements.any { it !is PositionedText || it.text.isNotBlank() || it.decoration } &&
-                    (!anchor.anchorAtCellContentTop || piece.leftAlignedTextRight?.let { it <= clearLeft + .001f } != true)
+                    piece.elements.any { element ->
+                        when (element) {
+                            is PositionedText -> element.text.isNotBlank() || element.decoration
+                            // A paragraph fill paints below the foreground picture and takes no horizontal flow space.
+                            is PositionedRectangle -> element.paragraph == null || element.border != null || element.fillPath != null
+                            else -> true
+                        }
+                    } && (!anchor.anchorAtCellContentTop || piece.leftAlignedTextRight?.let { it <= clearLeft + .001f } != true)
             }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A square-wrapped cell picture intersects printable cell lines")
         return clipAnchoredPicture(anchor, imageLeft, origin + y, page, foreground = true, pageY = false)
             ?: throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Floating cell picture has no area on the physical page")
