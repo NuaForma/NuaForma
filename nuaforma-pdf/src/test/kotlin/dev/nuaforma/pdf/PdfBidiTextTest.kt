@@ -159,7 +159,8 @@ class PdfBidiTextTest {
             }
         }
 
-        for (runs in listOf(listOf(PdfTextRun(" ", style)), listOf(PdfLineBreak(style), PdfTextRun("  ", style)))) {
+        for (runs in listOf(listOf(PdfTextRun(" ", style)), listOf(PdfTextRun("\u00A0", style)),
+            listOf(PdfLineBreak(style), PdfTextRun("  ", style)))) {
             assertEquals(position(runs, PdfAlignment.RIGHT), position(runs, PdfAlignment.JUSTIFY))
         }
         val tabs = following.copy(runs = listOf(PdfTextRun("שלום", style), PdfTab(style)),

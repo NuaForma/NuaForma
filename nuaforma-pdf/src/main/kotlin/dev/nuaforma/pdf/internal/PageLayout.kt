@@ -132,7 +132,8 @@ internal object PageLayouter {
                             textRuns.any { run -> run.style.thickUnderline || run.style.underlinePattern != PdfUnderlinePattern.SOLID ||
                                 run.style.background != null || run.style.runBorder != null } ->
                                 "Bidi justification with this inline formatting is not qualified"
-                            textRuns.any { run -> run.text.any { it != ' ' } } &&
+                            textRuns.any { run -> run.text.any { it != ' ' } &&
+                                (run.text != "\u00A0" || run.style.underline || run.style.strikethrough) } &&
                                 textRuns.none { run -> run.text.any { it in '\u05D0'..'\u05EA' } } ->
                                 "Bidi justification for this script is not qualified"
                             else -> null
