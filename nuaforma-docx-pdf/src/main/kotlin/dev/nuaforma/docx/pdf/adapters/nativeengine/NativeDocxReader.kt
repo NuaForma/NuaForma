@@ -2638,7 +2638,12 @@ internal class NativeDocxReader(
                     }
                     else -> reject("Unsupported image offset")
                 }
-                if (bodyPrintMargin && !marginContour) check(amount >= 0f, "Margin-relative body picture requires a nonnegative offset")
+                if (bodyPrintMargin && !marginContour && amount < 0f) {
+                    // A fixed picture may paint into the top margin while its square still wraps body text.
+                    check(singleBodyPicture && one("positionH").attribute("", "relativeFrom") == "margin" &&
+                        base + amount >= 0f && amount + declaredHeight > 0f,
+                        "Margin-relative body picture requires a nonnegative offset")
+                }
                 return (base + amount) to if (relative == "paragraph") PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
             }
 
@@ -2889,6 +2894,12 @@ internal class NativeDocxReader(
                     rightEdge < page.width - page.margins.right,
                     "A first-page margin picture requires a contour crossing into the left side of the body")
                 insets.copy(top = clippedTop)
+            } else if (marginBodySquare && vertical.first < page.margins.top) {
+                val distance = number(anchor.attribute("", "distT") ?: "0") / 12_700f
+                val bodyTop = page.margins.top - vertical.first + distance
+                source.current = wrap
+                check(bodyTop < converted.height, "The margin picture must extend into the body flow area")
+                PdfMargins(bodyTop, 0f, 0f, 0f)
             } else if (bottomContour) {
                 source.current = wrap
                 val insets = requireNotNull(wrapInsets)

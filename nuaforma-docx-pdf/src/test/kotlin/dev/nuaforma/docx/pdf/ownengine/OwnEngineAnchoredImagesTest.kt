@@ -196,6 +196,30 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a margin-relative square image can start inside the top margin`() {
+        fun drawing(topOffset: Int) = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            val moved = drawing.replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+                .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="margin"><wp:posOffset>$topOffset</wp:posOffset></wp:positionV>""")
+            xml.replace("<w:r>$drawing</w:r>", "").replace("<w:body>", "<w:body><w:p><w:r>$moved</w:r></w:p>")
+        }
+        val source = drawing(-154_305)
+        val model = OwnEngineDocxReader().read(source)
+        val image = model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(PdfBoxAnchor.PAGE, image.anchor)
+        assertEquals(PdfImageWrap.BOTH, image.wrap)
+        assertEquals(model.page.margins.top - 12.15f, image.top, .001f)
+        assertEquals(12.15f + image.distances.top, requireNotNull(image.wrapInsets).top, .001f)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            val text = PDFTextStripper().getText(pdf)
+            (1..7).forEach { assertEquals(1, Regex("\\bA%03d\\b".format(java.util.Locale.ROOT, it)).findAll(text).count()) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(drawing(-3_048_000)) }
+    }
+
+    @Test
     fun `two pictures sharing an empty anchor wrap independently from the top margin`() {
         fun sourceWith(secondEffect: Int) = rewrite("both-sides") { xml ->
             val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
