@@ -186,14 +186,13 @@ class NativeTextFramePlacementTest {
             "Unsupported nonvisual frame properties")
     }
 
-    @Test
-    fun `only an empty transparent square wrapped header marker stays outside the print model`() {
+    private fun emptyMarginMarker(horizontal: Long, vertical: Long): String {
         val number = RegexOption.DOT_MATCHES_ALL
-        val shape = floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+        return floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
             .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", number),
-                """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>$horizontal</wp:posOffset></wp:positionH>""")
             .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", number),
-                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>""")
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>$vertical</wp:posOffset></wp:positionV>""")
             .replace(Regex("<wp:extent[^>]*>"), """<wp:extent cx="304800" cy="393700"/>""")
             .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides" distT="0"/>""")
             .replace(Regex("<wps:spPr>.*?</wps:spPr>", number), """<wps:spPr>
@@ -201,9 +200,29 @@ class NativeTextFramePlacementTest {
                 <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>""")
             .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", number),
                 """<w:txbxContent><w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr></w:p></w:txbxContent>""")
+    }
+
+    @Test
+    fun `only an empty transparent square wrapped header marker stays outside the print model`() {
+        val shape = emptyMarginMarker(0, 0)
         assertTrue(requireNotNull(readHeaderModel(shape).pageSequences.single().flow?.header).blocks.none { it is PdfTextBox })
         assertThrows(NativeDocxReadException::class.java) {
             readHeaderModel(shape.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"))
+        }
+    }
+
+    @Test
+    fun `only an unpainted body margin marker outside the text column is omitted`() {
+        fun sourceWith(marker: String) = document.replace(floating, marker)
+            .replace("<w:body>", "<w:body><w:p><w:r><w:t>Before the anchor</w:t></w:r></w:p>")
+        val marker = emptyMarginMarker(-600_000, 4_787_900)
+        assertTrue(readModel(sourceWith(marker)).blocks.none { it is PdfTextBox })
+        val unsafe = listOf(emptyMarginMarker(-200_000, 4_787_900),
+            marker.replace("</w:pPr></w:p></w:txbxContent>", "</w:pPr><w:r><w:t>Visible</w:t></w:r></w:p></w:txbxContent>"),
+            marker.replace("<a:noFill/><a:ln>", """<a:solidFill><a:srgbClr val="AA4433"/></a:solidFill><a:ln>"""))
+        for (invalid in unsafe) {
+            assertNotEquals(marker, invalid)
+            assertEquals(part, assertThrows(NativeDocxReadException::class.java) { readModel(sourceWith(invalid)) }.part)
         }
     }
 
