@@ -73,28 +73,39 @@ internal class WebAddressBreaks private constructor(
         private val websiteLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
         private val websitePath = Regex("""[/#?][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*""")
 
+        private fun delimiterWidth(text: String): Int =
+            if (text.startsWith('(') && text.endsWith(')')) 1 else 0
+
+        private fun withoutDelimiters(text: String): String {
+            val width = delimiterWidth(text)
+            return text.substring(width, text.length - width)
+        }
+
         fun isExplicitAddress(fragments: List<String>): Boolean {
             if (fragments.sumOf(String::length) !in 1..2_048) return false
-            val text = fragments.joinToString("")
+            val text = withoutDelimiters(fragments.joinToString(""))
             return address.matches(text) && !invalidEscape.containsMatchIn(text)
         }
 
         fun preferredBoundaries(address: String): Set<Int> {
-            val hostStart = address.indexOf("://") + 3
-            val path = address.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
+            val text = withoutDelimiters(address)
+            val hostStart = text.indexOf("://") + 3
+            val path = text.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
             if (path < 0) return emptySet()
-            return (path until address.lastIndex).filter { address[it] == '-' || address[it] == '#' }.map { it + 1 }.toSet()
+            val offset = delimiterWidth(address)
+            return (path until text.lastIndex).filter { text[it] == '-' || text[it] == '#' }.map { it + offset + 1 }.toSet()
         }
 
         fun isSimplePath(fragments: List<String>): Boolean {
             if (fragments.sumOf(String::length) !in 1..2_048) return false
-            val address = fragments.joinToString("")
+            val address = withoutDelimiters(fragments.joinToString(""))
             return simplePath.matches(address) && !invalidEscape.containsMatchIn(address)
         }
 
         fun of(runs: List<Pair<String, PdfTextStyle>>, measurer: TextMeasurer): WebAddressBreaks? {
             if (runs.sumOf { it.first.length } !in 1..2048) return null
-            val text = runs.joinToString("") { it.first }
+            val displayed = runs.joinToString("") { it.first }
+            val text = withoutDelimiters(displayed)
             val plainWww = text.startsWith("www.", ignoreCase = true)
             val hostStart = if (plainWww) 0 else text.indexOf("://") + 3
             val path = text.indexOfAny(charArrayOf('/', '?', '#'), startIndex = hostStart)
@@ -104,10 +115,12 @@ internal class WebAddressBreaks private constructor(
                 val labels = host.split('.')
                 if (host.length > 253 || labels.size < 3 || !labels.all(websiteLabel::matches) ||
                     !websitePath.matches(text.substring(path)) || invalidEscape.containsMatchIn(text)) return null
-            } else if (!address.matches(text)) return null
-            val boundaries = (path until text.lastIndex).filter { text[it] == '-' || !plainWww && text[it] == '#' }.map { it + 1 }
+            } else if (!address.matches(text) || invalidEscape.containsMatchIn(text)) return null
+            val offset = delimiterWidth(displayed)
+            val boundaries = (path until text.lastIndex).filter { text[it] == '-' || !plainWww && text[it] == '#' }
+                .map { it + offset + 1 }
             if (boundaries.size > 128 || !plainWww && boundaries.isEmpty()) return null
-            return WebAddressBreaks(runs, boundaries + text.length, measurer, plainWww)
+            return WebAddressBreaks(runs, boundaries + displayed.length, measurer, plainWww)
         }
     }
 }

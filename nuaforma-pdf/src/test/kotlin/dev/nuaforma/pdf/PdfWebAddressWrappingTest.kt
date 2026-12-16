@@ -115,6 +115,25 @@ class PdfWebAddressWrappingTest {
     }
 
     @Test
+    fun `parenthesized plain URLs keep their punctuation and styles while wrapping`() {
+        val first = "(https://example.test/short-"
+        val rest = "part-final#piece)"
+        val width = ("Lead ".length + first.length) * 6f
+        val result = layout(width, listOf(PdfTextRun("Lead ", regular), PdfTextRun(first + "part", regular),
+            PdfTextRun(rest.removePrefix("part"), tailStyle)))
+        assertEquals(listOf("Lead " + first, rest), lines(result))
+        assertEquals("Lead " + first + rest, result.joinToString("") { it.text })
+        assertEquals(tailStyle, result.last().style)
+        assertTrue(result.all { it.navigation == null })
+
+        for (invalid in listOf(first + rest.dropLast(1), (first + rest).replace("short", "bad%XZ"))) {
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+                layout(width, listOf(PdfTextRun(invalid, regular)))
+            }.code)
+        }
+    }
+
+    @Test
     fun reportsOverflowWithoutAQualifiedBreak() {
         val ordinary = "non-url-word-with-visible-hyphen"
         val bad = "https://example.test/firstlongpath-last"
