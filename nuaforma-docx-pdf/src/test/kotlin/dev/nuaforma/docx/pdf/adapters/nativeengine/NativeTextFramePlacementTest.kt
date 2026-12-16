@@ -203,6 +203,39 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a trailing unrotated background frame retains both paragraphs without wrapping an empty mark`() {
+        val shape = floating.replace("behindDoc=\"0\"", "behindDoc=\"1\"")
+            .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>"),
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>215900</wp:posOffset></wp:positionH>""")
+            .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>"),
+                """<wp:positionV relativeFrom="paragraph"><wp:posOffset>635000</wp:posOffset></wp:positionV>""")
+            .replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides" distT="0"/>""")
+            .replace("""<a:off x="0" y="0"/>""", """<a:off x="2831400" y="3094200"/>""")
+            .replace("<a:noAutofit/>", "")
+            .replace(Regex("<w:txbxContent>.*?</w:txbxContent>", RegexOption.DOT_MATCHES_ALL),
+                """<w:txbxContent>
+                  <w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr><w:r><w:t>First frame line</w:t></w:r></w:p>
+                  <w:p><w:pPr><w:textDirection w:val="btLr"/></w:pPr><w:r><w:t>Second frame line</w:t></w:r></w:p>
+                </w:txbxContent>""")
+        val tail = "<w:p><w:r><w:drawing>$shape</w:drawing></w:r></w:p>"
+        val xml = document.replace("<w:r><w:drawing>$floating</w:drawing></w:r>", "")
+            .replace("<w:sectPr>", "$tail<w:sectPr>")
+        val model = readModel(xml)
+        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(PdfBoxAnchor.PARAGRAPH, frame.anchor)
+        assertEquals(PdfBoxWrap.NONE, frame.wrap)
+        assertEquals(PdfDrawingLayer.BACKGROUND, frame.drawingOrder?.layer)
+        assertEquals(model.page.margins.left + 17f, frame.left, .001f)
+        assertEquals(50f, frame.top, .001f)
+        assertEquals(listOf("First frame line", "Second frame line"), frame.paragraphs.map { paragraph ->
+            paragraph.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }
+        })
+        assertThrows(NativeDocxReadException::class.java) {
+            readModel(xml.replace("$tail<w:sectPr>", "$tail<w:p><w:r><w:t>More text</w:t></w:r></w:p><w:sectPr>"))
+        }
+    }
+
+    @Test
     fun `only an empty transparent square wrapped header marker stays outside the print model`() {
         val shape = emptyMarginMarker(0, 0)
         assertTrue(requireNotNull(readHeaderModel(shape).pageSequences.single().flow?.header).blocks.none { it is PdfTextBox })

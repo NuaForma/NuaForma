@@ -5068,7 +5068,7 @@ internal class NativeDocxReader(
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null,
             isolatedCoverFrame: Boolean = false, backgroundCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
-            blankHeaderBackdropHost: Boolean = false): PdfTextBox? {
+            blankHeaderBackdropHost: Boolean = false, trailingBodyFrame: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -5150,20 +5150,24 @@ internal class NativeDocxReader(
             val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart in wrapKinds }
             check(inline || wrapping.size == 1, "A floating text frame requires one wrap policy")
             val wrapPolicy = wrapping.singleOrNull()
+            val savedVertical = anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
             val headerContour = wrapPolicy?.takeIf { it.name == QName(wp, "wrapTight") &&
                 blankHeaderBackdropHost && order?.layer == PdfDrawingLayer.BACKGROUND }
             val coverFrame = isolatedCoverFrame && (order?.layer == PdfDrawingLayer.FOREGROUND || backgroundCoverFrame)
-            val coverSquare = coverFrame && wrapPolicy?.name?.localPart == "wrapSquare" &&
+            val fixedSquare = wrapPolicy?.name == QName(wp, "wrapSquare") &&
                 wrapPolicy.attribute("", "wrapText") == "bothSides" && wrapPolicy.elements().isEmpty() &&
                 wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                 hasMatchingSquareWrapDistances(wrapPolicy, anchor)
+            val coverSquare = coverFrame && fixedSquare
+            val trailingSquare = trailingBodyFrame && fixedSquare && order?.layer == PdfDrawingLayer.BACKGROUND &&
+                savedVertical?.attribute("", "relativeFrom") == "paragraph" &&
+                savedVertical.elements().singleOrNull()?.name == QName(wp, "posOffset")
             val coverOverlay = coverSquare || coverFrame && wrapPolicy?.name?.localPart == "wrapNone"
-            // On a dedicated picture cover, the empty paragraph has no text to wrap around the overlaid frame.
-            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || it === headerContour }
+            // Dedicated artwork anchors have no text to wrap around their frames.
+            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || trailingSquare || it === headerContour }
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
-            val savedVertical = anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
             val marginContour = savedVertical?.attribute("", "relativeFrom") == "margin" &&
                 savedVertical.elements().singleOrNull()?.name == QName(wp, "posOffset")
             val fixedBodyContour = contour?.name == QName(wp, "wrapTight") && isolatedBodyFrame &&
@@ -5176,8 +5180,12 @@ internal class NativeDocxReader(
                 }
             val emptyHeaderSquare = savedEmptyMarker && emptyHeaderHost
             val emptyBodyMarginSquare = savedEmptyMarker && !fields && bodyOwner != null &&
-                anchor.elements().singleOrNull { it.name == QName(wp, "positionH") }?.attribute("", "relativeFrom") == "margin" &&
-                savedVertical?.attribute("", "relativeFrom") == "paragraph"
+                savedVertical?.attribute("", "relativeFrom") == "paragraph" &&
+                anchor.elements().singleOrNull { it.name == QName(wp, "positionH") }?.let { position ->
+                    position.attribute("", "relativeFrom") == "margin" &&
+                        position.elements().singleOrNull()?.takeIf { it.name == QName(wp, "posOffset") }?.children
+                            ?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.toLongOrNull()?.let { it < 0 } == true
+                } == true
             val marginFrame = square != null && footer && maySkipEmptyMarginFrame &&
                 one(anchor, wp, "positionH").attribute("", "relativeFrom") == "leftMargin"
             if (square != null) {
@@ -5378,12 +5386,12 @@ internal class NativeDocxReader(
             }
             check(transform.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart == "rot" }, "Flipped frames are unsupported")
             val origin = one(transform, drawing, "off")
-            // Word positions this cover overlay using its explicit anchor, independently of the saved local origin.
-            val savedCoverOrigin = backgroundCoverFrame && origin.attributes.size == 2 && origin.elements().isEmpty() &&
+            // These fixed shapes use the explicit anchor independently of the saved local origin.
+            val savedFixedOrigin = (backgroundCoverFrame || trailingSquare) && origin.attributes.size == 2 && origin.elements().isEmpty() &&
                 origin.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && listOf("x", "y").all { name ->
                     origin.attribute("", name)?.toLongOrNull() in -182_880_000L..182_880_000L
                 }
-            check(savedCoverOrigin || origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0",
+            check(savedFixedOrigin || origin.attribute("", "x") == "0" && origin.attribute("", "y") == "0",
                 "Unsupported local transform")
             val size = one(transform, drawing, "ext")
             val geometry = one(props, drawing, "prstGeom")
@@ -5439,13 +5447,13 @@ internal class NativeDocxReader(
                 WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f, reject = { origin, message ->
                     source.current = origin
                     reject(message)
-                }, allowImplicitFixed = backgroundCoverFrame)
+                }, allowImplicitFixed = backgroundCoverFrame || trailingSquare)
             }
             val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
             content?.let {
                 children(it, setOf("p"))
                 if (coverOverlay) NativeDocxBookmarks(context).omitTerminalFrameSelection(it, parsed.values)
-                if ((inline || backgroundCoverFrame && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
+                if ((inline || (backgroundCoverFrame || trailingSquare) && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
                     // The drawing's horizontal body mode controls layout for these fixed frames.
                     for (paragraph in it.elements()) {
                         val properties = paragraph.one("pPr") ?: continue
@@ -5721,13 +5729,13 @@ internal class NativeDocxReader(
                 earlier += placed to leavesOtherObjects
                 return null
             }
-            val owner = bodyOwner?.takeIf { (reference == "paragraph" || fixedPageSideWrap) && !fields &&
+            val owner = bodyOwner?.takeIf { !trailingSquare && (reference == "paragraph" || fixedPageSideWrap) && !fields &&
                 (wrapped == null || sideWrap) && rotation == 0f &&
                 autoFit != PdfTextBoxAutoFit.WIDTH_AND_HEIGHT && (relativeSizes.isEmpty() || relativeSideWidth || savedAutofitHeight) }
             val fixedLaterHeader = laterHeaderFrame && wrapped == null && rotation == 0f &&
                 autoFit == null && relativeSizes.isEmpty()
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
-                (reference == "page" || fixedPageSideWrap || reference == "paragraph" && (firstBodyParagraph || coverOverlay || wrapped != null || owner != null ||
+                (reference == "page" || fixedPageSideWrap || reference == "paragraph" && (firstBodyParagraph || coverOverlay || trailingSquare || wrapped != null || owner != null ||
                     fixedLaterHeader || firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
                 "Paragraph-relative frames require an ordinary body paragraph or a qualified fixed header frame")
             val verticalCoordinate = vertical.elements().single()
@@ -5750,6 +5758,12 @@ internal class NativeDocxReader(
                     "A no-overlap page-band frame requires qualified fixed physical coordinates")
             }
             val savedTop = if (verticalPageAlignment == null) offset(vertical) else 0f
+            if (trailingSquare) {
+                val distance = clearance("distT")
+                check(savedTop >= distance && rotation == 0f && textAxisRotation == 0f && autoFit == null &&
+                    relativeSizes.isEmpty() && exterior == PdfMargins(0f, 0f, 0f, 0f),
+                    "A trailing frame must be fixed below its empty anchor")
+            }
             val top = if (marginContour) {
                 check(savedTop >= 0f, "Margin-relative text frames require a nonnegative offset")
                 page.margins.top + savedTop
@@ -6323,7 +6337,13 @@ internal class NativeDocxReader(
                                 isolatedCoverFrame = isolatedCoverFrame, backgroundCoverFrame = backgroundCoverFrame,
                                 emptyHeaderHost = emptyHeaderHost,
                                 blankHeaderBackdropHost = firstHeaderParagraph && blankAnchorHost && root.elements().size == 1 &&
-                                    boxes.size in 1..2 && images.isEmpty())
+                                    boxes.size in 1..2 && images.isEmpty(),
+                                trailingBodyFrame = !fields && !sectionHasBodyColumns && frames.size == 1 && images.isEmpty() &&
+                                    plain.elements().all { it.name == QName(word, "pPr") } && paragraph.background == null &&
+                                    (paragraph.borders == null || paragraph.borders == PdfParagraphBorders()) &&
+                                    paragraph.lines.isEmpty() && paragraph.endDestinations.isEmpty() && paragraph.listLabel == null &&
+                                    !paragraph.format.pageBreakBefore &&
+                                    body.elements().lastOrNull { it.name != QName(word, "sectPr") } === block)
                         } + vmlBodyGroup?.let { drawing ->
                             source.current = drawing
                             val owner = paragraph.semantics?.id
