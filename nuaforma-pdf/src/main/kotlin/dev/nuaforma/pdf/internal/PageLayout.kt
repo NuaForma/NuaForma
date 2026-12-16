@@ -121,15 +121,24 @@ internal object PageLayouter {
                         permitMarginOverflow && lineArea == null
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
-                    val rtlJustification = format.alignment == PdfAlignment.JUSTIFY &&
-                        format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && lineArea == null &&
-                        block.runs.all { run ->
-                            run is PdfLineBreak || run is PdfTextRun && !run.style.thickUnderline &&
-                                run.style.underlinePattern == PdfUnderlinePattern.SOLID &&
-                                run.style.background == null && run.style.runBorder == null
-                        } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
-                    if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null && !rtlJustification)
-                        throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi justification is not qualified")
+                    val rtlJustification = format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null
+                    if (rtlJustification) {
+                        val textRuns = block.runs.filterIsInstance<PdfTextRun>()
+                        val unsupported = when {
+                            format.textDirection != PdfTextDirection.RIGHT_TO_LEFT -> "Left-to-right bidi justification is not qualified"
+                            lineArea != null -> "Bidi justification next to floating content is not qualified"
+                            block.runs.any { it !is PdfTextRun && it !is PdfLineBreak } ->
+                                "Bidi justification with inline objects or tabs is not qualified"
+                            textRuns.any { run -> run.style.thickUnderline || run.style.underlinePattern != PdfUnderlinePattern.SOLID ||
+                                run.style.background != null || run.style.runBorder != null } ->
+                                "Bidi justification with this inline formatting is not qualified"
+                            textRuns.any { run -> run.text.any { it != ' ' } } &&
+                                textRuns.none { run -> run.text.any { it in '\u05D0'..'\u05EA' } } ->
+                                "Bidi justification for this script is not qualified"
+                            else -> null
+                        }
+                        if (unsupported != null) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, unsupported)
+                    }
                     if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && (block.runs.any { it is PdfTextRun && it.style.characterSpacing != 0f } ||
                             block.listLabel?.style?.characterSpacing?.let { it != 0f } == true))
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL character spacing is not qualified")

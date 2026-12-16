@@ -139,6 +139,35 @@ class PdfBidiTextTest {
         }.code)
     }
 
+    @Test fun `empty right to left justified lines retain their height`() {
+        val following = paragraph("שלום עולם")
+        val engine = PdfEngine()
+        val fonts = FoundationLetter.fonts()
+
+        fun position(runs: List<PdfInline>, alignment: PdfAlignment): Pair<Float, Float> {
+            val blank = PdfParagraph(runs, 0f, 0f, following.format.copy(alignment = alignment))
+            val paper = PdfDocument(document(following).page, listOf(blank, following), PdfFlow())
+            return Loader.loadPDF(engine.render(paper, fonts)).use { pdf ->
+                val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode.any { it in '\u05D0'..'\u05EA' }) positions += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                positions.first().let { it.xDirAdj to it.yDirAdj }
+            }
+        }
+
+        for (runs in listOf(listOf(PdfTextRun(" ", style)), listOf(PdfLineBreak(style), PdfTextRun("  ", style)))) {
+            assertEquals(position(runs, PdfAlignment.RIGHT), position(runs, PdfAlignment.JUSTIFY))
+        }
+        val tabs = following.copy(runs = listOf(PdfTextRun("שלום", style), PdfTab(style)),
+            format = following.format.copy(alignment = PdfAlignment.JUSTIFY))
+        val error = assertThrows(PdfRenderException::class.java) { engine.render(document(tabs), fonts) }
+        assertEquals("Bidi justification with inline objects or tabs is not qualified", error.message)
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()

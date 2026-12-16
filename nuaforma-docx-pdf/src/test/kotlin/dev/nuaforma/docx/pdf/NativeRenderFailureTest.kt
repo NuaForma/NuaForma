@@ -65,6 +65,20 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `bidi justification explains the exact unsupported feature only in development`() {
+        for (message in listOf("Left-to-right bidi justification is not qualified",
+            "Bidi justification next to floating content is not qualified",
+            "Bidi justification with inline objects or tabs is not qualified",
+            "Bidi justification with this inline formatting is not qualified",
+            "Bidi justification for this script is not qualified")) {
+            val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+            assertEquals("UNSUPPORTED_TEXT: $message",
+                NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.DEVELOPMENT).sourceContext?.explanation)
+            assertNull(NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.PRODUCTION).sourceContext)
+        }
+    }
+
+    @Test
     fun `fragment diagnostics disclose only the table grid geometry in development`() {
         val message = "Conflicting borders in fragmented rows are not qualified; table row 3 of 6; grid columns=18"
         val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
