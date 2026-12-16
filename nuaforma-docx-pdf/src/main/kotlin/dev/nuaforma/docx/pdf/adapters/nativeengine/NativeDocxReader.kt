@@ -6464,10 +6464,17 @@ internal class NativeDocxReader(
                             return@flatMapIndexed textFrames + paragraph.copy(anchoredImages = anchored, lines = group.rules)
                         }
                         val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
-                        val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&
-                            paragraph.background == null && paragraph.endDestinations.isEmpty() &&
+                        val unpaintedTab = (paragraph.runs.singleOrNull() as? PdfTab)?.takeIf {
+                            it.navigation == null && !it.style.underline && !it.style.strikethrough &&
+                                it.style.background == null && paragraph.listLabel == null && paragraph.contents == null &&
+                                paragraph.format.outlineLevel == null &&
+                                paragraph.format.tabs?.stops?.all { stop -> stop.leader == PdfTabLeader.NONE } != false
+                        }
+                        val cleanArtworkHost = paragraph.background == null && paragraph.endDestinations.isEmpty() &&
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore &&
                             (paragraph.borders == null || paragraph.borders == PdfParagraphBorders())
+                        val emptyArtHost = initialBody && cleanArtworkHost && unprintedBand(listOf(paragraph))
+                        val tabCoverHost = initialBody && cleanArtworkHost && unpaintedTab != null && unpaintedTab.style.runBorder == null
                         fun anchorWithWrap(node: XmlElement, wrap: String): XmlElement? =
                             node.elements().singleOrNull()?.takeIf { anchor ->
                                 anchor.name == QName(wp, "anchor") && anchor.elements().any { it.name == QName(wp, wrap) }
@@ -6512,7 +6519,7 @@ internal class NativeDocxReader(
                                     polygon?.attribute("", "edited") in setOf("0", "false")
                             }
                         } == true
-                        val coverTitleBackdrop = emptyArtHost && sequenceIndex == 0 && !sectionHasBodyColumns &&
+                        val coverTitleBackdrop = (emptyArtHost || tabCoverHost) && sequenceIndex == 0 && !sectionHasBodyColumns &&
                             savedSideContour && boxes.size == 1 && images.singleOrNull()?.let { image ->
                                 val pictureAnchor = anchorWithWrap(image, "wrapNone")
                                 val titleAnchor = anchorWithWrap(boxes.single(), "wrapTight")
@@ -6580,13 +6587,7 @@ internal class NativeDocxReader(
                             boxes.all { it.name.localPart == "drawing" } && boxes.count { box ->
                                 box.elements().singleOrNull()?.attribute("", "behindDoc") in setOf("1", "true")
                             } == 1
-                        val unpaintedHeaderTab = paragraph.runs.singleOrNull() as? PdfTab
-                        val blankAnchorHost = unprintedBand(listOf(paragraph)) || unpaintedHeaderTab?.let {
-                            it.navigation == null && !it.style.underline && !it.style.strikethrough &&
-                                it.style.background == null && paragraph.listLabel == null && paragraph.contents == null &&
-                                paragraph.format.outlineLevel == null &&
-                                paragraph.format.tabs?.stops?.all { stop -> stop.leader == PdfTabLeader.NONE } != false
-                        } == true
+                        val blankAnchorHost = unprintedBand(listOf(paragraph)) || unpaintedTab != null
                         val isolatedHeaderPicture = fields && root.name.localPart == "hdr" && root.elements().size == 1 &&
                             frames.size == 1 && images.size == 1 && blankAnchorHost &&
                             paragraph.background == null && paragraph.lines.isEmpty() && paragraph.borders == null
@@ -6801,7 +6802,11 @@ internal class NativeDocxReader(
                         }
                         val clippedCover = isolatedCoverFrame && anchoredImages.singleOrNull()?.wrap == PdfImageWrap.NONE
                         val format = if (clippedCover) paragraph.format.copy(keepWithNext = false, keepLines = false) else paragraph.format
-                        val placedParagraph = paragraph.copy(anchoredImages = anchoredImages + headerMarks, borders = borders, format = format)
+                        val coverMark = unpaintedTab?.takeIf { coverTitleBackdrop && tabCoverHost }?.let {
+                            PdfTextRun(" ", paragraph.paragraphMarkStyle ?: it.style)
+                        }
+                        val placedParagraph = paragraph.copy(runs = coverMark?.let(::listOf) ?: paragraph.runs,
+                            anchoredImages = anchoredImages + headerMarks, borders = borders, format = format)
                         val output = when {
                             trailingPicturePair -> placedParagraph.withUnderlineTrailingSpaces(false)
                             pictureWithLabel && initialBody && sequenceIndex > 0 && unprintedBand(listOf(paragraph)) ->

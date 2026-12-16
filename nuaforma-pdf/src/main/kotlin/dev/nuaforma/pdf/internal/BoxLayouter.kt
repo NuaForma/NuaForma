@@ -54,16 +54,22 @@ internal object BoxLayouter {
                 !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.format.textDirection == null &&
                     paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null }
             }
+        // The fixed top-aligned rectangle stays the same when its saved text ends in unpainted paragraphs.
+        val paragraphs = if (box.wrap == PdfBoxWrap.BOTH && box.anchor == PdfBoxAnchor.PARAGRAPH &&
+            box.anchorParagraphId != null && box.autoFit == null && box.verticalAlignment == PdfVerticalAlignment.TOP) {
+            box.paragraphs.dropLastWhile(::unpaintedFrameTail).ifEmpty { box.paragraphs.take(1) }
+        } else box.paragraphs
         var used = 0f
         var after = 0f
         var finalLineHeight = 0f
-        for ((index, p) in box.paragraphs.withIndex()) {
+        for ((index, p) in paragraphs.withIndex()) {
             PageLayouter.checkCancellation()
             if (p.runs.any { it is PdfPageBreak }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside frames are not qualified")
             if (p.format.pageBreakBefore) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside frames are unsupported")
             if (p.runs.any { it is PdfPageField }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Frame page fields are unsupported")
-            val measured = FlowLayouter.paragraph(p, width, measurer, previous = box.paragraphs.getOrNull(index - 1), next = box.paragraphs.getOrNull(index + 1))
-            val last = index == box.paragraphs.lastIndex
+            val measured = FlowLayouter.paragraph(p, width, measurer, previous = paragraphs.getOrNull(index - 1),
+                next = paragraphs.getOrNull(index + 1))
+            val last = index == paragraphs.lastIndex
             val trailing = if (fixedSideText && last) 0f else p.spaceAfter
             used += ParagraphSpacing.before(p, after, index == 0) + measured.height() + trailing
             after = trailing
@@ -113,7 +119,7 @@ internal object BoxLayouter {
             }
         if (exactLabel) ParagraphBounds.check(resolved.paragraphs.single(), localPage)
         if (exactBandText) resolved.paragraphs.forEach { ParagraphBounds.check(it, localPage) }
-        val local = PageLayouter.layout(PdfDocument(localPage, resolved.paragraphs), measurer, measurement = exactLabel || exactBandText)
+        val local = PageLayouter.layout(PdfDocument(localPage, paragraphs), measurer, measurement = exactLabel || exactBandText)
         if (exactLabel) PhysicalTextBounds.check(local, measurer)
         val textClipTop = if (exactBandText) {
             val textTop = localPage.margins.top
@@ -185,6 +191,16 @@ internal object BoxLayouter {
         }
         return maxOf(.001f, widths.max() + .001f)
     }
+
+    private fun unpaintedFrameTail(paragraph: PdfParagraph): Boolean =
+        !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.endDestinations.isEmpty() &&
+            paragraph.anchoredImages.isEmpty() && paragraph.cellPaths.isEmpty() && paragraph.contents == null &&
+            paragraph.pageOffset == null && !paragraph.format.pageBreakBefore &&
+            !paragraph.format.keepWithNext && !paragraph.format.keepLines &&
+            paragraph.runs.all { run ->
+                run is PdfTextRun && run.text.all { it == ' ' } && run.navigation == null &&
+                    !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null
+            }
 
     private fun PdfParagraph.hasVisualDecorations() = borders != null || background != null || lines.isNotEmpty()
 

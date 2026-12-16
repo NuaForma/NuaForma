@@ -479,6 +479,26 @@ class PdfAnchoredImageTest {
         assertEquals("List label or suffix tab is outside the initial text region beside a floating image", error.message)
     }
 
+    @Test fun `empty closing paragraphs do not fill a fixed wrapped text box`() {
+        val owner = paragraph("Ordinary body text").copy(semantics = PdfBlockSemantics("owner"))
+        fun frame(contents: List<PdfParagraph>, vertical: PdfVerticalAlignment = PdfVerticalAlignment.TOP) =
+            PdfTextBox(125f, 0f, 55f, 28f, contents, padding = PdfMargins(2f, 2f, 2f, 2f),
+                wrap = PdfBoxWrap.BOTH, verticalAlignment = vertical).withAnchorParagraph("owner")
+        fun placed(box: PdfTextBox) = layout(listOf(box, owner)).single()
+            .elements.filterIsInstance<PositionedBox>().single()
+        val caption = paragraph("Caption")
+        val expected = placed(frame(listOf(caption)))
+        val withTail = placed(frame(listOf(caption, paragraph(" "), paragraph(" "))))
+        assertEquals(expected.elements, withTail.elements)
+        assertEquals(expected.contentHeight, withTail.contentHeight)
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+            placed(frame(listOf(caption, paragraph(" "), paragraph("Visible"))))
+        }.code)
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) {
+            placed(frame(listOf(caption, paragraph(" "), paragraph(" ")), PdfVerticalAlignment.CENTER))
+        }.code)
+    }
+
     @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
         val owner = paragraph("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
             .copy(semantics = PdfBlockSemantics("owner"))

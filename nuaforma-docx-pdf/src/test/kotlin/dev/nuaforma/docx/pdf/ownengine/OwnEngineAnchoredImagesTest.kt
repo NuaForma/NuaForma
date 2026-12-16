@@ -156,7 +156,7 @@ class OwnEngineAnchoredImagesTest {
                 <wps:txbx><w:txbxContent><w:p><w:r><w:t>Cover title</w:t></w:r></w:p></w:txbxContent></wps:txbx>
                 <wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>"""
             val section = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
-            xml.substringBefore("<w:body>") + "<w:body><w:p><w:r><w:drawing>$cover</w:drawing></w:r><w:r>$title</w:r></w:p>" +
+            xml.substringBefore("<w:body>") + "<w:body><w:p><w:r><w:drawing>$cover</w:drawing></w:r><w:r>$title</w:r><w:r><w:tab/></w:r></w:p>" +
                 "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Second page text</w:t></w:r></w:p>" +
                 "$section</w:body></w:document>"
         }
