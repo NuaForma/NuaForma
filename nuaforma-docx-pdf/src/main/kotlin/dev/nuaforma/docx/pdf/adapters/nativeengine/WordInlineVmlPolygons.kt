@@ -111,7 +111,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             group.elements().size !in 1..8) reject(group, "Unsupported inline VML polygon group")
         val width = points(css["width"], group, reject)
         val height = points(css["height"], group, reject)
-        val view = viewBox(group, reject, implicitOrigin = mixed)
+        val view = if (mixed) viewBox(group, reject, implicitOrigin = true, coordinateLimit = 65_536) else viewBox(group, reject)
         val members = group.elements()
         val boundary = if (mixed) members.indexOfFirst { it.name == QName(vml, "shapetype") } else members.size
         val pictures = if (mixed) inlinePictures(members.drop(boundary), view, png, reject) else emptyList()
@@ -510,7 +510,8 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         }
         val fill = color(shape, reject, if (outlineOnly) "strokecolor" else "fillcolor")
         // Word can save paths at a higher resolution than their enclosing group's coordinates.
-        val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = 2_160_000)
+        val shapeLimit = if (savedInline) 5_400_000 else 2_160_000
+        val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = shapeLimit)
         val (left, top, width, height) = placement(shape, group, reject, savedArtwork = savedInline)
         val storedPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") }
             ?: reject(shape, "Invalid VML polygon path")
@@ -593,10 +594,11 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         } else css
         if (placement.keys != setOf("position", "left", "top", "width", "height") || css["position"] != "absolute")
             reject(shape, "Invalid VML group child placement")
-        val left = coordinate(placement["left"], shape, reject) - group.x
-        val top = coordinate(placement["top"], shape, reject) - group.y
-        val width = coordinate(css["width"], shape, reject)
-        val height = coordinate(css["height"], shape, reject)
+        val limit = if (savedArtwork) maxOf(group.x + group.width, group.y + group.height) else 21_600
+        val left = coordinate(placement["left"], shape, reject, limit) - group.x
+        val top = coordinate(placement["top"], shape, reject, limit) - group.y
+        val width = coordinate(css["width"], shape, reject, limit)
+        val height = coordinate(css["height"], shape, reject, limit)
         if (minOf(left, top) < 0 || minOf(width, height) == 0 || left + width > group.width || top + height > group.height)
             reject(shape, "VML artwork leaves its group")
         return ViewBox(left, top, width, height)

@@ -158,6 +158,17 @@ class WordInlineVmlPolygonsTest {
         val outline = ImageIO.read(ByteArrayInputStream(outlined.bytes()))
         assertEquals(Color(0xbe1b34).rgb, outline.getRGB(outline.width / 10, outline.height / 4))
         assertEquals(0, outline.getRGB(outline.width / 4, outline.height / 4) ushr 24)
+        val large = mixed(type, { xml ->
+            xml.replace("coordsize=\"100,100\"", "coordsize=\"50000,50000\"")
+                .replaceFirst("<v:shape coordorigin=\"0,0\" coordsize=\"50000,50000\"",
+                    "<v:shape coordorigin=\"0,0\" coordsize=\"5000000,5000000\"")
+                .replace("width:100;height:100", "width:50000;height:50000")
+                .replace("left:80;top:5;width:10;height:10", "left:40000;top:2500;width:5000;height:5000")
+                .replace("left:40;top:40;width:20;height:20", "left:20000;top:20000;width:10000;height:10000")
+                .replace("m0,0l100,0,100,100,0,100xm30,30l30,70,70,70,70,30xe",
+                    "m0,0l5000000,0,5000000,5000000,0,5000000xm1500000,1500000l1500000,3500000,3500000,3500000,3500000,1500000xe")
+        }) { png }
+        assertArrayEquals(result.bytes(), large.bytes())
         assertThrows(IllegalArgumentException::class.java) {
             mixed(type, { it.replace("<v:imagedata ", """<v:imagedata src="https://example.invalid/logo.png" """) }) { png }
         }
