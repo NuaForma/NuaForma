@@ -147,6 +147,8 @@ class WordInlineVmlPolygonsTest {
                 .replace("style=\"width:42.55pt", """alt="Sample artwork" o:gfxdata="UEsDBBQAAAAIAAAAAAAAAAAAAAAAAAAAAA==" style="width:42.55pt""")
         }) { png }
         assertArrayEquals(result.bytes(), saved.bytes())
+        val titled = mixed(type.replace("<v:imagedata ", """<v:imagedata o:title="Artwork" """)) { png }
+        assertArrayEquals(result.bytes(), titled.bytes())
         assertThrows(IllegalArgumentException::class.java) {
             mixed(type, { it.replace("<v:imagedata ", """<v:imagedata src="https://example.invalid/logo.png" """) }) { png }
         }

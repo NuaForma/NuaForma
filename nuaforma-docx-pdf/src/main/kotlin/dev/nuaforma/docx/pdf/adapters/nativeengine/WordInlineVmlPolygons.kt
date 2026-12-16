@@ -134,10 +134,12 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         return artwork.map { image ->
             val data = image.elements().singleOrNull()
             val id = data?.attribute(rel, "id")
+            val title = data?.attribute(office, "title")
             if (image.name != QName(vml, "shape") || !blank(image) || image.attribute("", "type") != "#_x0000_t75" ||
                 !savedInlineAttributes(image, setOf("style", "type")) ||
-                data?.name != QName(vml, "imagedata") || id == null || data.attributes.size != 1 ||
-                data.elements().isNotEmpty() || !blank(data))
+                data?.name != QName(vml, "imagedata") || id == null ||
+                data.attributes.keys.any { it !in setOf(QName(rel, "id"), QName(office, "title")) } ||
+                data.elements().isNotEmpty() || !blank(data) || title?.let { it.length > 256 || it.any(Char::isISOControl) } == true)
                 reject(image, "Unsupported VML inline picture")
             val frame = placement(image, view, reject, savedArtwork = true)
             val source = png(id)?.takeIf(::boundedPng) ?: reject(data, "Missing or oversized internal VML inline PNG")
