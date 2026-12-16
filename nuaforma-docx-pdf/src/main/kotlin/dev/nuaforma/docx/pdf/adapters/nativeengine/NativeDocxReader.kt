@@ -5133,7 +5133,7 @@ internal class NativeDocxReader(
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null,
             isolatedCoverFrame: Boolean = false, backgroundCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
-            blankHeaderBackdropHost: Boolean = false, trailingBodyFrame: Boolean = false): PdfTextBox? {
+            blankHeaderBackdropHost: Boolean = false, trailingBodyFrame: Boolean = false, coverArtworkOnly: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -5224,12 +5224,13 @@ internal class NativeDocxReader(
                 wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                 hasMatchingSquareWrapDistances(wrapPolicy, anchor)
             val coverSquare = coverFrame && fixedSquare
+            val artworkOnlySquare = coverArtworkOnly && fixedSquare
             val trailingSquare = trailingBodyFrame && fixedSquare && order?.layer == PdfDrawingLayer.BACKGROUND &&
                 savedVertical?.attribute("", "relativeFrom") == "paragraph" &&
                 savedVertical.elements().singleOrNull()?.name == QName(wp, "posOffset")
             val coverOverlay = coverSquare || coverFrame && wrapPolicy?.name?.localPart == "wrapNone"
             // Dedicated artwork anchors have no text to wrap around their frames.
-            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || trailingSquare || it === headerContour }
+            val wrapped = wrapPolicy?.takeUnless { it.name.localPart == "wrapNone" || coverSquare || artworkOnlySquare || trailingSquare || it === headerContour }
             val square = wrapped?.takeIf { it.name.localPart == "wrapSquare" }
             val topAndBottom = wrapped?.takeIf { it.name.localPart == "wrapTopAndBottom" }
             val contour = wrapped?.takeUnless { it === square || it === topAndBottom }
@@ -5452,7 +5453,7 @@ internal class NativeDocxReader(
             check(transform.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart == "rot" }, "Flipped frames are unsupported")
             val origin = one(transform, drawing, "off")
             // These fixed shapes use the explicit anchor independently of the saved local origin.
-            val savedFixedOrigin = (backgroundCoverFrame || trailingSquare) && origin.attributes.size == 2 && origin.elements().isEmpty() &&
+            val savedFixedOrigin = (backgroundCoverFrame || trailingSquare || coverArtworkOnly) && origin.attributes.size == 2 && origin.elements().isEmpty() &&
                 origin.children.filterIsInstance<XmlText>().all { it.text.isBlank() } && listOf("x", "y").all { name ->
                     origin.attribute("", name)?.toLongOrNull() in -182_880_000L..182_880_000L
                 }
@@ -5800,7 +5801,7 @@ internal class NativeDocxReader(
             val fixedLaterHeader = laterHeaderFrame && wrapped == null && rotation == 0f &&
                 autoFit == null && relativeSizes.isEmpty()
             check(vertical.attributes.size == 1 && vertical.elements().size == 1 &&
-                (reference == "page" || fixedPageSideWrap || reference == "paragraph" && (firstBodyParagraph || coverOverlay || trailingSquare || wrapped != null || owner != null ||
+                (reference == "page" || fixedPageSideWrap || reference == "paragraph" && (firstBodyParagraph || coverOverlay || coverArtworkOnly || trailingSquare || wrapped != null || owner != null ||
                     fixedLaterHeader || firstHeaderFrame && rotation == 0f && autoFit == null && relativeSizes.isEmpty())),
                 "Paragraph-relative frames require an ordinary body paragraph or a qualified fixed header frame")
             val verticalCoordinate = vertical.elements().single()
@@ -6348,6 +6349,19 @@ internal class NativeDocxReader(
                                 overlay?.attribute("", "behindDoc") in setOf("1", "true") &&
                                 pictureOrder != null && frameOrder != null && frameOrder > pictureOrder
                         }
+                        val terminalCoverBreak = (paragraph.runs.lastOrNull() as? PdfPageBreak)?.takeIf {
+                            !it.advancesColumn && it.destinations.isEmpty()
+                        }
+                        val coverArtworkOnly = !fields && sequenceIndex == 0 && index == 0 && boxes.size in 1..4 && marks.isEmpty() &&
+                            !paragraph.format.pageBreakBefore && paragraph.background == null &&
+                            terminalCoverBreak != null && paragraph.format.textDirection == null &&
+                            unprintedBand(listOf(paragraph), allowTerminalPageBreak = true) &&
+                            images.singleOrNull()?.let { image ->
+                                anchorWithWrap(image, "wrapNone")?.elements()?.singleOrNull { it.name == QName(wp, "extent") }?.let { extent ->
+                                    (extent.attribute("", "cx")?.toLongOrNull() ?: 0) / 12_700f >= page.width * .95f &&
+                                        (extent.attribute("", "cy")?.toLongOrNull() ?: 0) / 12_700f >= page.height * .95f
+                                }
+                            } == true
                         val firstHeaderParagraph = fields && root.name.localPart == "hdr" && index == 0 &&
                             paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty()
                         val firstHeaderFrame = firstHeaderParagraph && frames.size == 1 && boxes.singleOrNull()?.name?.localPart == "drawing"
@@ -6441,7 +6455,7 @@ internal class NativeDocxReader(
                                 bodyOwner = bodyOwner ?: ellipseOwner?.takeIf { WordBodyEllipse.matchesDrawing(drawing) },
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
                                 isolatedCoverFrame = isolatedCoverFrame, backgroundCoverFrame = backgroundCoverFrame,
-                                emptyHeaderHost = emptyHeaderHost,
+                                emptyHeaderHost = emptyHeaderHost, coverArtworkOnly = coverArtworkOnly,
                                 blankHeaderBackdropHost = firstHeaderParagraph && blankAnchorHost && root.elements().size == 1 &&
                                     boxes.size in 1..2 && images.isEmpty(),
                                 trailingBodyFrame = !fields && !sectionHasBodyColumns && frames.size == 1 && images.isEmpty() &&
@@ -6582,7 +6596,18 @@ internal class NativeDocxReader(
                             trailingPictureHost = images.first() to output
                         }
                         if (!fields && hasHiddenEmptyMark(block, output)) hiddenMarks += output
-                        placedBoxes + output
+                        if (coverArtworkOnly) {
+                            // The floating artwork belongs to the cover; the break advances text flow after its host.
+                            val pageBreak = requireNotNull(terminalCoverBreak)
+                            val coverRuns = output.runs.dropLast(1).ifEmpty {
+                                listOf(PdfTextRun(" ", PdfTextStyle(pageBreak.style.fontId, pageBreak.style.size)))
+                            }
+                            val host = output.copy(runs = coverRuns, spaceAfter = 0f,
+                                format = output.format.copy(keepWithNext = false, keepLines = false))
+                            val boundary = output.copy(runs = listOf(pageBreak), spaceBefore = 0f, anchoredImages = emptyList(),
+                                semantics = null, format = host.format).withEndDestinations(emptyList())
+                            placedBoxes + listOf(host, boundary)
+                        } else placedBoxes + output
                     }
                     "tbl" -> {
                         marginGroupOpen = false
@@ -7948,11 +7973,13 @@ internal class NativeDocxReader(
         blocks: List<PdfBlock>,
         allowOutlineMetadata: Boolean = false,
         allowInlinePicture: Boolean = false,
+        allowTerminalPageBreak: Boolean = false,
     ): Boolean = blocks.all { block ->
         block is PdfParagraph && block.borders == null && block.lines.isEmpty() && block.anchoredImages.isEmpty() &&
             block.contents == null && block.listLabel == null && (allowOutlineMetadata || block.format.outlineLevel == null) &&
-            block.runs.all { inline ->
-                allowInlinePicture && inline is PdfImageRun ||
+            block.runs.withIndex().all { (index, inline) ->
+                allowTerminalPageBreak && index == block.runs.lastIndex && inline is PdfPageBreak && !inline.advancesColumn ||
+                    allowInlinePicture && inline is PdfImageRun ||
                     inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
                     !inline.style.underline && !inline.style.strikethrough
             }

@@ -1,10 +1,17 @@
 package dev.nuaforma.docx.pdf
 
+import dev.nuaforma.contracts.GenerationException
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
+import java.util.zip.ZipInputStream
 
 class NativeFloatingDrawingTest {
     @TempDir lateinit var temporary: Path
@@ -27,6 +34,55 @@ class NativeFloatingDrawingTest {
         support.rejectChanged("/floating-drawings/control/a4/source.docx", "word/document.xml", "docPr") {
             it.replaceFirst("id=\"1\"", "id=\"-1\"")
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["a4", "letter"])
+    fun `a cover ending in a hard page break keeps the saved frame placement`(paper: String) {
+        val support = NativeWordFeatureSupport(temporary)
+        val source = support.bytes("/floating-drawings/image-over-frame/$paper/source.docx")
+        val parts = linkedMapOf<String, ByteArray>()
+        ZipInputStream(source.inputStream()).use { input ->
+            generateSequence { input.nextEntry }.forEach { entry -> parts[entry.name] = input.readBytes() }
+        }
+        val original = parts.getValue("word/document.xml").decodeToString()
+        val body = original.substringAfter("<w:body>")
+        val drawings = Regex("""<(w|ns0):drawing\b.*?</\1:drawing>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(body).map(MatchResult::value).toList()
+        assertEquals(2, drawings.size)
+        val (width, height) = if (paper == "a4") 11906 to 16838 else 12240 to 15840
+        val image = drawings.last()
+            .replaceFirst("""behindDoc="0"""", """behindDoc="1"""")
+            .replace(Regex("""<ns1:posOffset>[^<]+</ns1:posOffset>"""), "<ns1:posOffset>0</ns1:posOffset>")
+            .replace("""cx="2286000"""", """cx="${width * 635}"""")
+            .replace("""cy="508000"""", """cy="${height * 635}"""")
+        val frame = drawings.first()
+        fun document(wrapped: Boolean, pageBreak: Boolean): ByteArray {
+            val rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""") else frame
+            val end = if (pageBreak) """<w:r><w:br w:type="page"/></w:r>""" else "<w:r><w:t>Live cover text</w:t></w:r>"
+            val cover = "<w:p><w:r>$image</w:r><w:r>$rectangle</w:r>$end</w:p>"
+            val next = "<w:p><w:r><w:t>NEXT_COVER_PAGE</w:t></w:r></w:p>"
+            val xml = original.substringBefore("<w:body>") + "<w:body>" + cover + next + "<w:sectPr>" +
+                body.substringAfter("<w:sectPr>")
+            return PdfFixture.zip(parts + ("word/document.xml" to xml.toByteArray()))
+        }
+
+        fun pixels(wrapped: Boolean) = Loader.loadPDF(support.generate(document(wrapped, true), "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val renderer = PDFRenderer(pdf)
+            (0 until pdf.numberOfPages).map { page ->
+                val image = renderer.renderImageWithDPI(page, 72f)
+                if (page == 0) {
+                    assertEquals(0xffff0000.toInt(), image.getRGB(150, 150))
+                    assertEquals(0xff233655.toInt(), image.getRGB(1, 1))
+                }
+                image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            }
+        }
+
+        pixels(false).zip(pixels(true)).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
+        assertThrows(GenerationException::class.java) { support.generate(document(true, false), "standard") }
     }
 
     @ParameterizedTest
