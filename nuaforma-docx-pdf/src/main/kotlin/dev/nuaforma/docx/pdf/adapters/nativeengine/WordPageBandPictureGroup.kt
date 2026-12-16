@@ -328,7 +328,9 @@ internal object WordPageBandPictureGroup {
         outline(geometry, a, setOf("avLst"))
         valid(geometry, geometry.attributes == mapOf(QName("prst") to "line"))
         geometry.elements().forEach { leaf(it) }
-        for (key in listOf("noFill", "effectLst", "extLst")) paint.child(a, key)?.let { leaf(it) }
+        paint.child(a, "noFill")?.let { leaf(it) }
+        val savedPaint = WordFramePaint.passivePaintMetadata(paint, allowSavedNoFill = true, reject = reject)
+        for (key in listOf("effectLst", "extLst")) paint.child(a, key)?.takeUnless { it in savedPaint }?.let { leaf(it) }
         val stroke = paint.child(a, "ln") ?: reject(paint, "Missing page-band rule stroke")
         outline(stroke, a, setOf("solidFill", "prstDash", "round", "headEnd", "tailEnd"))
         valid(stroke, stroke.attributes.keys.all { it in setOf(QName("w"), QName("cap"), QName("algn")) } &&
