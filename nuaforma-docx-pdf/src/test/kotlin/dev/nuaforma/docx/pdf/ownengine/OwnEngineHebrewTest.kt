@@ -151,6 +151,22 @@ class OwnEngineHebrewTest {
         }
     }
 
+    @Test fun `an empty right to left paragraph inherits its complex script line size from defaults`() {
+        val withDefaults = mutate("word/styles.xml") { xml ->
+            xml.replaceFirst("</w:rPr>", """<w:szCs w:val="32"/></w:rPr>""")
+        }
+        val source = mutate("word/document.xml", withDefaults) { xml ->
+            val first = Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml)!!
+            val empty = """<w:p><w:pPr><w:bidi/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr></w:p>"""
+            xml.replaceRange(first.range, empty)
+        }
+        val first = read(source).blocks.filterIsInstance<PdfParagraph>().first()
+        val mark = first.runs.filterIsInstance<PdfTextRun>().single()
+        assertEquals(" ", mark.text)
+        assertEquals(16f, mark.style.size)
+        assertEquals(first.minimumLineStyle, mark.style)
+    }
+
     @Test fun `implicit right to left list markers use the paragraph mark complex script face`() {
         val source = mutate("word/document.xml") { xml ->
             xml.replaceRange(Regex("<w:pPr>.*?</w:pPr>", RegexOption.DOT_MATCHES_ALL).find(xml)!!.range, """

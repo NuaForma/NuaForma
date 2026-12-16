@@ -57,7 +57,8 @@ class NativeFloatingDrawingTest {
             .replace("""cy="508000"""", """cy="${height * 635}"""")
         val frame = drawings.first().replace("</w:r></w:p></w:txbxContent>", "<w:t>COVER_FRAME</w:t></w:r></w:p></w:txbxContent>")
         fun document(wrapped: Boolean, pageBreak: Boolean, visibleBorder: Boolean = false,
-            pictureBeyondPage: Boolean = false, paragraphRelativePicture: Boolean = false): ByteArray {
+            pictureBeyondPage: Boolean = false, paragraphRelativePicture: Boolean = false,
+            relativeAutofit: Boolean = false): ByteArray {
             var image = if (pictureBeyondPage) backdrop
                 .replace("""cx="${width * 635}"""", """cx="${width * 635 + 20_320}"""")
                 .replace("""cy="${height * 635}"""", """cy="${height * 635 + 15_240}"""") else backdrop
@@ -68,11 +69,18 @@ class NativeFloatingDrawingTest {
                     """<ns1:positionV relativeFrom="paragraph"><ns1:posOffset>${-requireNotNull(top) * 635}</ns1:posOffset>""",
                 )
             }
-            val rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
+            var rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
                 .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""")
                 .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2282000" cy="500000"/>""")
                 .replace("<a:noAutofit/>", "")
                 .replace("</w:pPr>", """<w:textDirection w:val="btLr"/></w:pPr>""") else frame
+            if (relativeAutofit) {
+                val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
+                val size = """<wp14:sizeRelH xmlns:wp14="$wp14" relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH>
+                    <wp14:sizeRelV xmlns:wp14="$wp14" relativeFrom="margin"><wp14:pctHeight>20000</wp14:pctHeight></wp14:sizeRelV>""".trimIndent()
+                rectangle = rectangle.replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+                    .replace("<a:noAutofit/>", "<a:spAutoFit/>").replace("</wp:anchor>", "$size</wp:anchor>")
+            }
             val end = if (pageBreak) """<w:r><w:br w:type="page"/></w:r>""" else "<w:r><w:t>Live cover text</w:t></w:r>"
             val bookmark = """<w:bookmarkStart w:id="11" w:name="CoverArtwork"/><w:bookmarkEnd w:id="11"/>"""
             val top = if (visibleBorder) """<w:top w:val="single" w:sz="8" w:color="000000"/>""" else """<w:top w:val="nil"/>"""
@@ -107,6 +115,12 @@ class NativeFloatingDrawingTest {
         val onPage = pixels(document(false, true, pictureBeyondPage = true))
         val atParagraph = pixels(document(false, true, pictureBeyondPage = true, paragraphRelativePicture = true))
         onPage.zip(atParagraph).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
+        Loader.loadPDF(support.generate(document(false, true, relativeAutofit = true), "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val stripper = PDFTextStripper().apply { startPage = 1; endPage = 1 }
+            assertTrue(stripper.getText(pdf).contains("COVER_FRAME"))
+            assertTrue(!stripper.getText(pdf).contains("NEXT_COVER_PAGE"))
+        }
         assertThrows(GenerationException::class.java) { support.generate(document(true, false), "standard") }
         assertThrows(GenerationException::class.java) { support.generate(document(true, true, visibleBorder = true), "standard") }
     }

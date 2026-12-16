@@ -1856,18 +1856,19 @@ internal class NativeDocxReader(
                     inline is PdfTab && inline.navigation == null &&
                         !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
                 }
-            val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
+            val emptyRtlMark = hasHebrew && topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
+                geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && geometry.automatic != null && geometry.minimum == null &&
+                runs.isEmpty()
+            val lineMarkFace = markFace ?: base.takeIf { emptyRtlMark && it.hebrewFace.size != null }
+            val markStyle = lineMarkFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
                 runs.isEmpty() || alignedTabSpacer) }?.let { face ->
                 val script = face.hebrewFace
-                val emptyRtlMark = hasHebrew && topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
-                    geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && geometry.automatic != null && geometry.minimum == null &&
-                    runs.isEmpty() && script.size != null
                 // Word uses the complex-script size on empty RTL lines and selects the script face only for an RTL mark.
                 val metricFace = when {
-                    emptyRtlMark && face.rtl == true && script.family != null -> face.copy(family = script.family,
+                    emptyRtlMark && script.size != null && face.rtl == true && script.family != null -> face.copy(family = script.family,
                         highAnsiFamily = script.family, size = script.size, bold = script.bold, italic = script.italic,
                         languageTag = face.hebrewLanguageTag ?: face.languageTag)
-                    emptyRtlMark && direct?.one("rPr")?.one("szCs") != null -> face.copy(size = script.size)
+                    emptyRtlMark && script.size != null -> face.copy(size = script.size)
                     else -> face
                 }
                 val style = textStyle(metricFace)
@@ -1920,7 +1921,7 @@ internal class NativeDocxReader(
             }
             // Ordinary Hebrew lists use the printed line and the marker, rather than a Latin paragraph mark on every line.
             val usesHebrewPrintedMetrics = ordinaryHebrewMetrics &&
-                (listEntry == null && markFace.rtl == true || hebrewListMark != null)
+                (listEntry == null && markFace?.rtl == true || hebrewListMark != null)
             val minimumMarkStyle = markStyle.takeUnless {
                 usesModernPrintedMetrics || usesOfficeChinesePrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
             }
@@ -5657,7 +5658,8 @@ internal class NativeDocxReader(
                     position.attribute("", "relativeFrom") == "page" && position.elements().singleOrNull()?.name == QName(wp, "posOffset")
                 } && one(anchor, wp, "positionV").elements().singleOrNull()?.name == QName(wp, "posOffset")
             // Height-only autofit uses the resulting text height even when the frame has a relative width or a saved height.
-            val knownAutofitAnchor = bodyOwner != null || firstBodyParagraph && !fields && relativeUnwrappedAutofit
+            val knownAutofitAnchor = bodyOwner != null ||
+                (firstBodyParagraph || coverArtworkOnly) && !fields && relativeUnwrappedAutofit
             val savedAutofitHeight = knownAutofitAnchor && autoFit == PdfTextBoxAutoFit.HEIGHT && rotation == 0f &&
                 one(anchor, wp, "positionV").attribute("", "relativeFrom") == "paragraph" &&
                 (relativeUnwrappedAutofit || square != null &&
