@@ -460,14 +460,33 @@ internal class NativeDocxReader(
         check(pending.isNotEmpty(), "Empty final sections are outside this profile")
         ranges += finalSection to pending.toList()
         check(ranges.size <= 32, "Section budget exceeded")
-        val continuousTail = ranges.size == 2 && finalSection.one("type")?.value("val") == "continuous"
+        fun savedPaper(section: XmlElement): Pair<Int, Int>? {
+            val size = section.one("pgSz") ?: return null
+            val width = size.value("w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val height = size.value("h")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return width to height
+        }
+
+        // Word starts a new physical page when a continuous section rotates the same paper.
+        val rotatedSections = ranges.zipWithNext().mapNotNull { (previous, next) ->
+            val oldPaper = savedPaper(previous.first)
+            val newPaper = savedPaper(next.first)
+            next.first.takeIf { oldPaper != null && newPaper != null && oldPaper.first != oldPaper.second &&
+                oldPaper.first == newPaper.second && oldPaper.second == newPaper.first }
+        }.toSet()
+        fun sectionStart(section: XmlElement?): String? {
+            val saved = section?.one("type")?.value("val")
+            return if (saved == "continuous" && section in rotatedSections) "nextPage" else saved
+        }
+
+        val continuousTail = ranges.size == 2 && sectionStart(finalSection) == "continuous"
         val finalColumnCount = finalSection.one("cols")?.value("num")?.toIntOrNull()
         val columnReturns = (0 until ranges.size - 2).filter { start ->
             val triplet = ranges.subList(start, start + 3).map { it.first }
             val (prefix, middle, suffix) = triplet
-            (start == 0 || prefix.one("type")?.value("val") != "continuous") &&
-                middle.one("type")?.value("val") == "continuous" && suffix.one("type")?.value("val") == "continuous" &&
-                ranges.getOrNull(start + 3)?.first?.one("type")?.value("val") != "continuous" &&
+            (start == 0 || sectionStart(prefix) != "continuous") &&
+                sectionStart(middle) == "continuous" && sectionStart(suffix) == "continuous" &&
+                sectionStart(ranges.getOrNull(start + 3)?.first) != "continuous" &&
                 middle.one("cols")?.value("num") == "2" &&
                 prefix.one("cols")?.value("num")?.toIntOrNull() !in 2..3 && suffix.one("cols")?.value("num")?.toIntOrNull() !in 2..3
         }.toSet()
@@ -476,11 +495,11 @@ internal class NativeDocxReader(
             val opening = ranges[start].first
             val closing = ranges[start + 1].first
             val columns = opening.one("cols")
-            opening.one("type")?.value("val") in setOf(null, "nextPage") &&
+            sectionStart(opening) in setOf(null, "nextPage") &&
                 columns?.value("num") == "2" && columns.value("equalWidth") in setOf(null, "1", "true", "on") &&
-                closing.one("type")?.value("val") == "continuous" &&
+                sectionStart(closing) == "continuous" &&
                 closing.one("cols")?.value("num")?.toIntOrNull() !in 2..3 &&
-                ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
+                sectionStart(ranges.getOrNull(start + 2)?.first) != "continuous"
         }.toSet()
         val balancedContinuations = balancedColumnStarts.map { it + 1 }.toSet()
         val fullWidthContinuousStarts = (1 until ranges.lastIndex).filter { start ->
@@ -490,30 +509,30 @@ internal class NativeDocxReader(
             fun retainedMargins(section: XmlElement) = section.one("pgMar")?.attributes?.filterKeys {
                 it !in setOf(QName(word, "top"), QName(word, "bottom"))
             }
-            opening.one("type")?.value("val") in setOf(null, "nextPage") &&
-                continuation.one("type")?.value("val") == "continuous" &&
+            sectionStart(opening) in setOf(null, "nextPage") &&
+                sectionStart(continuation) == "continuous" &&
                 continuation.elements().all { it.name.localPart in layoutProperties || it.name.localPart in setOf("type", "pgMar") } &&
                 listOf(opening, continuation).all { it.one("cols")?.value("num")?.toIntOrNull() !in 2..3 } &&
                 layoutProperties.all { opening.one(it)?.attributes == continuation.one(it)?.attributes } &&
                 retainedMargins(opening) == retainedMargins(continuation) &&
-                ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
+                sectionStart(ranges.getOrNull(start + 2)?.first) != "continuous"
         }.toSet()
         val fullWidthContinuations = fullWidthContinuousStarts.map { it + 1 }.toSet()
         val columnTails = (0 until ranges.lastIndex).filter { start ->
             val first = ranges[start].first
             val tail = ranges[start + 1].first
-            ranges.size > 2 && (start == 0 || first.one("type")?.value("val") != "continuous") &&
+            ranges.size > 2 && (start == 0 || sectionStart(first) != "continuous") &&
                 first.one("cols")?.value("num")?.toIntOrNull() !in 2..3 &&
-                tail.one("type")?.value("val") == "continuous" &&
+                sectionStart(tail) == "continuous" &&
                 tail.one("cols")?.value("num")?.toIntOrNull() in 2..3 &&
-                ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
+                sectionStart(ranges.getOrNull(start + 2)?.first) != "continuous"
         }.toSet()
         val tailContinuationIndices = columnTails.map { it + 1 }.toSet()
         val successiveColumns = ranges.indices.mapNotNull { start ->
             val first = ranges[start].first
-            if (first.one("type")?.value("val") == "continuous" || first.one("cols")?.value("num")?.toIntOrNull() in 2..3)
+            if (sectionStart(first) == "continuous" || first.one("cols")?.value("num")?.toIntOrNull() in 2..3)
                 return@mapNotNull null
-            val end = (start + 1 until ranges.size).firstOrNull { ranges[it].first.one("type")?.value("val") != "continuous" }
+            val end = (start + 1 until ranges.size).firstOrNull { sectionStart(ranges[it].first) != "continuous" }
                 ?: ranges.size
             val sections = ranges.subList(start + 1, end).map { it.first.one("cols") }
             val explicitColumns = sections.count { it?.value("num") == "2" && it.value("equalWidth") in setOf("0", "false", "off") }
@@ -549,10 +568,11 @@ internal class NativeDocxReader(
             }
             section.one("type")?.let { type ->
                 attributes(type, setOf("val")); children(type, emptySet())
-                val supportedContinuous = type.value("val") == "continuous" &&
+                val start = sectionStart(section)
+                val supportedContinuous = start == "continuous" &&
                     (section === ranges.first().first || continuousTail && section === finalSection || section in continuousRegions)
-                val parityTransition = type.value("val") in setOf("evenPage", "oddPage")
-                check(type.value("val") == "nextPage" || supportedContinuous || parityTransition,
+                val parityTransition = start in setOf("evenPage", "oddPage")
+                check(start == "nextPage" || supportedContinuous || parityTransition,
                     "Only next-page, parity and qualified continuous section transitions are supported")
                 if (parityTransition) check(section.one("pgNumType")?.value("start") == null,
                     "Odd and even section transitions require continued page numbering")
@@ -6766,14 +6786,14 @@ internal class NativeDocxReader(
             val nextHeight = nextSize?.value("h")?.toIntOrNull()
             val portraitToLandscape = sectionMarkAfterTable && page.width < page.height &&
                 nextWidth != null && nextHeight != null && nextWidth > nextHeight &&
-                section.one("type")?.value("val") in setOf(null, "nextPage") &&
-                ranges[index + 1].first.one("type")?.value("val") in setOf(null, "nextPage")
+                sectionStart(section) in setOf(null, "nextPage") &&
+                sectionStart(ranges[index + 1].first) in setOf(null, "nextPage")
             val previousSize = ranges.getOrNull(index - 1)?.first?.one("pgSz")
             val previousWidth = previousSize?.value("w")?.toIntOrNull()
             val previousHeight = previousSize?.value("h")?.toIntOrNull()
             val finalLandscapeTableMark = lastAfterTable && !continuousTail && index == ranges.lastIndex &&
                 page.width > page.height && previousWidth != null && previousHeight != null && previousWidth < previousHeight &&
-                section.one("type")?.value("val") in setOf(null, "nextPage")
+                sectionStart(section) in setOf(null, "nextPage")
             val inheritedPageNumber = sectionMarkAfterTable && page.width > page.height &&
                 nextWidth != null && nextHeight != null && nextWidth < nextHeight &&
                 headerReferences.isEmpty() && footerReferences.keys == setOf("default") &&
@@ -6794,7 +6814,7 @@ internal class NativeDocxReader(
                 PdfPageBands(band("header", headerReferences["even"]), band("footer", footerReferences["even"])) else null
             val flow = PdfFlow(header, footer, firstPageBands = first, evenPageBands = even)
             val numbering = pageNumbering(section) { chapterStyles }
-            val parity = when (section.one("type")?.value("val")) {
+            val parity = when (sectionStart(section)) {
                 "oddPage" -> PdfPageParity.ODD
                 "evenPage" -> PdfPageParity.EVEN
                 else -> null
@@ -6819,7 +6839,7 @@ internal class NativeDocxReader(
 
         fun withoutClosingMarkBeforeNextPage(blocks: List<PdfBlock>, sectionIndex: Int): List<PdfBlock> {
             val next = ranges.getOrNull(sectionIndex + 1)?.first ?: return blocks
-            if (next.one("type")?.value("val") !in setOf(null, "nextPage")) return blocks
+            if (sectionStart(next) !in setOf(null, "nextPage")) return blocks
             return withoutInvisibleSectionMark(blocks, ranges[sectionIndex].second.last())
         }
 

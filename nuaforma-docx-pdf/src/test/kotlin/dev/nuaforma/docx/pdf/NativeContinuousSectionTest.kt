@@ -39,6 +39,52 @@ class NativeContinuousSectionTest {
         assertEquals(0, output.size())
     }
 
+    @Test
+    fun `continuous rotation starts a new physical page on the same paper`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val markers = Regex("PORTRAIT|LANDSCAPE|RETURN")
+        for ((width, height) in listOf(11906 to 16838, 12240 to 15840)) {
+            for (profile in listOf("standard", "pdfa-3b")) {
+                fun generated(transition: String) = Loader.loadPDF(
+                    support.generate(rotatingSource(width, height, transition), profile),
+                ).use { pdf ->
+                    assertEquals(3, pdf.numberOfPages)
+                    val pageSizes = pdf.pages.map { page -> page.mediaBox.width to page.mediaBox.height }
+                    val positions = (0 until pdf.numberOfPages).map { index ->
+                        val stripper = org.apache.pdfbox.text.PDFTextStripper().apply { startPage = index + 1; endPage = index + 1 }
+                        markers.findAll(stripper.getText(pdf)).map { it.value }.toSet()
+                    }
+                    pageSizes to positions
+                }
+
+                val expected = generated("nextPage")
+                val actual = generated("continuous")
+                assertEquals(expected, actual)
+                assertEquals(listOf(width / 20f to height / 20f, height / 20f to width / 20f,
+                    width / 20f to height / 20f), actual.first)
+                assertEquals(listOf(setOf("PORTRAIT"), setOf("LANDSCAPE"), setOf("RETURN")), actual.second)
+            }
+        }
+    }
+
+    private fun rotatingSource(width: Int, height: Int, transition: String): ByteArray {
+        val parts = PdfFixture.parts()
+        parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
+            .replace("DejaVu Sans", "Liberation Sans").toByteArray()
+        fun geometry(w: Int, h: Int, start: String, orientation: String) = """
+            <w:sectPr><w:type w:val="$start"/><w:pgSz w:w="$w" w:h="$h" w:orient="$orientation"/>
+            <w:pgMar w:top="1200" w:right="1200" w:bottom="1200" w:left="1200" w:header="400" w:footer="400"/></w:sectPr>
+        """.trimIndent()
+        parts["word/document.xml"] = """
+            <w:document xmlns:w="${PdfFixture.W}"><w:body>
+            ${paragraph("PORTRAIT", geometry(width, height, "nextPage", "portrait"))}
+            ${paragraph("LANDSCAPE", geometry(height, width, transition, "landscape"))}
+            ${paragraph("RETURN")}${geometry(width, height, transition, "portrait")}
+            </w:body></w:document>
+        """.trimIndent().toByteArray()
+        return PdfFixture.zip(parts)
+    }
+
     private fun source(continuous: Boolean, extra: Int = 0): ByteArray {
         val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val parts = PdfFixture.parts()
