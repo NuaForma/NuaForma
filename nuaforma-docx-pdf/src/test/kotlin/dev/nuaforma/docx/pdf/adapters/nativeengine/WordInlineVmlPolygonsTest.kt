@@ -128,11 +128,11 @@ class WordInlineVmlPolygonsTest {
               <v:imagedata r:id="rIdImage"/>
             </v:shape><w10:anchorlock/>
         """
-        fun mixed(sourceType: String, images: (String) -> ByteArray?) = picture(png = images) {
-            it.replace("<v:group ", """<v:group xmlns:o="urn:schemas-microsoft-com:office:office"
+        fun mixed(sourceType: String, edit: (String) -> String = { it }, images: (String) -> ByteArray?) = picture(png = images) {
+            edit(it.replace("<v:group ", """<v:group xmlns:o="urn:schemas-microsoft-com:office:office"
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
                 xmlns:w10="urn:schemas-microsoft-com:office:word" """)
-                .replace("</v:group>", "$sourceType</v:group>")
+                .replace("</v:group>", "$sourceType</v:group>"))
         }
         val result = mixed(type) { id -> png.takeIf { id == "rIdImage" } }
         val serialized = mixed(type.replace("o:spt=\"75\"", "o:spt=\"75.0\"")) { id -> png.takeIf { id == "rIdImage" } }
@@ -140,6 +140,16 @@ class WordInlineVmlPolygonsTest {
         val raster = ImageIO.read(ByteArrayInputStream(result.bytes()))
         assertEquals(Color(0x1bd487).rgb, raster.getRGB(raster.width / 2, raster.height / 2))
         assertEquals(Color(0xbe1b34).rgb, raster.getRGB(raster.width / 10, raster.height / 10))
+        val saved = mixed(type, { xml ->
+            xml.replace("coordorigin=\"0,0\"", "")
+                .replace("filled=\"true\"", "")
+                .replace("<v:fill type=\"solid\"/>", "")
+                .replace("style=\"width:42.55pt", """alt="Sample artwork" o:gfxdata="UEsDBBQAAAAIAAAAAAAAAAAAAAAAAAAAAA==" style="width:42.55pt""")
+        }) { png }
+        assertArrayEquals(result.bytes(), saved.bytes())
+        assertThrows(IllegalArgumentException::class.java) {
+            mixed(type, { it.replace("<v:imagedata ", """<v:imagedata src="https://example.invalid/logo.png" """) }) { png }
+        }
         assertThrows(IllegalArgumentException::class.java) { mixed(type) { null } }
         assertThrows(IllegalArgumentException::class.java) { mixed(type.replace("sum @10 21600 0", "val 0")) { png } }
     }

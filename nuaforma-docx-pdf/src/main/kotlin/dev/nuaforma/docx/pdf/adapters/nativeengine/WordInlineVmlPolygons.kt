@@ -99,21 +99,23 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         val group = picture.elements().single()
         val css = style(group, reject)
         val mixed = matchesMixedArtwork(picture)
+        val groupAttributes = if (mixed) savedInlineAttributes(group, setOf("style", "coordorigin", "coordsize"), root = true)
+            else attributes(group, "style", "coordorigin", "coordsize")
         if ((!matches(picture) && !mixed) || picture.attributes.isNotEmpty() || !blank(picture) ||
-            !attributes(group, "style", "coordorigin", "coordsize") || !blank(group) ||
+            !groupAttributes || !blank(group) ||
             css.keys != setOf("width", "height", "mso-position-horizontal-relative", "mso-position-vertical-relative") ||
             css["mso-position-horizontal-relative"] != "char" || css["mso-position-vertical-relative"] != "line" ||
             group.elements().size !in 1..8) reject(group, "Unsupported inline VML polygon group")
         val width = points(css["width"], group, reject)
         val height = points(css["height"], group, reject)
-        val view = viewBox(group, reject)
+        val view = viewBox(group, reject, implicitOrigin = mixed)
         val members = group.elements()
         val boundary = if (mixed) members.indexOfFirst { it.name == QName(vml, "shapetype") } else members.size
         val pictures = if (mixed) inlinePictures(members.drop(boundary), view, png, reject) else emptyList()
         var pointCount = 0
         val paths = members.take(boundary).map { shape ->
             if (shape.name != QName(vml, "shape")) reject(shape, "Unsupported inline VML group member")
-            paintedPath(shape, view, reject) {
+            paintedPath(shape, view, reject, savedInline = mixed) {
                 if (++pointCount > 512) reject(shape, "VML polygon point budget exceeded")
             }
         }
@@ -133,11 +135,11 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             val data = image.elements().singleOrNull()
             val id = data?.attribute(rel, "id")
             if (image.name != QName(vml, "shape") || !blank(image) || image.attribute("", "type") != "#_x0000_t75" ||
-                image.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("style", "type", "id") } ||
+                !savedInlineAttributes(image, setOf("style", "type")) ||
                 data?.name != QName(vml, "imagedata") || id == null || data.attributes.size != 1 ||
                 data.elements().isNotEmpty() || !blank(data))
                 reject(image, "Unsupported VML inline picture")
-            val frame = placement(image, view, reject, savedPicture = true)
+            val frame = placement(image, view, reject, savedArtwork = true)
             val source = png(id)?.takeIf(::boundedPng) ?: reject(data, "Missing or oversized internal VML inline PNG")
             val normalized = DocxImages.normalize(source, context)
             bytes += normalized.size
@@ -145,6 +147,21 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             InlinePicture(frame, normalized)
         }
     }
+
+    private fun savedInlineAttributes(node: XmlElement, visible: Set<String>, root: Boolean = false): Boolean =
+        node.attributes.all { (key, value) ->
+            when {
+                key == QName("id") -> value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
+                key == QName("alt") -> root && value.length <= 1_024 && value.none(Char::isISOControl)
+                key.namespaceURI.isEmpty() -> key.localPart in visible
+                key == QName(word14, "anchorId") -> root && value.matches(Regex("[0-9A-Fa-f]{8}"))
+                key == QName(office, "spid") -> value.matches(Regex("_x0000_s[0-9]{1,9}"))
+                // Word stores alternate editing data here; the explicit inline children supply all visible artwork.
+                key == QName(office, "gfxdata") -> value.length in 24..262_144 && value.startsWith("UEsDB") &&
+                    value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "+/=" || it.isWhitespace() }
+                else -> false
+            }
+        }
 
     private fun standardInlinePictureType(type: XmlElement): Boolean {
         val expected = mapOf(QName("id") to "_x0000_t75", QName("coordsize") to "21600,21600",
@@ -463,24 +480,27 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun paintedPath(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
-                            implicitClose: Boolean = false,
+                            implicitClose: Boolean = false, savedInline: Boolean = false,
                             countPoint: () -> Unit): PaintedPath {
         context.checkActive()
         val props = shape.elements()
-        val required = setOf("style", "coordsize", "path", "filled", "fillcolor", "stroked")
-        val shapeAttributes = shape.attributes.keys
-        if (shapeAttributes.any { it.namespaceURI.isNotEmpty() || it.localPart !in required && it.localPart != "coordorigin" } ||
-            required.any { shape.attribute("", it) == null } || !blank(shape) ||
-            shape.attribute("", "filled") !in setOf("true", "t") || shape.attribute("", "stroked") !in setOf("false", "f") ||
-            props.map { it.name } != listOf(QName(vml, "path"), QName(vml, "fill")) || props.any { !blank(it) || it.elements().isNotEmpty() } ||
-            !attributes(props[0], "arrowok") || props[0].attribute("", "arrowok") != "t" ||
-            !attributes(props[1], "type") || props[1].attribute("", "type") != "solid") {
+        val allowed = setOf("style", "coordsize", "coordorigin", "path", "filled", "fillcolor", "stroked")
+        val attributesOk = if (savedInline) savedInlineAttributes(shape, allowed)
+            else shape.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart in allowed }
+        val filled = shape.attribute("", "filled")
+        val outline = props.firstOrNull()
+        val paint = props.getOrNull(1)
+        val solidFill = paint?.let { it.name == QName(vml, "fill") && attributes(it, "type") && it.attribute("", "type") == "solid" }
+        if (!attributesOk || !blank(shape) || filled !in setOf("true", "t") && !(savedInline && filled == null) ||
+            shape.attribute("", "stroked") !in setOf("false", "f") || props.any { !blank(it) || it.elements().isNotEmpty() } ||
+            outline?.name != QName(vml, "path") || !attributes(outline, "arrowok") || outline.attribute("", "arrowok") != "t" ||
+            !(props.size == 2 && solidFill == true || savedInline && props.size == 1)) {
             reject(shape, "Unsupported inline VML polygon paint or placement")
         }
         val fill = color(shape, reject)
         // Word can save paths at a higher resolution than their enclosing group's coordinates.
         val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = 2_160_000)
-        val (left, top, width, height) = placement(shape, group, reject)
+        val (left, top, width, height) = placement(shape, group, reject, savedArtwork = savedInline)
         val storedPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") }
             ?: reject(shape, "Invalid VML polygon path")
         val rawPath = when {
@@ -540,14 +560,17 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun placement(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
-                          savedPicture: Boolean = false): ViewBox {
+                          savedArtwork: Boolean = false): ViewBox {
         val css = style(shape, reject)
-        val placement = if (savedPicture) css - setOf("visibility", "mso-wrap-style") else css
-        if (placement.keys != setOf("position", "left", "top", "width", "height") || css["position"] != "absolute" ||
-            savedPicture && (css["visibility"] !in setOf(null, "visible") || css["mso-wrap-style"] !in setOf(null, "square")))
+        val placement = if (savedArtwork) {
+            if (css["visibility"] !in setOf(null, "visible") || css["mso-wrap-style"] !in setOf(null, "square") ||
+                css["v-text-anchor"] !in setOf(null, "top")) reject(shape, "Invalid VML group child placement")
+            mapOf("left" to "0", "top" to "0") + (css - setOf("visibility", "mso-wrap-style", "v-text-anchor"))
+        } else css
+        if (placement.keys != setOf("position", "left", "top", "width", "height") || css["position"] != "absolute")
             reject(shape, "Invalid VML group child placement")
-        val left = coordinate(css["left"], shape, reject) - group.x
-        val top = coordinate(css["top"], shape, reject) - group.y
+        val left = coordinate(placement["left"], shape, reject) - group.x
+        val top = coordinate(placement["top"], shape, reject) - group.y
         val width = coordinate(css["width"], shape, reject)
         val height = coordinate(css["height"], shape, reject)
         if (minOf(left, top) < 0 || minOf(width, height) == 0 || left + width > group.width || top + height > group.height)

@@ -1633,16 +1633,17 @@ internal class NativeDocxReader(
                                 throw source.failure(message, provenance[origin] ?: activePart)
                             }
                         } else if (WordInlineVmlPolygons.matches(item) || WordInlineVmlPolygons.matchesMixedArtwork(item)) {
-                            check(tableCell && !fields && currentNoteKind == null && geometry.direction == null && link == null &&
+                            val inlineBodyGroup = topLevelBody && WordInlineVmlPolygons.matchesMixedArtwork(item)
+                            check((tableCell || inlineBodyGroup) && !fields && currentNoteKind == null && geometry.direction == null && link == null &&
                                 pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
-                                "Inline VML polygons require ordinary left-to-right table text without navigation or text decorations")
+                                "Inline VML artwork requires ordinary left-to-right text without navigation or text decorations")
                             PdfImageRun(inlineVmlPolygons.read(item, sourceInspection, { id ->
                                 partRelations[id]?.takeIf { it.startsWith("media/") && it.endsWith(".png", ignoreCase = true) }
                                     ?.let { parts["word/$it"] }
                             }) { origin, message ->
                                 source.current = origin
                                 throw source.failure(message, provenance[origin] ?: activePart)
-                            }).withLineClipping(true)
+                            }).withLineClipping(tableCell)
                         } else if (WordHeaderDrawingGroup.matchesBodyStroke(item)) {
                             check(topLevelBody && currentNoteKind == null && geometry.direction == null && link == null &&
                                 pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
@@ -6135,7 +6136,8 @@ internal class NativeDocxReader(
                             run.elements().filter { node ->
                                 val headerArtwork = fields && root.name == QName(word, "hdr") &&
                                     WordInlineVmlPolygons.matchesHeader(node)
-                                node.name.namespaceURI == word && (headerArtwork || !lineReader.isLine(node) &&
+                                val inlineBodyGroup = !fields && WordInlineVmlPolygons.matchesMixedArtwork(node)
+                                node.name.namespaceURI == word && (headerArtwork || !inlineBodyGroup && !lineReader.isLine(node) &&
                                     (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any {
                                         it.name.namespaceURI == wp && it.name.localPart == "anchor"
                                     }))
