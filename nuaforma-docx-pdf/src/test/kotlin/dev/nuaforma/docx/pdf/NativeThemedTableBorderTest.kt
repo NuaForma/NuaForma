@@ -4,8 +4,12 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
+import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -39,6 +43,52 @@ class NativeThemedTableBorderTest {
                 allowedDifferentPixelsPercent = 0.0
                 threshold = 1
             }
+        }
+    }
+
+    @Test
+    fun `explicit row rules cover a table style's internal horizontal border`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("""<w:compatSetting[^>]*w:name="compatibilityMode"[^>]*/>"""), "")
+            .replace("</w:compat>", "$mode</w:compat>").toByteArray()
+        val styles = "word/styles.xml"
+        parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", """
+            <w:style w:type="table" w:styleId="DemoRules"><w:name w:val="Demo Rules"/>
+              <w:tblPr><w:tblBorders><w:insideH w:val="single" w:sz="4" w:color="CCCCCC"/></w:tblBorders></w:tblPr>
+            </w:style></w:styles>
+        """.trimIndent()).toByteArray()
+        fun cell(top: Int, text: String) = """
+            <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:tcBorders>
+              <w:top w:val="single" w:sz="$top" w:color="222222"/>
+              <w:bottom w:val="single" w:sz="4" w:color="222222"/>
+            </w:tcBorders></w:tcPr><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val document = """
+            <w:document xmlns:w="${PdfFixture.W}"><w:body><w:tbl><w:tblPr>
+              <w:tblStyle w:val="DemoRules"/><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+              <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+              <w:tr>${cell(8, "Heading one")}${cell(8, "Heading two")}</w:tr>
+              <w:tr>${cell(4, "Left")}${cell(4, "Right")}</w:tr>
+            </w:tbl><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440"
+              w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>
+        """.trimIndent()
+        parts[part] = document.toByteArray()
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertNull(table.border)
+        for ((index, row) in table.rows.withIndex()) for (cell in row.cells) {
+            val borders = requireNotNull(cell.borders)
+            assertEquals(PdfColor(34, 34, 34), borders.top?.border?.color)
+            assertEquals(if (index == 0) 1f else .5f, borders.top?.border?.width)
+            assertEquals(.5f, borders.bottom?.border?.width)
+            assertNull(borders.left)
+            assertNull(borders.right)
         }
     }
 

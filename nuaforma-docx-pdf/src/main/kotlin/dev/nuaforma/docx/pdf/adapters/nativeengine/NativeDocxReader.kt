@@ -3656,9 +3656,36 @@ internal class NativeDocxReader(
                 check(declarations.values.toSet() == properties.one("tblBorders")?.elements()?.toSet(),
                     "Double table borders require one effective direct grid")
             }
-            val tableBorders = declarations.mapValues { (_, node) ->
+            val declaredBorders = declarations.mapValues { (_, node) ->
                 doubleTableBorder ?: WordTableBorders.read(node, themeColors) { origin, message -> source.current = origin; reject(message) }
             }
+            // Every shared horizontal edge already has a visible explicit stroke on both adjacent cells.
+            val coveredInnerRule = declaredBorders.keys == setOf("insideH") && declaredBorders["insideH"] != null &&
+                modernTableAlignment && depth == 0 && !fields && position == null && alignment == PdfTableAlignment.LEFT &&
+                headerCount == 0 && tableStyles.none { layer ->
+                    layer.descendants().any { it.name == QName(word, "tcBorders") }
+                } && rowNodes.size > 1 && rowNodes.all { row ->
+                    context.checkActive()
+                    val cells = row.elements().filter { it.name == QName(word, "tc") }
+                    val rowProperties = row.one("trPr")
+                    if (cells.size != widths.size || row.one("tblPrEx") != null ||
+                        rowProperties?.one("gridBefore") != null || rowProperties?.one("gridAfter") != null) false
+                    else {
+                        val rowBorders = cells.map { cell ->
+                            val cellProperties = cell.one("tcPr")
+                            if (cellProperties?.one("gridSpan") != null || cellProperties?.one("vMerge") != null ||
+                                cell.elements().any { it.name == QName(word, "tbl") }) null
+                            else cellProperties?.one("tcBorders")
+                        }
+                        val first = rowBorders.firstOrNull()?.elements().orEmpty()
+                        first.map { it.name }.toSet() == setOf(QName(word, "top"), QName(word, "bottom")) &&
+                            first.size == 2 && first.all { it.value("val") == "single" } &&
+                            rowBorders.all { border ->
+                                border?.elements()?.map { it.name to it.attributes } == first.map { it.name to it.attributes }
+                            }
+                    }
+                }
+            val tableBorders = if (coveredInnerRule) emptyMap() else declaredBorders
             val borderValues = borderNames.map(tableBorders::get).distinct()
             val completeBodyCellOutlines = modernTableAlignment && depth == 0 && !fields && !regions.active &&
                 position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "dxa" &&
