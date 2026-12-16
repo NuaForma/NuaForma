@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
+import dev.nuaforma.pdf.PdfLink
 import dev.nuaforma.pdf.PdfNoteCall
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
@@ -489,6 +490,28 @@ class NativeEastAsianTextProfileTest {
         assertEquals(1.8f, note.eastAsianNumberSpacing?.afterNumber)
     }
 
+    @Test
+    fun `a Chinese footnote keeps an inline web address clickable`() {
+        val uri = "https://example.invalid/note/"
+        val note = read("Times New Roman", "left", "Footnote reference", defaultEastAsian = "STKaiti",
+            defaultEastAsianLanguage = "zh-CN", footnoteWebAddress = uri,
+            settings = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/>
+                <w:noLineBreaksBefore w:lang="zh-CN" w:val="。：）.:"/>""".trimIndent(),
+            noteParagraph = """<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr>
+                <w:r><w:footnoteRef/></w:r><w:r><w:rPr><w:rFonts w:ascii="Times New Roman"
+                w:hAnsi="Times New Roman" w:eastAsia="SimSun"/><w:sz w:val="18"/></w:rPr><w:t>甲乙（</w:t></w:r>
+                <w:hyperlink r:id="noteLink"><w:r><w:rPr><w:sz w:val="18"/><w:u w:val="single"/></w:rPr>
+                <w:t>$uri</w:t></w:r></w:hyperlink>
+                <w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+                <w:sz w:val="18"/></w:rPr><w:t>）。</w:t></w:r></w:p>""".trimIndent())
+
+        val anchor = note.runs.filterIsInstance<PdfTextRun>().single { it.navigation?.link != null }
+        assertTrue(note.eastAsianCharacterWrapping)
+        assertEquals(uri, anchor.text)
+        assertEquals(PdfLink.External(uri), anchor.navigation?.link)
+        assertTrue(anchor.style.underline)
+    }
+
     private fun chineseList(sample: String, withFootnote: Boolean): PdfParagraph =
         read("Times New Roman", "both", sample,
             defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
@@ -658,7 +681,7 @@ class NativeEastAsianTextProfileTest {
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
-        noteParagraph: String? = null): PdfParagraph {
+        noteParagraph: String? = null, footnoteWebAddress: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -718,7 +741,14 @@ class NativeEastAsianTextProfileTest {
             parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
                 """<Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>""").toByteArray()
             val note = noteParagraph ?: """<w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note</w:t></w:r></w:p>"""
-            parts["word/footnotes.xml"] = """<w:footnotes xmlns:w="${PdfFixture.W}"><w:footnote w:id="1">$note</w:footnote></w:footnotes>""".toByteArray()
+            val officeRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            parts["word/footnotes.xml"] = """<w:footnotes xmlns:w="${PdfFixture.W}" xmlns:r="$officeRelations">
+                <w:footnote w:id="1">$note</w:footnote></w:footnotes>""".trimIndent().toByteArray()
+            if (footnoteWebAddress != null) {
+                parts["word/_rels/footnotes.xml.rels"] = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                    <Relationship Id="noteLink" Type="$officeRelations/hyperlink" Target="$footnoteWebAddress" TargetMode="External"/>
+                    </Relationships>""".trimIndent().toByteArray()
+            }
         }
         val documentModel = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
             .read(PdfFixture.zip(parts))

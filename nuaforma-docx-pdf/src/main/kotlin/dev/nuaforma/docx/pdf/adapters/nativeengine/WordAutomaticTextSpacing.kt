@@ -82,6 +82,8 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
         }
     }
 
+    fun isFootnoteWebAddress(text: String): Boolean = footnoteWebAddress.matches(text)
+
     private fun simplifiedChineseCharacter(char: Char): Boolean =
         Character.UnicodeScript.of(char.code) == Character.UnicodeScript.HAN || char in "、。，：；（）"
 

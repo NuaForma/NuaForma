@@ -2234,6 +2234,12 @@ internal class NativeDocxReader(
                 centeredChineseCell || parenthesizedLatinBody || justifiedChineseBody) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
+            fun preservesChineseNoteLink(run: PdfTextRun): Boolean {
+                val navigation = run.navigation ?: return false
+                val link = navigation.link as? PdfLink.External ?: return false
+                return chineseNoteText && navigation.destinations.isEmpty() && run.text == link.uri &&
+                    automaticTextSpacing.isFootnoteWebAddress(run.text)
+            }
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame || chineseNoteText) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
@@ -2241,7 +2247,7 @@ internal class NativeDocxReader(
                     run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
                         chineseNoteText && (run is PdfNoteLabel || run is PdfTab) ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
-                        preservesEastAsianDestinations(run.navigation) &&
+                        (preservesEastAsianDestinations(run.navigation) || preservesChineseNoteLink(run)) &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
                     run.text.codePoints().anyMatch { Character.UnicodeScript.of(it) in horizontalEastAsianScripts }
