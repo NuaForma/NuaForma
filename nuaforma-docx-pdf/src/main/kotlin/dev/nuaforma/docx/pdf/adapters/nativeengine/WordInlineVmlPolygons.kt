@@ -259,25 +259,41 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         val vertical = css["mso-position-vertical-relative"]
         val members = group.elements().filter { it.name != QName(word10, "wrap") }
         val flatRectangles = members.all { it.name == QName(vml, "rect") }
+        val horizontal = css["mso-position-horizontal-relative"]
+        val legacyMarginGroup = !flatRectangles && horizontal in setOf(null, "margin") &&
+            vertical in setOf(null, "text") && css["mso-width-relative"] == "margin" && css["mso-height-relative"] == "margin"
+        val editingMetadata = flatRectangles || legacyMarginGroup
+        val allowedPositions = if (legacyMarginGroup) positions + setOf("mso-width-relative", "mso-height-relative") else positions
         if (!matchesBodyRectangles(picture) || picture.attributes.isNotEmpty() || !blank(picture) || !blank(group) ||
-            !bodyRectangleAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), flatRectangles, root = true) ||
-            css.keys.any { it !in positions } || css["position"] != "absolute" || css["mso-position-horizontal-relative"] != "page" ||
-            vertical !in setOf(null, "text", "page")) reject(group, "Unsupported geometry for a VML body rectangle group")
-        val wrapping = group.elements().singleOrNull { it.name == QName(word10, "wrap") }
-            ?: reject(group, "A VML body rectangle group requires an explicit page anchor")
-        if (!blank(wrapping) || wrapping.elements().isNotEmpty() || wrapping.attribute("", "anchorx") != "page" ||
-            wrapping.attribute("", "type") !in setOf(null, "none") ||
-            wrapping.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("anchorx", "type") })
-            reject(wrapping, "A VML background group must not wrap text")
+            !bodyRectangleAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), editingMetadata, root = true) ||
+            css.keys.any { it !in allowedPositions } || css["position"] != "absolute" ||
+            !legacyMarginGroup && horizontal != "page" || vertical !in setOf(null, "text", "page"))
+            reject(group, "Unsupported geometry for a VML body rectangle group")
+        val wrapping = group.elements().filter { it.name == QName(word10, "wrap") }
+        if (wrapping.size > 1 || wrapping.isEmpty() && !legacyMarginGroup)
+            reject(group, "A VML body rectangle group requires an unambiguous anchor")
+        wrapping.singleOrNull()?.let { wrap ->
+            val relative = if (legacyMarginGroup) "margin" else "page"
+            if (!blank(wrap) || wrap.elements().isNotEmpty() || wrap.attribute("", "anchorx") != relative ||
+                wrap.attribute("", "type") !in setOf(null, "none") ||
+                wrap.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("anchorx", "type") })
+                reject(wrap, "A VML background group must not wrap text")
+        }
         val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 }
             ?: reject(group, "A VML body rectangle group requires background stacking")
 
-        fun position(name: String): Float = css[name]?.takeIf { it == "0" || it.endsWith("pt") }?.removeSuffix("pt")
-            ?.toFloatOrNull()?.takeIf { it in 0f..page.width }
-            ?: reject(group, "Invalid VML rectangle group position")
-        val bounds = Bounds(position("margin-left"), position("margin-top"), position("width"), position("height"))
+        fun position(name: String, minimum: Float = 0f): Float =
+            css[name]?.takeIf { it == "0" || it.endsWith("pt") }?.removeSuffix("pt")
+                ?.toFloatOrNull()?.takeIf { it in minimum..page.width }
+                ?: reject(group, "Invalid VML rectangle group position")
+        val leftOrigin = if (legacyMarginGroup) page.margins.left else 0f
+        val minimumTop = if (legacyMarginGroup) -page.margins.top else 0f
+        val bounds = Bounds(leftOrigin + position("margin-left", -leftOrigin), position("margin-top", minimumTop),
+            position("width"), position("height"))
         if (bounds.width < 2f || bounds.height !in 2f..120f || bounds.left + bounds.width > page.width ||
             bounds.top + bounds.height > page.height) reject(group, "VML body rectangle group exceeds its supported bounds")
+        val coordinateLimit = if (legacyMarginGroup) 131_072 else 21_600
+        val minimumCoordinate = if (legacyMarginGroup) -coordinateLimit else 0
         val anchor = if (vertical == "page") PdfBoxAnchor.PAGE else PdfBoxAnchor.PARAGRAPH
         val placeholder = PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(fontId, 1f))),
             0f, 0f, PdfParagraphFormat(exactLineHeight = 1.5f))
@@ -285,7 +301,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
 
         fun add(bounds: Bounds, fill: PdfColor, path: PdfFillPath) {
             if (result.size >= 16 || bounds.left < 0f || bounds.left + bounds.width > page.width ||
-                bounds.top < 0f || bounds.top + bounds.height > page.height)
+                bounds.top < minimumTop || bounds.top + bounds.height > page.height)
                 reject(group, "A VML rectangle leaves its supported drawing area")
             result += PdfTextBox(bounds.left, bounds.top, bounds.width, bounds.height, listOf(placeholder), anchor,
                 padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withBackgroundPath(path).withAnchorParagraph(owner)
@@ -299,12 +315,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             val shapeProperties = if (isGroup) emptySet() else setOf("visibility", "mso-wrap-style", "v-text-anchor")
             if (!blank(node) || inner.keys.any { it !in setOf("position", "left", "top", "width", "height") && it !in shapeProperties } ||
                 inner["position"] != "absolute" || inner["visibility"] !in setOf(null, "visible") ||
-                inner["mso-wrap-style"] !in setOf(null, "square") || inner["v-text-anchor"] !in setOf(null, "top"))
+                inner["mso-wrap-style"] !in setOf(null, "square") ||
+                inner["v-text-anchor"] !in setOf(null, "top") && !(legacyMarginGroup && inner["v-text-anchor"] == "middle"))
                 reject(node, "Unsupported positioning within a VML body rectangle group")
-            val x = coordinate(inner["left"] ?: "0", node, reject) - view.x
-            val y = coordinate(inner["top"] ?: "0", node, reject) - view.y
-            val width = coordinate(inner["width"], node, reject)
-            val height = coordinate(inner["height"], node, reject)
+            val x = coordinate(inner["left"] ?: "0", node, reject, coordinateLimit, minimumCoordinate) - view.x
+            val y = coordinate(inner["top"] ?: "0", node, reject, coordinateLimit, minimumCoordinate) - view.y
+            val width = coordinate(inner["width"], node, reject, coordinateLimit)
+            val height = coordinate(inner["height"], node, reject, coordinateLimit)
             if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > view.width || y + height > view.height)
                 reject(node, "VML body artwork leaves its coordinate group")
             val scaleX = parent.width / view.width
@@ -313,9 +330,10 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             if (placed.width < 2f || placed.height < 2f) reject(node, "VML body artwork is smaller than the supported frame")
             if (isGroup) {
                 if (depth >= 2 || node.elements().size !in 1..8 ||
-                    node.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("id", "style", "coordorigin", "coordsize") })
+                    !bodyRectangleAttributes(node, setOf("id", "style", "coordorigin", "coordsize"), legacyMarginGroup))
                     reject(node, "Unsupported nested VML body rectangle group")
-                val innerView = viewBox(node, reject, implicitOrigin = true)
+                val innerView = viewBox(node, reject, implicitOrigin = true, coordinateLimit = coordinateLimit,
+                    signedOrigin = legacyMarginGroup)
                 for (member in node.elements()) visit(member, innerView, placed, depth + 1)
                 return
             }
@@ -324,7 +342,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             if (node.name != QName(vml, "rect") || node.elements().size > 1 ||
                 paint != null && (paint.name != QName(vml, "path") || !blank(paint) || paint.elements().isNotEmpty() ||
                     paint.attributes.isEmpty() || paint.attributes.any { (key, value) -> pathOptions[key] != value }) ||
-                !bodyRectangleAttributes(node, setOf("id", "style", "fillcolor", "filled", "stroked", "strokecolor", "strokeweight"), flatRectangles)
+                !bodyRectangleAttributes(node, setOf("id", "style", "fillcolor", "filled", "stroked", "strokecolor", "strokeweight"), editingMetadata)
             ) reject(node, "Unsupported paint in a VML body rectangle group")
             fun paintEnabled(name: String): Boolean = when (node.attribute("", name)) {
                 null, "t", "true", "1" -> true
@@ -332,7 +350,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 else -> reject(node, "Invalid VML rectangle paint switch")
             }
             if (paintEnabled("filled")) {
-                val fill = color(node, reject)
+                val fill = if (legacyMarginGroup) rectangleFill(node, reject) else color(node, reject)
                 add(placed, PdfColor(fill.red, fill.green, fill.blue), rectangleOutline(placed.width, placed.height))
             }
             if (paintEnabled("stroked")) {
@@ -346,17 +364,17 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             }
         }
         if (members.size !in 2..8) reject(group, "Unsupported VML body rectangle group size")
-        val outerView = viewBox(group, reject)
+        val outerView = viewBox(group, reject, coordinateLimit = coordinateLimit, signedOrigin = legacyMarginGroup)
         for (member in members) visit(member, outerView, bounds, 1)
         if (result.isEmpty()) reject(group, "A VML body rectangle group has no visible paint")
         return result
     }
 
-    private fun bodyRectangleAttributes(node: XmlElement, visible: Set<String>, flatRectangles: Boolean, root: Boolean = false): Boolean =
+    private fun bodyRectangleAttributes(node: XmlElement, visible: Set<String>, editingMetadata: Boolean, root: Boolean = false): Boolean =
         node.attributes.all { (key, value) ->
             when {
                 key.namespaceURI.isEmpty() -> key.localPart in visible
-                !flatRectangles -> false
+                !editingMetadata -> false
                 else -> when (key) {
                     QName(word14, "anchorId") -> root && value.length == 8 && value.all { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }
                     QName(office, "allowincell") -> root && value in setOf("f", "false", "0")
@@ -368,6 +386,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 }
             }
         }
+
+    private fun rectangleFill(node: XmlElement, reject: (XmlElement, String) -> Nothing): Color {
+        val label = node.attribute("", "fillcolor").orEmpty()
+        val literal = Regex("(white|#[0-9A-Fa-f]{6})(?: \\[[0-9]{1,6}\\])?").matchEntire(label)?.groupValues?.get(1)
+            ?: reject(node, "Unsupported VML rectangle fill color")
+        return if (literal == "white") Color.WHITE else Color(literal.drop(1).toInt(16))
+    }
 
     private fun rectangleOutline(width: Float, height: Float, stroke: Float? = null): PdfFillPath {
         val start = PdfPathPoint(0f, 0f)
@@ -686,11 +711,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing, implicitOrigin: Boolean = false,
-                        coordinateLimit: Int = 21_600): ViewBox {
+                        coordinateLimit: Int = 21_600, signedOrigin: Boolean = false): ViewBox {
         fun pair(name: String): List<Int> {
             val parts = node.attribute("", name)?.split(',', limit = 3)
+            val origin = signedOrigin && name == "coordorigin"
+            if (origin && parts?.size == 1) return listOf(coordinate(parts.single(), node, reject, coordinateLimit, -coordinateLimit), 0)
             if (parts?.size != 2) reject(node, "Invalid VML polygon coordinate view box")
-            return parts.map { coordinate(it, node, reject, coordinateLimit) }
+            return parts.map { coordinate(it, node, reject, coordinateLimit, if (origin) -coordinateLimit else 0) }
         }
         val (x, y) = if (implicitOrigin && node.attribute("", "coordorigin") == null) listOf(0, 0) else pair("coordorigin")
         val (width, height) = pair("coordsize")
@@ -712,8 +739,9 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         value?.takeIf { it.endsWith("pt") }?.dropLast(2)?.toFloatOrNull()?.takeIf { it in .1f..144f }
             ?: reject(node, "Unsupported inline VML polygon dimensions")
 
-    private fun coordinate(value: String?, node: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = 21_600): Int =
-        value?.toIntOrNull()?.takeIf { it in 0..limit } ?: reject(node, "Invalid VML polygon coordinate")
+    private fun coordinate(value: String?, node: XmlElement, reject: (XmlElement, String) -> Nothing,
+                           limit: Int = 21_600, minimum: Int = 0): Int =
+        value?.toIntOrNull()?.takeIf { it in minimum..limit } ?: reject(node, "Invalid VML polygon coordinate")
 
     private fun blank(node: XmlElement): Boolean = node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
 

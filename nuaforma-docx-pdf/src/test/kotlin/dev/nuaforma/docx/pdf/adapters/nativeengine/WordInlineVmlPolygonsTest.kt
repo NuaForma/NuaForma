@@ -276,6 +276,49 @@ class WordInlineVmlPolygonsTest {
     }
 
     @Test
+    fun `nested margin-relative rectangles preserve signed coordinates and literal colors`() {
+        val xml = """
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+              xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+              <v:group coordorigin="-1330" coordsize="70824,16428" o:spid="_x0000_s1026"
+                style="position:absolute;margin-left:-37.9pt;margin-top:-12.55pt;width:557.65pt;height:36.65pt;
+                  z-index:-251642880;mso-width-relative:margin;mso-height-relative:margin">
+                <v:rect style="position:absolute;left:-1330;width:70824;height:4655;v-text-anchor:middle"
+                  fillcolor="white [3212]" stroked="f"/>
+                <v:group coordsize="67570,14433" o:spid="_x0000_s1027" o:gfxdata="UEsDBAAAAAAAAAAAAAAAAAAA"
+                  style="position:absolute;top:1995;width:67570;height:14433">
+                  <v:rect style="position:absolute;width:1993;height:14433" fillcolor="#5caab2 [3209]" stroked="f"/>
+                </v:group>
+              </v:group>
+            </w:pict>
+        """.trimIndent()
+        fun read(source: String) = WordInlineVmlPolygons(context).readBodyRectangles(
+            ConversionXml(context).read(source.toByteArray()), PdfPage(612f, 792f, PdfMargins(72f, 72f, 72f, 72f)),
+            "owner", "regular"
+        ) { _, reason -> throw IllegalArgumentException(reason) }
+        val (white, teal) = read(xml)
+        assertEquals(34.1f, white.left, .001f)
+        assertEquals(-12.55f, white.top, .001f)
+        assertEquals(PdfColor(255, 255, 255), white.fill)
+        assertEquals(44.572f, teal.left, .01f)
+        assertEquals(-8.1f, teal.top, .01f)
+        assertEquals(15.692f, teal.width, .01f)
+        assertEquals(PdfColor(92, 170, 178), teal.fill)
+        assertEquals(PdfBoxAnchor.PARAGRAPH, teal.anchor)
+        assertEquals(PdfDrawingLayer.BACKGROUND, teal.drawingOrder?.layer)
+        assertEquals(1L, teal.drawingOrder?.tieBreak)
+        assertEquals(read(xml).map { it.backgroundPath }, read(xml.replace("coordorigin=\"-1330", "coordorigin=\"-1330,0")).map { it.backgroundPath })
+        for (invalid in listOf(
+            xml.replace("UEsDB", "not-a-zip"),
+            xml.replace("mso-width-relative:margin", "mso-width-relative:page"),
+            xml.replace("width:1993", "width:99999"),
+            xml.replace("white [3212]", "window [3212]"),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
+    }
+
+    @Test
     fun `inline VML polygons reject active paint styling and malformed coordinate systems`() {
         val replacements = listOf(
             """coordorigin="0,0"""" to """coordorigin="x,0"""",
