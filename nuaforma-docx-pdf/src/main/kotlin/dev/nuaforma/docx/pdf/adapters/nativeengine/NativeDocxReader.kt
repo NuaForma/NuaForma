@@ -1947,16 +1947,24 @@ internal class NativeDocxReader(
                     .withBackground(null).withRunBorder(null) else blankStyle
                 listOf(PdfTextRun(" ", style))
             } else runs
-            val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
-                geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
-                geometry.automatic?.multiple == 1f && geometry.minimum == null && lineDrawings.isEmpty() &&
-                contents == null && listEntry == null && printedRuns.size in 2..3 &&
-                printedRuns.take(2).all { it is PdfImageRun } && printedRuns.drop(2).all {
-                    it is PdfTextRun && it.text == " " && it.navigation == null && !it.style.underline &&
-                        !it.style.strikethrough && it.style.background == null && it.style.baselineShift == 0f &&
-                        markStyle != null && markStyle.baselineShift == 0f && it.style.fontId == markStyle.fontId &&
-                        it.style.additionalLineLeading == markStyle.additionalLineLeading
-                }
+            val footerPictureCell = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
+                geometry.direction == null && geometry.line == null && geometry.automatic?.multiple == 1f &&
+                geometry.minimum == null && lineDrawings.isEmpty() && contents == null && listEntry == null
+            val trailingFooterSpace = (printedRuns.lastOrNull() as? PdfTextRun)?.takeIf {
+                it.text == " " && it.navigation == null && !it.style.underline && !it.style.strikethrough &&
+                    it.style.background == null && it.style.baselineShift == 0f
+            }
+            val footerPictureCount = when {
+                !footerPictureCell -> 0
+                geometry.alignment == PdfAlignment.LEFT && printedRuns.size == 2 && printedRuns.first() is PdfImageRun &&
+                    trailingFooterSpace?.let { it.semantics == null && it.style.runBorder == null } == true -> 1
+                geometry.alignment == PdfAlignment.RIGHT && printedRuns.size in 2..3 &&
+                    printedRuns.take(2).all { it is PdfImageRun } && (printedRuns.size == 2 ||
+                        trailingFooterSpace != null && markStyle != null && markStyle.baselineShift == 0f &&
+                        trailingFooterSpace.style.fontId == markStyle.fontId &&
+                        trailingFooterSpace.style.additionalLineLeading == markStyle.additionalLineLeading) -> 2
+                else -> 0
+            }
             val afterLeadingSpace = if (fields && !tableCell && printedRuns.lastOrNull() is PdfImageRun) printedRuns.dropWhile { inline ->
                 inline is PdfTextRun && inline.text.all { it == ' ' } && inline.navigation == null && inline.semantics == null &&
                     !inline.style.underline && !inline.style.strikethrough && inline.style.background == null &&
@@ -1970,7 +1978,7 @@ internal class NativeDocxReader(
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null &&
                         it.style.runBorder == null && it.style.baselineShift == 0f
                 } && geometry.tabStops.all { it.alignment != PdfTabAlignment.DECIMAL && it.leader == PdfTabLeader.NONE }
-            val content = if (twoFooterPictures) printedRuns.take(2) else printedRuns
+            val content = if (footerPictureCount > 0) printedRuns.take(footerPictureCount) else printedRuns
             check(!fields || content.none { it is PdfHorizontalRuleRun } ||
                 content.size == 2 && content.first() is PdfHorizontalRuleRun && content.last() is PdfPageNumber &&
                 geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT) && geometry.direction == null &&
@@ -1979,7 +1987,7 @@ internal class NativeDocxReader(
                 geometry.borders == null && geometry.background == null && lineDrawings.isEmpty() && listEntry == null && contents == null,
                 "An inline footer rule requires a plain paragraph with a page number")
             // A trailing unpainted space has no horizontal advance here, but its font can set a taller line.
-            val pictureLineStyle = if (twoFooterPictures) listOfNotNull(markStyle, (printedRuns.getOrNull(2) as? PdfTextRun)?.style)
+            val pictureLineStyle = if (footerPictureCount > 0) listOfNotNull(markStyle, trailingFooterSpace?.style)
                 .maxByOrNull { it.size } ?: textStyle(base) else null
             val pictureWithTerminalBreak = allowPictureWithTerminalBreak && content.size == 2 &&
                 content.first() is PdfImageRun && content.last() is PdfLineBreak
@@ -2017,7 +2025,7 @@ internal class NativeDocxReader(
                     it is PdfTab && it.navigation == null && !it.style.underline && !it.style.strikethrough && it.style.background == null
                 }
             check(content.none { it is PdfImageRun } || content.size == 1 || pictureWithTerminalBreak ||
-                ordinaryInlinePictureWithText || clippedBodyPictureWithText || fitsTabbedPicture || twoFooterPictures || pageBandTabbedPicture,
+                ordinaryInlinePictureWithText || clippedBodyPictureWithText || fitsTabbedPicture || footerPictureCount > 0 || pageBandTabbedPicture,
                 "Mixed image/text paragraphs are outside the proof profile")
             val label = listEntry?.let { entry ->
                 check(content.all { it is PdfTextRun || it is PdfReferenceField || it is PdfSequenceField || it is PdfLineBreak ||
