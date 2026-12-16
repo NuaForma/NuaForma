@@ -196,6 +196,39 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `two pictures sharing an empty anchor wrap independently from the top margin`() {
+        fun sourceWith(secondEffect: Int) = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            fun picture(id: Int, x: Int, y: Int, bottomEffect: Int): String = drawing
+                .replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionH relativeFrom="margin"><wp:posOffset>$x</wp:posOffset></wp:positionH>""")
+                .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="margin"><wp:posOffset>$y</wp:posOffset></wp:positionV>""")
+                .replace(Regex("""<wp:docPr id="\d+""""), """<wp:docPr id="$id"""")
+                .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="0" b="$bottomEffect"/><wp:wrapSquare """)
+            val first = picture(31, -1_270, 304_800, 0)
+            val second = picture(32, 5_715, 2_235_200, secondEffect)
+            xml.replace("<w:r>$drawing</w:r>", "").replace("<w:body>", "<w:body><w:p><w:r>$first</w:r><w:r>$second</w:r></w:p>")
+        }
+        val model = OwnEngineDocxReader().read(sourceWith(6_350))
+        val (first, second) = model.blocks.filterIsInstance<PdfParagraph>().first().anchoredImages
+        assertEquals(PdfBoxAnchor.PAGE, first.anchor)
+        assertEquals(PdfBoxAnchor.PAGE, second.anchor)
+        assertEquals(PdfImageWrap.BOTH, first.wrap)
+        assertEquals(PdfImageWrap.BOTH, second.wrap)
+        assertEquals(model.page.margins.left - .1f, first.left, .001f)
+        assertEquals(model.page.margins.left + .45f, second.left, .001f)
+        assertEquals(model.page.margins.top + 24f, first.top, .001f)
+        assertEquals(model.page.margins.top + 176f, second.top, .001f)
+        assertEquals(first.distances.bottom + .5f, second.distances.bottom, .001f)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            val text = PDFTextStripper().getText(pdf)
+            (1..7).forEach { assertEquals(1, Regex("\\bA%03d\\b".format(java.util.Locale.ROOT, it)).findAll(text).count()) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(sourceWith(6_351)) }
+    }
+
+    @Test
     fun `a centered behind-text picture uses its outer extent when Word saved small uniform scaling`() {
         fun image(widthAdjustment: Long, heightAdjustment: Long, behindText: Boolean = true): PdfAnchoredImage {
             val drawing = rewrite("both-sides") { xml ->

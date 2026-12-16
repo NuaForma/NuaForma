@@ -2522,7 +2522,7 @@ internal class NativeDocxReader(
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
             backgroundCoverPicture: Boolean = false,
             isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
-            headerPictureOrigin: Float? = null): PdfAnchoredImage? {
+            headerPictureOrigin: Float? = null, marginPicturePair: Boolean = false): PdfAnchoredImage? {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -2567,7 +2567,7 @@ internal class NativeDocxReader(
             val footerSquare = footer && !cellRelative && renderedSize == null &&
                 anchor.elements().any { it.name.namespaceURI == wp && it.name.localPart == "wrapSquare" &&
                     it.attribute("", "wrapText") == "bothSides" }
-            val marginBodySquare = !pageBand && !cellRelative && singleBodyPicture && renderedSize == null &&
+            val marginBodySquare = !pageBand && !cellRelative && (singleBodyPicture || marginPicturePair) && renderedSize == null &&
                 sourceOrder.layer == PdfDrawingLayer.FOREGROUND && one("positionV").attribute("", "relativeFrom") == "margin" &&
                 anchor.elements().any { it.name == QName(wp, "wrapSquare") && it.attribute("", "wrapText") == "bothSides" }
             val marginContour = firstMarginPicture && renderedSize == null &&
@@ -2585,6 +2585,7 @@ internal class NativeDocxReader(
 
             fun offset(name: String, horizontal: Boolean): Pair<Float, PdfBoxAnchor> {
                 val position = one(name)
+                source.current = position
                 check(position.attributes.size == 1 && position.elements().size == 1, "Unsupported anchor position")
                 val relative = position.attribute("", "relativeFrom")
                 val value = position.elements().single()
@@ -6343,12 +6344,25 @@ internal class NativeDocxReader(
                                 unprintedBand(listOf(paragraph)) && paragraph.spaceBefore == 0f &&
                                 images.all { image -> anchorWithWrap(image, "wrapTight") != null }
                         }
+                        val marginPicturePair = !fields && frames.size == 2 && images.size == 2 &&
+                            plain.elements().all { it.name == QName(word, "pPr") } && paragraph.background == null &&
+                            paragraph.lines.isEmpty() && (borders == null || borders == PdfParagraphBorders()) &&
+                            images.all { drawing ->
+                                val anchor = anchorWithWrap(drawing, "wrapSquare")
+                                anchor != null && verticalReference(anchor) == "margin" &&
+                                    anchor.elements().singleOrNull { it.name == QName(wp, "positionH") }?.let { position ->
+                                        position.attribute("", "relativeFrom") == "margin" &&
+                                            position.elements().singleOrNull()?.name == QName(wp, "posOffset")
+                                    } == true && anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
+                                        ?.elements()?.singleOrNull()?.name == QName(wp, "posOffset")
+                            }
                         val anchoredImages = images.mapNotNull {
                             val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame) && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && (borders == null || borders == PdfParagraphBorders())
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
                                 isolatedFooterPicture = isolatedFooterPicture, headerPictureOrigin = localHeaderOrigin,
+                                marginPicturePair = marginPicturePair,
                                 firstMarginPicture = firstMarginPicture &&
                                     (boxes.isEmpty() || boxes.size <= 3 && placedBoxes.all { frame ->
                                         frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||
