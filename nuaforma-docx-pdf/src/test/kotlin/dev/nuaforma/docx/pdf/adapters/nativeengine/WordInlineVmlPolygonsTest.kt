@@ -82,6 +82,27 @@ class WordInlineVmlPolygonsTest {
     }
 
     @Test
+    fun `a local high-resolution VML view box preserves the physical picture bounds and defaults to zero origin`() {
+        val absolute = picture()
+        val highResolution = "m,r1000000,,0,1000000,-1000000,0xm300000,300000r,400000,400000,0,0,-400000xe"
+        val explicit = picture(path = highResolution) {
+            it.replace("<v:shape coordorigin=\"0,0\" coordsize=\"100,100\"", "<v:shape coordorigin=\"0,0\" coordsize=\"1000000,1000000\"")
+        }
+        val implicit = picture(path = highResolution) {
+            it.replace("<v:shape coordorigin=\"0,0\" coordsize=\"100,100\"", "<v:shape coordsize=\"1000000,1000000\"")
+        }
+        assertEquals(absolute.width, implicit.width)
+        assertEquals(absolute.height, implicit.height)
+        assertArrayEquals(absolute.bytes(), explicit.bytes())
+        assertArrayEquals(absolute.bytes(), implicit.bytes())
+        assertThrows(IllegalArgumentException::class.java) {
+            picture(path = highResolution) {
+                it.replace("<v:shape coordorigin=\"0,0\" coordsize=\"100,100\"", "<v:shape coordsize=\"2160001,1000000\"")
+            }
+        }
+    }
+
+    @Test
     fun `unqualified paint path commands and shapes outside the view box are rejected`() {
         assertThrows(IllegalArgumentException::class.java) { picture(solid = "gradient") }
         assertThrows(IllegalArgumentException::class.java) { picture(left = 95) }

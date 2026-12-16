@@ -391,7 +391,10 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                             countPoint: () -> Unit): PaintedPath {
         context.checkActive()
         val props = shape.elements()
-        if (!attributes(shape, "style", "coordorigin", "coordsize", "path", "filled", "fillcolor", "stroked") || !blank(shape) ||
+        val required = setOf("style", "coordsize", "path", "filled", "fillcolor", "stroked")
+        val shapeAttributes = shape.attributes.keys
+        if (shapeAttributes.any { it.namespaceURI.isNotEmpty() || it.localPart !in required && it.localPart != "coordorigin" } ||
+            required.any { shape.attribute("", it) == null } || !blank(shape) ||
             shape.attribute("", "filled") !in setOf("true", "t") || shape.attribute("", "stroked") !in setOf("false", "f") ||
             props.map { it.name } != listOf(QName(vml, "path"), QName(vml, "fill")) || props.any { !blank(it) || it.elements().isNotEmpty() } ||
             !attributes(props[0], "arrowok") || props[0].attribute("", "arrowok") != "t" ||
@@ -399,7 +402,8 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             reject(shape, "Unsupported inline VML polygon paint or placement")
         }
         val fill = color(shape, reject)
-        val view = viewBox(shape, reject)
+        // Word can save paths at a higher resolution than their enclosing group's coordinates.
+        val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = 2_160_000)
         val (left, top, width, height) = placement(shape, group, reject)
         val storedPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") }
             ?: reject(shape, "Invalid VML polygon path")
@@ -435,16 +439,17 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             val coordinates = token.value.drop(1).split(',')
             if (coordinates.size % 2 != 0 || command == 'm' && coordinates.size != 2)
                 reject(shape, "Invalid VML polygon coordinates")
-            fun number(value: String): Int {
-                if (value.isEmpty()) return 0
-                val range = if (command == 'r') -21_600..21_600 else 0..21_600
-                return value.toIntOrNull()?.takeIf { it in range }
+            fun number(value: String, origin: Int, span: Int): Int {
+                val range = if (command == 'r') -span..span else origin..origin + span
+                val coordinate = if (value.isEmpty()) 0 else value.toIntOrNull()
                     ?: reject(shape, "Invalid VML polygon coordinate")
+                if (coordinate !in range) reject(shape, "VML polygon leaves its shape bounds")
+                return coordinate
             }
             for (i in coordinates.indices step 2) {
                 context.checkActive()
-                x = number(coordinates[i]) + if (command == 'r') x else -view.x
-                y = number(coordinates[i + 1]) + if (command == 'r') y else -view.y
+                x = number(coordinates[i], view.x, view.width) + if (command == 'r') x else -view.x
+                y = number(coordinates[i + 1], view.y, view.height) + if (command == 'r') y else -view.y
                 if (x !in 0..view.width || y !in 0..view.height)
                     reject(shape, "VML polygon leaves its shape bounds")
                 if (++points > 256) reject(shape, "VML polygon contour point budget exceeded")
@@ -484,11 +489,12 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             header.int in 1..512 && header.int in 1..512
     }
 
-    private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing, implicitOrigin: Boolean = false): ViewBox {
+    private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing, implicitOrigin: Boolean = false,
+                        coordinateLimit: Int = 21_600): ViewBox {
         fun pair(name: String): List<Int> {
             val parts = node.attribute("", name)?.split(',', limit = 3)
             if (parts?.size != 2) reject(node, "Invalid VML polygon coordinate view box")
-            return parts.map { coordinate(it, node, reject) }
+            return parts.map { coordinate(it, node, reject, coordinateLimit) }
         }
         val (x, y) = if (implicitOrigin && node.attribute("", "coordorigin") == null) listOf(0, 0) else pair("coordorigin")
         val (width, height) = pair("coordsize")
@@ -510,8 +516,8 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         value?.takeIf { it.endsWith("pt") }?.dropLast(2)?.toFloatOrNull()?.takeIf { it in .1f..144f }
             ?: reject(node, "Unsupported inline VML polygon dimensions")
 
-    private fun coordinate(value: String?, node: XmlElement, reject: (XmlElement, String) -> Nothing): Int =
-        value?.toIntOrNull()?.takeIf { it in 0..21_600 } ?: reject(node, "Invalid VML polygon coordinate")
+    private fun coordinate(value: String?, node: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = 21_600): Int =
+        value?.toIntOrNull()?.takeIf { it in 0..limit } ?: reject(node, "Invalid VML polygon coordinate")
 
     private fun blank(node: XmlElement): Boolean = node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
 
