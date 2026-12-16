@@ -2742,7 +2742,10 @@ internal class NativeDocxReader(
                     padding.bottom == 0f && padding.right in 0f..0.5f
                 val squarePictureRight = singleBodyPicture && !cellRelative && wrap.name.localPart == "wrapSquare" &&
                     policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
-                    padding.bottom == 0f && padding.right in 0f..1f
+                    padding.right in 0f..1f
+                val paragraphPictureBottom = squarePictureRight && padding.right > 0f && vertical.second == PdfBoxAnchor.PARAGRAPH &&
+                    one("positionH").attribute("", "relativeFrom") == "margin" && padding.bottom in 0f..0.5f
+                val squarePictureEffects = squarePictureRight && (padding.bottom == 0f || paragraphPictureBottom)
                 val marginPictureEffects = marginBodySquare && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.5f
                 val marginContourEffect = marginContour && padding.left == 0f && padding.top == 0f &&
@@ -2753,13 +2756,13 @@ internal class NativeDocxReader(
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
                 if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
-                    !passiveTopBottomRight && !squarePictureRight && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&
+                    !passiveTopBottomRight && !squarePictureEffects && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&
                     padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
                     reject("Unsupported anchored image effectExtent/@$side")
                 }
-                Triple(if (squarePictureRight || marginPictureEffects) padding.right else 0f,
-                    if (tinyBottom || footerBottom || marginPictureEffects) padding.bottom else 0f,
+                Triple(if (squarePictureEffects || marginPictureEffects) padding.right else 0f,
+                    if (tinyBottom || footerBottom || marginPictureEffects || paragraphPictureBottom) padding.bottom else 0f,
                     if (bottomContourEffect) padding.right else if (centeredTopBottomBody && passiveTopBottomRight) padding.right / 2f else 0f)
             } ?: Triple(0f, 0f, 0f)
             val horizontal = savedLeft - alignmentShift

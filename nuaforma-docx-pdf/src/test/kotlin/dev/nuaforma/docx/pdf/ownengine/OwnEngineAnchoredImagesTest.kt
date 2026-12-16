@@ -335,10 +335,12 @@ class OwnEngineAnchoredImagesTest {
 
     @Test
     fun `margin relative square pictures keep their saved lower wrapping clearance without resizing`() {
-        fun picture(effect: Int, right: Int = 2_540): PdfAnchoredImage {
+        fun picture(effect: Int, right: Int = 2_540, verticalReference: String = "margin"): PdfAnchoredImage {
             val drawing = rewrite("both-sides") { xml ->
-                xml.replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
-                    """<wp:positionV relativeFrom="margin"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
+                xml.replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+                    .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                        """<wp:positionV relativeFrom="$verticalReference"><wp:posOffset>304800</wp:posOffset></wp:positionV>""")
                     .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="$right" b="$effect"/><wp:wrapSquare """)
             }
             return OwnEngineDocxReader().read(drawing).blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
@@ -353,6 +355,16 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(.4f, combined.distances.bottom - baseline.distances.bottom, .001f)
         assertThrows(IllegalArgumentException::class.java) { picture(6_351) }
         assertThrows(IllegalArgumentException::class.java) { picture(3_810, right = 6_351) }
+
+        val paragraphBaseline = picture(0, right = 0, verticalReference = "paragraph")
+        val paragraphPicture = picture(1_270, right = 4_445, verticalReference = "paragraph")
+        assertEquals(PdfBoxAnchor.PARAGRAPH, paragraphPicture.anchor)
+        assertEquals(paragraphBaseline.image.width, paragraphPicture.image.width)
+        assertEquals(paragraphBaseline.image.height, paragraphPicture.image.height)
+        assertEquals(paragraphBaseline.top, paragraphPicture.top)
+        assertEquals(.35f, paragraphPicture.distances.right - paragraphBaseline.distances.right, .001f)
+        assertEquals(.1f, paragraphPicture.distances.bottom - paragraphBaseline.distances.bottom, .001f)
+        assertThrows(IllegalArgumentException::class.java) { picture(6_351, verticalReference = "paragraph") }
     }
 
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {
