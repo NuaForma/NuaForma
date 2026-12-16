@@ -129,7 +129,8 @@ internal object ImageFlow {
         if (restriction != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, restriction)
         if (p.borders != null && p.borders != PdfParagraphBorders() || p.lines.isNotEmpty())
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph borders and lines beside floating images are not qualified")
-        if (p.background != null) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds beside floating images are not qualified")
+        if (p.background != null && pictureOwner)
+            fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph backgrounds on inline picture hosts beside floating images are not qualified")
         val clean = p.copy(spaceBefore = 0f, spaceAfter = 0f, anchoredImages = emptyList(), borders = null, lines = emptyList())
         val width = page.width - page.margins.left - page.margins.right
         val base = FlowLayouter.paragraph(clean, width, measurer)
@@ -167,9 +168,8 @@ internal object ImageFlow {
         val frameExtent = sideFrames.withIndex().filter { it.value.anchor == PdfBoxAnchor.PARAGRAPH }.maxOfOrNull { (index, frame) ->
             frame.top + (fittedFrames[index]?.box?.height ?: frame.height) + frame.wrapPadding.bottom
         } ?: 0f
-        fun checkPage(index: Int) { if (index >= budget) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded") }
         fun geometry(index: Int): PdfPage {
-            checkPage(index)
+            FlowLayouter.checkPageBudget(index, budget)
             return pageGeometry?.invoke(index) ?: page
         }
 
@@ -412,6 +412,12 @@ internal object ImageFlow {
             val target = used[index]
             pages[target.page].addAll(line.map { element ->
                 when (element) {
+                    is PositionedRectangle -> {
+                        // Paragraph shading follows the printable region, including Word's normal 1.5 pt edge.
+                        val left = maxOf(element.x, target.area.left - ParagraphLines.shadingEdge)
+                        val right = minOf(element.x + element.width, target.area.left + target.area.width + ParagraphLines.shadingEdge)
+                        FlowLayouter.translate(element.copy(x = left, width = right - left), page.margins.left, target.top)
+                    }
                     is PositionedText, is PositionedDestination -> FlowLayouter.translate(element, page.margins.left, target.top)
                     else -> fail(PdfFailureCode.UNSUPPORTED_TEXT, "Unexpected object in wrapped text")
                 }

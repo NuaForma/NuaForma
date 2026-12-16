@@ -517,6 +517,21 @@ class PdfAnchoredImageTest {
         }.code)
     }
 
+    @Test fun `paragraph shading follows the text region beside and below a drawing`() {
+        val color = PdfColor(128, 196, 254)
+        val text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+        val image = PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH)
+        val owner = paragraph(text, listOf(image)).withBackground(color)
+        val elements = layout(listOf(owner)).single().elements
+        val shading = elements.filterIsInstance<PositionedRectangle>()
+        assertTrue(shading.size > 3)
+        assertTrue(shading.all { it.fill == color && it.x == 18.5f })
+        assertEquals(listOf(131.5f, 131.5f, 131.5f), shading.take(3).map { it.x + it.width })
+        assertTrue(shading.drop(3).all { it.x + it.width == 181.5f })
+        val unshaded = layout(listOf(owner.withBackground(null))).single().elements
+        assertEquals(unshaded.filterIsInstance<PositionedText>(), elements.filterIsInstance<PositionedText>())
+    }
+
     @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
         val owner = paragraph("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
             .copy(semantics = PdfBlockSemantics("owner"))

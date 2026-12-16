@@ -161,7 +161,7 @@ internal object FlowLayouter {
             }
             if (keepFollowingOnSamePage)
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Changing page-band offsets after continuous columns requires the remaining body to fit on that page")
-            if (pages.size >= minOf(policy.maxPages, pageBudget)) fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded")
+            checkPageBudget(pages.size, minOf(policy.maxPages, pageBudget))
             pageGeometry?.let { page = it(pages.size); bottom = page.height - page.margins.bottom }
             pages += mutableListOf<PositionedElement>()
             columnIndex = 0
@@ -1189,6 +1189,11 @@ internal object FlowLayouter {
         if (runs.size != elements.size || runs.any { it.decoration || it.background != null || it.style.underline || it.style.strikethrough }) return null
         return runs.asSequence().filter { it.text.isNotBlank() }
             .maxOfOrNull { it.baseline + measurer.ink(it.text, it.style).descent }
+    }
+
+    internal fun checkPageBudget(index: Int, maximum: Int) {
+        if (index >= maximum)
+            fail(PdfFailureCode.RESOURCE_LIMIT, "Page budget exceeded; required at least ${index + 1} pages; available=$maximum pages")
     }
 
     private fun naturalHeightAtPageEnd(measured: MeasuredParagraph): Float? {

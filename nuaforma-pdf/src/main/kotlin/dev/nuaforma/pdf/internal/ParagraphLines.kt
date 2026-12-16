@@ -4,6 +4,8 @@ import dev.nuaforma.pdf.*
 
 /** Request-local geometry. Border spacing is separate from collapsible paragraph spacing. */
 internal object ParagraphLines {
+    const val shadingEdge = 1.5f
+
     data class Frame(val borders: PdfParagraphBorders?, val previous: Boolean, val next: Boolean, val owner: PdfParagraph, val following: PdfParagraph?) {
         val before: Float get() = if (previous) 0f else borders?.top?.let { it.space + it.stroke.extent } ?: 0f
         val after: Float get() = if (next) borders?.between?.let { 2 * it.space + it.stroke.extent } ?: 0f
@@ -37,8 +39,8 @@ internal object ParagraphLines {
         first: Boolean, last: Boolean, target: MutableList<PositionedElement>) {
         val b = frame.borders
         p.background?.let { color ->
-            val left = minOf(p.format.leftIndent, p.format.leftIndent + p.format.firstLineIndent) - 1.5f - (b?.left?.space ?: 0f)
-            val right = width - p.format.rightIndent + 1.5f + (b?.right?.space ?: 0f)
+            val left = minOf(p.format.leftIndent, p.format.leftIndent + p.format.firstLineIndent) - shadingEdge - (b?.left?.space ?: 0f)
+            val right = width - p.format.rightIndent + shadingEdge + (b?.right?.space ?: 0f)
             val top = textTop - if (first) frame.before - (if (frame.previous) 0f else b?.top?.stroke?.extent ?: 0f) else 0f
             val bottom = textTop + height + if (last) frame.after - (if (frame.next) 0f else b?.bottom?.stroke?.extent ?: 0f) else 0f
             target += PositionedRectangle(left, top, right - left, bottom - top, color, null,

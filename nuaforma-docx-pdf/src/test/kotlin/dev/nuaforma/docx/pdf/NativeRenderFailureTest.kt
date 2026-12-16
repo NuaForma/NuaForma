@@ -141,6 +141,7 @@ class NativeRenderFailureTest {
             PdfFailureCode.UNSUPPORTED_TEXT to "Centered tab fields require their explicit stops in order",
             PdfFailureCode.RESOURCE_LIMIT to "Roman page-number range exceeded",
             PdfFailureCode.RESOURCE_LIMIT to "Decoded image budget exceeded; required=16000000 bytes; available=12345 bytes",
+            PdfFailureCode.RESOURCE_LIMIT to "Page budget exceeded; required at least 33 pages; available=32 pages",
             PdfFailureCode.UNSUPPORTED_TEXT to "Keep with next beside a floating image is not qualified",
             PdfFailureCode.UNSUPPORTED_TEXT to "Tabs beside a floating image are not qualified",
             PdfFailureCode.UNSUPPORTED_TEXT to "A wrapped line requires a separate body paragraph without other floating content",

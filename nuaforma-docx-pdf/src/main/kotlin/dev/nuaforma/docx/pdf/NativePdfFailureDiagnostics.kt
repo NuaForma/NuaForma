@@ -20,7 +20,7 @@ internal object NativePdfFailureDiagnostics {
         val message = error.message.orEmpty()
         val knownDetail = message.length <= 192 && when (error.code) {
             PdfFailureCode.CONTENT_OVERFLOW -> measuredOverflow.matches(message)
-            PdfFailureCode.RESOURCE_LIMIT -> decodedImageBudget.matches(message)
+            PdfFailureCode.RESOURCE_LIMIT -> decodedImageBudget.matches(message) || pageBudget.matches(message)
             PdfFailureCode.MISSING_GLYPH -> privateListMarker.matches(message) || isPrivateGlyphDetail(message)
             PdfFailureCode.UNSUPPORTED_TEXT -> tableFragment.matches(message) || isUnicodeSpaceDetail(message)
             else -> false
@@ -41,6 +41,8 @@ internal object NativePdfFailureDiagnostics {
         "table row [1-9][0-9]{0,2} of [1-9][0-9]{0,2}; grid columns=(?:[1-9]|1[0-9]|20)")
 
     private val decodedImageBudget = Regex("Decoded image budget exceeded; required=[1-9][0-9]{0,8} bytes; available=[0-9]{1,9} bytes")
+
+    private val pageBudget = Regex("Page budget exceeded; required at least [1-9][0-9]{0,5} pages; available=[0-9]{1,6} pages")
 
     private val privateListMarker = Regex("The supplied font cannot encode list marker U[+](?:E[0-9A-F]{3}|F[0-8][0-9A-F]{2})")
 
@@ -396,7 +398,6 @@ internal object NativePdfFailureDiagnostics {
         "Page bands leave no body area",
         "Page breaks inside frames are unsupported",
         "Page breaks inside page bands are unsupported",
-        "Page budget exceeded",
         "Page fields are supported only in page bands",
         "Page fields require page-band resolution",
         "Page reference target is not placed",
@@ -406,7 +407,7 @@ internal object NativePdfFailureDiagnostics {
         "Paginating spanning or nested tables with notes is not qualified",
         "Paragraph borders and lines beside floating images are not qualified",
         "Paragraph indentation exceeds the physical page",
-        "Paragraph backgrounds beside floating images are not qualified",
+        "Paragraph backgrounds on inline picture hosts beside floating images are not qualified",
         "Paragraph keep rules with wrapped frames are not qualified",
         "Paragraph line metrics are unavailable",
         "Paragraph pagination rules inside table cells are not qualified",
