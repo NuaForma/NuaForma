@@ -56,26 +56,26 @@ class OwnEngineListsTest {
     }
 
     @Test
-    fun `numbered paragraphs with zero mirrored indents retain their positions on both pages`() {
+    fun `numbered paragraphs with no net mirrored offset retain their positions on both pages`() {
         val numbering = mutate("word/numbering.xml") { xml ->
             xml.replace("""<w:lvlJc w:val="right"/>""", """<w:lvlJc w:val="left"/>""")
         }
-        fun input(mirror: Boolean, left: Int = 0) = mutate(numbering, "word/document.xml") { xml ->
+        fun input(mirror: Boolean, left: Int = 0, hanging: Int = 0) = mutate(numbering, "word/document.xml") { xml ->
             val toggle = if (mirror) "1" else "0"
+            val indent = if (hanging == 0) """w:firstLine="0"""" else """w:hanging="$hanging""""
             val pages = (1..2).joinToString("") { i ->
                 val newPage = if (i == 2) "<w:pageBreakBefore/>" else ""
                 """<w:p><w:pPr>$newPage<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>
-                   <w:ind w:left="$left" w:right="0" w:firstLine="0"/><w:mirrorIndents w:val="$toggle"/>
+                   <w:ind w:left="$left" w:right="0" $indent/><w:mirrorIndents w:val="$toggle"/>
                    </w:pPr><w:r><w:t>Numbered title $i</w:t></w:r></w:p>"""
             }
             xml.substringBefore("<w:body>") + "<w:body>$pages<w:sectPr>" + xml.substringAfter("<w:sectPr>")
         }
         val reader = OwnEngineDocxReader()
-        val mirrored = reader.read(input(true))
         val fonts = fonts()
         fun render(document: PdfDocument) = Loader.loadPDF(PdfEngine().render(document, fonts))
-        render(mirrored).use { a ->
-            render(reader.read(input(false))).use { b ->
+        for (indent in listOf(0, 576)) render(reader.read(input(true, indent, indent))).use { a ->
+            render(reader.read(input(false, indent, indent))).use { b ->
                 assertEquals(2, a.numberOfPages)
                 assertEquals(a.numberOfPages, b.numberOfPages)
                 val first = PDFRenderer(a)
@@ -89,7 +89,7 @@ class OwnEngineListsTest {
                 }
             }
         }
-        assertThrows(IllegalArgumentException::class.java) { reader.read(input(true, left = 360)) }
+        assertThrows(IllegalArgumentException::class.java) { reader.read(input(true, left = 576, hanging = 288)) }
     }
 
     @Test fun `unsupported numbering redirections formats overrides references and invalid styles fail explicitly`() {
