@@ -2749,7 +2749,7 @@ internal class NativeDocxReader(
                     policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..1f
                 val paragraphPictureBottom = squarePictureRight && padding.right > 0f && vertical.second == PdfBoxAnchor.PARAGRAPH &&
-                    one("positionH").attribute("", "relativeFrom") == "margin" && padding.bottom in 0f..0.5f
+                    one("positionH").attribute("", "relativeFrom") == "margin" && padding.bottom in 0f..1f
                 val squarePictureEffects = squarePictureRight && (padding.bottom == 0f || paragraphPictureBottom)
                 val marginPictureEffects = marginBodySquare && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.5f

@@ -140,9 +140,13 @@ internal object ImageFlow {
         if (frameOrigin + frameExtent > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
         val placements = p.anchoredImages.map { anchor ->
+            val startsInTopMargin = anchor.anchor == PdfBoxAnchor.PARAGRAPH && anchor.wrap == PdfImageWrap.BOTH &&
+                anchor.top < 0f && frameOrigin <= anchorGeometry.margins.top + .001f && sideFrames.isEmpty()
+            // Word uses the body edge as the anchor origin for this top-margin picture,
+            // before applying any leading space to the paragraph's text.
             val y = anchor.top + when {
                 anchor.anchor != PdfBoxAnchor.PARAGRAPH -> 0f
-                beforeSpacing(anchor) -> frameOrigin
+                beforeSpacing(anchor) || startsInTopMargin -> frameOrigin
                 else -> start
             }
             val outside = anchor.left < -.001f || anchor.left + anchor.image.width > page.width + .001f ||
@@ -158,8 +162,13 @@ internal object ImageFlow {
                 link = anchor.link, permitsFixedOverlap = anchor.wrap == PdfImageWrap.NONE && anchor.link == null &&
                     (anchor.drawingOrder?.stackingOrder ?: 0L) > 0L)
             val insets = anchor.wrapInsets
+            val savedWrapTop = y + (insets?.top ?: 0f) - anchor.distances.top
+            // A picture anchored to the first body line can paint over the top margin without
+            // reserving space above the first line. The same offset partway down a page is ambiguous.
+            val wrapsFromTopMargin = startsInTopMargin && y >= 0f && y + anchor.image.height > start
+            val wrapTop = if (wrapsFromTopMargin) maxOf(savedWrapTop, start) else savedWrapTop
             val exclusion = Exclusion(anchor.left + (insets?.left ?: 0f) - anchor.distances.left,
-                y + (insets?.top ?: 0f) - anchor.distances.top,
+                wrapTop,
                 anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
                 y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
             if (anchor.wrap != PdfImageWrap.NONE) {

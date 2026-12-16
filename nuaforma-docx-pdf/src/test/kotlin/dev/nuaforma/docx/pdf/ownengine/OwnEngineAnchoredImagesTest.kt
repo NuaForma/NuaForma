@@ -220,6 +220,33 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a square image anchored at the first body line can paint into the top margin`() {
+        fun drawing(appendToFirstLine: Boolean) = rewrite("both-sides") { xml ->
+            val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            val anchored = drawing.replace(Regex("<wp:positionH[^>]*>.*?</wp:positionH>", RegexOption.DOT_MATCHES_ALL),
+                """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""")
+                .replace(Regex("<wp:positionV[^>]*>.*?</wp:positionV>", RegexOption.DOT_MATCHES_ALL),
+                    """<wp:positionV relativeFrom="paragraph"><wp:posOffset>-55245</wp:posOffset></wp:positionV>""")
+                .replace("<wp:wrapSquare ", """<wp:effectExtent l="0" t="0" r="1270" b="6985"/><wp:wrapSquare """)
+            if (appendToFirstLine) {
+                xml.replace("<w:r>$drawing</w:r>", "").replace("<w:body>",
+                    """<w:body><w:p><w:pPr><w:spacing w:before="180"/></w:pPr><w:r>$anchored</w:r></w:p>""")
+            } else xml.replace(drawing, anchored)
+        }
+        val source = OwnEngineDocxReader().read(drawing(appendToFirstLine = true))
+        val picture = source.blocks.filterIsInstance<PdfParagraph>().first().anchoredImages.single()
+        assertEquals(-4.35f, picture.top, .001f)
+        assertEquals(PdfBoxAnchor.PARAGRAPH, picture.anchor)
+        Loader.loadPDF(PdfEngine().render(source, fonts())).use { pdf ->
+            val text = PDFTextStripper().getText(pdf)
+            (1..7).forEach { assertEquals(1, Regex("\\bA%03d\\b".format(java.util.Locale.ROOT, it)).findAll(text).count()) }
+        }
+        val laterAnchor = OwnEngineDocxReader().read(drawing(appendToFirstLine = false))
+        val error = assertThrows(PdfRenderException::class.java) { PdfEngine().render(laterAnchor, fonts()) }
+        assertTrue(error.message.orEmpty().contains("above its anchor paragraph"), error.message)
+    }
+
+    @Test
     fun `two pictures sharing an empty anchor wrap independently from the top margin`() {
         fun sourceWith(secondEffect: Int) = rewrite("both-sides") { xml ->
             val drawing = requireNotNull(Regex("<w:drawing>.*?</w:drawing>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
@@ -388,7 +415,7 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(paragraphBaseline.top, paragraphPicture.top)
         assertEquals(.35f, paragraphPicture.distances.right - paragraphBaseline.distances.right, .001f)
         assertEquals(.1f, paragraphPicture.distances.bottom - paragraphBaseline.distances.bottom, .001f)
-        assertThrows(IllegalArgumentException::class.java) { picture(6_351, verticalReference = "paragraph") }
+        assertThrows(IllegalArgumentException::class.java) { picture(12_701, verticalReference = "paragraph") }
     }
 
     @Test fun `source anchors cropping and region policies retain all report content and embed the image once`() {
