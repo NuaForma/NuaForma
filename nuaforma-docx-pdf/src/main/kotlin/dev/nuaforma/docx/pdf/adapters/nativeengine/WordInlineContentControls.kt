@@ -77,12 +77,12 @@ internal object WordInlineContentControls {
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
         val runs = body.elements()
 
-        // A tag on an empty inline control has no printable content or placeholder.
-        if (runs.isEmpty() && container(props, setOf("id", "tag"))) {
+        // A tag on an unbound inline control does not alter its saved runs.
+        if (container(props, setOf("id", "tag"))) {
             val tag = props.one("tag") ?: return null
             if (!leaf(tag, setOf("val")) || tag.attribute(word, "val")?.let { it.isNotBlank() && bounded(it) } != true)
                 return null
-            return emptyList()
+            return runs.takeIf { it.size <= 64 && it.all(::printableRun) }
         }
 
         val combo = props.one("comboBox")

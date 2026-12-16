@@ -55,7 +55,7 @@ class WordInlineContentControlsTest {
     }
 
     @Test
-    fun `remove only empty tagged inline controls and keep both neighboring runs`() {
+    fun `preserve the existing runs and neighboring text of unbound tagged inline controls`() {
         val tag = """<w:tag w:val="editor label"/>"""
         val properties = """<w:sdtPr>$tag<w:id w:val="42"/></w:sdtPr>"""
         val empty = "<w:sdt>$properties<w:sdtEndPr/><w:sdtContent/></w:sdt>"
@@ -65,17 +65,20 @@ class WordInlineContentControlsTest {
             </w:p></w:body></w:document>
         """.trimIndent().toByteArray())
 
-        val original = document(empty)
-        val paragraph = original.descendants().single { it.name.localPart == "p" }
-        val before = paragraph.elements().first()
-        val after = paragraph.elements().last()
-        assertTrue(WordInlineContentControls.normalizeSource(original, context))
-        assertEquals(2, paragraph.elements().size)
-        assertSame(before, paragraph.elements().first())
-        assertSame(after, paragraph.elements().last())
+        val saved = """<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> Stored </w:t></w:r>
+            <w:r><w:t>text</w:t></w:r>"""
+        for (contents in listOf("", saved)) {
+            val original = document(empty.replace("<w:sdtContent/>", "<w:sdtContent>$contents</w:sdtContent>"))
+            val paragraph = original.descendants().single { it.name.localPart == "p" }
+            val expected = paragraph.descendants().filter { it.name.localPart == "r" }.toList()
+            assertTrue(WordInlineContentControls.normalizeSource(original, context))
+            assertEquals(expected.size, paragraph.elements().size)
+            for ((before, after) in expected.zip(paragraph.elements())) assertSame(before, after)
+        }
 
         for (invalid in listOf(
-            empty.replace("<w:sdtContent/>", "<w:sdtContent><w:r><w:t>Printable</w:t></w:r></w:sdtContent>"),
+            empty.replace("<w:sdtContent/>", "<w:sdtContent><w:r><w:fldChar/></w:r></w:sdtContent>"),
+            empty.replace("<w:sdtContent/>", "<w:sdtContent><w:p>$saved</w:p></w:sdtContent>"),
             empty.replace("<w:sdtContent/>", "<w:sdtContent>Raw text</w:sdtContent>"),
             empty.replace(tag, tag + "<w:dataBinding/>"),
             empty.replace(tag, tag + "<w:showingPlcHdr/>"),
