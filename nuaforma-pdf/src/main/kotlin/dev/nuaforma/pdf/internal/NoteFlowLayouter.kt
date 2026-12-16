@@ -16,6 +16,19 @@ internal object NoteFlowLayouter {
         fun physicalBottom() = page.height - page.margins.bottom
         val notes = FootnoteFlow(document, measurer, control)
         val leadingFullWidthFrames = document.blocks.takeWhile { it is PdfTextBox && it.wrap == PdfBoxWrap.TOP_BOTTOM }.size
+        val ownedBackgrounds = document.blocks.filterIsInstance<PdfTextBox>()
+            .filter { it.anchorParagraphId != null }
+            .groupBy { requireNotNull(it.anchorParagraphId) }
+        if (ownedBackgrounds.isNotEmpty()) {
+            val owners = document.blocks.filterIsInstance<PdfParagraph>().mapNotNull { it.semantics?.id }.groupingBy { it }.eachCount()
+            if (document.notes.any { it.kind != PdfNoteKind.FOOTNOTE } || ownedBackgrounds.any { (owner, boxes) -> owners[owner] != 1 || boxes.any { box ->
+                    box.wrap != PdfBoxWrap.NONE || box.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND ||
+                        box.rotation != 0f || box.border != null || box.autoFit != null || box.inlineParagraph != null ||
+                        box.paragraphs.singleOrNull()?.runs?.all { run ->
+                            run is PdfTextRun && run.text.isBlank() && run.navigation == null || run is PdfImageRun
+                        } != true
+                } }) unsupported("Owned frames with notes require one body paragraph and unwrapped background artwork")
+        }
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
         val geometries = mutableListOf(page)
         var top = page.margins.top
@@ -195,7 +208,13 @@ internal object NoteFlowLayouter {
                             paragraphPage = pages.lastIndex; onPage = 0
                             continue
                         }
+                        val anchorTop = top
                         top += gap
+                        if (consumed == 0) {
+                            for (background in ownedBackgrounds[block.semantics?.id].orEmpty()) {
+                                pages.last() += BoxLayouter.layout(background, page, anchorTop, measurer)
+                            }
+                        }
                         if (consumed == 0 && block.anchoredImages.isNotEmpty()) {
                             val pictures = if (wrappedImages.isEmpty()) block.anchoredImages else {
                                 if (imageWrap?.let { top < it.bottom - .001f } == true || block.anchoredImages.size != 1)
@@ -230,7 +249,7 @@ internal object NoteFlowLayouter {
                     pages.last() += PositionedImage(block, page.margins.left, top); top += block.height; bodyItems++; after = 0f
                 }
                 is PdfTextBox -> {
-                    if (block.anchorParagraphId != null) unsupported("Owned text frames with notes are not qualified")
+                    if (block.anchorParagraphId != null) continue
                     val leadingFrame = blockIndex < leadingFullWidthFrames && block.anchor == PdfBoxAnchor.PAGE &&
                         block.inlineParagraph == null && block.autoFit == null && block.pageAlignment == null && block.rotation == 0f
                     if (block.wrap != PdfBoxWrap.NONE && !leadingFrame) unsupported("Wrapped frames with notes are not qualified")

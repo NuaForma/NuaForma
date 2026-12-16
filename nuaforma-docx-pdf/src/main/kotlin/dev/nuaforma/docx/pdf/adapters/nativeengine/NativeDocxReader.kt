@@ -6731,8 +6731,12 @@ internal class NativeDocxReader(
                             source.current = drawing
                             val owner = paragraph.semantics?.id
                             val font = paragraph.runs.filterIsInstance<PdfTextRun>().firstOrNull()?.style?.fontId
+                            val bodyText = paragraph.runs.all { it is PdfTextRun }
+                            val terminalNote = (paragraph.runs.lastOrNull() as? PdfNoteCall)?.takeIf {
+                                sourceNotes.isDecimalFootnote(it) && paragraph.runs.dropLast(1).all { run -> run is PdfTextRun }
+                            }
                             check(owner != null && font != null && frames.size == 1 && paragraph.spaceBefore == 0f &&
-                                paragraph.lines.isEmpty() && paragraph.runs.all { it is PdfTextRun } && !paragraph.format.pageBreakBefore,
+                                paragraph.lines.isEmpty() && (bodyText || terminalNote != null) && !paragraph.format.pageBreakBefore,
                                 "A VML background group requires one ordinary body anchor")
                             inlineVmlPolygons.readBodyRectangles(drawing, page, requireNotNull(owner), requireNotNull(font)) { node, message ->
                                 source.current = node

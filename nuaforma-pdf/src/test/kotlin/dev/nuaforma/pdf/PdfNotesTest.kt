@@ -42,6 +42,29 @@ class PdfNotesTest {
         }
     }
 
+    @Test fun `a heading background moves with its owning footnote call`() {
+        val foot = note("foot", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("call", foot.id, marker)))
+            .copy(semantics = PdfBlockSemantics("owner", PdfSemanticRole.PARAGRAPH))
+        val blank = p(listOf(PdfTextRun(" ", PdfTextStyle("regular", 1f))), height = 3f, after = 0f)
+        val background = PdfTextBox(24f, 0f, 70f, 12f, listOf(blank), PdfBoxAnchor.PARAGRAPH,
+            padding = PdfMargins(0f, 0f, 0f, 0f), fill = PdfColor(92, 170, 178))
+            .withAnchorParagraph("owner").withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND))
+        val smallPage = page.copy(height = 170f)
+        val body = List(6) { text("Filler") } + listOf(background, owner)
+        val document = PdfDocument(smallPage, body, PdfFlow(), notes = listOf(foot))
+        val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+        assertEquals(2, layout.pages.size)
+        assertTrue(layout.pages.first().elements.none { it is PositionedBox })
+        val finalPage = layout.pages.last()
+        val painted = finalPage.elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(smallPage.margins.top, painted.top, .001f)
+        assertTrue(DocumentLayouter.texts(finalPage.elements).any { it.text == "Owner" })
+        assertTrue(DocumentLayouter.texts(finalPage.elements).any {
+            it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true
+        })
+    }
+
     @Test fun `footnotes use the header and footer reservation of their physical page`() {
         val firstNote = note("first", PdfNoteKind.FOOTNOTE)
         val secondNote = note("second", PdfNoteKind.FOOTNOTE, number = 2)
