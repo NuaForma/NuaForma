@@ -92,7 +92,9 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                             WordBodyRectangleGroup.matches(it) || WordHeaderDrawingGroup.matchesBodyStroke(it) || WordFilledShapeGroup.matchesBody(it)
                         } == true
                         header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let(WordHeaderDrawingGroup::matches) == true
-                        footer -> namespaces == listOf(WordFilledShapeGroup.namespace) && group?.let(WordFilledShapeGroup::matches) == true
+                        footer -> namespaces == listOf(WordFilledShapeGroup.namespace) && group?.let {
+                            WordFilledShapeGroup.matches(it) || WordFooterPictureGroup.matches(it)
+                        } == true
                         else -> false
                     }
                     if (chosen == null && (namespaces.all { it in understood } || printGroup)) chosen = branch

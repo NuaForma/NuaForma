@@ -72,6 +72,13 @@ internal object PageBandObjects {
     }
 
     private fun explicitFooterArtworkStack(first: PositionedElement, second: PositionedElement): Boolean {
+        if (first is PositionedImage && second is PositionedImage) {
+            val a = first.drawingOrder ?: return false
+            val b = second.drawingOrder ?: return false
+            // Children of a saved picture group share its layer and stack position.
+            return first.link == null && second.link == null && a.layer == b.layer &&
+                a.stackingOrder == b.stackingOrder && a.tieBreak != b.tieBreak
+        }
         val firstBox = first as? PositionedBox ?: return false
         val secondBox = second as? PositionedBox ?: return false
         val (artwork, label) = if (firstBox.box.backgroundPath != null) firstBox to secondBox else secondBox to firstBox

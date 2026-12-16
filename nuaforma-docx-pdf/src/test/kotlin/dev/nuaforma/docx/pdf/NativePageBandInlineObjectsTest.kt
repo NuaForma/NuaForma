@@ -62,6 +62,51 @@ class NativePageBandInlineObjectsTest {
     }
 
     @Test
+    fun `grouped footer pictures preserve scaling crop and stacking`() {
+        val group = WordFilledShapeGroup.namespace
+        val pictureTag = picture.substringAfter("uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
+            .substringBefore("</a:graphicData>")
+        val blue = pictureTag.replace("<a:stretch>", """<a:srcRect l="20000"/><a:stretch>""")
+        val green = pictureTag.replace("r:embed=\"logo\"", "r:embed=\"secondLogo\"")
+            .replace("id=\"1\"", "id=\"2\"").replace("x=\"0\" y=\"0\"", "x=\"609600\" y=\"152400\"")
+        val footer = """
+            <w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wpg="$group"><w:r>
+            <mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>
+            <wp:anchor simplePos="0" relativeHeight="10" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+            <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>254000</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV>
+            <wp:extent cx="914400" cy="381000"/><wp:wrapNone/><wp:docPr id="5" name="Logos"/>
+            <a:graphic><a:graphicData uri="$group"><wpg:wgp><wpg:grpSpPr><a:xfrm>
+            <a:off x="0" y="0"/><a:ext cx="914400" cy="381000"/><a:chOff x="0" y="0"/><a:chExt cx="1828800" cy="762000"/>
+            </a:xfrm></wpg:grpSpPr>$blue$green</wpg:wgp></a:graphicData></a:graphic>
+            </wp:anchor></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r></w:p><w:p/>
+        """.trimIndent()
+        val support = NativeWordFeatureSupport(temporary)
+        fun render(profile: String): BufferedImage =
+            Loader.loadPDF(support.generate(source(footer = footer, footerPictures = true), profile)).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            }
+
+        val standard = render("standard")
+        val blueInk = findInk(standard) { it.blue > 200 && it.red < 40 }
+        val greenInk = findInk(standard) { it.green > 200 && it.blue < 40 }
+        assertEquals(92f, blueInk.first / 2f, .5f)
+        assertEquals(24f, (greenInk.first - blueInk.first) / 2f, .5f)
+        assertEquals(6f, (greenInk.second - blueInk.second) / 2f, .5f)
+        assertEquals(Color.GREEN.rgb, standard.getRGB(greenInk.first + 10, greenInk.second + 8))
+        assertImagesMatch(standard, render("pdfa-3b")) {
+            pixelTolerance = 0.0
+            allowedDifferentPixelsPercent = 0.0
+            threshold = 1
+        }
+        val rotated = footer.replace("<a:xfrm>", """<a:xfrm rot="60000">""")
+        assertThrows(GenerationException::class.java) {
+            support.generate(source(footer = rotated, footerPictures = true), "standard")
+        }
+    }
+
+    @Test
     fun `a footer rule shares the page number baseline or moves one line above it`() {
         val support = NativeWordFeatureSupport(temporary)
         val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
@@ -359,7 +404,7 @@ class NativePageBandInlineObjectsTest {
             </wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"""
     }
 
-    private fun source(header: String? = null, footer: String? = null): ByteArray {
+    private fun source(header: String? = null, footer: String? = null, footerPictures: Boolean = false): ByteArray {
         val parts = PdfFixture.parts()
         val overrides = mutableListOf<String>()
         val links = mutableListOf<String>()
@@ -372,11 +417,28 @@ class NativePageBandInlineObjectsTest {
             refs += """<w:${band}Reference w:type="default" r:id="$band"/>"""
             parts["word/$name"] = """<w:$local $namespaces>$content</w:$local>""".toByteArray()
         }
-        if (header != null) {
-            val image = BufferedImage(16, 8, BufferedImage.TYPE_INT_RGB)
-            for (x in 0 until image.width) for (y in 0 until image.height) image.setRGB(x, y, Color.BLUE.rgb)
-            parts["word/media/logo.png"] = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
-            parts["word/_rels/header1.xml.rels"] = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="logo" Type="$rel/image" Target="media/logo.png"/></Relationships>""".toByteArray()
+        if (header != null || footerPictures) {
+            fun pictureBytes(color: Color): ByteArray {
+                val image = BufferedImage(16, 8, BufferedImage.TYPE_INT_RGB)
+                for (x in 0 until image.width) for (y in 0 until image.height) {
+                    val pixel = if (footerPictures && color == Color.BLUE && x < 3) Color.RED else color
+                    image.setRGB(x, y, pixel.rgb)
+                }
+                return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+            }
+            parts["word/media/logo.png"] = pictureBytes(Color.BLUE)
+            if (header != null) {
+                parts["word/_rels/header1.xml.rels"] = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="logo" Type="$rel/image" Target="media/logo.png"/></Relationships>""".toByteArray()
+            }
+            if (footerPictures) {
+                parts["word/media/second.png"] = pictureBytes(Color.GREEN)
+                parts["word/_rels/footer1.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="logo" Type="$rel/image" Target="media/logo.png"/>
+                      <Relationship Id="secondLogo" Type="$rel/image" Target="media/second.png"/>
+                    </Relationships>
+                """.trimIndent().toByteArray()
+            }
             overrides += """<Default Extension="png" ContentType="image/png"/>"""
         }
         fun rewrite(name: String, edit: (String) -> String) { parts[name] = edit(parts.getValue(name).decodeToString()).toByteArray() }

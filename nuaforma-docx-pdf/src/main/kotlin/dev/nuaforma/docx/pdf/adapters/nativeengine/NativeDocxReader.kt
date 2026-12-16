@@ -6092,13 +6092,38 @@ internal class NativeDocxReader(
                             fields && root.name == QName(word, "hdr") && root.elements().size == 1 &&
                                 WordInlineVmlPolygons.matchesHeader(it)
                         }
-                        val (images, boxes) = drawings.filterNot { it === vmlHeaderGroup }.partition { node ->
+                        val footerPictureGroup = drawings.singleOrNull()?.takeIf {
+                            fields && root.name == QName(word, "ftr") && WordFooterPictureGroup.matches(it)
+                        }
+                        val (images, boxes) = drawings.filterNot { it === vmlHeaderGroup || it === footerPictureGroup }.partition { node ->
                             node.elements().singleOrNull()?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphic" }
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
                         }
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
                             lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(),
                             topLevelBody = !fields, blankSectionMark = block in blankColumnSectionMarks)
+                        if (footerPictureGroup != null) {
+                            source.current = footerPictureGroup
+                            check(index == 0 && plain.elements().all { it.name == QName(word, "pPr") } &&
+                                paragraph.lines.isEmpty() && paragraph.endDestinations.isEmpty(),
+                                "Grouped footer pictures require an empty leading anchor paragraph")
+                            val group = WordFooterPictureGroup.read(footerPictureGroup, source::alias) { node, message ->
+                                source.current = node
+                                reject(message)
+                            }
+                            val anchored = group.pictures.mapIndexed { childIndex, picture ->
+                                context.checkActive()
+                                val left = page.margins.left + group.left + picture.left
+                                source.current = footerPictureGroup
+                                check(left >= 0f && left + picture.width <= page.width,
+                                    "Grouped footer picture exceeds the page width")
+                                val resolved = image(picture.inline, partRelations, parts, themeColors,
+                                    renderedSize = picture.width to picture.height)
+                                PdfAnchoredImage(resolved.image, left, group.top + picture.top, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+                                    .withDrawingOrder(group.order.copy(tieBreak = childIndex.toLong()))
+                            }
+                            return@flatMapIndexed listOf(paragraph.copy(anchoredImages = anchored))
+                        }
                         val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
                         val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&
                             paragraph.background == null && paragraph.endDestinations.isEmpty() &&
