@@ -149,6 +149,15 @@ class WordInlineVmlPolygonsTest {
         assertArrayEquals(result.bytes(), saved.bytes())
         val titled = mixed(type.replace("<v:imagedata ", """<v:imagedata o:title="Artwork" """)) { png }
         assertArrayEquals(result.bytes(), titled.bytes())
+        val outlined = mixed(type, { xml ->
+            xml.replace("m0,0l100,0,100,100,0,100xm30,30l30,70,70,70,70,30xe", "m10,10l90,10,90,90,10,90xe")
+                .replace("""filled="true" stroked="false" fillcolor="#be1b34"""",
+                    """filled="f" strokecolor="#be1b34" strokeweight="2pt"""")
+                .replaceFirst("<v:fill type=\"solid\"/>", "")
+        }) { png }
+        val outline = ImageIO.read(ByteArrayInputStream(outlined.bytes()))
+        assertEquals(Color(0xbe1b34).rgb, outline.getRGB(outline.width / 10, outline.height / 4))
+        assertEquals(0, outline.getRGB(outline.width / 4, outline.height / 4) ushr 24)
         assertThrows(IllegalArgumentException::class.java) {
             mixed(type, { it.replace("<v:imagedata ", """<v:imagedata src="https://example.invalid/logo.png" """) }) { png }
         }

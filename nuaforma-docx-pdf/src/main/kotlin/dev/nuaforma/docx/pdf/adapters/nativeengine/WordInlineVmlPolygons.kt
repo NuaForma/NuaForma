@@ -28,8 +28,11 @@ import dev.nuaforma.pdf.PdfImageWrap
 import dev.nuaforma.pdf.PdfLineDrawing
 import dev.nuaforma.pdf.PdfLineStroke
 import dev.nuaforma.pdf.PdfPage
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.RenderingHints
+import java.awt.Shape
+import java.awt.geom.AffineTransform
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -85,7 +88,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
 
     private data class ViewBox(val x: Int, val y: Int, val width: Int, val height: Int)
     private data class Bounds(val left: Float, val top: Float, val width: Float, val height: Float)
-    private data class PaintedPath(val fill: Color, val paths: List<Path2D.Double>)
+    private data class PaintedPath(val fill: Color, val paths: List<Shape>)
     private data class InlinePicture(val frame: ViewBox, val png: ByteArray)
     data class HeaderArt(val images: List<PdfAnchoredImage>, val edge: PdfLineDrawing?)
 
@@ -115,7 +118,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         var pointCount = 0
         val paths = members.take(boundary).map { shape ->
             if (shape.name != QName(vml, "shape")) reject(shape, "Unsupported inline VML group member")
-            paintedPath(shape, view, reject, savedInline = mixed) {
+            paintedPath(shape, view, reject, savedSize = (width to height).takeIf { mixed }) {
                 if (++pointCount > 512) reject(shape, "VML polygon point budget exceeded")
             }
         }
@@ -482,24 +485,30 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun paintedPath(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
-                            implicitClose: Boolean = false, savedInline: Boolean = false,
+                            implicitClose: Boolean = false, savedSize: Pair<Float, Float>? = null,
                             countPoint: () -> Unit): PaintedPath {
         context.checkActive()
         val props = shape.elements()
+        val savedInline = savedSize != null
         val allowed = setOf("style", "coordsize", "coordorigin", "path", "filled", "fillcolor", "stroked")
-        val attributesOk = if (savedInline) savedInlineAttributes(shape, allowed)
-            else shape.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart in allowed }
         val filled = shape.attribute("", "filled")
+        val stroked = shape.attribute("", "stroked")
+        val outlineOnly = savedInline && filled in setOf("f", "false") && stroked in setOf(null, "t", "true")
+        val attributesOk = if (savedInline) {
+            savedInlineAttributes(shape, if (outlineOnly) allowed + setOf("strokecolor", "strokeweight") else allowed)
+        } else shape.attributes.keys.all { it.namespaceURI.isEmpty() && it.localPart in allowed }
         val outline = props.firstOrNull()
         val paint = props.getOrNull(1)
         val solidFill = paint?.let { it.name == QName(vml, "fill") && attributes(it, "type") && it.attribute("", "type") == "solid" }
-        if (!attributesOk || !blank(shape) || filled !in setOf("true", "t") && !(savedInline && filled == null) ||
-            shape.attribute("", "stroked") !in setOf("false", "f") || props.any { !blank(it) || it.elements().isNotEmpty() } ||
+        val validPaint = if (outlineOnly) props.size == 1 && shape.attribute("", "fillcolor") == null
+            else (filled in setOf("true", "t") || savedInline && filled == null) && stroked in setOf("false", "f") &&
+                (props.size == 2 && solidFill == true || savedInline && props.size == 1)
+        if (!attributesOk || !blank(shape) || !validPaint || props.any { !blank(it) || it.elements().isNotEmpty() } ||
             outline?.name != QName(vml, "path") || !attributes(outline, "arrowok") || outline.attribute("", "arrowok") != "t" ||
-            !(props.size == 2 && solidFill == true || savedInline && props.size == 1)) {
+            outlineOnly && shape.attribute("", "strokeweight") == null) {
             reject(shape, "Unsupported inline VML polygon paint or placement")
         }
-        val fill = color(shape, reject)
+        val fill = color(shape, reject, if (outlineOnly) "strokecolor" else "fillcolor")
         // Word can save paths at a higher resolution than their enclosing group's coordinates.
         val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = 2_160_000)
         val (left, top, width, height) = placement(shape, group, reject, savedArtwork = savedInline)
@@ -520,7 +529,20 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 }
             }
         }
-        return PaintedPath(fill, paths)
+        if (!outlineOnly) return PaintedPath(fill, paths)
+        val (groupWidth, groupHeight) = requireNotNull(savedSize)
+        val lineWidth = points(shape.attribute("", "strokeweight"), shape, reject)
+        if (lineWidth > 4f) reject(shape, "Unsupported VML polygon stroke width")
+        val toPoints = AffineTransform.getScaleInstance(groupWidth.toDouble() / group.width, groupHeight.toDouble() / group.height)
+        val toGroup = toPoints.createInverse()
+        val stroke = BasicStroke(lineWidth, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER)
+        return PaintedPath(fill, paths.map { path ->
+            val border = stroke.createStrokedShape(toPoints.createTransformedShape(path))
+            val bounds = border.bounds2D
+            if (bounds.minX < -.001 || bounds.minY < -.001 || bounds.maxX > groupWidth + .001 || bounds.maxY > groupHeight + .001)
+                reject(shape, "VML polygon stroke leaves its group")
+            toGroup.createTransformedShape(border)
+        })
     }
 
     private fun appendPolygonContour(result: Path2D.Double, contour: String, view: ViewBox, place: ViewBox,
@@ -580,9 +602,9 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         return ViewBox(left, top, width, height)
     }
 
-    private fun color(shape: XmlElement, reject: (XmlElement, String) -> Nothing): Color {
-        val fill = shape.attribute("", "fillcolor")?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
-            ?: reject(shape, "Unsupported VML polygon fill color")
+    private fun color(shape: XmlElement, reject: (XmlElement, String) -> Nothing, attribute: String = "fillcolor"): Color {
+        val fill = shape.attribute("", attribute)?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
+            ?: reject(shape, if (attribute == "fillcolor") "Unsupported VML polygon fill color" else "Unsupported VML polygon stroke color")
         return Color(fill.drop(1).toInt(16))
     }
 
