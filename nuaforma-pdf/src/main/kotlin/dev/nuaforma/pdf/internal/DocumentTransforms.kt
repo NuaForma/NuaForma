@@ -68,7 +68,7 @@ internal object DocumentTransforms {
         fun band(value: PdfPageBand?, path: String): PdfPageBand? = value?.let {
             PdfPageBand(it.offset, it.maxHeight, blocks(it.blocks, path, Scope.BAND)).let { mapped ->
                 when {
-                    it.reserveContentSpace -> mapped.withContentReservation()
+                    it.reserveContentSpace -> mapped.withContentReservation(it.minimumBodyOffset)
                     it.fixedBodyMargin -> mapped.withFixedBodyMargin()
                     else -> mapped
                 }

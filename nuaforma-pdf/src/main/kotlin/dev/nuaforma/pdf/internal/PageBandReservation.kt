@@ -27,12 +27,12 @@ internal object PageBandReservation {
             val selected = selected(flow, local, start + local)
             selected.header?.takeIf { it.reserveContentSpace }?.let {
                 val content = FlowLayouter.bandContent(it, base, start + local, total, count, measurer, numbering = sequence.numbering)
-                top = maxOf(top, it.offset + content.second)
+                top = maxOf(top, it.offset + content.second, it.minimumBodyOffset)
             }
             selected.footer?.takeIf { it.reserveContentSpace }?.let {
                 val content = FlowLayouter.bandContent(it, base, start + local, total, count, measurer,
                     footer = true, numbering = sequence.numbering)
-                bottom = maxOf(bottom, it.offset + content.second)
+                bottom = maxOf(bottom, it.offset + content.second, it.minimumBodyOffset)
             }
         }
         if (top + bottom >= base.height)

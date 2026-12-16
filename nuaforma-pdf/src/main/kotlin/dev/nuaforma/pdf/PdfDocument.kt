@@ -246,20 +246,27 @@ data class PdfPageBands @JvmOverloads constructor(val header: PdfPageBand? = nul
 /** Header offset is from page top; footer offset is from page bottom. */
 class PdfPageBand private constructor(
     val offset: Float, val maxHeight: Float, blocks: List<PdfBlock>, val reserveContentSpace: Boolean,
-    val fixedBodyMargin: Boolean,
+    val fixedBodyMargin: Boolean, val minimumBodyOffset: Float,
 ) {
-    constructor(offset: Float, maxHeight: Float, blocks: List<PdfBlock>) : this(offset, maxHeight, blocks, false, false)
+    constructor(offset: Float, maxHeight: Float, blocks: List<PdfBlock>) : this(offset, maxHeight, blocks, false, false, 0f)
 
     val blocks: List<PdfBlock> = Collections.unmodifiableList(ArrayList(blocks))
 
     /** Reserve measured band content in the body area while retaining the physical edge offset. */
-    fun withContentReservation(): PdfPageBand = PdfPageBand(offset, maxHeight, blocks, true, false)
+    fun withContentReservation(): PdfPageBand = withContentReservation(minimumBodyOffset)
+
+    /** Reserve band content and a fixed distance from the same page edge, such as a drawing's wrap bounds. */
+    fun withContentReservation(minimumBodyOffset: Float): PdfPageBand =
+        PdfPageBand(offset, maxHeight, blocks, true, false, minimumBodyOffset)
 
     /** Keep the corresponding body margin fixed even where it overlaps the band. */
-    fun withFixedBodyMargin(): PdfPageBand = PdfPageBand(offset, maxHeight, blocks, false, true)
+    fun withFixedBodyMargin(): PdfPageBand = PdfPageBand(offset, maxHeight, blocks, false, true, 0f)
 
     init {
         require(offset.isFinite() && offset >= 0 && maxHeight.isFinite() && maxHeight > 0) { "Invalid page band" }
+        require(minimumBodyOffset.isFinite() && minimumBodyOffset in 0f..offset + maxHeight) {
+            "Invalid page-band body offset"
+        }
         require(this.blocks.size in 1..32) { "Invalid page-band block count" }
     }
 }

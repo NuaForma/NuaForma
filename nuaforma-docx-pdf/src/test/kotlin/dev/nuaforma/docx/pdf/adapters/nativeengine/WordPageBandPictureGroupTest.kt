@@ -95,6 +95,18 @@ class WordPageBandPictureGroupTest {
     }
 
     @Test
+    fun `full-width square wrapping reserves its bottom edge and unwrapped pictures reserve nothing`() {
+        val lowered = xml.replace("254000", "1016000")
+        fun fullWidth(markup: String) = markup.replace("2286000", "6096000")
+        assertEquals(110f, read(fullWidth(lowered)).minimumBodyOffset)
+        val effect = lowered.replace("<wp:wrapSquare", """<wp:effectExtent l="0" t="0" r="0" b="12700"/><wp:wrapSquare""")
+        assertEquals(111f, read(fullWidth(effect)).minimumBodyOffset)
+        val unwrapped = lowered.replace("""<wp:wrapSquare wrapText="bothSides"/>""", "<wp:wrapNone/>")
+        assertEquals(0f, read(unwrapped).minimumBodyOffset)
+        assertThrows(IllegalArgumentException::class.java) { read(lowered) }
+    }
+
+    @Test
     fun `header artwork must stay inside its viewport and above the body margin`() {
         assertFalse(WordPageBandPictureGroup.matchesHeader(parse(xml.replace("</wpg:wgp>", "<wpg:grpSp/></wpg:wgp>"))))
         for (invalid in listOf(

@@ -62,6 +62,30 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `a fixed header wrap extent reserves body space only on pages that use its band`() {
+        val header = PdfPageBand(10f, 90f, listOf(paragraph("H"))).withContentReservation(48f)
+        val second = paragraph("B").copy(runs = listOf(PdfPageBreak(style)) + paragraph("B").runs)
+        val blocks = listOf(paragraph("A"), second)
+        val flow = PdfFlow(firstPageBands = PdfPageBands(header))
+        val fonts = FoundationLetter.fonts()
+        val positions = mutableMapOf<String, Pair<Int, Float>>()
+        Loader.loadPDF(PdfEngine().render(PdfDocument(page, blocks, flow), fonts)).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = currentPageNo to text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+        }
+        assertEquals(1, positions.getValue("A").first)
+        assertEquals(2, positions.getValue("B").first)
+        assertEquals(18f, positions.getValue("A").second - positions.getValue("B").second, .01f)
+        assertEquals(21.2f, positions.getValue("H").second, .01f)
+        assertThrows(IllegalArgumentException::class.java) { header.withContentReservation(101f) }
+    }
+
+    @Test
     fun `continuous columns use continuation margins only on later physical pages`() {
         val laterMargins = page.margins.copy(top = 16f, bottom = 10f)
         val columns = PdfBodyColumns(2, 20f, firstBlockIndex = 1, firstWidth = 60f)
