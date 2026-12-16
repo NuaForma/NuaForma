@@ -13,7 +13,11 @@ class NativeFrameOverflowDiagnosticsTest {
         for (label in listOf("Text exceeds frame content height", "Text frame crosses a physical page side",
             "Auto-fitted text frame exceeds page width", "Auto-fitted text frame exceeds page height",
             "Web address exceeds line width at a supported break",
-            "Text frame crosses the physical page top or bottom")) {
+            "Text frame crosses the physical page top or bottom",
+            "Side-wrapped text frame exceeds a fresh body area",
+            "Side-wrapped text frame exceeds the available body area",
+            "Side-wrapped text frame extends above its anchor paragraph",
+            "Side-wrapped text frame exceeds the bottom of the body area")) {
             val measured = "$label; required=134.546875 pt; available=121.6 pt"
             val exception = PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, measured)
             val preview = NativePdfFailureDiagnostics.diagnostic(exception, LoggingMode.DEVELOPMENT)

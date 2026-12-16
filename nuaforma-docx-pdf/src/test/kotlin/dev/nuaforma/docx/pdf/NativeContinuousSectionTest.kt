@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationException
 import org.apache.pdfbox.Loader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -37,6 +38,48 @@ class NativeContinuousSectionTest {
             NativeWordFeatureSupport(temporary).generate(source(continuous = true, extra = 60), "standard", output)
         }
         assertEquals(0, output.size())
+    }
+
+    @Test
+    fun `equivalent continuous sections keep inherited footers and paginate ordinary tables`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        fun source(sections: Boolean): ByteArray {
+            val parts = PdfFixture.parts()
+            parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
+                .replace("DejaVu Sans", "Liberation Sans").toByteArray()
+            val type = """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"""
+            parts["[Content_Types].xml"] = parts.getValue("[Content_Types].xml").decodeToString()
+                .replace("</Types>", "$type</Types>").toByteArray()
+            val relationship = """<Relationship Id="f1" Type="$rel/footer" Target="footer1.xml"/>"""
+            parts["word/_rels/document.xml.rels"] = parts.getValue("word/_rels/document.xml.rels").decodeToString()
+                .replace("</Relationships>", "$relationship</Relationships>").toByteArray()
+            parts["word/footer1.xml"] = """<w:ftr xmlns:w="${PdfFixture.W}">${paragraph("FOOTER")}</w:ftr>""".toByteArray()
+            val opening = section(1, 1200, 1200, true)
+            val closing = if (sections) opening.replace("""<w:footerReference w:type="default" r:id="f1"/>""", "") else opening
+            val rows = (1..55).joinToString("") { i ->
+                """<w:tr><w:tc><w:tcPr><w:tcW w:w="4400" w:type="dxa"/></w:tcPr>${paragraph("ROW$i")}</w:tc></w:tr>"""
+            }
+            val margins = listOf("top", "left", "bottom", "right").joinToString("") {
+                """<w:$it w:w="108" w:type="dxa"/>"""
+            }
+            val table = """<w:tbl><w:tblPr><w:tblW w:w="4400" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                <w:tblCellMar>$margins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4400"/></w:tblGrid>$rows</w:tbl>"""
+            val marker = if (sections) paragraph("", opening) else ""
+            parts["word/document.xml"] = """<w:document xmlns:w="${PdfFixture.W}" xmlns:r="$rel"><w:body>
+                ${paragraph("OPENING")}$marker$table${paragraph("ENDING")}$closing</w:body></w:document>""".toByteArray()
+            return PdfFixture.zip(parts)
+        }
+        for (profile in listOf("standard", "pdfa-3b")) {
+            fun pages(sections: Boolean) = Loader.loadPDF(support.generate(source(sections), profile)).use { pdf ->
+                assertTrue(pdf.numberOfPages > 1)
+                (1..pdf.numberOfPages).map { page ->
+                    org.apache.pdfbox.text.PDFTextStripper().apply { startPage = page; endPage = page }.getText(pdf)
+                        .also { assertTrue(it.contains("FOOTER")) }
+                }
+            }
+            assertEquals(pages(false), pages(true))
+        }
     }
 
     @Test

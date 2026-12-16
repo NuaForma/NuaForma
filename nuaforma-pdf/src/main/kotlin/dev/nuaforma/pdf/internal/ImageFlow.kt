@@ -178,7 +178,8 @@ internal object ImageFlow {
             val capacity = initialBottom - page.margins.top
             if (required(page.margins.top, 0f, page.height) > capacity + .001f)
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
-            if (frameExtent > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+            if (frameExtent > capacity + .001f) fail(PdfFailureCode.CONTENT_OVERFLOW,
+                "Side-wrapped text frame exceeds a fresh body area; required=$frameExtent pt; available=$capacity pt")
         }
         var anchorGeometry = page
         if (start + required(start, start - frameOrigin, page.height) > initialBottom + .001f || frameOrigin + frameExtent > initialBottom + .001f) {
@@ -191,7 +192,8 @@ internal object ImageFlow {
         if (start + required(start, start - frameOrigin, anchorGeometry.height) > bottom + .001f)
             fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image and paragraph cannot fit a fresh page")
         if (frameOrigin + frameExtent > bottom + .001f)
-            fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the available body area; " +
+                "required=$frameExtent pt; available=${bottom - frameOrigin} pt")
         val placements = p.anchoredImages.map { anchor ->
             val startsInTopMargin = anchor.anchor == PdfBoxAnchor.PARAGRAPH && anchor.wrap == PdfImageWrap.BOTH &&
                 anchor.top < 0f && frameOrigin <= anchorGeometry.margins.top + .001f && sideFrames.isEmpty()
@@ -291,8 +293,12 @@ internal object ImageFlow {
                 it.top + box.height * (insets?.top ?: 0f) - padding.top,
                 it.x + box.width * (1f - (insets?.right ?: 0f)) + padding.right,
                 it.top + box.height * (1f - (insets?.bottom ?: 0f)) + padding.bottom, PdfImageWrap.BOTH)
-            if (area.top < frameOrigin - .001f || area.bottom > bottom + .001f)
-                fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the body flow area")
+            if (area.top < frameOrigin - .001f)
+                fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame extends above its anchor paragraph; " +
+                    "required=${frameOrigin - area.top} pt; available=0.0 pt")
+            if (area.bottom > bottom + .001f)
+                fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the bottom of the body area; " +
+                    "required=${area.bottom - frameOrigin} pt; available=${bottom - frameOrigin} pt")
             area
         }
         val newExclusions = placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE } + frameExclusions

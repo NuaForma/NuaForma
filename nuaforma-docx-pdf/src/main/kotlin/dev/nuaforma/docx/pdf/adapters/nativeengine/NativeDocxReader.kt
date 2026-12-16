@@ -7127,6 +7127,18 @@ internal class NativeDocxReader(
                 .withStartingPageParity(parity).withBodyColumns(columns)
         }
         val samePageTail = continuousTail && !coverForcesPageBoundary && 0 !in balancedColumnStarts
+        val equivalentContinuousTail = samePageTail && run {
+            val opening = ranges[0].first
+            val continuation = ranges[1].first
+            val first = parsedSequences[0]
+            val tail = parsedSequences[1]
+            val layoutProperties = setOf("pgSz", "pgMar", "docGrid", "cols")
+            continuation.elements().all { it.name.localPart in layoutProperties || it.name == QName(word, "type") } &&
+                layoutProperties.all { property -> opening.one(property)?.attributes == continuation.one(property)?.attributes } &&
+                first.page == tail.page && first.pageFrame == null && tail.pageFrame == null &&
+                first.bodyColumns == null && tail.bodyColumns == null && tail.numbering == first.numbering &&
+                first.flow?.firstPageBands == null && tail.flow?.firstPageBands == null
+        }
 
         fun withoutInvisibleSectionMark(blocks: List<PdfBlock>, saved: XmlElement): List<PdfBlock> {
             val mark = blocks.lastOrNull() as? PdfParagraph ?: return blocks
@@ -7302,6 +7314,7 @@ internal class NativeDocxReader(
             activePart = "word/document.xml"
             val first = parsedSequences[start]
             val tail = parsedSequences[start + 1]
+            if (start == 0 && equivalentContinuousTail) return fullWidthContinuousSequence(start)
             check(first.bodyColumns == null, "A continuous section after existing columns is not qualified")
             val allowed = setOf("type", "pgSz", "pgMar", "docGrid", "headerReference", "footerReference")
             val firstGrid = initialSection.one("docGrid")
@@ -7603,7 +7616,7 @@ internal class NativeDocxReader(
             }
         }
         val pageBudget = when {
-            samePageTail && sequences.single().bodyColumns == null -> 1
+            samePageTail && !equivalentContinuousTail && sequences.single().bodyColumns == null -> 1
             sequences.size == 1 -> sequences.single().flow?.maxPages ?: 1
             else -> 32
         }
