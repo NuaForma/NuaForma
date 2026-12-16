@@ -166,12 +166,15 @@ internal object PageLayouter {
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi tabs and inline images are not qualified")
                     if (format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !rtlList && !rtlBodyIndent && format.firstLineIndent != 0f)
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL first-line indentation is not qualified")
-                    if (format.textDirection != null) {
+                    val embeddedLatin = if (format.textDirection != null) {
                         val points = block.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.codePoints().toArray()
-                        if (points.any { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW } &&
-                            (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT || points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }))
+                        val hebrew = points.any { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
+                        val latin = points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }
+                        if (hebrew && (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT ||
+                                latin && !BidiLine.supportsEmbeddedLatinLetter(points)))
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mixed Hebrew and LTR text is not qualified for logical extraction")
-                    }
+                        hebrew && latin
+                    } else false
                     val alignedList = ordinaryBody && lineArea == null && format.textDirection == null &&
                         block.runs.all { it is PdfTextRun }
                     if (label != null && !rtlList && !alignedList && format.alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY))
@@ -551,6 +554,12 @@ internal object PageLayouter {
                             elements += PositionedText("", requireNotNull(line.first().style), x, baseline)
                         } else if (paragraphBidi != null) {
                             val slices = line.filter { it.lineBreak == null }.map { LogicalTextSlice(it.text, requireNotNull(it.style), it.sourceStart) }
+                            if (embeddedLatin) {
+                                val points = slices.joinToString("") { it.text }.codePoints().toArray()
+                                if (points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT } &&
+                                    !BidiLine.supportsEmbeddedLatinLetter(points))
+                                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A Latin letter at a Hebrew line edge is not qualified")
+                            }
                             // Justified gaps belong to logical source positions even after visual reordering.
                             val gapWidths = if (rtlJustification && spaceCount > 0) line.indices
                                 .filter { stretch[it] > 0 }.associate { line[it].sourceStart to stretch[it] * extraPerSpace }

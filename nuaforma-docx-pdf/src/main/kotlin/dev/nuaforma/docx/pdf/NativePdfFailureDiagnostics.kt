@@ -232,6 +232,7 @@ internal object NativePdfFailureDiagnostics {
         "Bidi justification with inline objects or tabs is not qualified",
         "Bidi justification with this inline formatting is not qualified",
         "Bidi justification for this script is not qualified",
+        "A Latin letter at a Hebrew line edge is not qualified",
         "Bidi navigation is not qualified",
         "Bidi tabs and inline images are not qualified",
         "Bidi trailing-space decoration is not qualified",

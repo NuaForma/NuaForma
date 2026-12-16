@@ -70,7 +70,8 @@ class NativeRenderFailureTest {
             "Bidi justification next to floating content is not qualified",
             "Bidi justification with inline objects or tabs is not qualified",
             "Bidi justification with this inline formatting is not qualified",
-            "Bidi justification for this script is not qualified")) {
+            "Bidi justification for this script is not qualified",
+            "A Latin letter at a Hebrew line edge is not qualified")) {
             val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
             assertEquals("UNSUPPORTED_TEXT: $message",
                 NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.DEVELOPMENT).sourceContext?.explanation)

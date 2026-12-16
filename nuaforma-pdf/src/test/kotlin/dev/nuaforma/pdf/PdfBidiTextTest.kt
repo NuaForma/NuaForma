@@ -46,6 +46,18 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `a single Latin letter embedded within Hebrew copies in logical order`() {
+        for (text in listOf("שלוםA עולם", "שלום A עולם", "שלום Aעולם")) {
+            assertEquals(text, extract(paragraph(text)))
+            assertEquals(text, extract(paragraph(text), sorted = true))
+        }
+        val wrapsAtLetter = paragraph("שלוםשלוםשלום A עולםעולםעולם")
+        val error = assertThrows(PdfRenderException::class.java) {
+            extract(wrapsAtLetter, width = 130f)
+        }
+        assertEquals("A Latin letter at a Hebrew line edge is not qualified", error.message)
+    }
+
     @Test fun `unsupported direction controls marks and mirroring fail explicitly`() {
         for (text in listOf("שָׁלוֹם", "مرحبا", "שלום [עולם]", "שלום\u200F", "\uFB1D", "שלום NuaForma עולם", "HEA שלום", "שלום Мир", "שלום Αθήνα")) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
