@@ -34,6 +34,29 @@ class PdfPageBandsTest {
     private fun sequence(policy: PdfFlow) = PdfPageSequence(page, List(24) { p("Body ${it + 1}") }, policy)
 
     @Test
+    fun `header side wrapping clears an unprinted leading line without moving body text`() {
+        val plain = PdfPageBand(8f, 90f, listOf(p("Header"))).withContentReservation()
+        val guarded = plain.withSideWrapBottom(38f)
+        val blank = p(" ")
+        val visible = p("First printable line")
+        val body = listOf(blank, visible)
+        val engine = PdfEngine()
+        fun render(header: PdfPageBand, content: List<PdfParagraph>) =
+            engine.render(PdfDocument(page, content, PdfFlow(header = header)), FoundationLetter.fonts())
+
+        fun pixels(bytes: ByteArray) = Loader.loadPDF(bytes).use { pdf ->
+            val image = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+            image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+        }
+
+        assertArrayEquals(pixels(render(plain, body)), pixels(render(guarded, body)))
+        for (blocked in listOf(listOf(visible), listOf(blank.withBackground(PdfColor(255, 0, 0)), visible))) {
+            val error = assertThrows(PdfRenderException::class.java) { render(guarded, blocked) }
+            assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+        }
+    }
+
+    @Test
     fun `a sole compressed blank band reserves its actual height without adding ink`() {
         val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
         val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(14f / 240f))

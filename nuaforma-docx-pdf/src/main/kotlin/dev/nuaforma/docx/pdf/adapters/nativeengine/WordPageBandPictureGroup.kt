@@ -26,7 +26,7 @@ internal object WordPageBandPictureGroup {
                        val memberIndex: Int)
     data class Frame(val geometry: WordHeaderDrawingGroup.Frame, val memberIndex: Int)
     data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>,
-                     val rules: List<PdfLineDrawing>, val frames: List<Frame>, val minimumBodyOffset: Float)
+                     val rules: List<PdfLineDrawing>, val frames: List<Frame>, val minimumBodyOffset: Float, val sideWrapBottom: Float)
     private data class Point(val x: Long, val y: Long)
     private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
                             val width: Double, val height: Double) {
@@ -132,6 +132,7 @@ internal object WordPageBandPictureGroup {
         valid(anchor, extent.x > 0 && extent.y > 0)
         val top = position(anchor, "positionV", if (headerPage == null) "paragraph" else "page")
         var minimumBodyOffset = 0f
+        var sideWrapBottom = 0f
         val left = if (headerPage == null) position(anchor, "positionH", "column") else {
             val horizontal = one(anchor, wp, "positionH")
             val local = horizontal.child(wp, "align")
@@ -155,10 +156,12 @@ internal object WordPageBandPictureGroup {
             if (squareWrap != null && paintBottom > maxOf(headerPage.margins.top, occupiedHeaderFloor)) {
                 val leftDistance = (anchor.attribute("", "distL")?.toLongOrNull() ?: 114300L) / emusPerPoint
                 val rightDistance = (anchor.attribute("", "distR")?.toLongOrNull() ?: 114300L) / emusPerPoint
-                if (x - padding("l") - leftDistance > headerPage.margins.left ||
-                    x + width + padding("r") + rightDistance < headerPage.width - headerPage.margins.right)
-                    reject(squareWrap, "A header group that wraps beside body text is not qualified")
-                minimumBodyOffset = paintBottom.toFloat()
+                val wrapLeft = x - padding("l") - leftDistance
+                val wrapRight = x + width + padding("r") + rightDistance
+                val bodyLeft = headerPage.margins.left
+                val bodyRight = headerPage.width - headerPage.margins.right
+                if (wrapLeft <= bodyLeft && wrapRight >= bodyRight) minimumBodyOffset = paintBottom.toFloat()
+                else if (wrapLeft < bodyRight && wrapRight > bodyLeft) sideWrapBottom = paintBottom.toFloat()
             }
             x
         }
@@ -288,7 +291,7 @@ internal object WordPageBandPictureGroup {
         val pageFrames = frames.map { (frame, index) ->
             Frame(frame.copy(left = left + frame.left, top = top + frame.top), index)
         }
-        return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset)
+        return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset, sideWrapBottom)
     }
 
     private fun validateIdentity(node: XmlElement, reject: (XmlElement, String) -> Nothing) {

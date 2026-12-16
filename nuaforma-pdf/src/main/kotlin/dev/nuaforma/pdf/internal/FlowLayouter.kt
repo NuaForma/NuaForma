@@ -1436,7 +1436,7 @@ internal object FlowLayouter {
         return height.takeIf { it > 0f && it < 1f }
     }
 
-    private fun unprintedBandAnchor(paragraph: PdfParagraph, allowNilBorders: Boolean = false): Boolean =
+    internal fun unprintedBandAnchor(paragraph: PdfParagraph, allowNilBorders: Boolean = false): Boolean =
         paragraph.background == null && (paragraph.borders == null || allowNilBorders && paragraph.borders == PdfParagraphBorders()) &&
             paragraph.lines.isEmpty() &&
             paragraph.listLabel == null && paragraph.contents == null && paragraph.endDestinations.isEmpty() &&

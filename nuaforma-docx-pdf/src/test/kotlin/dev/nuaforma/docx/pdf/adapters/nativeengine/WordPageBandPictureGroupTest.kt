@@ -164,7 +164,8 @@ class WordPageBandPictureGroupTest {
         assertEquals(111f, read(fullWidth(effect)).minimumBodyOffset)
         val unwrapped = lowered.replace("""<wp:wrapSquare wrapText="bothSides"/>""", "<wp:wrapNone/>")
         assertEquals(0f, read(unwrapped).minimumBodyOffset)
-        assertThrows(IllegalArgumentException::class.java) { read(lowered) }
+        assertEquals(0f, read(lowered).minimumBodyOffset)
+        assertEquals(110f, read(lowered).sideWrapBottom)
     }
 
     @Test
@@ -174,16 +175,16 @@ class WordPageBandPictureGroupTest {
             WordPageBandPictureGroup.read(parse(markup), { _, _ -> }, page, occupiedHeaderFloor = offset) { _, message ->
                 throw IllegalArgumentException(message)
             }
-        assertEquals(0f, readBelow(112f).minimumBodyOffset)
-        assertThrows(IllegalArgumentException::class.java) { readBelow(109f) }
+        assertEquals(0f, readBelow(112f).sideWrapBottom)
+        assertEquals(110f, readBelow(109f).sideWrapBottom)
         assertThrows(IllegalArgumentException::class.java) { readBelow(112f, wrapped.replace("auto", "gray")) }
     }
 
     @Test
-    fun `header artwork must stay inside its viewport and above the body margin`() {
+    fun `header artwork must stay inside its viewport and the physical page`() {
         assertFalse(WordPageBandPictureGroup.matchesHeader(parse(xml.replace("</wpg:wgp>", "<wpg:grpSp/></wpg:wgp>"))))
         for (invalid in listOf(
-            xml.replace("254000", "1143000"),
+            xml.replace("254000", "9144000"),
             xml.replace("bothSides", "left"),
             xml.replace("cx=\"80\"", "cx=\"181\""),
             xml.replace("center", "outside"),

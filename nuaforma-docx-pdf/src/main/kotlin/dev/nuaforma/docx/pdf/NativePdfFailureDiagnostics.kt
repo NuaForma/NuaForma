@@ -372,6 +372,7 @@ internal object NativePdfFailureDiagnostics {
         "Rotated frames beside floating tables are not qualified",
         "Overlapping floating image layers are not qualified",
         "Overlapping floating page-band objects are not qualified",
+        "Header artwork wraps beside printable body content",
         "Oversized non-splitting custom-border rows are not qualified",
         "Owning calls in repeated table headers are not qualified",
         "PDF output byte budget exceeded",

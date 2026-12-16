@@ -56,6 +56,15 @@ class NativeRenderFailureTest {
     }
 
     @Test
+    fun `side wrapping rejection explains the layout conflict only in development`() {
+        val message = "Header artwork wraps beside printable body content"
+        val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
+        val development = NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.DEVELOPMENT)
+        assertEquals("UNSUPPORTED_TEXT: $message", development.sourceContext?.explanation)
+        assertNull(NativePdfFailureDiagnostics.diagnostic(error, LoggingMode.PRODUCTION).sourceContext)
+    }
+
+    @Test
     fun `fragment diagnostics disclose only the table grid geometry in development`() {
         val message = "Conflicting borders in fragmented rows are not qualified; table row 3 of 6; grid columns=18"
         val error = PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
