@@ -2,6 +2,8 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import dev.nuaforma.pdf.PdfImageWrapContour
+import dev.nuaforma.pdf.PdfImageWrapPoint
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfRectangularWrapInsets
 
@@ -40,6 +42,18 @@ internal object WordImageWrapContour {
             height * (scale - bounds.bottom) / scale, width * bounds.left / scale), rectangle)
     }
 
+    fun convexBodyPicture(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): PdfImageWrapContour? {
+        val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
+        val points = vertices(wrap, reject, leftLimit = if (saved) -scale / 100 else 0)
+        if (isRectangle(points, bounds(points))) return null
+        if (!saved) reject(wrap, "Edited nonrectangular picture contours are outside this profile")
+        return try {
+            PdfImageWrapContour(points.map { (x, y) -> PdfImageWrapPoint(x / scale.toFloat(), y / scale.toFloat()) })
+        } catch (_: IllegalArgumentException) {
+            reject(wrap, "Body picture wrapping requires a convex outline")
+        }
+    }
+
     fun frameRectangle(wrap: XmlElement, reject: (XmlElement, String) -> Nothing): FrameContour {
         val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
         val vertices = vertices(wrap, reject, if (saved) scale + scale / 100 else scale)
@@ -74,7 +88,8 @@ internal object WordImageWrapContour {
         return bounds
     }
 
-    private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = scale): List<Pair<Int, Int>> {
+    private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = scale,
+        leftLimit: Int = 0): List<Pair<Int, Int>> {
         if (wrap.attributes.size != 1 || wrap.attribute("", "wrapText") != "bothSides" || hasText(wrap))
             reject(wrap, "Unsupported image contour wrapping properties")
         val contour = wrap.elements().singleOrNull()
@@ -89,7 +104,7 @@ internal object WordImageWrapContour {
                 node.attributes.size != 2 || node.elements().isNotEmpty() || hasText(node))
                 reject(node, "Invalid image wrapping contour vertex")
             fun coordinate(axis: String): Int =
-                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in 0..limit }
+                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in (if (axis == "x") leftLimit else 0)..limit }
                     ?: reject(node, "Image wrapping contour vertex exceeds the image extent")
             coordinate("x") to coordinate("y")
         }

@@ -64,6 +64,21 @@ class WordImageWrapContourTest {
     }
 
     @Test
+    fun `a saved convex body picture can extend slightly past its left edge`() {
+        val points = listOf(4000 to 1200, 13000 to 1200, 21000 to 17000, -200 to 17000, 4000 to 1200)
+        val saved = wrap(points).replace("""edited="true"""", """edited="0"""")
+        val contour = requireNotNull(WordImageWrapContour.convexBodyPicture(xml.read(saved.toByteArray()), ::reject))
+        assertEquals(-200f / 21600f, contour.points.minOf { it.x }, .0001f)
+        assertEquals(17000f / 21600f, contour.points.maxOf { it.y }, .0001f)
+        assertEquals(null, WordImageWrapContour.convexBodyPicture(read(rectangle), ::reject))
+        for (invalid in listOf(wrap(points), saved.replace("-200", "-217"), saved.replace("21000", "21601"))) {
+            assertThrows(NativeDocxReadException::class.java) {
+                WordImageWrapContour.convexBodyPicture(xml.read(invalid.toByteArray()), ::reject)
+            }
+        }
+    }
+
+    @Test
     fun `only saved rectangular frame contours can extend slightly beyond the nominal extent`() {
         fun rectangle(left: Int, right: Int) =
             wrap(listOf(left to 0, right to 0, right to 21711, left to 21711, left to 0))

@@ -38,6 +38,26 @@ class PdfAnchoredImageTest {
         }
     }
 
+    @Test fun `a sloping picture contour changes the text edge on each intersecting line`() {
+        val points = listOf(PdfImageWrapPoint(.12f, 0f), PdfImageWrapPoint(.25f, 0f), PdfImageWrapPoint(1f, 1f),
+            PdfImageWrapPoint(0f, 1f), PdfImageWrapPoint(.12f, 0f))
+        val contour = PdfImageWrapContour(points)
+        val picture = PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.RIGHT,
+            distances = PdfMargins(0f, 5f, 0f, 0f)).withWrapContour(contour)
+        val text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen"
+        val rows = layout(listOf(paragraph(text, listOf(picture)))).single().elements.filterIsInstance<PositionedText>()
+            .groupBy { it.baseline }.values.toList()
+        assertTrue(rows.size >= 4)
+        for ((index, left) in listOf(50.625f, 63.75f, 75f, 20f).withIndex()) {
+            assertEquals(left, rows[index].minOf { it.x }, .001f)
+        }
+        assertEquals(text, rows.joinToString(" ") { row -> row.joinToString("") { it.text } }.trim())
+        assertEquals(contour, picture.withDrawingOrder(null).copy().wrapContour)
+        assertThrows(IllegalArgumentException::class.java) {
+            PdfImageWrapContour(points.take(2) + PdfImageWrapPoint(.2f, .5f) + points.drop(2))
+        }
+    }
+
     @Test fun `paragraph anchored images follow page breaks and move with their paragraph at a page boundary`() {
         val anchor = PdfAnchoredImage(image(), 20f, 0f)
         val pages = layout(List(9) { paragraph("preceding") } + paragraph("anchor remains with this paragraph", listOf(anchor)))

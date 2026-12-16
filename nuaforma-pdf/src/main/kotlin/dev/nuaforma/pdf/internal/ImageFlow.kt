@@ -2,9 +2,38 @@ package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.*
 
-/** Request-local rectangular exclusions; paragraph text is measured against each actual line region. */
+/** Request-local image exclusions; paragraph text is measured against each actual line region. */
 internal object ImageFlow {
-    data class Exclusion(val left: Float, val top: Float, val right: Float, val bottom: Float, val wrap: PdfImageWrap)
+    data class Exclusion(val left: Float, val top: Float, val right: Float, val bottom: Float, val wrap: PdfImageWrap,
+        val polygon: List<Pair<Float, Float>>? = null, val distances: PdfMargins? = null) {
+
+        /** Project the part of a convex contour touching this line, including Word's text clearance. */
+        fun horizontalAt(lineTop: Float, lineBottom: Float): Pair<Float, Float> {
+            val edges = polygon ?: return left to right
+            val padding = requireNotNull(distances)
+            val top = lineTop - padding.bottom
+            val bottom = lineBottom + padding.top
+            var minimum = Float.POSITIVE_INFINITY
+            var maximum = Float.NEGATIVE_INFINITY
+            fun include(x: Float) {
+                minimum = minOf(minimum, x)
+                maximum = maxOf(maximum, x)
+            }
+            for (index in 1 until edges.size) {
+                val a = edges[index - 1]
+                val b = edges[index]
+                if (a.second in top..bottom) include(a.first)
+                if (a.second == b.second) continue
+                fun cutoff(y: Float) {
+                    if (y > minOf(a.second, b.second) && y < maxOf(a.second, b.second))
+                        include(a.first + (b.first - a.first) * (y - a.second) / (b.second - a.second))
+                }
+                cutoff(top)
+                cutoff(bottom)
+            }
+            return if (minimum.isFinite()) minimum - padding.left to maximum + padding.right else left to right
+        }
+    }
     data class SideTable(val bounds: RectangleClip, val clearance: Float) {
         fun exclusion() = Exclusion(bounds.left - clearance, bounds.top, bounds.right + clearance,
             bounds.bottom, PdfImageWrap.BOTH)
@@ -169,15 +198,19 @@ internal object ImageFlow {
                 link = anchor.link, permitsFixedOverlap = anchor.wrap == PdfImageWrap.NONE && anchor.link == null &&
                     (anchor.drawingOrder?.stackingOrder ?: 0L) > 0L)
             val insets = anchor.wrapInsets
-            val savedWrapTop = y + (insets?.top ?: 0f) - anchor.distances.top
+            val polygon = anchor.wrapContour?.points?.map { point ->
+                (anchor.left + point.x * anchor.image.width) to (y + point.y * anchor.image.height)
+            }
+            val savedWrapTop = (polygon?.minOf { it.second } ?: (y + (insets?.top ?: 0f))) - anchor.distances.top
             // A picture anchored to the first body line can paint over the top margin without
             // reserving space above the first line. The same offset partway down a page is ambiguous.
             val wrapsFromTopMargin = startsInTopMargin && y >= 0f && y + anchor.image.height > start
             val wrapTop = if (wrapsFromTopMargin) maxOf(savedWrapTop, start) else savedWrapTop
-            val exclusion = Exclusion(anchor.left + (insets?.left ?: 0f) - anchor.distances.left,
+            val exclusion = Exclusion((polygon?.minOf { it.first } ?: (anchor.left + (insets?.left ?: 0f))) - anchor.distances.left,
                 wrapTop,
-                anchor.left + anchor.image.width - (insets?.right ?: 0f) + anchor.distances.right,
-                y + anchor.image.height - (insets?.bottom ?: 0f) + anchor.distances.bottom, anchor.wrap)
+                (polygon?.maxOf { it.first } ?: (anchor.left + anchor.image.width - (insets?.right ?: 0f))) + anchor.distances.right,
+                (polygon?.maxOf { it.second } ?: (y + anchor.image.height - (insets?.bottom ?: 0f))) + anchor.distances.bottom, anchor.wrap,
+                polygon, anchor.distances.takeIf { polygon != null })
             if (anchor.wrap != PdfImageWrap.NONE) {
                 // A fixed square-wrap picture can start in its owner's leading paragraph spacing.
                 // Earlier body lines have already been placed and their layout remains fixed.
@@ -284,12 +317,14 @@ internal object ImageFlow {
                     val active = local[number].orEmpty().filter { y < it.bottom - .001f && y + height > it.top + .001f }
                     var regions = listOf(page.margins.left to page.width - page.margins.right)
                     for (area in active) {
+                        val (obstructionLeft, obstructionRight) = area.horizontalAt(y, y + height)
                         regions = regions.flatMap { (left, right) -> when (area.wrap) {
                             PdfImageWrap.TOP_BOTTOM -> emptyList()
-                            PdfImageWrap.LEFT -> listOf(left to minOf(right, area.left))
-                            PdfImageWrap.RIGHT -> listOf(maxOf(left, area.right) to right)
-                            PdfImageWrap.LARGEST -> listOf(if (area.left - left > right - area.right) left to minOf(right, area.left) else maxOf(left, area.right) to right)
-                            PdfImageWrap.BOTH -> listOf(left to minOf(right, area.left), maxOf(left, area.right) to right)
+                            PdfImageWrap.LEFT -> listOf(left to minOf(right, obstructionLeft))
+                            PdfImageWrap.RIGHT -> listOf(maxOf(left, obstructionRight) to right)
+                            PdfImageWrap.LARGEST -> listOf(if (obstructionLeft - left > right - obstructionRight)
+                                left to minOf(right, obstructionLeft) else maxOf(left, obstructionRight) to right)
+                            PdfImageWrap.BOTH -> listOf(left to minOf(right, obstructionLeft), maxOf(left, obstructionRight) to right)
                             PdfImageWrap.NONE -> listOf(left to right)
                         } }.filter { (left, right) -> right > left + .001f }
                     }
@@ -301,7 +336,8 @@ internal object ImageFlow {
                         break
                     }
                     if (active.isEmpty()) fail(PdfFailureCode.CONTENT_OVERFLOW, "No usable wrapped line area")
-                    y = active.minOf { it.bottom }
+                    val nextEnd = active.minOf { it.bottom }
+                    y = if (active.any { it.polygon != null }) minOf(y + height, nextEnd) else nextEnd
                 }
             }
             return slots[index]

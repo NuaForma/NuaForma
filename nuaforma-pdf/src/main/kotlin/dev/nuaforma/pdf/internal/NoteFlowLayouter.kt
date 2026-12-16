@@ -447,6 +447,7 @@ internal object NoteFlowLayouter {
     }
 
     private fun qualifyImageWrap(picture: PdfAnchoredImage, anchorTop: Float, page: PdfPage): ImageWrap {
+        if (picture.wrapContour != null) unsupported("Polygon picture wrapping with notes is not qualified")
         val insets = picture.wrapInsets
         val left = picture.left + (insets?.left ?: 0f) - picture.distances.left
         val right = picture.left + picture.image.width - (insets?.right ?: 0f) + picture.distances.right

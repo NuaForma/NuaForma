@@ -2807,7 +2807,16 @@ internal class NativeDocxReader(
             val marginEnvelope = if (marginContour) WordImageWrapContour.firstPictureEnvelope(wrap, declaredWidth, declaredHeight) {
                 origin, message -> source.current = origin; reject(message)
             } else null
-            val wrapInsets = marginEnvelope?.insets ?: if (bodyContour || unprintedTailContour) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+            val horizontalPosition = one("positionH")
+            val leftMarginPicture = horizontalPosition.attribute("", "relativeFrom") == "margin" &&
+                horizontalPosition.elements().singleOrNull()?.let { value ->
+                    value.name == QName(wp, "align") && value.children.filterIsInstance<XmlText>().joinToString("") { it.text } == "left"
+                } == true
+            val curvedBodyContour = if (tightContour && bodyContour && !marginContour && !bottomContour &&
+                leftMarginPicture && sourceOrder.layer == PdfDrawingLayer.FOREGROUND) {
+                WordImageWrapContour.convexBodyPicture(wrap) { origin, message -> source.current = origin; reject(message) }
+            } else null
+            val wrapInsets = marginEnvelope?.insets ?: if ((bodyContour || unprintedTailContour) && curvedBodyContour == null) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
             check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
@@ -2817,6 +2826,8 @@ internal class NativeDocxReader(
                     PdfImageWrap.BOTH
                 }
                 "wrapTight" -> when {
+                    // Word leaves the tapered gap between a margin-aligned picture and the margin empty.
+                    curvedBodyContour != null -> PdfImageWrap.RIGHT
                     bodyContour -> PdfImageWrap.BOTH
                     unprintedTailContour -> PdfImageWrap.NONE
                     else -> {
@@ -3067,7 +3078,7 @@ internal class NativeDocxReader(
                     number(anchor.attribute("", "distR") ?: "0") / 12700 + savedRight,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
                     number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
-                .withWrapInsets(bodyInsets)
+                .withWrapInsets(bodyInsets).withWrapContour(curvedBodyContour)
                 .withWrapLimitedToEmptyHost(marginEnvelope?.rectangular == false)
                 .withAnchorBeforeParagraphSpacing(centeredTopBottomBody)
         }
