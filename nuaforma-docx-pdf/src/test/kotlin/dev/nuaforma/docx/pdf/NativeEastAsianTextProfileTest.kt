@@ -468,6 +468,29 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a Chinese Symbol list uses the direct hanging indent when no list tab was saved`() {
+        val paragraph = read("Times New Roman", "both", "甲乙丙丁。",
+            settings = """<w:compat><w:compatSetting w:name="compatibilityMode"
+                w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>""".trimIndent(),
+            defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
+            runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+                <w:sz w:val="24"/></w:rPr>""".trimIndent(),
+            paragraphProperties = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+                <w:overflowPunct w:val="0"/><w:spacing w:line="240" w:lineRule="auto"/>
+                <w:ind w:left="964" w:hanging="454"/>""".trimIndent(),
+            numbering = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>
+                <w:lvlText w:val="&#xF0B7;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                <w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:lvl></w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""".trimIndent())
+
+        val label = requireNotNull(paragraph.listLabel)
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertTrue(label.useIndentAsImplicitTab)
+        assertNull(label.tabStop)
+        assertEquals(48.2f, paragraph.format.leftIndent, .001f)
+    }
+
+    @Test
     fun `a Chinese footnote keeps its font slots and hanging tab`() {
         val note = read("Times New Roman", "left", "Footnote reference", defaultEastAsian = "STKaiti",
             defaultEastAsianLanguage = "zh-CN",

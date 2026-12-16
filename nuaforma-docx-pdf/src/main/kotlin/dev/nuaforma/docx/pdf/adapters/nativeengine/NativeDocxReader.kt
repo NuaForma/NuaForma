@@ -1926,11 +1926,22 @@ internal class NativeDocxReader(
                     levelIndent.value("left")?.toIntOrNull()?.div(20f) == geometry.left &&
                     levelIndent.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first &&
                     (stops.isEmpty() || roundedIndentStops) && content.all { it is PdfTextRun }
+                // In compatibility mode 14, Word uses the paragraph's direct hanging indent
+                // for this Symbol list when no numbering tab is defined.
+                val directChineseBulletIndent = wordCompatibilityMode == "14" && topLevelBody && !fields &&
+                    qualifiedEastAsianFontSelection && numberFormat == "bullet" && entry.value.text == "\uF0B7" &&
+                    entry.value.level == 0 && selected.family.equals("Symbol", true) && geometry.direction == null &&
+                    geometry.alignment == PdfAlignment.JUSTIFY && geometry.overflowPunctuation == false &&
+                    entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
+                    geometry.left > 0f && geometry.first < 0f && geometry.listTab == null && stops.isEmpty() &&
+                    directLeft?.div(20f) == geometry.left &&
+                    directIndent?.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first
                 // In compatibility mode 15 Word ignores this legacy switch. In older modes it
                 // uses the explicit numbering stop or the default grid when the switch is on.
                 // Modern Word also uses the saved hanging indent for the default Courier o marker.
-                val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment && !savedBodyBulletIndent
-                val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent ||
+                val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment &&
+                    !savedBodyBulletIndent && !directChineseBulletIndent
+                val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent || directChineseBulletIndent ||
                     explicitOrdinalHanging && geometry.direction == null && geometry.first < 0f ||
                     bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
