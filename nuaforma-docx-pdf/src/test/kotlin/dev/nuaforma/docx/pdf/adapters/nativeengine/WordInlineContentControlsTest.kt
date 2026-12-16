@@ -55,7 +55,7 @@ class WordInlineContentControlsTest {
     }
 
     @Test
-    fun `preserve the existing runs and neighboring text of unbound tagged inline controls`() {
+    fun `preserve the existing runs and neighboring text of unbound inline controls`() {
         val tag = """<w:tag w:val="editor label"/>"""
         val properties = """<w:sdtPr>$tag<w:id w:val="42"/></w:sdtPr>"""
         val empty = "<w:sdt>$properties<w:sdtEndPr/><w:sdtContent/></w:sdt>"
@@ -67,8 +67,9 @@ class WordInlineContentControlsTest {
 
         val saved = """<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> Stored </w:t></w:r>
             <w:r><w:t>text</w:t></w:r>"""
-        for (contents in listOf("", saved)) {
-            val original = document(empty.replace("<w:sdtContent/>", "<w:sdtContent>$contents</w:sdtContent>"))
+        for (contents in listOf("", saved)) for (tagged in listOf(true, false)) {
+            val wrapper = if (tagged) empty else empty.replace(tag, "")
+            val original = document(wrapper.replace("<w:sdtContent/>", "<w:sdtContent>$contents</w:sdtContent>"))
             val paragraph = original.descendants().single { it.name.localPart == "p" }
             val expected = paragraph.descendants().filter { it.name.localPart == "r" }.toList()
             assertTrue(WordInlineContentControls.normalizeSource(original, context))
@@ -85,13 +86,29 @@ class WordInlineContentControlsTest {
             empty.replace(tag, tag + "<w:placeholder/>"),
             empty.replace(tag, tag + "<w:lock/>"),
             empty.replace(tag, tag.repeat(2)),
-            empty.replace(tag, ""),
             empty.replace(tag, """<w:tag unexpected="editor label"/>"""),
             empty.replace("<w:sdtEndPr/>", "<w:sdtEndPr><w:rPr/></w:sdtEndPr>"),
         )) {
             val changed = document(invalid)
             assertFalse(WordInlineContentControls.normalizeSource(changed, context))
             assertTrue(changed.descendants().any { it.name.localPart == "sdt" })
+        }
+    }
+
+    @Test
+    fun `an untyped control keeps run formatting proofing markers and the original hyperlink`() {
+        val content = """<w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>Format</w:t></w:r>
+            <w:proofErr w:type="spellEnd"/><w:hyperlink w:anchor="destination"><w:r><w:t>Link</w:t></w:r></w:hyperlink>"""
+        fun source(items: String) = xml.read("""
+            <w:document xmlns:w="$word"><w:body><w:p><w:sdt><w:sdtPr><w:id w:val="42"/></w:sdtPr>
+              <w:sdtEndPr/><w:sdtContent>$items</w:sdtContent></w:sdt></w:p></w:body></w:document>
+        """.trimIndent().toByteArray())
+        val original = source(content)
+        val items = original.descendants().single { it.name.localPart == "sdtContent" }.elements()
+        assertTrue(WordInlineContentControls.normalizeSource(original, context))
+        assertEquals(items, original.descendants().single { it.name.localPart == "p" }.elements())
+        for (invalid in listOf(content.replace("spellStart", "unknown"), content.replace("<w:t>Link</w:t>", "<w:fldChar/>"))) {
+            assertFalse(WordInlineContentControls.normalizeSource(source(invalid), context))
         }
     }
 

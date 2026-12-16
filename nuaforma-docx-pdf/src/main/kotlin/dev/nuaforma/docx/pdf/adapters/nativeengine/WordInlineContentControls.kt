@@ -9,6 +9,7 @@ import javax.xml.namespace.QName
 internal object WordInlineContentControls {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val word14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+    private const val relationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private val checkboxName = QName(word14, "checkbox")
     private val flags = setOf(null, "0", "1", "false", "true", "off", "on")
     private val revisionIdentifier = Regex("[0-9A-Fa-f]{8}")
@@ -77,12 +78,12 @@ internal object WordInlineContentControls {
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
         val runs = body.elements()
 
-        // A tag on an unbound inline control does not alter its saved runs.
         if (container(props, setOf("id", "tag"))) {
-            val tag = props.one("tag") ?: return null
-            if (!leaf(tag, setOf("val")) || tag.attribute(word, "val")?.let { it.isNotBlank() && bounded(it) } != true)
-                return null
-            return runs.takeIf { it.size <= 64 && it.all(::printableRun) }
+            val tag = props.one("tag")
+            if (tag != null && (!leaf(tag, setOf("val")) ||
+                    tag.attribute(word, "val")?.let { it.isNotBlank() && bounded(it) } != true)) return null
+            // Preserve run, link and proofing boundaries. The normal reader still validates their contents.
+            return runs.takeIf { it.size <= 64 && if (tag == null) it.all(::printableUntypedItem) else it.all(::printableRun) }
         }
 
         val combo = props.one("comboBox")
@@ -98,6 +99,16 @@ internal object WordInlineContentControls {
         if (checkbox != null && (props.one("showingPlcHdr") != null ||
                 !WordCheckboxDisplay.preserveGlyph(checkbox, runs.singleOrNull() ?: return null))) return null
         return runs
+    }
+
+    private fun printableUntypedItem(item: XmlElement): Boolean = when {
+        item.word("proofErr") -> leaf(item, setOf("type")) && item.attribute(word, "type") in
+            setOf("spellStart", "spellEnd", "gramStart", "gramEnd")
+        item.word("hyperlink") -> whitespace(item) && item.attributes.keys.all {
+            it.namespaceURI == relationship && it.localPart == "id" ||
+                it.namespaceURI == word && it.localPart in setOf("anchor", "history", "tgtFrame")
+        } && item.elements().let { it.size in 1..64 && it.all(::printableRun) }
+        else -> printableRun(item)
     }
 
     private fun printableRun(run: XmlElement): Boolean = run.word("r") &&
