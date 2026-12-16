@@ -62,6 +62,23 @@ class PdfPageBandsTest {
     }
 
     @Test
+    fun `an early full-width wrap moves its empty header anchor below the artwork`() {
+        val blank = p(" ")
+        val fixedRule = PdfLineDrawing(36f, 13f, 86f, 13f, PdfLineStroke(width = 1f),
+            pageX = true, pageY = true, behindText = false, paragraphWrap = null,
+            drawingOrder = PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, groupMemberOrder = 0))
+        val header = PdfPageBand(8f, 90f, listOf(blank.copy(lines = listOf(fixedRule)), blank))
+            .withContentReservation(38f)
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
+        fun height(wrapStart: Float? = null) =
+            FlowLayouter.bandContent(header.withLeadingWrapTop(wrapStart), page, 1, 1, 1, metrics).second
+
+        assertEquals(28f, height(), .001f)
+        assertEquals(58f, height(12f), .001f)
+        assertEquals(28f, height(25f), .001f)
+    }
+
+    @Test
     fun `a sole compressed blank band reserves its actual height without adding ink`() {
         val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
         val format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(14f / 240f))

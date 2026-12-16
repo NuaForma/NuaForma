@@ -246,9 +246,9 @@ data class PdfPageBands @JvmOverloads constructor(val header: PdfPageBand? = nul
 /** Header offset is from page top; footer offset is from page bottom. */
 class PdfPageBand private constructor(
     val offset: Float, val maxHeight: Float, blocks: List<PdfBlock>, val reserveContentSpace: Boolean,
-    val fixedBodyMargin: Boolean, val minimumBodyOffset: Float, val sideWrapBottom: Float,
+    val fixedBodyMargin: Boolean, val minimumBodyOffset: Float, val sideWrapBottom: Float, val leadingWrapTop: Float?,
 ) {
-    constructor(offset: Float, maxHeight: Float, blocks: List<PdfBlock>) : this(offset, maxHeight, blocks, false, false, 0f, 0f)
+    constructor(offset: Float, maxHeight: Float, blocks: List<PdfBlock>) : this(offset, maxHeight, blocks, false, false, 0f, 0f, null)
 
     val blocks: List<PdfBlock> = Collections.unmodifiableList(ArrayList(blocks))
 
@@ -257,14 +257,18 @@ class PdfPageBand private constructor(
 
     /** Reserve band content and a fixed distance from the same page edge, such as a drawing's wrap bounds. */
     fun withContentReservation(minimumBodyOffset: Float): PdfPageBand =
-        PdfPageBand(offset, maxHeight, blocks, true, false, minimumBodyOffset, sideWrapBottom)
+        PdfPageBand(offset, maxHeight, blocks, true, false, minimumBodyOffset, sideWrapBottom, leadingWrapTop)
 
     /** Check that header artwork with side wrapping clears the first printable body content. */
     fun withSideWrapBottom(offset: Float): PdfPageBand =
-        PdfPageBand(this.offset, maxHeight, blocks, true, false, minimumBodyOffset, offset)
+        PdfPageBand(this.offset, maxHeight, blocks, true, false, minimumBodyOffset, offset, leadingWrapTop)
+
+    /** Position the unprinted header anchor after a full-width wrap that intersects its line. */
+    fun withLeadingWrapTop(top: Float?): PdfPageBand =
+        PdfPageBand(offset, maxHeight, blocks, true, false, minimumBodyOffset, sideWrapBottom, top)
 
     /** Keep the corresponding body margin fixed even where it overlaps the band. */
-    fun withFixedBodyMargin(): PdfPageBand = PdfPageBand(offset, maxHeight, blocks, false, true, 0f, 0f)
+    fun withFixedBodyMargin(): PdfPageBand = PdfPageBand(offset, maxHeight, blocks, false, true, 0f, 0f, null)
 
     init {
         require(offset.isFinite() && offset >= 0 && maxHeight.isFinite() && maxHeight > 0) { "Invalid page band" }
@@ -274,6 +278,8 @@ class PdfPageBand private constructor(
         require(sideWrapBottom.isFinite() && sideWrapBottom in 0f..offset + maxHeight) {
             "Invalid page-band wrap bottom"
         }
+        require(leadingWrapTop == null || leadingWrapTop.isFinite() && leadingWrapTop >= 0f &&
+            leadingWrapTop < minimumBodyOffset) { "Invalid page-band leading wrap" }
         require(this.blocks.size in 1..32) { "Invalid page-band block count" }
     }
 }

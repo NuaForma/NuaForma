@@ -119,7 +119,7 @@ internal object DocumentLayouter {
                     throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
                 }
             }
-            val specific = notes.isEmpty() && sequence.flow?.let { flow ->
+            val specific = sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }
             } == true
             val measured = mutableMapOf<Pair<Int, Boolean>, PdfPage>()
@@ -143,7 +143,7 @@ internal object DocumentLayouter {
             val single = PdfDocument(page, sequence.blocks, sequence.flow, document.referenceTargets, notes)
             val nominalBottom = sequence.page.height - sequence.page.margins.bottom
             val pages = when {
-                notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom)
+                notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom, geometry)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
                 else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom,
                     geometry, columnRegions, continuation)

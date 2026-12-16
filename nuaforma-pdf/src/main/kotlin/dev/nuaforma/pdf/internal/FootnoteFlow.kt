@@ -11,9 +11,9 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
     private data class Slice(val pending: Pending, val count: Int)
     private data class Plan(val all: List<Pending>, val slices: List<Slice>, val remaining: List<Pending>,
         val height: Float, val continuation: Boolean, val required: Set<String>)
-    private val page = document.page
+    private var page = document.page
     private val width = page.width - page.margins.left - page.margins.right
-    private val bottom = page.height - page.margins.bottom
+    private val bottom: Float get() = page.height - page.margins.bottom
     private val definitions = document.notes.filter { it.kind == PdfNoteKind.FOOTNOTE }.associate { it.id to measure(it) }
     private val noticeClearance = definitions.values.map { it.note.blankContinuationNotice }.distinct()
         .map { notice -> notice?.let { FlowLayouter.paragraph(it, width, measurer).height() + it.spaceBefore + it.spaceAfter } ?: 0f }
@@ -112,6 +112,11 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
         }
         if (slices.isEmpty() || !slices.map { it.pending.measured.note.id }.toSet().containsAll(required)) return null
         return Plan(all, slices, remaining, height + policy.height + noticeClearance, all.first().offset > 0, required)
+    }
+
+    fun openPage(geometry: PdfPage) {
+        check(plan == null && requiredHere.isEmpty())
+        page = geometry
     }
 
     /** Paint the committed page once, then transfer only unconsumed logical lines to the next page. */

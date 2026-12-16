@@ -6148,7 +6148,7 @@ internal class NativeDocxReader(
         }
 
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean, headerOffset: Float? = null,
-                       reserveHeaderBody: (Float, Float) -> Unit = { _, _ -> }): List<PdfBlock> {
+                       reserveHeaderBody: (WordPageBandPictureGroup.Group) -> Unit = {}): List<PdfBlock> {
             val headerTail = headerOffset?.let {
                 root.elements().drop(1).takeIf { tail ->
                     tail.size <= 3 && tail.all { paragraph ->
@@ -6255,7 +6255,7 @@ internal class NativeDocxReader(
                                 source.current = node
                                 reject(message)
                             }
-                            reserveHeaderBody(group.minimumBodyOffset, group.sideWrapBottom)
+                            reserveHeaderBody(group)
                             val anchored = group.pictures.map { picture ->
                                 context.checkActive()
                                 val left = (if (headerPage == null) page.margins.left else 0f) + group.left + picture.left
@@ -6667,10 +6667,12 @@ internal class NativeDocxReader(
             val legacyFooter = if (name == "footer") footerPageNumberFrames(bandRoot, ownRelations, page) else null
             var minimumBodyOffset = 0f
             var sideWrapBottom = 0f
+            var leadingWrapTop: Float? = null
             val blocks = legacyFooter?.let { listOf(it) } ?: inlineHeaderGroup(bandRoot, ownRelations, offset)
-                ?: readBlocks(bandRoot, ownRelations, true, headerOffset = offset.takeIf { name == "header" }) { fullWidth, partialWidth ->
-                    minimumBodyOffset = maxOf(minimumBodyOffset, fullWidth)
-                    sideWrapBottom = maxOf(sideWrapBottom, partialWidth)
+                ?: readBlocks(bandRoot, ownRelations, true, headerOffset = offset.takeIf { name == "header" }) { group ->
+                    minimumBodyOffset = maxOf(minimumBodyOffset, group.minimumBodyOffset)
+                    sideWrapBottom = maxOf(sideWrapBottom, group.sideWrapBottom)
+                    if (group.minimumBodyOffset > 0f) leadingWrapTop = group.top
                 }
             source.current = margins
             activePart = provenance[margins] ?: "word/document.xml"
@@ -6690,7 +6692,7 @@ internal class NativeDocxReader(
             return if (verticalPageMargin(margins, side) < 0f) {
                 check(minimumBodyOffset == 0f && sideWrapBottom == 0f, "Wrapped header drawings require a reservable body margin")
                 band.withFixedBodyMargin()
-            } else band.withContentReservation(minimumBodyOffset).withSideWrapBottom(sideWrapBottom)
+            } else band.withContentReservation(minimumBodyOffset).withSideWrapBottom(sideWrapBottom).withLeadingWrapTop(leadingWrapTop)
         }
 
         val headerReferences = mutableMapOf<String, XmlElement>()

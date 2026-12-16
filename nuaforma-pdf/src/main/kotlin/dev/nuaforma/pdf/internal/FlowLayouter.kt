@@ -1340,6 +1340,15 @@ internal object FlowLayouter {
                         rightMarginAllowance = marginAllowance)
                     val beforeSpacing = top
                     top += ParagraphSpacing.before(block, after, blockIndex == 0)
+                    val wrapStart = band.leadingWrapTop
+                    if (!footer && wrapStart != null && !measuredHeaderText &&
+                        block.lines.all { it.pageX && it.pageY && it.drawingOrder?.groupMemberOrder != null } &&
+                        unprintedBandAnchor(block.copy(lines = emptyList()))) {
+                        val absoluteTop = band.offset + top
+                        val lineEnd = absoluteTop + (p.heights.firstOrNull() ?: 0f)
+                        if (wrapStart < lineEnd && band.minimumBodyOffset > absoluteTop)
+                            top = band.minimumBodyOffset - band.offset
+                    }
                     if (blockIndex == 1 && wrappedFooterPicture != null) {
                         val imageBottom = floatingImages.single().second + wrappedFooterPicture.top +
                             wrappedFooterPicture.image.height + wrappedFooterPicture.distances.bottom

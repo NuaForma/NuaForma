@@ -9,13 +9,15 @@ internal object NoteFlowLayouter {
     private data class RowFragment(val end: Float, val height: Float, val elements: List<PositionedElement>, val calls: Set<String>)
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, budget: Int, control: PdfRenderControl,
-               nominalBottom: Float = document.page.height - document.page.margins.bottom): List<PageLayout> {
-        val page = document.page
+               nominalBottom: Float = document.page.height - document.page.margins.bottom,
+               pageGeometry: ((Int) -> PdfPage)? = null): List<PageLayout> {
+        var page = document.page
         val width = page.width - page.margins.left - page.margins.right
-        val physicalBottom = page.height - page.margins.bottom
+        fun physicalBottom() = page.height - page.margins.bottom
         val notes = FootnoteFlow(document, measurer, control)
         val leadingFullWidthFrames = document.blocks.takeWhile { it is PdfTextBox && it.wrap == PdfBoxWrap.TOP_BOTTOM }.size
         val pages = mutableListOf<MutableList<PositionedElement>>(mutableListOf())
+        val geometries = mutableListOf(page)
         var top = page.margins.top
         var after = 0f
         var bodyItems = 0
@@ -48,7 +50,7 @@ internal object NoteFlowLayouter {
                 val images = pages.last().filterIsInstance<PositionedImage>().filter { it.foreground }
                 if (images.any { it.x < page.width - page.margins.right && it.x + it.image.width > page.margins.left &&
                     it.top + it.image.height > notes.bodyBottom + .001f }) unsupported("Floating image overlaps the reserved footnote area")
-                if (notes.bodyBottom < physicalBottom - .001f) {
+                if (notes.bodyBottom < physicalBottom() - .001f) {
                     val boxes = pages.last().filterIsInstance<PositionedBox>()
                     if (boxes.any { placed ->
                         val box = placed.box
@@ -62,10 +64,21 @@ internal object NoteFlowLayouter {
             }
         }
 
+        val pageLimit = minOf(requireNotNull(document.flow).maxPages, budget)
+        fun followingCapacity(): Float {
+            val current = physicalBottom() - page.margins.top
+            val following = pageGeometry?.takeIf { pages.size < pageLimit }?.invoke(pages.size) ?: return current
+            return maxOf(current, following.height - following.margins.top - following.margins.bottom)
+        }
+
+        fun cannotAdvanceEmptyPage() = bodyItems == 0 && !notes.hasPending && followingCapacity() <= physicalBottom() - page.margins.top + .001f
+
         fun nextPage(explicitBreak: Boolean = false) {
             closePage()
-            if (pages.size >= minOf(requireNotNull(document.flow).maxPages, budget)) limit()
+            if (pages.size >= pageLimit) limit()
+            pageGeometry?.let { page = it(pages.size); notes.openPage(page) }
             pages += mutableListOf<PositionedElement>()
+            geometries += page
             top = page.margins.top; after = 0f; bodyItems = 0; closed = false
             imageWrap = null
             explicitlyStartedPage = pages.lastIndex.takeIf { explicitBreak }
@@ -77,7 +90,7 @@ internal object NoteFlowLayouter {
             while (!notes.accept(top + gap + height, calls)) {
                 control.checkActive()
                 // A previous note may need an entire continuation page before a later owning call.
-                if (bodyItems == 0 && !notes.hasPending) overflow()
+                if (cannotAdvanceEmptyPage()) overflow()
                 nextPage(); gap = 0f
             }
             top += gap
@@ -123,9 +136,9 @@ internal object NoteFlowLayouter {
                     if (endnotes != null && p.breakAfter.isNotEmpty()) unsupported("Explicit page breaks inside notes are not qualified")
                     val forcedStart = block.format.pageBreakBefore || leadingPageBreak || explicitlyStartedPage == pages.lastIndex
                     var before = ParagraphSpacing.before(block, after, bodyItems == 0, forcedStart)
-                    if (endnotes == null && notes.bodyBottom == physicalBottom && !notes.hasPending && imageWrap == null &&
+                    if (endnotes == null && notes.bodyBottom == physicalBottom() && !notes.hasPending && imageWrap == null &&
                         ParagraphSpacing.finalTableMarkFits(bodyBlocks, blockIndex, top + before + p.height(),
-                            physicalBottom, nominalBottom)) continue
+                            physicalBottom(), nominalBottom)) continue
                     if (block.format.keepWithNext && blockIndex >= protectedThrough) {
                         val groupBlocks = if (blockIndex < document.blocks.size) document.blocks else bodyBlocks
                         val group = ParagraphKeeps.measure(groupBlocks, blockIndex,
@@ -142,7 +155,7 @@ internal object NoteFlowLayouter {
                                 is PdfTable -> calls += NoteResolver.callIds(tablePrefix(member, measurer, width, group.repeatHeaderBeforeBody))
                                 else -> Unit
                             }
-                            if (group.minimum > physicalBottom - page.margins.top + .001f) overflow()
+                            if (group.minimum > followingCapacity() + .001f) overflow()
                             reserve(group.minimum, calls, before)
                             // reserve already applies the paragraph's initial gap.
                             before = 0f
@@ -176,7 +189,7 @@ internal object NoteFlowLayouter {
                         val gap = if (consumed == 0) before else 0f
                         val trailing = if (consumed + count == p.lines.size) block.spaceAfter else 0f
                         if (!notes.accept(top + gap + p.height(consumed, consumed + count) + trailing, lines.flatMap { NoteResolver.callIds(it) }.toSet())) {
-                            if (bodyItems == 0 && !notes.hasPending) overflow()
+                            if (cannotAdvanceEmptyPage()) overflow()
                             nextPage(); before = 0f
                             // Recompute the protected start before any reservation is committed.
                             paragraphPage = pages.lastIndex; onPage = 0
@@ -356,7 +369,7 @@ internal object NoteFlowLayouter {
                                     consumed = selected.end
                                 }
                                 if (consumed < end - .001f) {
-                                    if (bodyItems == 0 && !notes.hasPending) overflow()
+                                    if (cannotAdvanceEmptyPage()) overflow()
                                     nextPage()
                                     needHeader = true
                                 }
@@ -378,7 +391,7 @@ internal object NoteFlowLayouter {
                         while (index < block.rows.size) {
                             control.checkActive()
                             var last = if (index <= unprotectedThrough) index else table.keepGroupEnds[index]
-                            if (last > index && headerHeight + table.rowsHeight(index, last) + table.closing > physicalBottom - page.margins.top + .001f) {
+                            if (last > index && headerHeight + table.rowsHeight(index, last) + table.closing > followingCapacity() + .001f) {
                                 if (bodyItems > 0) { nextPage(); needHeader = true }
                                 // The group is larger than the physical page. Start fresh and paginate its rows.
                                 unprotectedThrough = last
@@ -410,7 +423,7 @@ internal object NoteFlowLayouter {
                                         break
                                     }
                                 }
-                                if (bodyItems == 0 && !notes.hasPending) overflow()
+                                if (cannotAdvanceEmptyPage()) overflow()
                                 nextPage(); needHeader = true
                             }
                             if (!split) {
@@ -430,7 +443,7 @@ internal object NoteFlowLayouter {
         endnotes = null
         closePage()
         while (notes.hasPending) { nextPage(); closePage() }
-        return pages.map { PageLayout(page, ParagraphLines.connect(it)) }
+        return pages.mapIndexed { index, elements -> PageLayout(geometries[index], ParagraphLines.connect(elements)) }
     }
 
     private fun qualifyImageWrap(picture: PdfAnchoredImage, anchorTop: Float, page: PdfPage): ImageWrap {

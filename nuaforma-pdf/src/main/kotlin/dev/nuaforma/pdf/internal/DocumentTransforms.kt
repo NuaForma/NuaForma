@@ -69,7 +69,7 @@ internal object DocumentTransforms {
             PdfPageBand(it.offset, it.maxHeight, blocks(it.blocks, path, Scope.BAND)).let { mapped ->
                 when {
                     it.reserveContentSpace -> mapped.withContentReservation(it.minimumBodyOffset)
-                        .withSideWrapBottom(it.sideWrapBottom)
+                        .withSideWrapBottom(it.sideWrapBottom).withLeadingWrapTop(it.leadingWrapTop)
                     it.fixedBodyMargin -> mapped.withFixedBodyMargin()
                     else -> mapped
                 }

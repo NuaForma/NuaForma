@@ -42,6 +42,27 @@ class PdfNotesTest {
         }
     }
 
+    @Test fun `footnotes use the header and footer reservation of their physical page`() {
+        val firstNote = note("first", PdfNoteKind.FOOTNOTE)
+        val secondNote = note("second", PdfNoteKind.FOOTNOTE, number = 2)
+        val opening = p(listOf(PdfTextRun("Opening", style), PdfNoteCall("opening-call", firstNote.id, marker)))
+        val following = p(listOf(PdfPageBreak(style), PdfTextRun("Following", style),
+            PdfNoteCall("following-call", secondNote.id, marker)))
+        val firstHeader = PdfPageBand(10f, 90f, listOf(text("Header"))).withContentReservation(80f)
+        val firstFooter = PdfPageBand(10f, 90f, listOf(text("Footer"))).withContentReservation(50f)
+        val flow = PdfFlow(firstPageBands = PdfPageBands(firstHeader, firstFooter))
+        val document = PdfDocument(page, listOf(opening, following), flow, notes = listOf(firstNote, secondNote))
+        val layout = ReferenceLayouter.layout(document, measure, PdfRenderControl())
+        assertEquals(2, layout.pages.size)
+        assertEquals(listOf(80f, 20f), layout.pages.map { it.page.margins.top })
+        assertEquals(listOf(50f, 20f), layout.pages.map { it.page.margins.bottom })
+
+        fun noteBaseline(index: Int, id: String) = DocumentLayouter.texts(layout.pages[index].elements).single {
+            it.navigation?.destinations?.any { destination -> destination.name == id } == true
+        }.baseline
+        assertEquals(30f, noteBaseline(1, secondNote.id) - noteBaseline(0, firstNote.id), .001f)
+    }
+
     @Test fun `footnotes and endnotes retain stable structure correct references raised glyphs and real backlinks`() {
         val foot = note("foot", PdfNoteKind.FOOTNOTE)
         val end = note("end", PdfNoteKind.ENDNOTE)
