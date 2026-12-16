@@ -660,6 +660,35 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `each ordinary margin frame retains its stored contour and paragraph anchor`() {
+        fun drawing(wrap: String) = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>4953000</wp:posOffset>")
+            .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+            .replace("<wp:posOffset>1651000</wp:posOffset>", "<wp:posOffset>12700</wp:posOffset>")
+            .replace("<wp:wrapNone/>", wrap)
+        val square = drawing("""<wp:wrapSquare wrapText="bothSides"/>""")
+        fun payload(first: String): String {
+            val second = square.replace("""id="1" name="frame1"""", """id="2" name="frame2"""")
+            return document.replace(floating, first)
+                .replace("<w:t xml:space=\"preserve\">F01_NEXT</w:t></w:r>",
+                    "<w:t xml:space=\"preserve\">F01_NEXT</w:t></w:r><w:r><w:drawing>$second</w:drawing></w:r>")
+        }
+        for (variant in listOf("wrapTight", "wrapThrough")) {
+            val contour = """<wp:$variant wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+                <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
+                <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:$variant>"""
+            val model = readModel(payload(drawing(contour)))
+            val frames = model.blocks.filterIsInstance<PdfTextBox>()
+            assertEquals(2, frames.size)
+            assertEquals(2, frames.mapNotNull { it.anchorParagraphId }.distinct().size)
+            assertTrue(frames.all { it.wrap == PdfBoxWrap.BOTH })
+            assertEquals(PdfRectangularWrapInsets(0f, 0f, 0f, 0f), frames.first().wrapInsets)
+            val edited = drawing(contour.replace("""edited="0"""", """edited="1""""))
+            val failure = assertThrows(NativeDocxReadException::class.java) { readModel(payload(edited)) }
+            assertEquals("A shaped wrap contour requires one ordinary body frame", failure.message)
+        }
+    }
+
+    @Test
     fun `a fixed-width frame at the right margin reserves its measured part of the body line`() {
         fun drawing(position: Int) = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>$position</wp:posOffset>")
             .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")

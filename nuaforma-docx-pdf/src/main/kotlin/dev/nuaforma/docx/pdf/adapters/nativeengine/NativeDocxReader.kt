@@ -6467,8 +6467,19 @@ internal class NativeDocxReader(
                                         anchor.attribute("", "allowOverlap") in setOf("1", "true")
                                 } == true
                             }
+                        val savedSideContour = boxes.singleOrNull()?.let { box ->
+                            listOf("wrapTight", "wrapThrough").any { kind ->
+                                val anchor = anchorWithWrap(box, kind)
+                                val wrap = anchor?.elements()?.singleOrNull { it.name == QName(wp, kind) }
+                                val polygon = wrap?.elements()?.singleOrNull { it.name == QName(wp, "wrapPolygon") }
+                                anchor != null && verticalReference(anchor) == "paragraph" &&
+                                    anchor.attribute("", "behindDoc") in setOf("0", "false") &&
+                                    polygon?.attribute("", "edited") in setOf("0", "false")
+                            }
+                        } == true
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
-                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames || contourFrame != null || pictureWithLabel) &&
+                            !fields && (index > 0 && frames.size == 1 || squareBodyFrames ||
+                                contourFrame != null || savedSideContour || pictureWithLabel) &&
                                 (images.isEmpty() || firstMarginPicture && contourFrame != null || pictureWithLabel) && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
