@@ -1046,6 +1046,21 @@ internal object PageLayouter {
                             LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, columnAddress = true)
                         else null
                         if (addressBreaks != null && placeSplitWord(word, addressBreaks, preferCurrentLine = true)) continue
+                        if (movesToNextLine && columnBody && lineArea == null && label == null && format.textDirection == null &&
+                            wordWidth <= width - format.leftIndent - format.rightIndent + .001f &&
+                            word.any { '-' in it.text } &&
+                            block.runs.none { it is PdfTab } && block.endDestinations.isEmpty() &&
+                            word.all { fragment ->
+                                fragment.navigation == null && fragment.semantics == null && !fragment.decoration &&
+                                    fragment.style?.let { !it.fontFeatures.active && it.runBorder == null } == true
+                            }) {
+                            val literalHyphens = LongWordBreaks.columnCompoundBreaks(word.joinToString("") { it.text })
+                            if (literalHyphens.isNotEmpty()) {
+                                val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer,
+                                    literalHyphens = literalHyphens)
+                                if (placeSplitWord(word, breaks, preferCurrentLine = true)) continue
+                            }
+                        }
                         if (movesToNextLine) {
                             flush(justify = true)
                             spaces.clear()

@@ -9,10 +9,10 @@ internal data class TextRunSlice(val run: Int, val from: Int, val until: Int, va
 
 /** Splits an oversized word without changing its source runs or grapheme clusters. */
 internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>, private val measurer: TextMeasurer,
-    fillerRange: IntRange? = null, columnAddress: Boolean = false) {
+    fillerRange: IntRange? = null, columnAddress: Boolean = false, literalHyphens: Set<Int> = emptySet()) {
     private val clusters: List<List<TextRunSlice>>
     private val shaped = runs.any { it.second.fontFeatures.active }
-    private val preferredAddressBreaks: Set<Int>
+    private val preferredBreaks: Set<Int>
     private var cursor = 0
 
     val maximumUnbreakableWidth: Float
@@ -31,7 +31,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         if (shaped && !qualifiedShape)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with font shaping is not qualified")
         val text = runs.joinToString("") { it.first }
-        preferredAddressBreaks = if (explicitAddress) WebAddressBreaks.preferredBoundaries(text) else emptySet()
+        preferredBreaks = if (explicitAddress) WebAddressBreaks.preferredBoundaries(text) else literalHyphens
         val matcher = graphemes.matcher(text)
         val result = mutableListOf<List<TextRunSlice>>()
         var run = 0
@@ -81,7 +81,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
             if (width + next > available + .001f && !(atLeastOne && cursor == start)) break
             width += next
             cursor++
-            if (cursor in preferredAddressBreaks) preferredEnd = cursor
+            if (cursor in preferredBreaks) preferredEnd = cursor
         }
         if (hasMore && preferredEnd > start) cursor = preferredEnd
         else if (hasMore && preferredOnly) {
@@ -117,7 +117,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         val accepted = mutableListOf(first)
         var width = first.metrics.width
         cursor++
-        var preferred: Pair<Int, List<TextRunSlice>>? = if (cursor in preferredAddressBreaks) cursor to listOf(first) else null
+        var preferred: Pair<Int, List<TextRunSlice>>? = if (cursor in preferredBreaks) cursor to listOf(first) else null
         while (cursor < clusters.size) {
             PageLayouter.checkCancellation()
             // Shape the actual fragment so no kerning pair or ligature crosses the line boundary.
@@ -130,7 +130,7 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
             if (sameRun) accepted[accepted.lastIndex] = candidate else accepted += candidate
             width = nextWidth
             cursor++
-            if (cursor in preferredAddressBreaks) preferred = cursor to accepted.toList()
+            if (cursor in preferredBreaks) preferred = cursor to accepted.toList()
         }
         if (hasMore && preferred != null) {
             cursor = preferred.first
@@ -153,6 +153,14 @@ internal class LongWordBreaks(private val runs: List<Pair<String, PdfTextStyle>>
         TextRunSlice(run, from, until, measurer.measure(runs[run].first.substring(from, until), runs[run].second))
 
     companion object {
+        private val columnCompound = Regex("[A-Za-z0-9]+(?:[./-][A-Za-z0-9]+)*[.,;:!?]?")
+        private val literalHyphen = Regex("(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])")
+
+        fun columnCompoundBreaks(text: String): Set<Int> =
+            if (text.length <= 128 && columnCompound.matches(text))
+                literalHyphen.findAll(text).map { it.range.last + 1 }.toSet()
+            else emptySet()
+
         private val fillerPattern = Regex("[‘“]?_{2,}[’”]?[.,]?")
 
         private val dotRun = Regex("[.…]{3,}")

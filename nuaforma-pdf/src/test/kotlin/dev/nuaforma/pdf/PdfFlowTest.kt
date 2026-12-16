@@ -1,5 +1,9 @@
 package dev.nuaforma.pdf
 
+import dev.nuaforma.pdf.internal.DocumentLayouter
+import dev.nuaforma.pdf.internal.PositionedText
+import dev.nuaforma.pdf.internal.TextMeasurer
+import dev.nuaforma.pdf.internal.TextMetrics
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.contentstream.operator.Operator
 import org.apache.pdfbox.pdfparser.PDFStreamParser
@@ -59,6 +63,28 @@ class PdfFlowTest {
             assertEquals(1 to 130f, points.getValue("I"))
             assertEquals(2 to 20f, points.getValue("J"))
         }
+    }
+
+    @Test
+    fun `column compounds wrap at a visible hyphen and preserve the original run styles`() {
+        val tailStyle = style.copy(color = PdfColor(80, 30, 20))
+        val measurer = TextMeasurer { text, _ -> TextMetrics(text.length * 6f, 10f, 3f) }
+        fun layout(prefix: String, columnWidth: Float): List<PositionedText> {
+            val sheet = PdfPage(2 * columnWidth + 60f, 180f, PdfMargins(30f, 20f, 30f, 20f))
+            val content = PdfParagraph(listOf(PdfTextRun("Lead marker $prefix", style), PdfTextRun("sample", tailStyle)),
+                format = PdfParagraphFormat(exactLineHeight = 16f), semantics = PdfBlockSemantics("column-compound"))
+            val columns = PdfPageSequence(sheet, listOf(content), PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f))
+            return DocumentLayouter.plain(PdfDocument(listOf(columns)), measurer, PdfRenderControl()).pages.single().elements
+                .filterIsInstance<PositionedText>()
+        }
+        fun lines(paint: List<PositionedText>) = paint.groupBy { it.baseline }.values.map { row -> row.joinToString("") { it.text } }
+        val broken = layout("EU/e-", 102f)
+        assertEquals(listOf("Lead marker EU/e-", "sample"), lines(broken))
+        assertEquals(tailStyle, broken.last().style)
+        assertEquals(17, broken.last().logicalOffset)
+        assertEquals(listOf("Lead marker", "EU/e-sample"), lines(layout("EU/e-", 96f)))
+        assertEquals(listOf("Lead marker", "EU/esample"), lines(layout("EU/e", 102f)))
+        assertEquals(listOf("Lead marker EU/e-sample"), lines(layout("EU/e-", 144f)))
     }
 
     @Test
