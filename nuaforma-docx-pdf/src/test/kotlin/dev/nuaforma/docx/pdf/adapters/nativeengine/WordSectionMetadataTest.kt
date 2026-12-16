@@ -142,6 +142,31 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `an interior full-width continuous section keeps the page without printing its empty mark`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val continuous = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+        val body = """<w:body>
+            <w:p><w:r><w:t>Previous page</w:t></w:r></w:p><w:p><w:pPr>$geometry</w:pPr></w:p>
+            <w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:pPr>$geometry</w:pPr></w:p>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p><w:p><w:pPr>$continuous</w:pPr></w:p>
+            <w:p><w:r><w:t>Next page</w:t></w:r></w:p>$geometry</w:body>"""
+        fun read(content: String): List<PdfPageSequence> {
+            parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { content }.toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences
+        }
+        val sequences = read(body)
+        assertEquals(3, sequences.size)
+        assertEquals(listOf("Before", "After"), sequences[1].blocks.map { block ->
+            (block as PdfParagraph).runs.filterIsInstance<dev.nuaforma.pdf.PdfTextRun>().joinToString("") { it.text }
+        })
+        val changed = body.replace(continuous, continuous.replace("""w:top="1440"""", """w:top="1560""""))
+        assertThrows(NativeDocxReadException::class.java) { read(changed) }
+    }
+
+    @Test
     fun `equal columns at the start of a page balance before a continuous return to full width`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"
