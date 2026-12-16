@@ -6685,6 +6685,46 @@ internal class NativeDocxReader(
             return listOfNotNull(frame, paragraph.copy(spaceAfter = clearance, format = format, lines = rules))
         }
 
+        fun inlineFooterCanvas(root: XmlElement, ownRelations: Map<String, String>, offset: Float): List<PdfBlock>? {
+            if (root.name != QName(word, "ftr")) return null
+            val host = root.elements().singleOrNull()?.takeIf { it.name == QName(word, "p") } ?: return null
+            val run = host.elements().filterNot { it.name == QName(word, "pPr") }.singleOrNull()
+                ?.takeIf { it.name == QName(word, "r") } ?: return null
+            val drawing = run.elements().filterNot { it.name == QName(word, "rPr") }.singleOrNull()
+                ?.takeIf(WordFooterCanvas::matches) ?: return null
+            source.current = run
+            check(run.one("rPr")?.elements()?.all { it.name.namespaceURI == word && it.name.localPart in setOf("noProof", "lang") } != false,
+                "Unsupported inline footer canvas run properties")
+            val empty = XmlElement(host.name, host.attributes, host.namespaces).also {
+                it.children.addAll(host.children.filterNot { child -> child === run })
+            }
+            val paragraph = readParagraph(empty, ownRelations, fields = true, allowPageBreak = false)
+            source.current = host
+            check(unprintedBand(listOf(paragraph)) && paragraph.endDestinations.isEmpty() && !paragraph.format.pageBreakBefore &&
+                paragraph.pageOffset == null && paragraph.background == null && paragraph.spaceBefore == 0f && paragraph.spaceAfter == 0f,
+                "An inline footer canvas requires an ordinary empty left-aligned host paragraph")
+            val canvas = WordFooterCanvas.read(drawing, themeColors) { node, message -> source.current = node; reject(message) }
+            val left = page.margins.left + paragraph.format.leftIndent + paragraph.format.firstLineIndent
+            val width = page.width - left - page.margins.right - paragraph.format.rightIndent
+            val fullWidth = kotlin.math.abs(canvas.width - width) <= .05f
+            val ordinaryLeft = paragraph.format.alignment == PdfAlignment.LEFT && paragraph.format.textDirection == null
+            check(ordinaryLeft || fullWidth, "A right-to-left inline footer canvas must fit its saved line width")
+            val top = page.height - offset - canvas.height
+            source.current = drawing
+            check(left >= 0f && left + canvas.width <= page.width + .001f && offset >= 0f &&
+                top >= page.height - page.margins.bottom - .001f, "Inline footer canvas exceeds the reserved physical footer")
+            val saved = canvas.frame
+            val paragraphs = saved.content.elements().map { child ->
+                readParagraph(child, ownRelations, fields = true, allowPageBreak = false)
+            }
+            val frame = PdfTextBox(left + saved.left, top + saved.top, saved.width, saved.height, paragraphs,
+                PdfBoxAnchor.PAGE, padding = saved.padding, fill = saved.fill).withVisibleTextOverflow(true)
+            val format = paragraph.format.copy(leftIndent = 0f, rightIndent = 0f, firstLineIndent = 0f, tabs = null,
+                exactLineHeight = canvas.height, automaticLineSpacing = null, textDirection = null)
+            return listOf(frame, paragraph.copy(format = format))
+        }
+
+
         fun pageBandTarget(name: String, reference: XmlElement): String {
             check(reference.attributes.keys.all { it.namespaceURI == word && it.localPart == "type" || it.namespaceURI == rel && it.localPart == "id" }, "Unsupported page-band reference attribute")
             children(reference, emptySet())
@@ -6710,7 +6750,7 @@ internal class NativeDocxReader(
             var sideWrapBottom = 0f
             var leadingWrapTop: Float? = null
             val blocks = legacyFooter?.let { listOf(it) } ?: inlineHeaderGroup(bandRoot, ownRelations, offset)
-                ?: readBlocks(bandRoot, ownRelations, true, headerOffset = offset.takeIf { name == "header" }) { group ->
+                ?: inlineFooterCanvas(bandRoot, ownRelations, offset) ?: readBlocks(bandRoot, ownRelations, true, headerOffset = offset.takeIf { name == "header" }) { group ->
                     minimumBodyOffset = maxOf(minimumBodyOffset, group.minimumBodyOffset)
                     sideWrapBottom = maxOf(sideWrapBottom, group.sideWrapBottom)
                     if (group.minimumBodyOffset > 0f) leadingWrapTop = group.top

@@ -94,9 +94,11 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                         header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let {
                             WordHeaderDrawingGroup.matches(it) || WordPageBandPictureGroup.matchesHeader(it)
                         } == true
-                        footer -> namespaces == listOf(WordFilledShapeGroup.namespace) && group?.let {
-                            WordFilledShapeGroup.matches(it) || WordPageBandPictureGroup.matches(it)
-                        } == true
+                        footer -> group != null && when (namespaces.singleOrNull()) {
+                            WordFilledShapeGroup.namespace -> WordFilledShapeGroup.matches(group) || WordPageBandPictureGroup.matches(group)
+                            WordFooterCanvas.namespace -> WordFooterCanvas.matches(group)
+                            else -> false
+                        }
                         else -> false
                     }
                     if (chosen == null && (namespaces.all { it in understood } || printGroup)) chosen = branch

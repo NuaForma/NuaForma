@@ -240,7 +240,8 @@ internal object WordHeaderDrawingGroup {
     }
 
     fun readFrame(shape: XmlElement, properties: XmlElement, left: Float, top: Float, width: Float, height: Float,
-                  theme: WordThemeColors, anchored: Boolean, reject: (XmlElement, String) -> Nothing): Frame {
+                  theme: WordThemeColors, anchored: Boolean, reject: (XmlElement, String) -> Nothing,
+                  allowShapeText: Boolean = false): Frame {
         fun valid(node: XmlElement, condition: Boolean, message: String) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node, message)
         }
@@ -275,7 +276,8 @@ internal object WordHeaderDrawingGroup {
         }
         val flags = child(shape, wsp, "cNvSpPr")
         outline(flags, a, if (anchored) setOf("spLocks") else emptySet())
-        valid(flags, flags.attributes.keys == setOf(QName("txBox")) && flags.attribute("", "txBox") in setOf("1", "true"),
+        valid(flags, allowShapeText && flags.attributes.isEmpty() ||
+            flags.attributes.keys == setOf(QName("txBox")) && flags.attribute("", "txBox") in setOf("1", "true"),
             "Invalid grouped textbox metadata")
         flags.child(a, "spLocks")?.let { lock ->
             valid(lock, lock.elements().isEmpty() && lock.attributes.all { (key, value) ->
