@@ -114,12 +114,15 @@ internal object WordInlineContentControls {
             it.namespaceURI == relationship && it.localPart == "id" ||
                 it.namespaceURI == word && it.localPart in setOf("anchor", "history", "tgtFrame")
         } && item.elements().let { it.size in 1..64 && it.all(::printableRun) }
-        else -> printableRun(item)
+        else -> printableRun(item, allowSavedPageBreak = true)
     }
 
-    private fun printableRun(run: XmlElement): Boolean = run.word("r") &&
-        container(run, setOf("rPr", "t"), setOf("rsidR", "rsidRPr")) &&
-        run.attributes.values.all(revisionIdentifier::matches) && run.one("t") != null
+    private fun printableRun(run: XmlElement, allowSavedPageBreak: Boolean = false): Boolean {
+        val supported = if (allowSavedPageBreak) setOf("rPr", "t", "lastRenderedPageBreak") else setOf("rPr", "t")
+        return run.word("r") && container(run, supported, setOf("rsidR", "rsidRPr")) &&
+            run.attributes.values.all(revisionIdentifier::matches) && run.one("t") != null &&
+            run.one("lastRenderedPageBreak")?.let { leaf(it, emptySet()) } != false
+    }
 
     private fun validChoices(combo: XmlElement): Boolean {
         if (!attributes(combo, setOf("lastValue")) || !whitespace(combo) ||

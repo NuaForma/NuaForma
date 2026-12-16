@@ -97,7 +97,7 @@ class WordInlineContentControlsTest {
 
     @Test
     fun `an untyped control keeps run formatting proofing markers and the original hyperlink`() {
-        val content = """<w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>Format</w:t></w:r>
+        val content = """<w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>Format</w:t></w:r>
             <w:proofErr w:type="spellEnd"/><w:hyperlink w:anchor="destination"><w:r><w:t>Link</w:t></w:r></w:hyperlink>"""
         fun source(items: String) = xml.read("""
             <w:document xmlns:w="$word"><w:body><w:p><w:sdt><w:sdtPr><w:id w:val="42"/></w:sdtPr>
@@ -107,7 +107,12 @@ class WordInlineContentControlsTest {
         val items = original.descendants().single { it.name.localPart == "sdtContent" }.elements()
         assertTrue(WordInlineContentControls.normalizeSource(original, context))
         assertEquals(items, original.descendants().single { it.name.localPart == "p" }.elements())
-        for (invalid in listOf(content.replace("spellStart", "unknown"), content.replace("<w:t>Link</w:t>", "<w:fldChar/>"))) {
+        for (invalid in listOf(
+            content.replace("spellStart", "unknown"),
+            content.replace("<w:t>Link</w:t>", "<w:fldChar/>"),
+            content.replace("<w:lastRenderedPageBreak/>", """<w:br w:type="page"/>"""),
+            content.replace("<w:lastRenderedPageBreak/>", """<w:lastRenderedPageBreak w:val="1"/>"""),
+        )) {
             assertFalse(WordInlineContentControls.normalizeSource(source(invalid), context))
         }
     }
