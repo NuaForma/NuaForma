@@ -162,8 +162,13 @@ class WordSectionMetadataTest {
         assertEquals(listOf("Before", "After"), sequences[1].blocks.map { block ->
             (block as PdfParagraph).runs.filterIsInstance<dev.nuaforma.pdf.PdfTextRun>().joinToString("") { it.text }
         })
-        val changed = body.replace(continuous, continuous.replace("""w:top="1440"""", """w:top="1560""""))
-        assertThrows(NativeDocxReadException::class.java) { read(changed) }
+        val vertical = body.replace(continuous, continuous.replace("""w:top="1440"""", """w:top="1560""""))
+        val continuation = read(vertical)[1]
+        assertEquals(72f, continuation.page.margins.top)
+        assertEquals(78f, continuation.continuationMargins?.top)
+        assertEquals(1, continuation.continuationStartBlock)
+        val horizontal = body.replace(continuous, continuous.replace("""w:left="1440"""", """w:left="1560""""))
+        assertThrows(NativeDocxReadException::class.java) { read(horizontal) }
     }
 
     @Test

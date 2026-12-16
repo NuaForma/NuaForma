@@ -5,6 +5,7 @@ import dev.nuaforma.pdf.*
 /** Exact-line experimental flow with bounded table spans, nesting and row fragmentation. */
 internal object FlowLayouter {
     private data class PlacedBodyLine(val top: Float, val height: Float, val firstElement: Int)
+    internal data class ContinuationGeometry(val blockIndex: Int, val page: (Int) -> PdfPage, val started: (Int) -> Unit)
 
     internal data class MeasuredParagraph(val paragraph: PdfParagraph, val lines: List<List<PositionedElement>>, val lineHeight: Float,
         val heights: List<Float> = List(lines.size) { lineHeight }, val breakAfter: Set<Int> = emptySet(), val regionIndices: List<Int>? = null,
@@ -18,9 +19,16 @@ internal object FlowLayouter {
     fun layout(document: PdfDocument, measurer: TextMeasurer, pageBudget: Int = document.maxPages,
         suppressExactBottomLeading: Boolean = false,
         nominalBottom: Float = document.page.height - document.page.margins.bottom,
-        pageGeometry: ((Int) -> PdfPage)? = null,
-        columnRegions: List<PdfBodyColumns> = emptyList()): List<PageLayout> {
+        initialGeometry: ((Int) -> PdfPage)? = null,
+        columnRegions: List<PdfBodyColumns> = emptyList(),
+        continuation: ContinuationGeometry? = null): List<PageLayout> {
         val policy = requireNotNull(document.flow)
+        var firstContinuationPage = Int.MAX_VALUE
+        val pageGeometry = if (continuation == null) initialGeometry else {
+            val opening = requireNotNull(initialGeometry)
+            val resolve: (Int) -> PdfPage = { index -> if (index >= firstContinuationPage) continuation.page(index) else opening(index) }
+            resolve
+        }
         var page = document.page
         val fullWidth = page.width - page.margins.left - page.margins.right
         val regionsByStart = columnRegions.associateBy(PdfBodyColumns::firstBlockIndex)
@@ -235,6 +243,16 @@ internal object FlowLayouter {
 
         for ((blockIndex, block) in document.blocks.withIndex()) {
             PageLayouter.checkCancellation()
+            if (continuation?.blockIndex == blockIndex) {
+                val emptyPage = pages.last().isEmpty() && top == page.margins.top && after == 0f
+                firstContinuationPage = if (emptyPage) pages.lastIndex else pages.size
+                continuation.started(firstContinuationPage)
+                if (emptyPage) {
+                    page = requireNotNull(pageGeometry).invoke(pages.lastIndex)
+                    top = page.margins.top
+                    bottom = page.height - page.margins.bottom
+                }
+            }
             val endingColumns = activeColumns?.takeIf { it.endBlockIndex == blockIndex }
             if (endingColumns != null) {
                 if (columnStartPage != pages.lastIndex)

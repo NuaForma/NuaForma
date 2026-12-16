@@ -486,12 +486,16 @@ internal class NativeDocxReader(
         val fullWidthContinuousStarts = (1 until ranges.lastIndex).filter { start ->
             val opening = ranges[start].first
             val continuation = ranges[start + 1].first
-            val layoutProperties = setOf("pgSz", "pgMar", "docGrid", "cols")
+            val layoutProperties = setOf("pgSz", "docGrid", "cols")
+            fun retainedMargins(section: XmlElement) = section.one("pgMar")?.attributes?.filterKeys {
+                it !in setOf(QName(word, "top"), QName(word, "bottom"))
+            }
             opening.one("type")?.value("val") in setOf(null, "nextPage") &&
                 continuation.one("type")?.value("val") == "continuous" &&
-                continuation.elements().all { it.name.localPart in layoutProperties || it.name == QName(word, "type") } &&
+                continuation.elements().all { it.name.localPart in layoutProperties || it.name.localPart in setOf("type", "pgMar") } &&
                 listOf(opening, continuation).all { it.one("cols")?.value("num")?.toIntOrNull() !in 2..3 } &&
                 layoutProperties.all { opening.one(it)?.attributes == continuation.one(it)?.attributes } &&
+                retainedMargins(opening) == retainedMargins(continuation) &&
                 ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
         }.toSet()
         val fullWidthContinuations = fullWidthContinuousStarts.map { it + 1 }.toSet()
@@ -6781,14 +6785,20 @@ internal class NativeDocxReader(
             val tail = parsedSequences[start + 1]
             source.current = ranges[start + 1].first
             activePart = "word/document.xml"
-            check(first.page == tail.page && first.pageFrame == tail.pageFrame && tail.numbering == PdfPageNumbering() &&
+            check(first.page.width == tail.page.width && first.page.height == tail.page.height &&
+                first.page.margins.left == tail.page.margins.left && first.page.margins.right == tail.page.margins.right &&
+                first.pageFrame == tail.pageFrame && tail.numbering == PdfPageNumbering() &&
                 first.bodyColumns == null && tail.bodyColumns == null && tail.startingPageParity == null,
                 "A full-width continuous section requires unchanged page geometry and numbering")
             val prefix = withoutInvisibleSectionMark(first.blocks, ranges[start].second.last())
             val following = withoutClosingMarkBeforeNextPage(tail.blocks, start + 1)
+            val margins = tail.page.margins.takeIf { it != first.page.margins }
+            if (margins != null) check(prefix.isNotEmpty() && following.isNotEmpty(),
+                "A vertical margin change requires body content on both sides of the continuous section")
             return PdfPageSequence(first.page, prefix + following, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
+                .withContinuationMargins(margins, prefix.size.takeIf { margins != null })
         }
 
         fun balancedColumnSequence(start: Int): PdfPageSequence {

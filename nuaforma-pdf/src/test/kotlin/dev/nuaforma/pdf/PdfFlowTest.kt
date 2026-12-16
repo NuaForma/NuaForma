@@ -409,6 +409,34 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `vertical section margins apply when a new page starts after the continuous boundary`() {
+        val blocks = ('A'..'V').map { paragraph(it.toString()) }
+        val band = PdfPageBand(5f, 20f, listOf(paragraph("Header"))).withContentReservation()
+        for (flow in listOf(PdfFlow(), PdfFlow(header = band))) {
+            val sequence = PdfPageSequence(page, blocks, flow)
+                .withContinuationMargins(page.margins.copy(top = 42f), startBlockIndex = 10)
+            Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                assertEquals(3, pdf.numberOfPages)
+                fun positions(number: Int): Map<String, Float> {
+                    val result = mutableMapOf<String, Float>()
+                    object : PDFTextStripper() {
+                        override fun processTextPosition(text: TextPosition) {
+                            result[text.unicode] = text.yDirAdj
+                            super.processTextPosition(text)
+                        }
+                    }.apply { startPage = number; endPage = number }.getText(pdf)
+                    return result
+                }
+                val oldTop = positions(1).getValue("A")
+                val shared = positions(2)
+                assertEquals(oldTop, shared.getValue("I"))
+                assertEquals(oldTop + 28f, shared.getValue("K"))
+                assertEquals(oldTop + 12f, positions(3).getValue("Q"))
+            }
+        }
+    }
+
+    @Test
     fun `changed band geometry preserves the column page and refuses to reuse those bands after a later page break`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         val left = paragraph("L")

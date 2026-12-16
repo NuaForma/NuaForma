@@ -85,6 +85,11 @@ internal object DocumentTransforms {
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
             val transformed = mutableListOf<PdfBlock>()
             var start = 0
+            val continuationStart = sequence.continuationStartBlock?.let { index ->
+                transformed += blocks(sequence.blocks.subList(0, index), key, Scope.BODY)
+                start = index
+                transformed.size
+            }
             val regions = sequence.bodyColumnRegions.map { columns ->
                 transformed += blocks(sequence.blocks.subList(start, columns.firstBlockIndex), key, Scope.BODY, start)
                 val mappedStart = transformed.size
@@ -97,7 +102,7 @@ internal object DocumentTransforms {
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
                 .withStartingPageParity(sequence.startingPageParity)
                 .withBodyColumnRegions(regions)
-                .withContinuationMargins(sequence.continuationMargins)
+                .withContinuationMargins(sequence.continuationMargins, continuationStart)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)
