@@ -47,6 +47,29 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `blank centered right to left drawing paragraph does not paint its underlined mark`() {
+        val source = rewrite("left") { xml ->
+            val host = Regex("<w:p(?:\\s[^>]*)?>.*?</w:p>", RegexOption.DOT_MATCHES_ALL)
+                .findAll(xml).single { "<wp:anchor" in it.value }
+            val drawing = Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL)
+                .find(host.value)!!.value
+            xml.replaceRange(host.range, """
+                <w:p><w:pPr><w:bidi/><w:jc w:val="center"/><w:rPr><w:u w:val="single"/></w:rPr></w:pPr>
+                $drawing</w:p>
+            """.trimIndent())
+        }
+        val model = OwnEngineDocxReader().read(source)
+        val paragraph = model.blocks.filterIsInstance<PdfParagraph>().single { it.anchoredImages.isNotEmpty() }
+        val blank = paragraph.runs.filterIsInstance<PdfTextRun>().single()
+        assertEquals(PdfTextDirection.RIGHT_TO_LEFT, paragraph.format.textDirection)
+        assertEquals(" ", blank.text)
+        assertFalse(blank.style.underline)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            assertEquals(1, (0 until pdf.numberOfPages).sumOf { pdf.getPage(it).resources.xObjectNames.count() })
+        }
+    }
+
+    @Test
     fun `an embedded picture duotone enters the shared renderer as recolored pixels`() {
         val original = OwnEngineDocxReader().read(source("both-sides"))
         val colored = rewrite("both-sides") { xml ->

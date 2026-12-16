@@ -334,6 +334,26 @@ class PdfAnchoredImageTest {
         assertEquals(128f, moved.last().elements.filterIsInstance<PositionedImage>().single().top)
     }
 
+    @Test fun `unprinted centered RTL anchors preserve two wrapped images and following text`() {
+        val anchors = listOf(PdfAnchoredImage(image(), 20f, 0f, wrap = PdfImageWrap.BOTH),
+            PdfAnchoredImage(image(), 130f, 0f, wrap = PdfImageWrap.BOTH))
+        val centered = PdfParagraphFormat(PdfAlignment.CENTER, exactLineHeight = 14f)
+        val blank = paragraph(" ", anchors, centered)
+        val following = paragraph("Reference text")
+        val plain = layout(listOf(blank, following)).single()
+        val rtl = blank.copy(format = centered.copy(textDirection = PdfTextDirection.RIGHT_TO_LEFT))
+        val actual = layout(listOf(rtl, following)).single()
+        val positions = { result: PageLayout -> result.elements.filterIsInstance<PositionedImage>().map { it.x to it.top } }
+        val visible = { result: PageLayout -> result.elements.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() } }
+        assertEquals(2, positions(actual).size)
+        assertEquals(positions(plain), positions(actual))
+        assertEquals(visible(plain), visible(actual))
+        val underlined = rtl.copy(runs = listOf(PdfTextRun(" ", style.copy(underline = true))))
+        assertEquals("Right-to-left text beside a floating image is not qualified", assertThrows(PdfRenderException::class.java) {
+            layout(listOf(underlined, following))
+        }.message)
+    }
+
     @Test fun `floating image flow reports the specific conflicting paragraph feature`() {
         val anchor = PdfAnchoredImage(image(), 20f, 0f)
         val text = PdfTextRun("anchor", style)

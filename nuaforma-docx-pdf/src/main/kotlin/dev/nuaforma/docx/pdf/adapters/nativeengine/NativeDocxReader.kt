@@ -1902,7 +1902,15 @@ internal class NativeDocxReader(
             val minimumMarkStyle = markStyle.takeUnless {
                 usesModernPrintedMetrics || usesOfficeChinesePrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
             }
-            val printedRuns = if (runs.isEmpty() || alignedTabSpacer) listOf(PdfTextRun(" ", markStyle ?: textStyle(base))) else runs
+            val printedRuns = if (runs.isEmpty() || alignedTabSpacer) {
+                val blankStyle = markStyle ?: textStyle(base)
+                // A formatting mark on an empty centered RTL paragraph supplies line metrics without painting a space.
+                val unprintedMark = runs.isEmpty() && geometry.direction == PdfTextDirection.RIGHT_TO_LEFT &&
+                    geometry.alignment == PdfAlignment.CENTER && geometry.left == 0f && geometry.right == 0f && geometry.first == 0f
+                val style = if (unprintedMark) blankStyle.copy(underline = false).withStrikethrough(false)
+                    .withBackground(null).withRunBorder(null) else blankStyle
+                listOf(PdfTextRun(" ", style))
+            } else runs
             val twoFooterPictures = fields && tableCell && activePart.matches(Regex("word/footer[1-9][0-9]?\\.xml")) &&
                 geometry.alignment == PdfAlignment.RIGHT && geometry.direction == null && geometry.line == null &&
                 geometry.automatic?.multiple == 1f && geometry.minimum == null && lineDrawings.isEmpty() &&

@@ -59,10 +59,17 @@ internal object ImageFlow {
         val pictureOwner = sideFrames.isNotEmpty() && singlePictureOwner(p)
         val hasTabs = p.runs.any { it is PdfTab }
         val mayUseFullWidthTabs = hasTabs && p.runs.all { it is PdfTextRun || it is PdfTab && it.navigation == null }
+        val unprintedCenteredLine = p.format.alignment == PdfAlignment.CENTER && p.format.leftIndent == 0f &&
+            p.format.rightIndent == 0f && p.format.firstLineIndent == 0f && p.listLabel == null &&
+            p.endDestinations.isEmpty() && p.runs.all {
+                it is PdfTextRun && it.text.all { char -> char == ' ' } && it.navigation == null && it.semantics == null &&
+                    !it.style.underline && !it.style.strikethrough && it.style.background == null && it.style.runBorder == null
+            }
         val restriction = when {
             p.format.keepWithNext -> "Keep with next beside a floating image is not qualified"
             p.format.keepLines -> "Keep lines together beside a floating image is not qualified"
-            p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT -> "Right-to-left text beside a floating image is not qualified"
+            p.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && !unprintedCenteredLine ->
+                "Right-to-left text beside a floating image is not qualified"
             else -> when (p.runs.firstOrNull { it !is PdfTextRun && !(it is PdfTab && mayUseFullWidthTabs) }) {
                 is PdfTab -> "Tabs beside a floating image are not qualified"
                 is PdfLineBreak, is PdfPageBreak -> "Explicit breaks beside a floating image are not qualified"
