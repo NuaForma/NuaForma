@@ -68,6 +68,15 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 group.elements().any { it.name == QName(vml, "shapetype") && it.attribute("", "id") == "_x0000_t75" }
         }
 
+        fun matchesBodyArtwork(picture: XmlElement): Boolean {
+            if (picture.name != QName(word, "pict")) return false
+            val group = picture.elements().singleOrNull() ?: return false
+            return group.name == QName(vml, "group") &&
+                group.attribute("", "style")?.contains("mso-position-horizontal-relative:page") == true &&
+                group.elements().any { it.name == QName(vml, "shape") && it.attribute("", "path") != null } &&
+                group.elements().lastOrNull()?.name == QName(word10, "wrap")
+        }
+
         fun matchesHeader(picture: XmlElement): Boolean =
             picture.name == QName(word, "pict") && picture.elements().singleOrNull()?.let { group ->
                 group.name == QName(vml, "group") &&
@@ -134,7 +143,12 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             reject(anchor, "Invalid VML inline picture anchor lock")
         val artwork = members.drop(1).dropLast(if (anchor == null) 0 else 1)
         if (artwork.size !in 1..3) reject(type, "VML inline artwork requires one to three PNG pictures")
-        return artwork.map { image ->
+        return decodePictures(artwork, view, png, reject)
+    }
+
+    private fun decodePictures(artwork: List<XmlElement>, view: ViewBox, png: (String) -> ByteArray?,
+                               reject: (XmlElement, String) -> Nothing, background: Boolean = false): List<InlinePicture> =
+        artwork.map { image ->
             val data = image.elements().singleOrNull()
             val id = data?.attribute(rel, "id")
             val title = data?.attribute(office, "title")
@@ -145,15 +159,15 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 data.elements().isNotEmpty() || !blank(data) || title?.let { it.length > 256 || it.any(Char::isISOControl) } == true)
                 reject(image, "Unsupported VML inline picture")
             val frame = placement(image, view, reject, savedArtwork = true)
-            val source = png(id)?.takeIf(::boundedPng) ?: reject(data, "Missing or oversized internal VML inline PNG")
+            val source = png(id)?.takeIf { bytes -> boundedPng(bytes, background) }
+                ?: reject(data, "Missing or oversized internal VML group PNG")
             val normalized = DocxImages.normalize(source, context)
             bytes += normalized.size
             resource(bytes <= minOf(16_777_216L, context.limits.maxExpandedBytes))
             InlinePicture(frame, normalized)
         }
-    }
-
-    private fun savedInlineAttributes(node: XmlElement, visible: Set<String>, root: Boolean = false): Boolean =
+    private fun savedInlineAttributes(node: XmlElement, visible: Set<String>, root: Boolean = false,
+                                      metadataLimit: Int = 262_144): Boolean =
         node.attributes.all { (key, value) ->
             when {
                 key == QName("id") -> value.isNotBlank() && value.length <= 128 && value.none(Char::isISOControl)
@@ -162,13 +176,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 key == QName(word14, "anchorId") -> root && value.matches(Regex("[0-9A-Fa-f]{8}"))
                 key == QName(office, "spid") -> value.matches(Regex("_x0000_s[0-9]{1,9}"))
                 // Word stores alternate editing data here; the explicit inline children supply all visible artwork.
-                key == QName(office, "gfxdata") -> value.length in 24..262_144 && value.startsWith("UEsDB") &&
+                key == QName(office, "gfxdata") -> value.length in 24..metadataLimit && value.startsWith("UEsDB") &&
                     value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "+/=" || it.isWhitespace() }
                 else -> false
             }
         }
 
-    private fun standardInlinePictureType(type: XmlElement): Boolean {
+    fun standardInlinePictureType(type: XmlElement): Boolean {
         val expected = mapOf(QName("id") to "_x0000_t75", QName("coordsize") to "21600,21600",
             QName(office, "preferrelative") to "t",
             QName("path") to "m@4@5l@4@11@9@11@9@5xe", QName("filled") to "f", QName("stroked") to "f")
@@ -188,6 +202,52 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             } && leaf(path, QName(vml, "path"), mapOf(QName(office, "extrusionok") to "f", QName("gradientshapeok") to "t",
                 QName(office, "connecttype") to "rect")) &&
             leaf(lock, QName(office, "lock"), mapOf(QName(vml, "ext") to "edit", QName("aspectratio") to "t"))
+    }
+
+    fun readBodyArtwork(picture: XmlElement, page: PdfPage, inspect: Boolean, standardPictureType: Boolean,
+                        png: (String) -> ByteArray?, reject: (XmlElement, String) -> Nothing): PdfAnchoredImage {
+        val group = picture.elements().single()
+        val css = style(group, reject)
+        val supportedStyle = setOf("position", "margin-left", "margin-top", "width", "height", "z-index",
+            "mso-wrap-distance-left", "mso-wrap-distance-right", "mso-position-horizontal-relative", "mso-position-vertical-relative")
+        val wrap = group.elements().last()
+        if (picture.attributes.isNotEmpty() || !blank(picture) || !blank(group) ||
+            !savedInlineAttributes(group, setOf("style", "coordorigin", "coordsize"), root = true, metadataLimit = 524_288) ||
+            css.keys.any { it !in supportedStyle } || css["position"] != "absolute" ||
+            css["mso-position-horizontal-relative"] != "page" || css["mso-position-vertical-relative"] !in setOf(null, "text") ||
+            listOf("mso-wrap-distance-left", "mso-wrap-distance-right").any { css[it] !in setOf(null, "0", "0pt") } ||
+            wrap.attribute("", "anchorx") != "page" || wrap.attribute("", "type") !in setOf(null, "none") ||
+            wrap.attributes.keys.any { it !in setOf(QName("anchorx"), QName("type")) } || !blank(wrap) || wrap.elements().isNotEmpty())
+            reject(group, "Unsupported placement for a VML body artwork group")
+        val zIndex = css["z-index"]?.toIntOrNull()?.takeIf { it < 0 }
+            ?: reject(group, "A VML body artwork group requires background stacking")
+        fun dimension(name: String, allowed: ClosedFloatingPointRange<Float>): Float =
+            css[name]?.takeIf { it == "0" || it.endsWith("pt") }?.removeSuffix("pt")?.toFloatOrNull()
+                ?.takeIf { it in allowed } ?: reject(group, "Invalid VML body artwork position or size")
+        val left = dimension("margin-left", 0f..page.width)
+        val top = dimension("margin-top", -page.height..page.height)
+        val width = dimension("width", 1f..page.width)
+        val height = dimension("height", 1f..page.height)
+        if (left + width > page.width + .001f) reject(group, "VML body artwork exceeds the page width")
+        val view = viewBox(group, reject, implicitOrigin = true, coordinateLimit = 65_536)
+        val members = group.elements().dropLast(1)
+        val polygons = members.takeWhile { it.name == QName(vml, "shape") && it.attribute("", "path") != null }
+        val tail = members.drop(polygons.size)
+        val localType = tail.firstOrNull()?.takeIf { it.name == QName(vml, "shapetype") }
+        val imageNodes = tail.drop(if (localType == null) 0 else 1)
+        if (polygons.size !in 1..4 || imageNodes.size > 3 ||
+            localType?.let { !standardInlinePictureType(it) } == true || imageNodes.isNotEmpty() && !standardPictureType)
+            reject(group, "Unsupported VML body artwork group members")
+        var points = 0
+        val paints = polygons.map { shape ->
+            paintedPath(shape, view, reject, savedSize = width to height) {
+                if (++points > 512) reject(shape, "VML polygon point budget exceeded")
+            }
+        }
+        val images = decodePictures(imageNodes, view, png, reject, background = true)
+        val artwork = rasterize(view, width, height, density = 4f, paints, inspect, images)
+        return PdfAnchoredImage(artwork, left, top, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE))
     }
 
     fun readBodyRectangles(picture: XmlElement, page: PdfPage, owner: String, fontId: String,
@@ -610,11 +670,13 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         return Color(fill.drop(1).toInt(16))
     }
 
-    private fun boundedPng(bytes: ByteArray): Boolean {
-        if (bytes.size !in 24..262_144) return false
+    private fun boundedPng(bytes: ByteArray, background: Boolean = false): Boolean {
+        val byteLimit = if (background) 524_288 else 262_144
+        val dimensionLimit = if (background) 1_024 else 512
+        if (bytes.size !in 24..byteLimit) return false
         val header = ByteBuffer.wrap(bytes)
         return header.long == 0x89504E470D0A1A0AuL.toLong() && header.int == 13 && header.int == 0x49484452 &&
-            header.int in 1..512 && header.int in 1..512
+            header.int in 1..dimensionLimit && header.int in 1..dimensionLimit
     }
 
     private fun viewBox(node: XmlElement, reject: (XmlElement, String) -> Nothing, implicitOrigin: Boolean = false,

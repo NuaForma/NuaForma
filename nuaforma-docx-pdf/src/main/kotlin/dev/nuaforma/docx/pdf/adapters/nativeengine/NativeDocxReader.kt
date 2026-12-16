@@ -203,6 +203,11 @@ internal class NativeDocxReader(
                 it.name == QName("urn:schemas-microsoft-com:vml", "shapetype") && it.attribute("", "id") == "_x0000_t75"
             }
         }
+        val standardVmlBodyPictureType by lazy {
+            parsed.values.asSequence().onEach { context.checkActive() }.flatMap { it.descendants() }.filter {
+                it.name == QName("urn:schemas-microsoft-com:vml", "shapetype") && it.attribute("", "id") == "_x0000_t75"
+            }.all(inlineVmlPolygons::standardInlinePictureType)
+        }
         val formatting = WordSettingsMetadata(context).normalize(parsed) { name, node ->
             source.current = node
             source.failure("Unsupported Word document settings", name)
@@ -6169,7 +6174,10 @@ internal class NativeDocxReader(
                         val footerPictureGroup = drawings.singleOrNull()?.takeIf {
                             fields && root.name == QName(word, "ftr") && WordFooterPictureGroup.matches(it)
                         }
-                        val (images, boxes) = drawings.filterNot { it === vmlHeaderGroup || it === footerPictureGroup }.partition { node ->
+                        val vmlBodyArtwork = drawings.singleOrNull()?.takeIf { !fields && WordInlineVmlPolygons.matchesBodyArtwork(it) }
+                        val (images, boxes) = drawings.filterNot {
+                            it === vmlHeaderGroup || it === footerPictureGroup || it === vmlBodyArtwork
+                        }.partition { node ->
                             node.elements().singleOrNull()?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphic" }
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
                         }
@@ -6453,7 +6461,13 @@ internal class NativeDocxReader(
                                 } == true && paragraph.endDestinations.isEmpty() &&
                                     (paragraph.spaceBefore == 0f || paragraph.spaceBefore <= 24f && block.one("pPr")?.one("spacing") == null))
                                 ?.takeUnless { image -> localHeaderOrigin != null && image.left >= page.width && image.link == null }
-                        }
+                        } + listOfNotNull(vmlBodyArtwork?.let { artwork ->
+                            source.current = artwork
+                            inlineVmlPolygons.readBodyArtwork(artwork, page, sourceInspection, standardVmlBodyPictureType, { id ->
+                                partRelations[id]?.takeIf { it.startsWith("media/") && it.endsWith(".png", ignoreCase = true) }
+                                    ?.let { parts["word/$it"] }
+                            }) { node, message -> source.current = node; reject(message) }
+                        })
                         if (pictureWithLabel) {
                             source.current = boxes.single()
                             val label = placedBoxes.singleOrNull()

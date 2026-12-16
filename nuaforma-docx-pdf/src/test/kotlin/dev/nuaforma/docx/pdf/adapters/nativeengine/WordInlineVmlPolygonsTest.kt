@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
+import dev.nuaforma.pdf.PdfImageWrap
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -174,6 +175,34 @@ class WordInlineVmlPolygonsTest {
         }
         assertThrows(IllegalArgumentException::class.java) { mixed(type) { null } }
         assertThrows(IllegalArgumentException::class.java) { mixed(type.replace("sum @10 21600 0", "val 0")) { png } }
+    }
+
+    @Test
+    fun `a body VML group keeps a negative paragraph offset and background stacking`() {
+        val xml = """
+            <w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <v:group coordsize="100,100" style="position:absolute;margin-left:72pt;margin-top:-3pt;width:79.15pt;height:41.3pt;
+                  z-index:-305;mso-wrap-distance-left:0;mso-wrap-distance-right:0;mso-position-horizontal-relative:page">
+                <v:shape coordsize="100,100" style="position:absolute;width:100;height:100"
+                    path="m0,0l100,0,100,100,0,100xe" fillcolor="#be1b34" stroked="f"><v:path arrowok="t"/></v:shape>
+                <w10:wrap anchorx="page"/>
+              </v:group>
+            </w:pict>""".trimIndent()
+        fun read(source: String) = WordInlineVmlPolygons(context).readBodyArtwork(
+            ConversionXml(context).read(source.toByteArray()), PdfPage(600f, 840f, PdfMargins(72f, 72f, 72f, 72f)),
+            inspect = false, standardPictureType = true, png = { null },
+        ) { _, reason -> throw IllegalArgumentException(reason) }
+        val group = read(xml)
+        assertEquals(72f, group.left)
+        assertEquals(-3f, group.top)
+        assertEquals(PdfBoxAnchor.PARAGRAPH, group.anchor)
+        assertEquals(PdfImageWrap.NONE, group.wrap)
+        assertEquals(PdfDrawingLayer.BACKGROUND, group.drawingOrder?.layer)
+        assertEquals(79.15f, group.image.width)
+        assertThrows(IllegalArgumentException::class.java) {
+            read(xml.replace("""<w10:wrap anchorx="page"/>""", """<w10:wrap type="square" anchorx="page"/>"""))
+        }
     }
 
     @Test
