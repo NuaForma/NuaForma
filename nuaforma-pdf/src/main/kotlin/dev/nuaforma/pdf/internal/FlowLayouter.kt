@@ -1185,7 +1185,7 @@ internal object FlowLayouter {
     internal fun paragraph(p: PdfParagraph, width: Float, measurer: TextMeasurer, previous: PdfParagraph? = null, next: PdfParagraph? = null, owner: PdfParagraph = p,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f,
         leftMarkerAllowance: Float = 0f, fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false,
-        columnBody: Boolean = false, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
+        columnBody: Boolean = false, pageBandCell: Boolean = false, lineArea: ((Int) -> ParagraphLineArea)? = null): MeasuredParagraph {
         if (p.anchoredImages.isNotEmpty()) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Anchored images are supported only in body paragraphs")
         if (p.format.automaticLineSpacing == null && p.minimumLineHeight == null && p.format.exactLineHeight == null)
             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paginated proof requires an explicit line spacing policy")
@@ -1193,7 +1193,7 @@ internal object FlowLayouter {
         val local = PageLayouter.layout(PdfDocument(PdfPage(width, 14_400f, PdfMargins(0f, 0f, 0f, 0f)), listOf(normalized)),
             measurer, lineArea, measurement = true, permitMarginOverflow = permitMarginOverflow,
             rightMarginAllowance = rightMarginAllowance, leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = fixedBodyCell,
-            ordinaryBody = ordinaryBody, columnBody = columnBody)
+            ordinaryBody = ordinaryBody, columnBody = columnBody, pageBandCell = pageBandCell)
         val heights = local.lineBoxes.map { it.height }
         val height = heights.firstOrNull() ?: p.format.exactLineHeight ?: PageLayouter.automaticBox(p, measurer)?.first
             ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph line metrics are unavailable")

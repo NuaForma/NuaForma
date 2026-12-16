@@ -68,7 +68,8 @@ internal object PageLayouter {
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f,
-        fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false, columnBody: Boolean = false): PageLayout {
+        fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false, columnBody: Boolean = false,
+        pageBandCell: Boolean = false): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -153,7 +154,9 @@ internal object PageLayouter {
                     if (block.runs.any { it is PdfImageRun && it.baselineShift != 0f &&
                             (!it.clipToLine || !exactShiftedPicture && !automaticShiftedPicture) })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline image baseline positioning requires a qualified clipped line")
-                    val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && (rtlBodyIndent || rtlList && lineArea == null) &&
+                    val rtlBandCell = pageBandCell && label == null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
+                    val ordinaryHebrewMetrics = automaticSpacing &&
+                        (ordinaryBody && (rtlBodyIndent || rtlList && lineArea == null) || rtlBandCell) &&
                         block.lineGridPitch == null && block.runs.all { run ->
                             run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
                         } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }

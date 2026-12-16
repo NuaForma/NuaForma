@@ -201,6 +201,34 @@ class PdfBidiTextTest {
         assertEquals(344f, mixed.getValue(mixed.firstKey()).maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
     }
 
+    @Test fun `mixed Hebrew faces share the natural baseline in a page band cell`() {
+        val page = PdfPage(400f, 240f, PdfMargins(80f, 20f, 20f, 20f))
+        val body = paragraph("Ordinary body", null)
+        val fonts = FoundationLetter.fonts()
+        val engine = PdfEngine()
+        for (alignment in listOf(PdfAlignment.RIGHT, PdfAlignment.JUSTIFY)) {
+            val format = PdfParagraphFormat(alignment, automaticLineSpacing = PdfAutomaticLineSpacing(),
+                textDirection = PdfTextDirection.RIGHT_TO_LEFT)
+            val hebrew = PdfParagraph(listOf(PdfTextRun("שלום ", style), PdfTextRun("עולם", style.copy(size = 15f))),
+                0f, 0f, format)
+            val table = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(hebrew))))))
+            val paper = PdfDocument(page, listOf(body), PdfFlow(header = PdfPageBand(10f, 60f, listOf(table))))
+            Loader.loadPDF(engine.render(paper, fonts)).use { pdf ->
+                val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode.any { it in '\u05D0'..'\u05EA' }) positions += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                assertEquals(8, positions.size)
+                assertEquals(1, positions.map { it.yDirAdj }.distinct().size)
+                assertEquals(setOf(11f, 15f), positions.map { it.fontSize }.toSet())
+                assertTrue(positions.first().yDirAdj in 10f..70f)
+            }
+        }
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()

@@ -308,7 +308,8 @@ internal object TableLayouter {
                         val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
                             leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = !band && depth == 0 &&
-                                source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1)
+                                source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1,
+                            pageBandCell = band && depth == 0)
                         if (p.lines.size > 1 && block.format.keepLines && !canKeepParagraphs)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         top += ParagraphSpacing.before(block, after, blockIndex == 0)
