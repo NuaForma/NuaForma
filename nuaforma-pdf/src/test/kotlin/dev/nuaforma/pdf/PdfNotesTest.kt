@@ -498,6 +498,22 @@ class PdfNotesTest {
         }.code)
     }
 
+    @Test fun `a centered oversized picture keeps its width in a body with footnotes`() {
+        val foot = note("picture", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("call", foot.id, marker)))
+        val width = page.width - page.margins.left - page.margins.right
+        val image = PdfImage(ByteArray(24), width, 16f)
+        val picture = PdfParagraph(listOf(PdfImageRun(image).withLineClipping(true)),
+            format = PdfParagraphFormat(exactLineHeight = 18f, alignment = PdfAlignment.CENTER, rightIndent = 20f))
+        val document = PdfDocument(page, listOf(owner, picture), PdfFlow(), notes = listOf(foot))
+        val elements = ReferenceLayouter.layout(document, measure, PdfRenderControl()).pages.single().elements
+        val painted = elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(page.margins.left, painted.x)
+        assertEquals(width, painted.image.width)
+        val text = DocumentLayouter.texts(elements).joinToString(" ") { it.text }.replace(Regex("\\s+"), " ")
+        assertTrue(text.contains("Note picture"), text)
+    }
+
     @Test fun `note paragraph keeps and widows prevent isolated continuation lines`() {
         val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("call", "paragraph-note", marker)))
         val first = p(listOf(PdfNoteLabel(marker), PdfTextRun(" Label", noteStyle)), 12f, 0f)

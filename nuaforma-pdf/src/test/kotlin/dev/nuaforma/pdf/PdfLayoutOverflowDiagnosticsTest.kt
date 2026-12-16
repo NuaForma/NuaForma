@@ -302,6 +302,26 @@ class PdfLayoutOverflowDiagnosticsTest {
     }
 
     @Test
+    fun `a standalone body picture can extend past its indent while preserving its width`() {
+        fun layout(width: Float, alignment: PdfAlignment, indent: Float): PageLayout {
+            val picture = PdfImageRun(PdfImage(ByteArray(24), width, 8f)).withLineClipping(true)
+            val paragraph = PdfParagraph(listOf(picture), format = PdfParagraphFormat(alignment = alignment, rightIndent = indent))
+            return PageLayouter.layout(PdfDocument(page, listOf(paragraph)), measurer,
+                permitMarginOverflow = true, rightMarginAllowance = 10f)
+        }
+
+        val centered = layout(60f, PdfAlignment.CENTER, 12f).elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(14f, centered.x)
+        val overwide = layout(78f, PdfAlignment.CENTER, 12f).elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(10f, overwide.x)
+        assertEquals(78f, overwide.image.width)
+        val justified = layout(85f, PdfAlignment.JUSTIFY, 0f).elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(10f, justified.x)
+        assertEquals(85f, justified.image.width)
+        failure("Inline image exceeds physical page width", 91f, 90f) { layout(91f, PdfAlignment.CENTER, 12f) }
+    }
+
+    @Test
     fun `a justified standalone picture keeps its size when only trailing effect space exceeds the line`() {
         val format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY)
         val padding = PdfMargins(0f, .125f, .25f, 0f)

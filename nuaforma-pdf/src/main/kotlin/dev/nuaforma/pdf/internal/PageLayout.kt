@@ -106,6 +106,15 @@ internal object PageLayouter {
                     if (block.format.pageBreakBefore && elements.isNotEmpty()) overflow("Page break requires another layout area", 2f, 1f, "areas")
                     val format = block.format
                     val label = block.listLabel
+                    val standalonePictureMayUsePageWidth = permitMarginOverflow && rightMarginAllowance > 0f &&
+                        (block.runs.singleOrNull() as? PdfImageRun)?.clipToLine == true && block.endDestinations.isEmpty() &&
+                        label == null && lineArea == null && format.textDirection == null &&
+                        when (format.alignment) {
+                            PdfAlignment.LEFT -> format.rightIndent == 0f
+                            PdfAlignment.JUSTIFY -> format.rightIndent >= 0f
+                            PdfAlignment.CENTER -> format.rightIndent > 0f
+                            PdfAlignment.RIGHT -> false
+                        }
                     val rtlList = label != null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
                     val rtlBodyIndent = label == null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT &&
                         permitMarginOverflow && lineArea == null
@@ -456,7 +465,9 @@ internal object PageLayouter {
                         if (!deferInkBounds && baseline - ascent < page.margins.top - 0.01f) overflow("Line ascent exceeds space above baseline", ascent, baseline - page.margins.top)
                         if (!deferInkBounds && baseline + descent > bottom + 0.01f) overflow("Line descent exceeds space below baseline", descent, bottom - baseline)
                         val remaining = (availableWidth() - lineWidth).let { remaining ->
-                            if (line.singleOrNull()?.vector is PdfHorizontalRuleRun) maxOf(0f, remaining) else remaining
+                            // Word aligns an overwide standalone picture to the left edge of the line.
+                            if (standalonePictureMayUsePageWidth || line.singleOrNull()?.vector is PdfHorizontalRuleRun)
+                                maxOf(0f, remaining) else remaining
                         }
                         val alignmentOffset = when (format.alignment) {
                             PdfAlignment.LEFT, PdfAlignment.JUSTIFY -> 0f
@@ -1002,11 +1013,7 @@ internal object PageLayouter {
                             }
                         }
                         val oversizedWord = wordWidth > availableWidth() + .001f
-                        // A dedicated left-aligned body picture may reach into an unused page margin.
-                        val bodyPicture = inlineImage?.imageClipToLine == true && permitMarginOverflow && rightMarginAllowance > 0f &&
-                            block.runs.singleOrNull() is PdfImageRun && block.endDestinations.isEmpty() &&
-                            label == null && lineArea == null && format.alignment == PdfAlignment.LEFT &&
-                            format.rightIndent == 0f && line.isEmpty() && spaces.isEmpty()
+                        val bodyPicture = inlineImage != null && standalonePictureMayUsePageWidth && line.isEmpty() && spaces.isEmpty()
                         val leadingRule = word.singleOrNull()?.vector as? PdfHorizontalRuleRun
                         val ruleWithinPage = leadingRule != null && firstLine && line.isEmpty() && spaces.isEmpty() &&
                             label == null && lineArea == null && rightMarginAllowance > 0f &&

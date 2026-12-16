@@ -31,12 +31,14 @@ internal object NoteFlowLayouter {
         document.blocks.forEachIndexed { n, b -> if (b is PdfParagraph) neighbors[b] = (document.blocks.getOrNull(n - 1) as? PdfParagraph) to (document.blocks.getOrNull(n + 1) as? PdfParagraph) }
         document.notes.forEach { index(it.paragraphs) }
 
-        fun paragraph(p: PdfParagraph) = measured.getOrPut(p) {
-            val runs = if (p.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)) p.runs.drop(1) else p.runs
+        fun paragraph(p: PdfParagraph, ordinaryBody: Boolean = endnotes == null) = measured.getOrPut(p) {
+            val runs = if (p.hasHandledLeadingPageBreak(ordinaryBody = ordinaryBody)) p.runs.drop(1) else p.runs
+            val standalonePicture = ordinaryBody && (runs.singleOrNull() as? PdfImageRun)?.clipToLine == true
+            val permitMarginOverflow = p.hangingEastAsianPunctuation || standalonePicture
             FlowLayouter.paragraph(p.copy(runs = runs, anchoredImages = emptyList()), width, measurer,
                 previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p,
-                permitMarginOverflow = p.hangingEastAsianPunctuation,
-                rightMarginAllowance = if (p.hangingEastAsianPunctuation) page.margins.right else 0f)
+                permitMarginOverflow = permitMarginOverflow,
+                rightMarginAllowance = if (permitMarginOverflow) page.margins.right else 0f)
         }
 
         fun closePage() {
@@ -92,7 +94,7 @@ internal object NoteFlowLayouter {
         for (item in work) {
             control.checkActive()
             item.startNotes?.let { policy ->
-                val first = paragraph(ends.first().paragraphs.first())
+                val first = paragraph(ends.first().paragraphs.first(), ordinaryBody = false)
                 val count = protectedStart(first)
                 reserve(policy.height + first.paragraph.spaceBefore + first.height(0, count), emptySet())
                 endnotes = policy
