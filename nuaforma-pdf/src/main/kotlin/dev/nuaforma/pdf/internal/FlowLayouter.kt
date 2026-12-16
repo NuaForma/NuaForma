@@ -37,6 +37,7 @@ internal object FlowLayouter {
         var completedColumnBottom = top
         var columnStartPage = 0
         var activeColumns: PdfBodyColumns? = null
+        var balancedSecondColumnStart = -1
         var returnedToFullWidth = false
         var keepFollowingOnSamePage = false
         var after = 0f
@@ -166,6 +167,35 @@ internal object FlowLayouter {
 
         fun fits(height: Float) = top + height <= bottom + 0.001f
 
+        fun balancedSplit(columns: PdfBodyColumns): Int {
+            val end = requireNotNull(columns.endBlockIndex)
+            val start = columns.firstBlockIndex
+            val count = end - start
+            val leftCount = count / 2 + count % 2
+            val ordinaryLines = "Balanced columns require uniform single-line paragraphs without inter-paragraph spacing"
+            for (index in start until end) {
+                PageLayouter.checkCancellation()
+                val block = document.blocks[index] as? PdfParagraph ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
+                if (block.spaceBefore != 0f || block.spaceAfter != 0f || block.format.keepWithNext ||
+                    block.format.pageBreakBefore || block.background != null || block.borders != null ||
+                    block.anchoredImages.isNotEmpty() || block.lines.isNotEmpty() || block.listLabel != null ||
+                    block.runs.any { it !is PdfTextRun })
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
+            }
+            val height = measuredAt(start).height()
+            for (index in start until end) {
+                PageLayouter.checkCancellation()
+                val measured = measuredAt(index)
+                if (measured.lines.size != 1 || measured.height() != height)
+                    fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
+            }
+            val required = leftCount * height
+            if (!fits(required))
+                fail(PdfFailureCode.CONTENT_OVERFLOW,
+                    "Balanced columns exceed the available body area; required=${required} pt; available=${bottom - top} pt")
+            return (start + leftCount).takeIf { it < end } ?: -1
+        }
+
         fun freshHeight(required: Float = 0f): Float {
             val current = bottom - page.margins.top
             if (required <= current || pageGeometry == null || pages.size >= minOf(policy.maxPages, pageBudget)) return current
@@ -204,6 +234,7 @@ internal object FlowLayouter {
                 width = fullWidth
                 columnIndex = 0
                 activeColumns = null
+                balancedSecondColumnStart = -1
                 returnedToFullWidth = true
                 keepFollowingOnSamePage = endingColumns.keepFollowingBlocksOnSamePage
             }
@@ -215,7 +246,9 @@ internal object FlowLayouter {
                 columnTop = top
                 completedColumnBottom = top
                 columnStartPage = pages.lastIndex
+                if (openingColumns.balance) balancedSecondColumnStart = balancedSplit(openingColumns)
             }
+            if (blockIndex == balancedSecondColumnStart) nextPage(advanceColumn = true)
             val columns = activeColumns
             val inColumns = columns != null
             when (block) {

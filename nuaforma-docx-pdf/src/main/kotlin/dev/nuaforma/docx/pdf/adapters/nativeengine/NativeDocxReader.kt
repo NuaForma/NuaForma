@@ -467,6 +467,17 @@ internal class NativeDocxReader(
                 prefix.one("cols")?.value("num")?.toIntOrNull() !in 2..3 && suffix.one("cols")?.value("num")?.toIntOrNull() !in 2..3
         }.toSet()
         val returnContinuationIndices = columnReturns.flatMap { listOf(it + 1, it + 2) }.toSet()
+        val balancedColumnStarts = (0 until ranges.lastIndex).filter { start ->
+            val opening = ranges[start].first
+            val closing = ranges[start + 1].first
+            val columns = opening.one("cols")
+            opening.one("type")?.value("val") in setOf(null, "nextPage") &&
+                columns?.value("num") == "2" && columns.value("equalWidth") in setOf(null, "1", "true", "on") &&
+                closing.one("type")?.value("val") == "continuous" &&
+                closing.one("cols")?.value("num")?.toIntOrNull() !in 2..3 &&
+                ranges.getOrNull(start + 2)?.first?.one("type")?.value("val") != "continuous"
+        }.toSet()
+        val balancedContinuations = balancedColumnStarts.map { it + 1 }.toSet()
         val columnTails = (0 until ranges.lastIndex).filter { start ->
             val first = ranges[start].first
             val tail = ranges[start + 1].first
@@ -490,7 +501,8 @@ internal class NativeDocxReader(
             else start to (start until end)
         }.toMap()
         val successiveContinuations = successiveColumns.values.flatMap { it.drop(1) }.toSet()
-        val continuousRegions = (returnContinuationIndices + tailContinuationIndices + successiveContinuations).map { ranges[it].first }.toSet()
+        val continuousRegions = (returnContinuationIndices + tailContinuationIndices + successiveContinuations + balancedContinuations)
+            .map { ranges[it].first }.toSet()
         val columnPrefixes = columnReturns.flatMap { ranges.subList(it, it + 2) } + columnTails.map(ranges::get) +
             successiveColumns.values.flatMap { region -> (region.first until region.last).map(ranges::get) } +
             if (continuousTail && finalColumnCount in 2..3) ranges.take(1) else emptyList()
@@ -6715,7 +6727,7 @@ internal class NativeDocxReader(
                 .withPageFrame(frame).withExactBottomLeadingSuppression(formatting.suppressBottomSpacing)
                 .withStartingPageParity(parity).withBodyColumns(columns)
         }
-        val samePageTail = continuousTail && !coverForcesPageBoundary
+        val samePageTail = continuousTail && !coverForcesPageBoundary && 0 !in balancedColumnStarts
 
         fun withoutClosingMarkBeforeNextPage(blocks: List<PdfBlock>, sectionIndex: Int): List<PdfBlock> {
             val next = ranges.getOrNull(sectionIndex + 1)?.first ?: return blocks
@@ -6728,6 +6740,38 @@ internal class NativeDocxReader(
                 mark.runs.any { it is PdfTextRun && (it.style.background != null || it.style.runBorder != null) }) return blocks
             // The following next-page section already consumes the break. Word does not lay out its closing mark.
             return blocks.dropLast(1)
+        }
+
+        fun balancedColumnSequence(start: Int): PdfPageSequence {
+            val initial = ranges[start].first
+            val closing = ranges[start + 1].first
+            val first = parsedSequences[start]
+            val last = parsedSequences[start + 1]
+            source.current = closing
+            activePart = "word/document.xml"
+            val flow = requireNotNull(first.flow)
+            val allowed = setOf("type", "pgSz", "pgMar", "cols", "docGrid")
+            check(closing.elements().all { it.name.localPart in allowed } &&
+                closing.one("pgMar")?.attributes == initial.one("pgMar")?.attributes &&
+                closing.one("docGrid")?.attributes == initial.one("docGrid")?.attributes &&
+                last.page == first.page && last.pageFrame == first.pageFrame &&
+                last.numbering == PdfPageNumbering() && last.startingPageParity == null &&
+                flow.firstPageBands == null && flow.evenPageBands == null,
+                "Balanced columns require matching page geometry and inherited page bands")
+            val mark = first.blocks.lastOrNull() as? PdfParagraph
+            val saved = ranges[start].second.last()
+            check(mark != null && saved in sectionEnds && saved.elements().singleOrNull()?.name == QName(word, "pPr") &&
+                unprintedBand(listOf(mark), allowOutlineMetadata = true) && mark.endDestinations.isEmpty() &&
+                mark.background == null && (mark.borders == null || mark.borders == PdfParagraphBorders()) &&
+                mark.pageOffset == null && !mark.format.pageBreakBefore,
+                "Balanced columns require an unprinted closing section mark")
+            val body = first.blocks.dropLast(1)
+            val tail = withoutClosingMarkBeforeNextPage(last.blocks, start + 1)
+            check(body.isNotEmpty() && tail.isNotEmpty(), "Balanced columns require body paragraphs before and after the return")
+            val layout = requireNotNull(first.bodyColumns).copy(endBlockIndex = body.size, balance = true)
+            return PdfPageSequence(first.page, body + tail, flow, first.numbering)
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withStartingPageParity(first.startingPageParity).withBodyColumns(layout)
         }
 
         fun returningColumnSequence(start: Int): PdfPageSequence {
@@ -6952,10 +6996,11 @@ internal class NativeDocxReader(
         val sequences = if (samePageTail) listOf(continuousTailSequence(0))
         else parsedSequences.mapIndexedNotNull { index, sequence ->
             when (index) {
+                in balancedColumnStarts -> balancedColumnSequence(index)
                 in successiveColumns -> successiveColumnSequence(successiveColumns.getValue(index))
                 in columnReturns -> returningColumnSequence(index)
                 in columnTails -> continuousTailSequence(index)
-                in returnContinuationIndices, in tailContinuationIndices, in successiveContinuations -> null
+                in returnContinuationIndices, in tailContinuationIndices, in successiveContinuations, in balancedContinuations -> null
                 else -> sequence
             }
         }
@@ -6973,7 +7018,8 @@ internal class NativeDocxReader(
                 currentNoteLabel = null
             }
         }
-        if ((samePageTail || columnReturns.isNotEmpty() || columnTails.isNotEmpty() || successiveColumns.isNotEmpty()) && notes.isNotEmpty()) {
+        if ((samePageTail || columnReturns.isNotEmpty() || columnTails.isNotEmpty() || successiveColumns.isNotEmpty() ||
+                balancedColumnStarts.isNotEmpty()) && notes.isNotEmpty()) {
             source.current = finalSection
             activePart = "word/document.xml"
             reject("Notes in a terminal continuous section document are not qualified")

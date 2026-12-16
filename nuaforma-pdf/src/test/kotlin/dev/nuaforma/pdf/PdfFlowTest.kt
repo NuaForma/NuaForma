@@ -318,6 +318,36 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `a bounded region balances equal columns before returning to full width`() {
+        val columns = PdfBodyColumns(2, 20f, endBlockIndex = 5, balance = true)
+        val blocks = ("ABCDEZ").map { paragraph(it.toString()).copy(spaceBefore = 0f, spaceAfter = 0f) }
+        fun layout(content: List<PdfParagraph>, paper: PdfPage = page) = PdfEngine().render(
+            PdfDocument(listOf(PdfPageSequence(paper, content, PdfFlow()).withBodyColumns(columns))),
+            FoundationLetter.fonts())
+
+        Loader.loadPDF(layout(blocks)).use { pdf ->
+            val origins = mutableMapOf<String, Pair<Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    origins[text.unicode] = text.xDirAdj to text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(1, pdf.numberOfPages)
+            val (left, top) = origins.getValue("A")
+            assertEquals(left to top + 28f, origins.getValue("C"))
+            assertEquals((page.width / 2 + 10f) to top, origins.getValue("D"))
+            assertEquals(left to top + 42f, origins.getValue("Z"))
+        }
+        val irregular = blocks.toMutableList()
+        irregular[1] = irregular[1].copy(spaceAfter = 1f)
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { layout(irregular) }.code)
+        val overflow = assertThrows(PdfRenderException::class.java) { layout(blocks, page.copy(height = 100f)) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+        assertEquals("Balanced columns exceed the available body area; required=42.0 pt; available=40.0 pt", overflow.message)
+    }
+
+    @Test
     fun `changed band geometry preserves the column page and refuses to reuse those bands after a later page break`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         val left = paragraph("L")

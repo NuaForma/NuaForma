@@ -142,6 +142,30 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `equal columns at the start of a page balance before a continuous return to full width`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val columns = geometry.replace("</w:sectPr>", """<w:cols w:num="2" w:space="400"/></w:sectPr>""")
+        val continuous = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+        val blocks = (1..5).joinToString("") { index -> "<w:p><w:r><w:t>Line $index</w:t></w:r></w:p>" }
+        fun read(tail: String): PdfPageSequence {
+            val body = """<w:body>$blocks<w:p><w:pPr>$columns</w:pPr></w:p>
+                <w:p><w:r><w:t>Full width</w:t></w:r></w:p>$tail</w:body>"""
+            parts[name] = source.replace(Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)) { body }.toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+        }
+        val balanced = read(continuous)
+        assertEquals(6, balanced.blocks.size)
+        assertEquals(PdfBodyColumns(2, 20f, endBlockIndex = 5, balance = true), balanced.bodyColumns)
+        val differentMargins = continuous.replace("""w:left="1440"""", """w:left="1000"""")
+        assertNotEquals(continuous, differentMargins)
+        assertEquals("Balanced columns require matching page geometry and inherited page bands",
+            assertThrows(NativeDocxReadException::class.java) { read(differentMargins) }.message)
+    }
+
+    @Test
     fun `a continuous two-column region can return to full-width text on its page`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"
