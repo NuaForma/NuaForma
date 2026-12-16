@@ -446,6 +446,25 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a justified Chinese list keeps its marker and character wrapping`() {
+        val paragraph = read("Times New Roman", "both", "甲乙丙丁。",
+            defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
+            runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+                <w:sz w:val="24"/></w:rPr>""".trimIndent(),
+            paragraphProperties = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+                <w:overflowPunct w:val="0"/><w:spacing w:line="240" w:lineRule="auto"/>
+                <w:ind w:left="964" w:hanging="454"/>""".trimIndent(),
+            numbering = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
+                <w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>
+                <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""".trimIndent())
+
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals("1.", paragraph.listLabel?.value?.text)
+        assertEquals(48.2f, paragraph.format.leftIndent, .001f)
+        assertEquals(-22.7f, paragraph.format.firstLineIndent, .001f)
+    }
+
+    @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
@@ -600,7 +619,7 @@ class NativeEastAsianTextProfileTest {
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
-        cellVerticalAlignment: String? = null): PdfParagraph {
+        cellVerticalAlignment: String? = null, numbering: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -639,6 +658,15 @@ class NativeEastAsianTextProfileTest {
                 """<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>""").toByteArray()
             val compatibility = if (balance) "<w:compat><w:balanceSingleByteDoubleByteWidth/></w:compat>" else ""
             parts["word/settings.xml"] = """<w:settings xmlns:w="${PdfFixture.W}">$settings$compatibility</w:settings>""".toByteArray()
+        }
+        if (numbering != null) {
+            val types = "[Content_Types].xml"
+            val relations = "word/_rels/document.xml.rels"
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
+                """<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>""").toByteArray()
+            parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
+                """<Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>""").toByteArray()
+            parts["word/numbering.xml"] = """<w:numbering xmlns:w="${PdfFixture.W}">$numbering</w:numbering>""".toByteArray()
         }
         val result = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
             .read(PdfFixture.zip(parts)).blocks.single()

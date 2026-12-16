@@ -2018,9 +2018,16 @@ internal class NativeDocxReader(
                     sourceNotes.isDecimalFootnote(call) && call.navigation == null && call.style.baselineShift > 0f
                 }
             } else null
+            val chineseBodyList = topLevelBody && geometry.alignment == PdfAlignment.JUSTIFY &&
+                geometry.overflowPunctuation == false && geometry.left > 0f && geometry.first < 0f &&
+                label != null && label.value.level == 0 && label.alignment == PdfAlignment.LEFT &&
+                label.suffix == PdfListSuffix.TAB && label.markerPicture == null && label.markerOutline == null &&
+                (numberFormat == "bullet" && label.value.text in setOf("\uF0B7", "•") ||
+                    numberFormat == "decimal" && label.value.text.any { it in '0'..'9' } &&
+                        label.value.text.removeSuffix(".").all { it in '0'..'9' })
             val ordinarySimplifiedChineseBody = defaultEastAsianSpacing?.value("eastAsia") == "STKaiti" &&
                 topLevelBody && qualifiedEastAsianFontSelection && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
-                geometry.direction == null && geometry.textAlignment == null && label == null && contents == null &&
+                geometry.direction == null && geometry.textAlignment == null && (label == null || chineseBodyList) && contents == null &&
                 geometry.automatic?.multiple == 1f && content.all { run -> run is PdfTextRun &&
                     run.navigation == null && run.style.baselineShift == 0f && run.style.horizontalScale == 1f &&
                     run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() ||
@@ -2208,7 +2215,8 @@ internal class NativeDocxReader(
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
-                label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
+                (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
+                contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || justifiedChineseBody && run === chineseFootnote ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         preservesEastAsianDestinations(run.navigation) &&
