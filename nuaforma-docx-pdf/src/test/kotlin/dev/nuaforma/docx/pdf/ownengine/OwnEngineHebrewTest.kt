@@ -128,6 +128,29 @@ class OwnEngineHebrewTest {
         }.code)
     }
 
+    @Test fun `empty right to left body lines measure the complex script mark size and select its face by direction`() {
+        for (rtl in listOf(null, "0", "1")) {
+            val source = mutate("word/document.xml") { xml ->
+                val first = Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml)!!
+                val direction = rtl?.let { """<w:rtl w:val="$it"/>""" }.orEmpty()
+                val text = first.value.substringBefore("</w:pPr>") + """
+                    <w:spacing w:line="480" w:lineRule="auto"/>
+                    <w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Hebrew Reference"/>
+                    <w:sz w:val="24"/><w:szCs w:val="32"/>$direction</w:rPr></w:pPr></w:p>
+                """.trimIndent()
+                xml.replaceRange(first.range, text)
+            }
+            val first = NativeDocxReader(GenerationContext()) { family, _, _ ->
+                when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+            }.read(source).blocks.filterIsInstance<PdfParagraph>().first()
+            val mark = first.runs.filterIsInstance<PdfTextRun>().single()
+            assertEquals(" ", mark.text)
+            assertEquals(if (rtl == "1") "hebrew" else "latin", mark.style.fontId)
+            assertEquals(16f, mark.style.size)
+            assertEquals(2f, first.format.automaticLineSpacing?.multiple)
+        }
+    }
+
     @Test fun `implicit right to left list markers use the paragraph mark complex script face`() {
         val source = mutate("word/document.xml") { xml ->
             xml.replaceRange(Regex("<w:pPr>.*?</w:pPr>", RegexOption.DOT_MATCHES_ALL).find(xml)!!.range, """

@@ -71,6 +71,34 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `an unwrapped paragraph frame uses its relative width while autofitting its text height`() {
+        val namespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
+        val relativeWidth = """<wp14:sizeRelH xmlns:wp14="$namespace" relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH>"""
+        val relativeHeight = """<wp14:sizeRelV xmlns:wp14="$namespace" relativeFrom="margin"><wp14:pctHeight>20000</wp14:pctHeight></wp14:sizeRelV>"""
+        val anchored = floating.replace("positionV relativeFrom=\"page\"", "positionV relativeFrom=\"paragraph\"")
+            .replace("<a:noAutofit/>", "<a:spAutoFit/>")
+            .replace("</wp:anchor>", "$relativeWidth$relativeHeight</wp:anchor>")
+        val xml = document.replace(floating, anchored)
+            .replace("<w:body>", "<w:body><w:p><w:r><w:t>Prior paragraph</w:t></w:r></w:p>")
+        val model = readModel(xml)
+        val box = model.blocks.filterIsInstance<PdfTextBox>().single()
+        assertEquals(.4f * (model.page.width - model.page.margins.left - model.page.margins.right), box.width, .001f)
+        assertEquals(40f, box.height, .001f)
+        assertEquals(box.height, read(xml.replace("20000</wp14:pctHeight>", "12000</wp14:pctHeight>")).height)
+        assertEquals(box.height, read(xml.replace(relativeHeight, "")).height)
+        assertEquals(PdfTextBoxAutoFit.HEIGHT, box.autoFit)
+        assertEquals(PdfBoxAnchor.PARAGRAPH, box.anchor)
+        assertNotNull(box.anchorParagraphId)
+        val leading = read(document.replace(floating, anchored))
+        assertEquals(box.width, leading.width)
+        assertEquals(box.height, leading.height)
+        assertEquals(box.anchor, leading.anchor)
+        assertNull(leading.anchorParagraphId)
+        rejected(xml.replace(relativeWidth, relativeWidth.replace("relativeFrom=\"margin\"", "relativeFrom=\"page\"")),
+            "Relative frame sizing requires an unrotated fixed page frame with explicit offsets")
+    }
+
+    @Test
     fun `a fixed early text frame can wrap the following text along its left-side contour`() {
         val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon><wp:start x="275" y="0"/>
             <wp:lineTo x="275" y="21472"/><wp:lineTo x="21325" y="21472"/><wp:lineTo x="21325" y="0"/>
