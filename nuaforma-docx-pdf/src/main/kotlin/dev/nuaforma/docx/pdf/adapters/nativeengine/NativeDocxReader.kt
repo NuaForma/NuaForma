@@ -6188,12 +6188,15 @@ internal class NativeDocxReader(
                             fields && root.name == QName(word, "hdr") && root.elements().size == 1 &&
                                 WordInlineVmlPolygons.matchesHeader(it)
                         }
-                        val footerPictureGroup = drawings.singleOrNull()?.takeIf {
-                            fields && root.name == QName(word, "ftr") && WordFooterPictureGroup.matches(it)
+                        val headerPictureGroup = drawings.singleOrNull()?.takeIf {
+                            fields && headerOffset != null && root.elements().size == 1 && WordPageBandPictureGroup.matchesHeader(it)
+                        }
+                        val bandPictureGroup = headerPictureGroup ?: drawings.singleOrNull()?.takeIf {
+                            fields && root.name == QName(word, "ftr") && WordPageBandPictureGroup.matches(it)
                         }
                         val vmlBodyArtwork = drawings.singleOrNull()?.takeIf { !fields && WordInlineVmlPolygons.matchesBodyArtwork(it) }
                         val (images, boxes) = drawings.filterNot {
-                            it === vmlHeaderGroup || it === footerPictureGroup || it === vmlBodyArtwork
+                            it === vmlHeaderGroup || it === bandPictureGroup || it === vmlBodyArtwork
                         }.partition { node ->
                             node.elements().singleOrNull()?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphic" }
                                 ?.elements()?.singleOrNull { it.name.namespaceURI == drawing && it.name.localPart == "graphicData" }?.attribute("", "uri") == picture
@@ -6201,24 +6204,26 @@ internal class NativeDocxReader(
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
                             lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(),
                             topLevelBody = !fields, blankSectionMark = block in blankColumnSectionMarks)
-                        if (footerPictureGroup != null) {
-                            source.current = footerPictureGroup
+                        if (bandPictureGroup != null) {
+                            source.current = bandPictureGroup
                             check(index == 0 && plain.elements().all { it.name == QName(word, "pPr") } &&
                                 paragraph.lines.isEmpty() && paragraph.endDestinations.isEmpty(),
-                                "Grouped footer pictures require an empty leading anchor paragraph")
-                            val group = WordFooterPictureGroup.read(footerPictureGroup, source::alias) { node, message ->
+                                "Grouped page-band pictures require an empty leading anchor paragraph")
+                            val headerPage = page.takeIf { headerPictureGroup != null }
+                            val group = WordPageBandPictureGroup.read(bandPictureGroup, source::alias, headerPage) { node, message ->
                                 source.current = node
                                 reject(message)
                             }
                             val anchored = group.pictures.mapIndexed { childIndex, picture ->
                                 context.checkActive()
-                                val left = page.margins.left + group.left + picture.left
-                                source.current = footerPictureGroup
+                                val left = (if (headerPage == null) page.margins.left else 0f) + group.left + picture.left
+                                source.current = bandPictureGroup
                                 check(left >= 0f && left + picture.width <= page.width,
-                                    "Grouped footer picture exceeds the page width")
+                                    "Grouped page-band picture exceeds the page width")
                                 val resolved = image(picture.inline, partRelations, parts, themeColors,
                                     renderedSize = picture.width to picture.height)
-                                PdfAnchoredImage(resolved.image, left, group.top + picture.top, PdfBoxAnchor.PARAGRAPH, PdfImageWrap.NONE)
+                                val anchor = if (headerPage == null) PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
+                                PdfAnchoredImage(resolved.image, left, group.top + picture.top, anchor, PdfImageWrap.NONE)
                                     .withDrawingOrder(group.order.copy(tieBreak = childIndex.toLong()))
                             }
                             return@flatMapIndexed listOf(paragraph.copy(anchoredImages = anchored))
