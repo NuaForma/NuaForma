@@ -379,6 +379,36 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `balanced columns account for fixed paragraph gaps and differing one-line heights`() {
+        val cases = listOf(
+            Triple(listOf(14f, 14f, 14f, 14f, 14f), 3f, 3),
+            Triple(listOf(12f, 16f, 24f, 12f, 16f, 14f), 0f, 3),
+            Triple(listOf(12f, 16f, 15f, 12f, 24f, 14f), 0f, 4),
+        )
+        for ((heights, after, cut) in cases) {
+            val blocks = heights.mapIndexed { index, height ->
+                val line = paragraph(('A' + index).toString())
+                line.copy(spaceAfter = after, format = line.format.copy(exactLineHeight = height))
+            }
+            val columns = PdfBodyColumns(2, 20f, endBlockIndex = heights.size, balance = true)
+            val sequence = PdfPageSequence(page, blocks + paragraph("Z"), PdfFlow()).withBodyColumns(columns)
+            Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+                val origins = mutableMapOf<String, Float>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: TextPosition) {
+                        origins[text.unicode] = text.xDirAdj
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                assertEquals(1, pdf.numberOfPages)
+                assertEquals(List(cut) { page.margins.left } + List(heights.size - cut) { page.width / 2 + 10f },
+                    heights.indices.map { origins.getValue(('A' + it).toString()) })
+                assertEquals(page.margins.left, origins.getValue("Z"))
+            }
+        }
+    }
+
+    @Test
     fun `changed band geometry preserves the column page and refuses to reuse those bands after a later page break`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         val left = paragraph("L")

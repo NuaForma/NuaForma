@@ -169,7 +169,7 @@ internal object NativePdfFailureDiagnostics {
         "An inline picture in a column sequence requires qualified line geometry",
         "Right-to-left paragraph flow in body columns is not qualified",
         "A continuous column region that returns to full width must fit on one page",
-        "Balanced columns require uniform lines without inter-paragraph spacing or keep rules",
+        "Balanced columns require ordinary lines with qualified line heights, spacing and keep rules",
         "Unequal columns require whole paragraphs without chained keep or internal breaks",
         "A terminal column break requires one following paragraph mark",
         "A paragraph split across unequal columns is not qualified",

@@ -169,26 +169,38 @@ internal object FlowLayouter {
         fun balancedBottom(columns: PdfBodyColumns): Float {
             val end = requireNotNull(columns.endBlockIndex)
             val start = columns.firstBlockIndex
-            val ordinaryLines = "Balanced columns require uniform lines without inter-paragraph spacing or keep rules"
-            var lineCount = 0
-            var lineHeight = 0f
+            val ordinaryLines = "Balanced columns require ordinary lines with qualified line heights, spacing and keep rules"
+            val lineBoxes = mutableListOf<Float>()
+            var trailingGap = 0f
+            var singleLineParagraphs = true
             for (index in start until end) {
                 PageLayouter.checkCancellation()
                 val block = document.blocks[index] as? PdfParagraph ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-                if (block.spaceBefore != 0f || block.spaceAfter != 0f || block.format.keepWithNext ||
+                if (block.spaceBefore != 0f || block.format.keepWithNext ||
                     block.format.pageBreakBefore || block.background != null || block.borders != null ||
                     block.anchoredImages.isNotEmpty() || block.lines.isNotEmpty() || block.listLabel != null ||
                     block.contents != null || block.semantics?.id in attachedFrames ||
                     block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
                 val measured = measuredAt(index)
-                if (index == start) lineHeight = measured.heights.first()
-                if (measured.heights.any { it != lineHeight } ||
-                    measured.lines.size > 1 && (block.format.keepLines || block.format.widowControl))
+                if (index == start) trailingGap = block.spaceAfter
+                if (block.spaceAfter != trailingGap ||
+                    measured.lines.size > 1 && (trailingGap != 0f || block.format.keepLines || block.format.widowControl))
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-                lineCount += measured.lines.size
+                singleLineParagraphs = singleLineParagraphs && measured.lines.size == 1
+                lineBoxes += measured.heights.map { it + trailingGap }
             }
-            val required = (lineCount / 2 + lineCount % 2) * lineHeight
+            val sameHeight = lineBoxes.all { it == lineBoxes.first() }
+            if (!sameHeight && (trailingGap != 0f || !singleLineParagraphs))
+                fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
+            // Word advances after the first line box that reaches the halfway height.
+            val half = lineBoxes.sumOf { it.toDouble() } / 2
+            var used = 0.0
+            for (height in lineBoxes) {
+                used += height
+                if (used >= half) break
+            }
+            val required = used.toFloat()
             if (!fits(required))
                 fail(PdfFailureCode.CONTENT_OVERFLOW,
                     "Balanced columns exceed the available body area; required=${required} pt; available=${bottom - top} pt")
