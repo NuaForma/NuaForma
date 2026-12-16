@@ -2838,8 +2838,15 @@ internal class NativeDocxReader(
             val pageFixed = vertical.second == PdfBoxAnchor.PAGE
             val coverTop = if (pageFixed) vertical.first else page.margins.top + vertical.first
             val coverBottom = coverTop + converted.height
-            val coversBody = horizontal <= page.margins.left && horizontal + converted.width >= page.width - page.margins.right &&
-                coverTop <= page.margins.top + .05f && coverBottom >= page.height
+            val spansBodyWidth = horizontal <= page.margins.left &&
+                horizontal + converted.width >= page.width - page.margins.right
+            val startsAboveBody = coverTop <= page.margins.top + .05f
+            val coversBody = spansBodyWidth && startsAboveBody && coverBottom >= page.height
+            if (continuousTail && backgroundCoverPicture && link == null &&
+                spansBodyWidth && startsAboveBody && coverBottom >= page.height - page.margins.bottom) {
+                // Preserve Word's page transition even though the stacked cover paints without a flow exclusion.
+                coverForcesPageBoundary = true
+            }
             val clipCover = isolatedCoverPicture && policy == PdfImageWrap.BOTH && link == null &&
                 one("positionH").attribute("", "relativeFrom") == "page" && horizontal >= 0f && coverTop >= 0f &&
                 (horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f) &&

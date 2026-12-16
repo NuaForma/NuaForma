@@ -160,6 +160,12 @@ class NativeTextFramePlacementTest {
         val continuous = if (section.contains("<w:type ")) {
             section.replace(Regex("<w:type [^>]*/>"), """<w:type w:val="continuous"/>""")
         } else section.replace("</w:sectPr>", """<w:type w:val="continuous"/></w:sectPr>""")
+        val backgroundContinuation = readCover(picture = backgroundPhoto, following = continuous, overlay = backgroundBox)
+        assertEquals(2, backgroundContinuation.pageSequences.size)
+        assertEquals(PdfImageWrap.NONE, backgroundContinuation.pageSequences.first().blocks
+            .filterIsInstance<PdfParagraph>().single().anchoredImages.single().wrap)
+        assertTrue(backgroundContinuation.pageSequences.last().blocks.filterIsInstance<PdfParagraph>().single()
+            .runs.filterIsInstance<PdfTextRun>().any { it.text == "Second page" })
         for (next in listOf(section, continuous)) {
             val model = readCover(picture = fullBleed, following = next)
             assertEquals(2, model.pageSequences.size)
