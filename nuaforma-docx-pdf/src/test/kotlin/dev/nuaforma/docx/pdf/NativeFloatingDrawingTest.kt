@@ -60,14 +60,17 @@ class NativeFloatingDrawingTest {
             .replace("""cx="2286000"""", """cx="${width * 635}"""")
             .replace("""cy="508000"""", """cy="${height * 635}"""")
         val frame = drawings.first().replace("</w:r></w:p></w:txbxContent>", "<w:t>COVER_FRAME</w:t></w:r></w:p></w:txbxContent>")
-        fun document(wrapped: Boolean, pageBreak: Boolean): ByteArray {
+        fun document(wrapped: Boolean, pageBreak: Boolean, visibleBorder: Boolean = false): ByteArray {
             val rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
                 .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""")
                 .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2282000" cy="500000"/>""")
                 .replace("<a:noAutofit/>", "") else frame
             val end = if (pageBreak) """<w:r><w:br w:type="page"/></w:r>""" else "<w:r><w:t>Live cover text</w:t></w:r>"
             val bookmark = """<w:bookmarkStart w:id="11" w:name="CoverArtwork"/><w:bookmarkEnd w:id="11"/>"""
-            val cover = "<w:p>$bookmark<w:r>$image</w:r><w:r>$rectangle</w:r>$end</w:p>"
+            val top = if (visibleBorder) """<w:top w:val="single" w:sz="8" w:color="000000"/>""" else """<w:top w:val="nil"/>"""
+            val savedBorders = if (wrapped) """<w:pPr><w:pBdr>$top<w:left w:val="nil"/>
+                <w:bottom w:val="nil"/><w:right w:val="nil"/><w:between w:val="nil"/></w:pBdr></w:pPr>""" else ""
+            val cover = "<w:p>$savedBorders$bookmark<w:r>$image</w:r><w:r>$rectangle</w:r>$end</w:p>"
             val next = """<w:p><w:hyperlink w:anchor="CoverArtwork"><w:r><w:t>NEXT_COVER_PAGE</w:t></w:r></w:hyperlink></w:p>"""
             val xml = original.substringBefore("<w:body>") + "<w:body>" + cover + next + "<w:sectPr>" +
                 body.substringAfter("<w:sectPr>")
@@ -92,6 +95,7 @@ class NativeFloatingDrawingTest {
 
         pixels(false).zip(pixels(true)).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
         assertThrows(GenerationException::class.java) { support.generate(document(true, false), "standard") }
+        assertThrows(GenerationException::class.java) { support.generate(document(true, true, visibleBorder = true), "standard") }
     }
 
     @ParameterizedTest

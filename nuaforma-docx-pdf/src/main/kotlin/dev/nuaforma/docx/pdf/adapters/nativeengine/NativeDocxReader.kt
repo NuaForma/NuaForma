@@ -6360,10 +6360,12 @@ internal class NativeDocxReader(
                         val terminalCoverBreak = (paragraph.runs.lastOrNull() as? PdfPageBreak)?.takeIf {
                             !it.advancesColumn
                         }
+                        val emptyCoverBorders = paragraph.borders == PdfParagraphBorders()
                         val coverArtworkOnly = !fields && sequenceIndex == 0 && index == 0 && boxes.size in 1..4 && marks.isEmpty() &&
                             !paragraph.format.pageBreakBefore && paragraph.background == null &&
                             terminalCoverBreak != null && paragraph.format.textDirection == null &&
-                            unprintedBand(listOf(paragraph), allowTerminalPageBreak = true) &&
+                            unprintedBand(listOf(if (emptyCoverBorders) paragraph.copy(borders = null) else paragraph),
+                                allowTerminalPageBreak = true) &&
                             images.singleOrNull()?.let { image ->
                                 anchorWithWrap(image, "wrapNone")?.elements()?.singleOrNull { it.name == QName(wp, "extent") }?.let { extent ->
                                     (extent.attribute("", "cx")?.toLongOrNull() ?: 0) / 12_700f >= page.width * .95f &&
@@ -6520,7 +6522,7 @@ internal class NativeDocxReader(
                                     next.name.localPart == "p" && next !in sectionEnds &&
                                         next.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") })
                             }
-                        val borders = paragraph.borders.takeUnless { isolatedCoverFrame && it == PdfParagraphBorders() }
+                        val borders = paragraph.borders.takeUnless { (isolatedCoverFrame || coverArtworkOnly) && emptyCoverBorders }
                         val localHeaderOrigin = headerOffset?.takeIf {
                             firstHeaderParagraph && root.elements().size == 1 && images.size in 1..2 &&
                                 boxes.isEmpty() && marks.isEmpty() &&
