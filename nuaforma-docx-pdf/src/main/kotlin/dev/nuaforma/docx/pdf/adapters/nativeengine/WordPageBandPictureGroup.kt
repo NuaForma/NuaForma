@@ -2,7 +2,11 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import dev.nuaforma.pdf.PdfColor
+import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfDrawingOrder
+import dev.nuaforma.pdf.PdfLineDrawing
+import dev.nuaforma.pdf.PdfLineStroke
 import dev.nuaforma.pdf.PdfPage
 import javax.xml.namespace.QName
 
@@ -13,12 +17,14 @@ internal object WordPageBandPictureGroup {
     private const val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val a = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private const val pic = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+    private const val wsp = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
     private const val wpg = WordFilledShapeGroup.namespace
     private const val emusPerPoint = 12_700.0
     private const val maxCoordinate = 12_700_000L
 
     data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float)
-    data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>)
+    data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>,
+                     val rules: List<PdfLineDrawing>)
     private data class Point(val x: Long, val y: Long)
     private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
                             val width: Double, val height: Double) {
@@ -41,12 +47,16 @@ internal object WordPageBandPictureGroup {
     fun matchesHeader(drawing: XmlElement): Boolean =
         group(drawing)?.elements()?.filterNot { it.name in rootMetadata }?.let { members ->
             members.isNotEmpty() && members.all { member ->
-                member.name == picture || member.name == subgroup &&
-                    member.elements().filterNot { it.name in nestedMetadata }.let { pictures ->
-                        pictures.isNotEmpty() && pictures.all { it.name == picture }
+                member.name == picture || isRule(member) || member.name == subgroup &&
+                    member.elements().filterNot { it.name in nestedMetadata }.let { nested ->
+                        nested.isNotEmpty() && nested.all { it.name == picture || isRule(it) }
                     }
             }
         } == true
+
+    private fun isRule(node: XmlElement): Boolean =
+        node.name == QName(wsp, "wsp") &&
+            node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "line"
 
     fun read(drawing: XmlElement, alias: (XmlElement, XmlElement) -> Unit, headerPage: PdfPage? = null,
              reject: (XmlElement, String) -> Nothing): Group {
@@ -109,10 +119,7 @@ internal object WordPageBandPictureGroup {
             valid(it, it.attributes.keys == sides.map { side -> QName(side) }.toSet() && it.elements().isEmpty() &&
                 sides.all { side -> number(it, side) in 0..12700 })
         }
-        val properties = one(anchor, wp, "docPr")
-        valid(properties, properties.elements().isEmpty() && properties.attributes.keys.all {
-            it.namespaceURI.isEmpty() && it.localPart in setOf("id", "name", "descr", "title")
-        })
+        validateIdentity(one(anchor, wp, "docPr"), reject)
         val extent = point(one(anchor, wp, "extent"), "cx", "cy")
         valid(anchor, extent.x > 0 && extent.y > 0)
         val top = position(anchor, "positionV", if (headerPage == null) "paragraph" else "page")
@@ -147,18 +154,14 @@ internal object WordPageBandPictureGroup {
             val (metadata, members) = container.elements().partition { it.name in allowedMetadata }
             valid(container, container.attributes.isEmpty() && members.size in 1..4 &&
                 metadata.map { it.name }.distinct().size == metadata.size && members.all {
-                    it.name == picture || root && headerPage != null && it.name == subgroup
+                    it.name == picture || headerPage != null && (isRule(it) || root && it.name == subgroup)
                 })
             container.child(wpg, "cNvGrpSpPr")?.let { frame ->
                 val locks = if (headerPage == null) emptySet() else names(a, "grpSpLocks")
                 plain(frame, locks)
                 frame.elements().forEach { plain(it, emptySet()) }
             }
-            container.child(wpg, "cNvPr")?.let { identity ->
-                valid(identity, identity.elements().isEmpty() && identity.attributes.keys.all {
-                    it.namespaceURI.isEmpty() && it.localPart in setOf("id", "name", "descr", "title")
-                })
-            }
+            container.child(wpg, "cNvPr")?.let { validateIdentity(it, reject) }
             return members
         }
 
@@ -201,18 +204,110 @@ internal object WordPageBandPictureGroup {
         valid(transform, point(one(transform, a, "off"), "x", "y") == Point(0, 0) &&
             point(one(transform, a, "ext"), "cx", "cy") == extent)
         val outer = view(transform, 0.0, 0.0, extent.x / emusPerPoint, extent.y / emusPerPoint)
-        val pictures = members.flatMap { member ->
-            if (member.name == picture) listOf(mapPicture(member, outer)) else {
+        val pictures = mutableListOf<Picture>()
+        val rules = mutableListOf<PdfLineDrawing>()
+        fun addMember(member: XmlElement, viewport: View) {
+            if (member.name == picture) {
+                pictures += mapPicture(member, viewport)
+                valid(member, pictures.size <= 4)
+                return
+            }
+            val shape = one(member, wsp, "spPr")
+            val local = one(shape, a, "xfrm")
+            val size = point(one(local, a, "ext"), "cx", "cy")
+            val offset = point(one(local, a, "off"), "x", "y")
+            val dx = offset.x - viewport.origin.x
+            val dy = offset.y - viewport.origin.y
+            valid(local, dx >= 0 && dy >= 0 && size.x >= 0 && size.y >= 0 && (size.x == 0L) != (size.y == 0L) &&
+                dx + size.x <= viewport.size.x && dy + size.y <= viewport.size.y)
+            val stroke = ruleStroke(member, shape, local, reject)
+            val x = (viewport.left + viewport.x(dx)).toFloat()
+            val y = (viewport.top + viewport.y(dy)).toFloat()
+            rules += PdfLineDrawing(x, y, x + viewport.x(size.x).toFloat(), y + viewport.y(size.y).toFloat(), stroke,
+                pageX = true, pageY = true, behindText = order.layer == PdfDrawingLayer.BACKGROUND)
+            valid(member, rules.size <= 4)
+        }
+        for (member in members) {
+            if (member.name == subgroup) {
                 val nested = drawingMembers(member, root = false)
                 val inner = groupTransform(member)
                 val size = point(one(inner, a, "ext"), "cx", "cy")
                 val offset = localOrigin(inner, outer, size, 0)
                 val viewport = view(inner, outer.x(offset.x), outer.y(offset.y), outer.x(size.x), outer.y(size.y))
-                nested.map { mapPicture(it, viewport) }
-            }
+                nested.forEach { addMember(it, viewport) }
+            } else addMember(member, outer)
         }
-        valid(group, pictures.size in 1..4)
-        return Group(left, top, order, pictures)
+        for (rule in rules) {
+            val horizontal = rule.fromY == rule.toY
+            val halfStroke = rule.stroke.width / 2
+            val minX = rule.fromX - if (horizontal) 0f else halfStroke
+            val maxX = rule.toX + if (horizontal) 0f else halfStroke
+            val minY = rule.fromY - if (horizontal) halfStroke else 0f
+            val maxY = rule.toY + if (horizontal) halfStroke else 0f
+            val page = requireNotNull(headerPage)
+            valid(group, left + minX >= 0 && left + maxX <= page.width && top + minY >= 0 && top + maxY <= page.margins.top &&
+                pictures.none { image -> image.left < maxX && image.left + image.width > minX &&
+                    image.top < maxY && image.top + image.height > minY })
+        }
+        return Group(left, top, order, pictures, rules.map {
+            it.copy(fromX = it.fromX + left, fromY = it.fromY + top, toX = it.toX + left, toY = it.toY + top)
+        })
+    }
+
+    private fun validateIdentity(node: XmlElement, reject: (XmlElement, String) -> Nothing) {
+        if (node.elements().isNotEmpty() || node.attributes.keys.any {
+                it.namespaceURI.isNotEmpty() || it.localPart !in setOf("id", "name", "descr", "title")
+            } || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+            reject(node, "Invalid page-band group identity")
+    }
+
+    private fun ruleStroke(node: XmlElement, paint: XmlElement, transform: XmlElement,
+                           reject: (XmlElement, String) -> Nothing): PdfLineStroke {
+        fun valid(element: XmlElement, condition: Boolean) {
+            if (!condition || element.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+                reject(element, "Unsupported page-band rule properties: ${element.name.localPart}")
+        }
+        fun outline(element: XmlElement, namespace: String, allowed: Set<String>) {
+            val children = element.elements()
+            valid(element, children.all { it.name.namespaceURI == namespace && it.name.localPart in allowed } &&
+                children.map { it.name }.distinct().size == children.size)
+        }
+        fun leaf(element: XmlElement, attributes: Map<QName, String> = emptyMap()) {
+            valid(element, element.attributes == attributes && element.elements().isEmpty())
+        }
+        outline(node, wsp, setOf("cNvPr", "cNvCnPr", "spPr", "bodyPr"))
+        valid(node, node.attributes.isEmpty())
+        node.child(wsp, "cNvPr")?.let { validateIdentity(it, reject) }
+        node.child(wsp, "cNvCnPr")?.let { leaf(it) }
+        node.child(wsp, "bodyPr")?.let { leaf(it) }
+        outline(paint, a, setOf("xfrm", "prstGeom", "noFill", "ln", "effectLst", "extLst"))
+        valid(paint, paint.attributes in setOf(emptyMap(), mapOf(QName("bwMode") to "auto")))
+        outline(transform, a, setOf("off", "ext"))
+        valid(transform, transform.attributes.keys.all { it in setOf(QName("rot"), QName("flipH"), QName("flipV")) } &&
+            transform.attribute("", "rot") in setOf(null, "0", "10800000") &&
+            listOf("flipH", "flipV").all { transform.attribute("", it) in setOf(null, "0", "1", "false", "true") })
+        val geometry = paint.child(a, "prstGeom") ?: reject(paint, "Missing page-band rule geometry")
+        outline(geometry, a, setOf("avLst"))
+        valid(geometry, geometry.attributes == mapOf(QName("prst") to "line"))
+        geometry.elements().forEach { leaf(it) }
+        for (key in listOf("noFill", "effectLst", "extLst")) paint.child(a, key)?.let { leaf(it) }
+        val stroke = paint.child(a, "ln") ?: reject(paint, "Missing page-band rule stroke")
+        outline(stroke, a, setOf("solidFill", "prstDash", "round", "headEnd", "tailEnd"))
+        valid(stroke, stroke.attributes.keys.all { it in setOf(QName("w"), QName("cap"), QName("algn")) } &&
+            stroke.attribute("", "cap") in setOf(null, "flat") && stroke.attribute("", "algn") in setOf(null, "ctr"))
+        for (key in listOf("round", "headEnd", "tailEnd")) stroke.child(a, key)?.let { leaf(it) }
+        stroke.child(a, "prstDash")?.let { leaf(it, mapOf(QName("val") to "solid")) }
+        val fill = stroke.child(a, "solidFill") ?: reject(stroke, "Missing page-band rule color")
+        outline(fill, a, setOf("srgbClr"))
+        valid(fill, fill.attributes.isEmpty())
+        val rgb = fill.child(a, "srgbClr") ?: reject(fill, "Only direct page-band rule colors are qualified")
+        val color = rgb.attribute("", "val")?.takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) }
+            ?: reject(rgb, "Invalid page-band rule color")
+        leaf(rgb, mapOf(QName("val") to color))
+        val width = stroke.attribute("", "w")?.toLongOrNull()?.takeIf { it in 1270..101600 }
+            ?: reject(stroke, "Page-band rule width is outside its supported range")
+        return PdfLineStroke((width / emusPerPoint).toFloat(),
+            PdfColor(color.substring(0, 2).toInt(16), color.substring(2, 4).toInt(16), color.substring(4, 6).toInt(16)))
     }
 
     private fun inlinePicture(picture: XmlElement, transform: XmlElement, alias: (XmlElement, XmlElement) -> Unit): XmlElement {

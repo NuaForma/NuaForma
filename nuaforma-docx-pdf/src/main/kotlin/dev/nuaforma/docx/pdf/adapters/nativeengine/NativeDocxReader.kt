@@ -6157,7 +6157,7 @@ internal class NativeDocxReader(
                         val frames = block.elements().filter { it.name.localPart == "r" }.flatMap { run ->
                             run.elements().filter { node ->
                                 val headerArtwork = fields && root.name == QName(word, "hdr") &&
-                                    WordInlineVmlPolygons.matchesHeader(node)
+                                    (WordInlineVmlPolygons.matchesHeader(node) || WordPageBandPictureGroup.matchesHeader(node))
                                 val inlineBodyGroup = !fields && WordInlineVmlPolygons.matchesMixedArtwork(node)
                                 node.name.namespaceURI == word && (headerArtwork || !inlineBodyGroup && !lineReader.isLine(node) &&
                                     (node.name.localPart == "pict" || node.name.localPart == "drawing" && node.elements().any {
@@ -6226,7 +6226,7 @@ internal class NativeDocxReader(
                                 PdfAnchoredImage(resolved.image, left, group.top + picture.top, anchor, PdfImageWrap.NONE)
                                     .withDrawingOrder(group.order.copy(tieBreak = childIndex.toLong()))
                             }
-                            return@flatMapIndexed listOf(paragraph.copy(anchoredImages = anchored))
+                            return@flatMapIndexed listOf(paragraph.copy(anchoredImages = anchored, lines = group.rules))
                         }
                         val initialBody = index == 0 && !fields && paragraph.runs.none { it is PdfPageBreak }
                         val emptyArtHost = initialBody && unprintedBand(listOf(paragraph)) &&

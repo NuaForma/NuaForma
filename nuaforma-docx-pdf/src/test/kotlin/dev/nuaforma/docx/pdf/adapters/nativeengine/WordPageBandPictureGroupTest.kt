@@ -2,6 +2,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
+import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,7 +18,8 @@ class WordPageBandPictureGroupTest {
             xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
             xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
-            xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
+            xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
           <wp:anchor simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
             <wp:simplePos x="0" y="0"/>
             <wp:positionH relativeFrom="column"><wp:align>center</wp:align></wp:positionH>
@@ -67,6 +69,29 @@ class WordPageBandPictureGroupTest {
         val overflow = nested.replace("""<a:off x="100" y="200"/><a:ext cx="160" cy="40"/>""",
             """<a:off x="101" y="200"/><a:ext cx="160" cy="40"/>""")
         assertThrows(IllegalArgumentException::class.java) { read(overflow) }
+    }
+
+    @Test
+    fun `a grouped rule is page-relative and retains its explicit width and color`() {
+        val rule = """<wps:wsp><wps:cNvCnPr/><wps:spPr>
+            <a:xfrm rot="10800000" flipV="1"><a:off x="31" y="49"/><a:ext cx="40" cy="0"/></a:xfrm>
+            <a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/>
+            <a:ln w="19050"><a:solidFill><a:srgbClr val="126433"/></a:solidFill><a:round/></a:ln>
+            </wps:spPr><wps:bodyPr/></wps:wsp>""".trimIndent()
+        val mixed = xml.replace("</wpg:wgp>", rule + "</wpg:wgp>")
+        assertTrue(WordPageBandPictureGroup.matchesHeader(parse(mixed)))
+        val line = read(mixed).rules.single()
+        assertTrue(line.pageX && line.pageY)
+        assertEquals(listOf(239f, 47f, 279f, 47f), listOf(line.fromX, line.fromY, line.toX, line.toY))
+        assertEquals(1.5f, line.stroke.width)
+        assertEquals(PdfColor(18, 100, 51), line.stroke.color)
+        for (invalid in listOf(
+            mixed.replace("""cx="40" cy="0"""", """cx="40" cy="1""""),
+            mixed.replace("""y="49"""", """y="35""""),
+            mixed.replace("<a:round/>", """<a:headEnd type="triangle"/>"""),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
     }
 
     @Test
