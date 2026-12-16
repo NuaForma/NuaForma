@@ -67,6 +67,21 @@ class WordInlineVmlPolygonsTest {
     }
 
     @Test
+    fun `a terminated VML fill starts a fresh path with independent winding`() {
+        val combined = picture(path = "m0,0l100,0,100,100,0,100xm30,30l30,70,70,70,70,30xe")
+        val separate = picture(path = "m0,0l100,0,100,100,0,100xem30,30l30,70,70,70,70,30xe")
+        fun center(imageBytes: ByteArray): Int {
+            val raster = ImageIO.read(ByteArrayInputStream(imageBytes))
+            return raster.getRGB(raster.width / 2, raster.height / 2)
+        }
+        assertEquals(0, center(combined.bytes()) ushr 24)
+        assertEquals(Color(0xbe1b34).rgb, center(separate.bytes()))
+        assertThrows(IllegalArgumentException::class.java) {
+            picture(path = "m0,0l100,0,100,100,0,100em30,30l30,70,70,70,70,30xe")
+        }
+    }
+
+    @Test
     fun `unqualified paint path commands and shapes outside the view box are rejected`() {
         assertThrows(IllegalArgumentException::class.java) { picture(solid = "gradient") }
         assertThrows(IllegalArgumentException::class.java) { picture(left = 95) }
