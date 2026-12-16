@@ -293,13 +293,24 @@ internal object ImageFlow {
                 it.top + box.height * (insets?.top ?: 0f) - padding.top,
                 it.x + box.width * (1f - (insets?.right ?: 0f)) + padding.right,
                 it.top + box.height * (1f - (insets?.bottom ?: 0f)) + padding.bottom, PdfImageWrap.BOTH)
-            if (area.top < frameOrigin - .001f)
-                fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame extends above its anchor paragraph; " +
-                    "required=${frameOrigin - area.top} pt; available=0.0 pt")
-            if (area.bottom > bottom + .001f)
+            // A small saved top clearance can begin above the anchor without moving previously placed text.
+            val precedingClearance = frameOrigin - area.top
+            val usable = if (precedingClearance > .001f) {
+                val touchesPreviousText = existing.filterIsInstance<PositionedText>().any { text ->
+                    val ink = measurer.ink(text.text, text.style)
+                    text.x + ink.inkRight > area.left + .001f && text.x + ink.inkLeft < area.right - .001f &&
+                        text.baseline + ink.descent > area.top + .001f
+                }
+                if (box.anchor != PdfBoxAnchor.PARAGRAPH || it.top < frameOrigin - .001f ||
+                    precedingClearance > 1.001f || touchesPreviousText)
+                    fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame extends above its anchor paragraph; " +
+                        "required=$precedingClearance pt; available=0.0 pt")
+                area.copy(top = frameOrigin)
+            } else area
+            if (usable.bottom > bottom + .001f)
                 fail(PdfFailureCode.CONTENT_OVERFLOW, "Side-wrapped text frame exceeds the bottom of the body area; " +
-                    "required=${area.bottom - frameOrigin} pt; available=${bottom - frameOrigin} pt")
-            area
+                    "required=${usable.bottom - frameOrigin} pt; available=${bottom - frameOrigin} pt")
+            usable
         }
         val newExclusions = placements.map { it.second }.filter { it.wrap != PdfImageWrap.NONE } + frameExclusions
         val local = exclusions.mapValues { it.value.toMutableList() }.toMutableMap()

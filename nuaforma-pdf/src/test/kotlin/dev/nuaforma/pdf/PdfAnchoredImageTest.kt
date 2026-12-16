@@ -479,6 +479,24 @@ class PdfAnchoredImageTest {
         assertEquals("List label or suffix tab is outside the initial text region beside a floating image", error.message)
     }
 
+    @Test fun `a small wrap clearance before an anchor keeps previous text and the frame position`() {
+        val owner = paragraph("Body words").copy(semantics = PdfBlockSemantics("owner"))
+        fun placed(clearance: Float): List<PositionedElement> {
+            val frame = PdfTextBox(130f, 2.7f, 50f, 40f, listOf(paragraph("Caption")),
+                padding = PdfMargins(2f, 2f, 2f, 2f), wrap = PdfBoxWrap.BOTH)
+                .withWrapPadding(PdfMargins(clearance, 0f, 0f, 0f)).withAnchorParagraph("owner")
+            return layout(listOf(paragraph("Prior"), frame, owner)).single().elements
+        }
+        val expected = placed(2.7f)
+        val actual = placed(3.6f)
+        assertEquals(expected.filterIsInstance<PositionedText>(), actual.filterIsInstance<PositionedText>())
+        assertEquals(expected.filterIsInstance<PositionedBox>().single().top,
+            actual.filterIsInstance<PositionedBox>().single().top)
+        val excessive = assertThrows(PdfRenderException::class.java) { placed(4f) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, excessive.code)
+        assertTrue(excessive.message.orEmpty().contains("extends above its anchor paragraph"))
+    }
+
     @Test fun `empty closing paragraphs do not fill a fixed wrapped text box`() {
         val owner = paragraph("Ordinary body text").copy(semantics = PdfBlockSemantics("owner"))
         fun frame(contents: List<PdfParagraph>, vertical: PdfVerticalAlignment = PdfVerticalAlignment.TOP) =

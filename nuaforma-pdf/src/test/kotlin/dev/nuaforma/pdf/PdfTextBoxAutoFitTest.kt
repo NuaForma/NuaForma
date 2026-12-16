@@ -38,6 +38,17 @@ class PdfTextBoxAutoFitTest {
     }
 
     @Test
+    fun `unwrapped paragraph frame clips only trailing spacing beyond the page`() {
+        val label = paragraph("Label").copy(spaceAfter = 12f)
+        val box = PdfTextBox(30f, 20f, 100f, 30f, listOf(label), PdfBoxAnchor.PARAGRAPH, padding = padding)
+            .withAutoFit(PdfTextBoxAutoFit.HEIGHT)
+        assertEquals(33f, BoxLayouter.layout(box, page, 0f, measurer).box.height, .002f)
+        assertEquals(27f, BoxLayouter.layout(box, page, 153f, measurer).box.height, .002f)
+        val error = assertThrows(PdfRenderException::class.java) { BoxLayouter.layout(box, page, 162f, measurer) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+    }
+
+    @Test
     fun `full width exclusion and pagination use measured frame height`() {
         fun layout(savedHeight: Float, addLine: Boolean = false): Pair<Float, Float> {
             val contents = listOf(paragraph("FIRST"), paragraph("SECOND")) +

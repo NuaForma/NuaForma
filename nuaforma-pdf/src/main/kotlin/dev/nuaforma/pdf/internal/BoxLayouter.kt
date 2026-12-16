@@ -59,6 +59,13 @@ internal object BoxLayouter {
             box.anchorParagraphId != null && box.autoFit == null && box.verticalAlignment == PdfVerticalAlignment.TOP) {
             box.paragraphs.dropLastWhile(::unpaintedFrameTail).ifEmpty { box.paragraphs.take(1) }
         } else box.paragraphs
+        val canClipTrailingSpace = box.autoFit == PdfTextBoxAutoFit.HEIGHT && box.wrap == PdfBoxWrap.NONE &&
+            box.anchor == PdfBoxAnchor.PARAGRAPH && box.rotation == 0f && box.verticalAlignment == PdfVerticalAlignment.TOP &&
+            box.pageAlignment == null && box.border == null && box.backgroundPath == null &&
+            paragraphs.lastOrNull()?.let { paragraph ->
+                !paragraph.hasVisualDecorations() && paragraph.listLabel == null &&
+                    paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null }
+            } == true
         var used = 0f
         var after = 0f
         var finalLineHeight = 0f
@@ -70,10 +77,16 @@ internal object BoxLayouter {
             val measured = FlowLayouter.paragraph(p, width, measurer, previous = paragraphs.getOrNull(index - 1),
                 next = paragraphs.getOrNull(index + 1))
             val last = index == paragraphs.lastIndex
-            val trailing = if (fixedSideText && last) 0f else p.spaceAfter
+            val trailing = if (last && fixedSideText) 0f else p.spaceAfter
             used += ParagraphSpacing.before(p, after, index == 0) + measured.height() + trailing
             after = trailing
             if (fixedSideText && last) finalLineHeight = measured.heights.lastOrNull() ?: 0f
+        }
+        // Preserve the saved frame extent unless only its last paragraph's spacing would cross the page edge.
+        if (canClipTrailingSpace && after > 0f) {
+            val availableHeight = page.height - (paragraphTop + box.top)
+            val excessHeight = used + padding.top + padding.bottom + .001f - availableHeight
+            if (excessHeight > 0f && excessHeight <= after) used -= excessHeight
         }
         val resolved = if (box.autoFit == null) box else {
             val fitWidth = maxOf(1f, width + padding.left + padding.right)
