@@ -749,7 +749,16 @@ internal object FlowLayouter {
                         block.borders == null && block.background == null && block.lines.isEmpty() && block.listLabel == null
                     fun inkFits(index: Int, available: Float): Boolean = compactExact &&
                         textInkBottom(measured.lines[index], measurer)?.let { it <= available + .001f } == true
-                    if (!fits(before + measured.heights.first()) && !inkFits(0, bottom - top - before)) nextPage() else top += before
+                    if (!fits(before + measured.heights.first()) && !inkFits(0, bottom - top - before)) {
+                        // A one-point final paragraph mark has no ink and can fit inside the saved bottom margin
+                        // even when an empty footer reserves a little extra body space.
+                        val trailingBlankMark = pageBudget == 1 && blockIndex == document.blocks.lastIndex && columns == null &&
+                            frames.isEmpty() && !activeFrame && !forcedStart && before == 0f && block.spaceAfter == 0f &&
+                            block.minimumLineStyle?.size == 1f && block.anchoredImages.isEmpty() && block.pageOffset == null &&
+                            measured.lines.size == 1 && top + measured.height() <= nominalBottom + .001f && unprintedBandAnchor(block)
+                        if (trailingBlankMark) continue
+                        nextPage()
+                    } else top += before
                     if (!widowControl || format.keepLines) {
                         for ((lineIndex, line) in measured.lines.withIndex()) {
                             val lineHeight = measured.heights[lineIndex]

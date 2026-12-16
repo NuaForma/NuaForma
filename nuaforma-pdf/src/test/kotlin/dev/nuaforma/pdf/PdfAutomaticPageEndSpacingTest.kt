@@ -5,6 +5,7 @@ import dev.nuaforma.pdf.internal.PositionedText
 import dev.nuaforma.pdf.internal.TextMeasurer
 import dev.nuaforma.pdf.internal.TextMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class PdfAutomaticPageEndSpacingTest {
@@ -38,6 +39,29 @@ class PdfAutomaticPageEndSpacingTest {
             assertEquals(2, short.size)
             assertEquals(1, short[0].size)
             assertEquals(46.2f, short[1].last().baseline, .001f)
+        }
+    }
+
+    @Test
+    fun `a final one-point paragraph mark can occupy unpainted footer clearance`() {
+        val body = paragraph("Visible", format = PdfParagraphFormat(exactLineHeight = 56.5f))
+        val mark = style.copy(size = 1f)
+        fun trailing(text: String) = PdfParagraph(listOf(PdfTextRun(text.ifEmpty { " " }, mark)), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 1f)).withMinimumLineStyle(mark)
+        val qualifiedPage = page.copy(margins = page.margins.copy(bottom = 23f))
+        fun place(tail: PdfParagraph, nominalBottom: Float = 80f) = FlowLayouter.layout(
+            PdfDocument(qualifiedPage, listOf(body, tail), PdfFlow(maxPages = 1)), measurer,
+            pageBudget = 1, nominalBottom = nominalBottom)
+        val result = place(trailing(""))
+        assertEquals(1, result.size)
+        assertEquals(listOf("Visible"), result.single().elements.filterIsInstance<PositionedText>().map { it.text })
+        for ((tail, bottom) in listOf(
+            trailing("Printed") to 80f,
+            trailing("").withBackground(PdfColor(250, 230, 160)) to 80f,
+            trailing("") to 77f,
+        )) {
+            val error = assertThrows(PdfRenderException::class.java) { place(tail, bottom) }
+            assertEquals(PdfFailureCode.RESOURCE_LIMIT, error.code)
         }
     }
 

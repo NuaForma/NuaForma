@@ -532,6 +532,20 @@ class PdfAnchoredImageTest {
         assertEquals(unshaded.filterIsInstance<PositionedText>(), elements.filterIsInstance<PositionedText>())
     }
 
+    @Test fun `a word skips an unusably narrow wrapped region before entering the next line`() {
+        val text = "Visible after the drawing"
+        val source = image()
+        fun positions(gap: Float, content: String = text): List<PositionedText> {
+            val picture = source.withPlacement(160f - gap, 40f, source.crop)
+            val host = paragraph(content, listOf(PdfAnchoredImage(picture, 20f + gap, 0f, wrap = PdfImageWrap.BOTH)))
+            return layout(listOf(host)).single().elements.filterIsInstance<PositionedText>()
+        }
+        assertEquals(positions(0f), positions(3.675f))
+        assertEquals(positions(0f, "i"), positions(3.675f, "i"))
+        val error = assertThrows(PdfRenderException::class.java) { positions(5f) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+    }
+
     @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
         val owner = paragraph("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
             .copy(semantics = PdfBlockSemantics("owner"))

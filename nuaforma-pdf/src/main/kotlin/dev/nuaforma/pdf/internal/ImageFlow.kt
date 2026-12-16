@@ -332,6 +332,8 @@ internal object ImageFlow {
             pages[anchorPage] += picture
             return start + height + p.spaceAfter
         }
+        val canSkipNarrowRegion = p.listLabel == null && !mayUseFullWidthTabs &&
+            p.runs.any { it is PdfTextRun && it.text.isNotBlank() }
         val forced = mutableSetOf<Int>()
         var slots = mutableListOf<Slot>()
 
@@ -365,7 +367,14 @@ internal object ImageFlow {
                             PdfImageWrap.NONE -> listOf(left to right)
                         } }.filter { (left, right) -> right > left + .001f }
                     }
-                    val usable = regions.filter { (left, right) -> minOf(right, page.width - page.margins.right - p.format.rightIndent) > maxOf(left, page.margins.left + p.format.leftIndent + maxOf(0f, p.format.firstLineIndent)) + .001f }
+                    val usable = regions.filter { (left, right) ->
+                        val usableLeft = maxOf(left, page.margins.left + p.format.leftIndent + maxOf(0f, p.format.firstLineIndent))
+                        val usableRight = minOf(right, page.width - page.margins.right - p.format.rightIndent)
+                        // Word treats a narrow sliver left by a floating object as closed, even for a short glyph.
+                        val narrowed = left > page.margins.left + .001f || right < page.width - page.margins.right - .001f
+                        val minimum = if (narrowed && canSkipNarrowRegion) 4f else .001f
+                        usableRight - usableLeft > minimum + .001f
+                    }
                     if (usable.isNotEmpty()) {
                         slots.addAll(usable.mapIndexed { index, (left, right) ->
                             Slot(number, y, ParagraphLineArea(left - page.margins.left, right - left, index > 0))
