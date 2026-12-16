@@ -97,14 +97,21 @@ data class PdfLineWrap(val top: Float, val bottom: Float) {
 }
 
 /** A line anchored to the paragraph's outer origin or physical page axes. */
-data class PdfLineDrawing @JvmOverloads constructor(
+data class PdfLineDrawing(
     val fromX: Float, val fromY: Float, val toX: Float, val toY: Float,
     val stroke: PdfLineStroke,
     val pageX: Boolean, val pageY: Boolean,
     val behindText: Boolean,
     val paragraphWrap: PdfLineWrap?,
-    val drawingOrder: PdfDrawingOrder? = null,
+    val drawingOrder: PdfDrawingOrder?,
+    /** Clip a nearly horizontal, fixed-height line at the physical paper edges. */
+    val clipAtPageEdge: Boolean,
 ) {
+    @JvmOverloads
+    constructor(fromX: Float, fromY: Float, toX: Float, toY: Float, stroke: PdfLineStroke,
+        pageX: Boolean, pageY: Boolean, behindText: Boolean, paragraphWrap: PdfLineWrap?, drawingOrder: PdfDrawingOrder? = null) :
+        this(fromX, fromY, toX, toY, stroke, pageX, pageY, behindText, paragraphWrap, drawingOrder, false)
+
     @JvmOverloads
     constructor(fromX: Float, fromY: Float, toX: Float, toY: Float, stroke: PdfLineStroke = PdfLineStroke(),
         pageX: Boolean = false, pageY: Boolean = false, behindText: Boolean = true) :
@@ -113,6 +120,9 @@ data class PdfLineDrawing @JvmOverloads constructor(
     init {
         require(listOf(fromX, fromY, toX, toY).all { it.isFinite() && it in -14_400f..14_400f }) { "Invalid line coordinates" }
         require(fromX != toX || fromY != toY) { "A line requires distinct endpoints" }
+        require(!clipAtPageEdge || (pageY && paragraphWrap == null && fromX != toX && kotlin.math.abs(fromY - toY) <= 1f)) {
+            "Page clipping requires a nearly horizontal line at a fixed page height"
+        }
         require(drawingOrder == null || pageX && pageY && paragraphWrap == null &&
             behindText == (drawingOrder.layer == PdfDrawingLayer.BACKGROUND)) {
             "An ordered line requires a matching physical page layer"

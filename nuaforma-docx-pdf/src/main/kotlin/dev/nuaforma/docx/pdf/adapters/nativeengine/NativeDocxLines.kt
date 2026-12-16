@@ -2,6 +2,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.docx.pdf.adapters.ooxml.*
 import dev.nuaforma.pdf.*
+import javax.xml.namespace.QName
 
 /** Strict, passive line geometry. It never follows a drawing relationship. */
 internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private val reject: (String) -> Nothing) {
@@ -135,9 +136,11 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return PdfParagraphBorders(edge("top", initial?.top), edge("right", initial?.right), edge("bottom", initial?.bottom), edge("left", initial?.left), edge("between", initial?.between))
     }
 
-    fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false): List<PdfLineDrawing> {
+    fun drawing(node: XmlElement, page: PdfPage, topLevelBody: Boolean = false, header: Boolean = false,
+        theme: XmlElement? = null, colors: WordThemeColors? = null): List<PdfLineDrawing> {
         focus(node)
-        return if (node.name.localPart == "pict") vml(node, page, topLevelBody) else listOf(drawingMl(node, page, topLevelBody))
+        return if (node.name.localPart == "pict") vml(node, page, topLevelBody)
+            else listOf(drawingMl(node, page, topLevelBody, header, theme, colors))
     }
 
     private fun vml(node: XmlElement, page: PdfPage, topLevelBody: Boolean): List<PdfLineDrawing> {
@@ -353,7 +356,8 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return PdfLineStroke(weight, color(line.attribute("", "strokecolor") ?: "black"), dash, on, off)
     }
 
-    private fun drawingMl(node: XmlElement, page: PdfPage, topLevelBody: Boolean): PdfLineDrawing {
+    private fun drawingMl(node: XmlElement, page: PdfPage, topLevelBody: Boolean, header: Boolean,
+        theme: XmlElement?, colors: WordThemeColors?): PdfLineDrawing {
         requireThat(node.elements().size == 1, "Invalid line drawing container")
         val anchor = node.elements().single(); focus(anchor)
         requireThat(anchor.name.namespaceURI == wp && anchor.name.localPart == "anchor", "Only anchored drawing lines are qualified")
@@ -383,7 +387,24 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
                 requireThat(adjustment.elements().isEmpty(), "Custom lines cannot apply text-warp adjustments")
             }
         }
-        val passive = (savedPaint + listOfNotNull(custom?.geometry, passiveWarp)).flatMap { it.descendants().toList() }.toSet()
+        val shape = anchor.onlyChild(a, "graphic")?.onlyChild(a, "graphicData")?.onlyChild(wps, "wsp")
+        val connector = shape?.onlyChild(wps, "cNvCnPr")
+        val connectorStyle = shape?.onlyChild(wps, "style").takeIf { connector != null }
+        val connectorStroke = if (header && connector != null) {
+            requireNotNull(shape)
+            focus(connector)
+            requireThat(blankLeaf(connector) && custom == null && savedPaint.isEmpty() &&
+                shape.attributes.isEmpty() && shape.elements().all {
+                    it === connector || it.name == QName(wps, "spPr") || it.name == QName(wps, "style") || it.name == QName(wps, "bodyPr")
+                } && shape.elements().map { it.name }.toSet().size == shape.elements().size &&
+                shape.onlyChild(wps, "bodyPr")?.let(::blankLeaf) != false, "Unsupported unconnected header line metadata")
+            val localStroke = properties?.onlyChild(a, "ln") ?: reject("Missing unconnected header line stroke")
+            readConnectorStroke(localStroke, connectorStyle, theme, requireNotNull(colors))
+        } else null
+        val ignoredConnectorMetadata = if (connectorStroke == null) emptyList() else
+            listOfNotNull(connector, connectorStyle, properties?.onlyChild(a, "ln"))
+        val passive = (savedPaint + listOfNotNull(custom?.geometry, passiveWarp) + ignoredConnectorMetadata)
+            .flatMap { it.descendants().toList() }.toSet()
         val allowed = mapOf(wp to setOf("anchor", "simplePos", "positionH", "positionV", "posOffset", "extent", "effectExtent", "wrapNone", "wrapTopAndBottom", "docPr", "cNvGraphicFramePr"),
             a to setOf("graphic", "graphicData", "graphicFrameLocks", "xfrm", "off", "ext", "prstGeom", "avLst", "ln", "solidFill", "srgbClr", "prstDash", "headEnd", "tailEnd", "noFill"),
             wps to setOf("wsp", "cNvSpPr", "cNvPr", "spPr", "bodyPr"),
@@ -410,9 +431,9 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             one(a, "prstGeom").let { requireThat(it.attribute("", "prst") == "line" && it.elements().all { child -> child.name.localPart == "avLst" && child.elements().isEmpty() }, "Unsupported line preset") }
         } else {
             requireThat(all.none { it.name.namespaceURI == a && it.name.localPart == "prstGeom" }, "Conflicting line geometry")
-            val shape = one(wps, "wsp")
-            val metadataParents = mapOf("spLocks" to shape.onlyChild(wps, "cNvSpPr"),
-                "round" to one(a, "ln"), "noAutofit" to shape.onlyChild(wps, "bodyPr"))
+            val customShape = one(wps, "wsp")
+            val metadataParents = mapOf("spLocks" to customShape.onlyChild(wps, "cNvSpPr"),
+                "round" to one(a, "ln"), "noAutofit" to customShape.onlyChild(wps, "bodyPr"))
             all.filter { it.name.localPart in customMetadata }.forEach {
                 attrs(it, emptySet())
                 requireThat(it.elements().isEmpty() && metadataParents[it.name.localPart]?.elements()?.contains(it) == true,
@@ -435,7 +456,12 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val extent = one(wp, "extent")
         val width = numeric(extent.attribute("", "cx")) / 12700; val height = numeric(extent.attribute("", "cy")) / 12700
         val localExtent = one(a, "ext")
-        requireThat(numeric(localExtent.attribute("", "cx")) / 12700 == width && numeric(localExtent.attribute("", "cy")) / 12700 == height, "Scaled line geometry is not qualified")
+        val localWidth = numeric(localExtent.attribute("", "cx")) / 12700
+        val localHeight = numeric(localExtent.attribute("", "cy")) / 12700
+        // Word uses the outer saved extent for the endpoints of an unconnected header rule.
+        val nearSavedExtent = connectorStroke != null && kotlin.math.abs(localWidth - width) <= .5f &&
+            kotlin.math.abs(localHeight - height) <= .5f && maxOf(localHeight, height) <= 1f
+        requireThat(nearSavedExtent || (localWidth == width && localHeight == height), "Scaled line geometry is not qualified")
         fun position(name: String, horizontal: Boolean): Pair<Float, Boolean> {
             val pos = one(wp, name); focus(pos); attrs(pos, setOf("relativeFrom"))
             val relative = pos.attribute("", "relativeFrom")
@@ -446,30 +472,14 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             return value / 12700f + margin to (relative in setOf("page", "margin"))
         }
         val x = position("positionH", true); val y = position("positionV", false)
-        val ln = one(a, "ln"); focus(ln); attrs(ln, setOf("w", "cap", "cmpd", "algn"))
-        requireThat(ln.attribute("", "cap") in setOf(null, "flat") && ln.attribute("", "algn") in setOf(null, "ctr"), "Unsupported line cap or alignment")
-        val rgb = one(a, "srgbClr"); focus(rgb); attrs(rgb, setOf("val")); requireThat(rgb.elements().isEmpty(), "Transparent or transformed line colors are not qualified")
-        val dash = all.singleOrNull { it.name.localPart == "prstDash" }?.attribute("", "val") ?: "solid"
-        val compound = ln.attribute("", "cmpd") ?: "sng"
-        requireThat(compound in setOf("sng", "dbl") && (compound == "sng" || dash == "solid"), "Unsupported compound line")
-        val style = when {
-            compound == "dbl" -> PdfLineStyle.DOUBLE
-            dash == "solid" -> PdfLineStyle.SOLID
-            dash in setOf("dash", "sysDash") -> PdfLineStyle.DASHED
-            dash == "dot" -> PdfLineStyle.DOTTED
-            else -> reject("Unsupported line dash")
-        }
-        val weight = numeric(ln.attribute("", "w"), 9525f) / 12700
-        val dashLength = when (dash) {
-            "dash" -> 4 * weight
-            "sysDash" -> 3 * weight
-            "dot" -> weight
-            else -> null
-        }
-        val dashGap = dashLength?.let { if (dash == "sysDash") weight else 3 * weight }
-        val stroke = PdfLineStroke(if (compound == "dbl") weight / 3 else weight,
-            color(rgb.attribute("", "val") ?: reject("Missing line color")), style, dashLength, dashGap)
+        val stroke = connectorStroke ?: lineStroke(one(a, "ln"), one(a, "srgbClr"),
+            all.singleOrNull { it.name.localPart == "prstDash" }?.attribute("", "val") ?: "solid")
         val rotation = transform.attribute("", "rot")?.let { it.toIntOrNull() ?: reject("Invalid line rotation") } ?: 0
+        if (connectorStroke != null) {
+            focus(requireNotNull(connector))
+            requireThat(!wrapsBody && y.second && rotation == 0 && height <= 1f && width > 0f,
+                "Unconnected header rules require a nearly horizontal, page-relative position")
+        }
         val angle = Math.toRadians(rotation / 60000.0)
         val dx = width / 2 * if (transform.attribute("", "flipH") in setOf("1", "true")) -1 else 1
         val dy = if (custom != null) 0f else height / 2 * if (transform.attribute("", "flipV") in setOf("1", "true")) -1 else 1
@@ -493,7 +503,106 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             PdfLineWrap(start, bottom)
         }
         return PdfLineDrawing(centerX - rx, centerY - ry, centerX + end * rx, centerY + end * ry,
-            stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"), wrappingInterval)
+            stroke, x.second, y.second, anchor.attribute("", "behindDoc") in setOf("1", "true"), wrappingInterval,
+            drawingOrder = null, clipAtPageEdge = connectorStroke != null)
+    }
+
+    private fun blankLeaf(node: XmlElement): Boolean =
+        node.attributes.isEmpty() && node.elements().isEmpty() && node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+
+    private fun readConnectorStroke(local: XmlElement, style: XmlElement?, theme: XmlElement?, colors: WordThemeColors): PdfLineStroke {
+        fun onlyAttributes(node: XmlElement, names: Set<String>) = node.attributes.keys.all {
+            it.namespaceURI.isEmpty() && it.localPart in names
+        }
+        fun noText(node: XmlElement) = node.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() }
+        fun leafValue(node: XmlElement, property: String): String? =
+            node.attribute("", property).takeIf { node.elements().isEmpty() && noText(node) && onlyAttributes(node, setOf(property)) }
+        val paint = if (style == null) local else {
+            focus(style)
+            val refs = style.elements()
+            val supported = setOf("lnRef", "fillRef", "effectRef", "fontRef")
+            requireThat(blankLeaf(local) && style.attributes.isEmpty() && noText(style) &&
+                refs.all { it.name.namespaceURI == a && it.name.localPart in supported } &&
+                refs.map { it.name }.toSet().size == refs.size, "Unsupported inherited header line formatting")
+            fun reference(name: String, allowed: Set<String>): XmlElement {
+                val reference = style.onlyChild(a, name) ?: reject("Missing header line style reference")
+                focus(reference)
+                requireThat(onlyAttributes(reference, setOf("idx")) && noText(reference) &&
+                    reference.attribute("", "idx") in allowed && reference.elements().size <= 1 &&
+                    reference.elements().all { it.name == QName(a, "schemeClr") &&
+                        leafValue(it, "val")?.let(WordThemeColors::drawingSlot) != null }, "Unsupported header line style reference")
+                return reference
+            }
+            val line = reference("lnRef", setOf("1", "2", "3"))
+            reference("fillRef", setOf("0"))
+            val effect = reference("effectRef", setOf("0", "1"))
+            reference("fontRef", setOf("minor"))
+            val format = theme?.onlyChild(a, "themeElements")?.onlyChild(a, "fmtScheme")
+            if (effect.attribute("", "idx") == "1") {
+                val savedEffect = format?.onlyChild(a, "effectStyleLst")?.elements()?.firstOrNull()
+                requireThat(savedEffect != null && savedEffect.name == QName(a, "effectStyle") && savedEffect.attributes.isEmpty() &&
+                    noText(savedEffect) && savedEffect.elements().singleOrNull()?.let { it.name == QName(a, "effectLst") &&
+                        blankLeaf(it) } == true, "Unsupported themed effects on a header line")
+            }
+            val index = requireNotNull(line.attribute("", "idx")).toInt() - 1
+            format?.onlyChild(a, "lnStyleLst")?.elements()?.getOrNull(index)?.takeIf { it.name == QName(a, "ln") }
+                ?: reject("Missing inherited header line stroke")
+        }
+        focus(paint)
+        val properties = paint.elements()
+        requireThat(onlyAttributes(paint, setOf("w", "cap", "cmpd", "algn")) && noText(paint) &&
+            paint.attribute("", "cap") in setOf(null, "flat") && paint.attribute("", "cmpd") in setOf(null, "sng") &&
+            paint.attribute("", "algn") in setOf(null, "ctr") &&
+            properties.map { it.name }.toSet().size == properties.size && properties.all {
+                it.name.namespaceURI == a && when (it.name.localPart) {
+                    "solidFill" -> it.attributes.isEmpty() && noText(it) && it.elements().size == 1
+                    "prstDash" -> leafValue(it, "val") == "solid"
+                    "miter" -> leafValue(it, "lim")?.toIntOrNull()?.let { limit -> limit in 0..800_000 } == true
+                    else -> false
+                }
+            }, "Unsupported inherited stroke geometry on a header line")
+        val fill = paint.onlyChild(a, "solidFill")?.elements()?.singleOrNull()
+            ?: reject("Missing solid header line color")
+        focus(fill)
+        val value = leafValue(fill, "val") ?: reject("Unsupported header line color")
+        val ink = when (fill.name) {
+            QName(a, "srgbClr") -> color(value)
+            QName(a, "schemeClr") -> {
+                val slotName = if (value == "phClr") style?.onlyChild(a, "lnRef")?.onlyChild(a, "schemeClr")?.let {
+                    leafValue(it, "val")
+                } else value
+                val slot = slotName?.let(WordThemeColors::drawingSlot) ?: reject("Unsupported header line theme color")
+                colors.drawingColor(fill, slot, 100_000, 0)
+            }
+            else -> reject("Unsupported header line color")
+        }
+        val width = numeric(paint.attribute("", "w"), 9525f) / 12700
+        return PdfLineStroke(width, ink)
+    }
+
+    private fun lineStroke(ln: XmlElement, rgb: XmlElement, dash: String): PdfLineStroke {
+        focus(ln); attrs(ln, setOf("w", "cap", "cmpd", "algn"))
+        requireThat(ln.attribute("", "cap") in setOf(null, "flat") && ln.attribute("", "algn") in setOf(null, "ctr"), "Unsupported line cap or alignment")
+        focus(rgb); attrs(rgb, setOf("val")); requireThat(rgb.elements().isEmpty(), "Transparent or transformed line colors are not qualified")
+        val compound = ln.attribute("", "cmpd") ?: "sng"
+        requireThat(compound in setOf("sng", "dbl") && (compound == "sng" || dash == "solid"), "Unsupported compound line")
+        val style = when {
+            compound == "dbl" -> PdfLineStyle.DOUBLE
+            dash == "solid" -> PdfLineStyle.SOLID
+            dash in setOf("dash", "sysDash") -> PdfLineStyle.DASHED
+            dash == "dot" -> PdfLineStyle.DOTTED
+            else -> reject("Unsupported line dash")
+        }
+        val weight = numeric(ln.attribute("", "w"), 9525f) / 12700
+        val dashLength = when (dash) {
+            "dash" -> 4 * weight
+            "sysDash" -> 3 * weight
+            "dot" -> weight
+            else -> null
+        }
+        val dashGap = dashLength?.let { if (dash == "sysDash") weight else 3 * weight }
+        return PdfLineStroke(if (compound == "dbl") weight / 3 else weight,
+            color(rgb.attribute("", "val") ?: reject("Missing line color")), style, dashLength, dashGap)
     }
 
     private fun style(value: String?): PdfLineStyle = when (value) {

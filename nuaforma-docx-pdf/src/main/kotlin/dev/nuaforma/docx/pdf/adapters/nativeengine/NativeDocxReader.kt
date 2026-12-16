@@ -1734,7 +1734,8 @@ internal class NativeDocxReader(
                         }
                     } else if (lineReader.isLine(item)) {
                         check(link == null && pendingDestinations.isEmpty(), "Navigation on drawn lines is not qualified")
-                        val drawings = lineReader.drawing(item, page, topLevelBody)
+                        val header = fields && !tableCell && activePart.matches(Regex("word/header[1-9][0-9]?\\.xml"))
+                        val drawings = lineReader.drawing(item, page, topLevelBody, header, theme, themeColors)
                         check(lineDrawings.size + drawings.size <= 32, "Paragraph line budget exceeded")
                         lineDrawings += drawings
                         null

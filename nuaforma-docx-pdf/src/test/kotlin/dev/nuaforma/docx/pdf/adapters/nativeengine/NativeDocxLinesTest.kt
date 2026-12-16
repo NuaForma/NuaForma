@@ -44,6 +44,69 @@ class NativeDocxLinesTest {
     """.trimIndent()
 
     @Test
+    fun `an unconnected header line uses its saved endpoints and a simple theme stroke`() {
+        val parser = ConversionXml(GenerationContext())
+        val drawing = """
+            <w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+              xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+              xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+              <wp:anchor relativeHeight="1" simplePos="0" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                <wp:simplePos x="0" y="0"/>
+                <wp:positionH relativeFrom="column"><wp:posOffset>-190500</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="page"><wp:posOffset>635000</wp:posOffset></wp:positionV>
+                <wp:extent cx="1524000" cy="6350"/><wp:wrapNone/><wp:docPr id="1" name="Header rule"/>
+                <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                  <wps:wsp><wps:cNvCnPr/><wps:spPr>
+                    <a:xfrm flipH="1" flipV="1"><a:off x="0" y="0"/><a:ext cx="1523365" cy="1270"/></a:xfrm>
+                    <a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln/>
+                  </wps:spPr><wps:style>
+                    <a:lnRef idx="2"><a:schemeClr val="accent2"/></a:lnRef><a:fillRef idx="0"/>
+                    <a:effectRef idx="1"/><a:fontRef idx="minor"/>
+                  </wps:style><wps:bodyPr/></wps:wsp>
+                </a:graphicData></a:graphic>
+              </wp:anchor>
+            </w:drawing>
+        """.trimIndent()
+        val themeDefinition = """
+            <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements>
+              <a:clrScheme><a:accent2><a:srgbClr val="2A639C"/></a:accent2></a:clrScheme>
+              <a:fmtScheme><a:lnStyleLst><a:ln/><a:ln w="12700" cap="flat" cmpd="sng" algn="ctr">
+                <a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/><a:miter lim="800000"/>
+              </a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst></a:fmtScheme>
+            </a:themeElements></a:theme>
+        """.trimIndent()
+        fun read(xml: String, themeText: String = themeDefinition, header: Boolean = true): PdfLineDrawing {
+            val theme = parser.read(themeText.toByteArray())
+            val colors = WordThemeColors(theme) { _, message -> throw IllegalArgumentException(message) }
+            return reader.drawing(parser.read(xml.toByteArray()), page, header = header, theme = theme, colors = colors).single()
+        }
+        val line = read(drawing)
+        assertFalse(line.pageX)
+        assertTrue(line.pageY)
+        assertTrue(line.clipAtPageEdge)
+        assertEquals(105f, line.fromX, .001f)
+        assertEquals(-15f, line.toX, .001f)
+        assertEquals(50.5f, line.fromY, .001f)
+        assertEquals(50f, line.toY, .001f)
+        assertEquals(PdfLineStroke(1f, PdfColor(0x2A, 0x63, 0x9C)), line.stroke)
+
+        val explicit = drawing.replace(Regex("""<wps:style>.*?</wps:style>""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace("<a:ln/>", """<a:ln w="12700"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:ln>""")
+        assertEquals(line, read(explicit))
+        assertThrows(IllegalArgumentException::class.java) { read(drawing, header = false) }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(drawing.replace("<wps:cNvCnPr/>", """<wps:cNvCnPr><a:stCxn id="2" idx="1"/></wps:cNvCnPr>"""))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(drawing, themeDefinition.replace("<a:effectLst/>", "<a:effectLst><a:outerShdw/></a:effectLst>"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(drawing.replace("1523365", "1400000"))
+        }
+    }
+
+    @Test
     fun `saved horizontal custom line uses its literal path rather than connector guides`() {
         val drawing = ConversionXml(GenerationContext()).read(customHorizontalLine().toByteArray())
         assertTrue(reader.isLine(drawing))

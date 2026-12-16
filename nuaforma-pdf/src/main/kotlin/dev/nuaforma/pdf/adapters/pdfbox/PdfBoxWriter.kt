@@ -273,11 +273,21 @@ internal object PdfBoxWriter {
                                     val length = kotlin.math.hypot(horizontalDelta.toDouble(), verticalDelta.toDouble()).toFloat()
                                     val bleedX = if (length == 0f) extent else kotlin.math.abs(verticalDelta) / length * extent
                                     val bleedY = if (length == 0f) extent else kotlin.math.abs(horizontalDelta) / length * extent
-                                    if (minOf(element.x, element.endX) < bleedX - .001f || maxOf(element.x, element.endX) > canvasWidth - bleedX + .001f ||
-                                        minOf(element.top, element.endY) < bleedY - .001f || maxOf(element.top, element.endY) > canvasHeight - bleedY + .001f)
+                                    val left = minOf(element.x, element.endX) - bleedX
+                                    val right = maxOf(element.x, element.endX) + bleedX
+                                    val outside = left < -.001f || right > canvasWidth + .001f
+                                    val clip = outside && element.clipAtPageEdge && originX == 0f && originTop == 0f &&
+                                        canvasWidth == layout.page.width && canvasHeight == layout.page.height &&
+                                        left >= -36f && right <= canvasWidth + 36f && right > 0f && left < canvasWidth
+                                    if ((outside && !clip) || minOf(element.top, element.endY) < bleedY - .001f ||
+                                        maxOf(element.top, element.endY) > canvasHeight - bleedY + .001f)
                                         fail(PdfFailureCode.CONTENT_OVERFLOW, "A vector line exceeds its physical page or frame")
                                     command("BMC", COSName.ARTIFACT)
                                     command("q")
+                                    if (clip) {
+                                        command("re", number(0f), number(0f), number(canvasWidth), number(canvasHeight))
+                                        command("W"); command("n")
+                                    }
                                     command("RG", number(stroke.color.red / 255f), number(stroke.color.green / 255f), number(stroke.color.blue / 255f))
                                     command("w", number(stroke.width))
                                     val dash = if (stroke.dashOn != null && stroke.dashOff != null) floatArrayOf(stroke.dashOn, stroke.dashOff) else

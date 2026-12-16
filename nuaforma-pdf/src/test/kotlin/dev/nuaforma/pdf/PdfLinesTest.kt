@@ -188,6 +188,24 @@ class PdfLinesTest {
         }.code)
     }
 
+    @Test fun `only qualified page edge clipping permits a bounded stroke beyond the paper`() {
+        val page = PdfPage(240f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        val engine = PdfEngine()
+        fun render(line: PdfLineDrawing): ByteArray =
+            engine.render(PdfDocument(page, listOf(paragraph(null).copy(lines = listOf(line)))), FoundationLetter.fonts())
+
+        val outside = PdfLineDrawing(-15f, 40f, 85f, 40.5f, pageX = true, pageY = true)
+        val clipped = outside.copy(clipAtPageEdge = true)
+        org.apache.pdfbox.Loader.loadPDF(render(clipped)).use { pdf ->
+            val pixels = org.apache.pdfbox.rendering.PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            assertTrue((78..82).any { y -> pixels.getRGB(0, y) != java.awt.Color.WHITE.rgb })
+            assertTrue((88..92).all { y -> pixels.getRGB(0, y) == java.awt.Color.WHITE.rgb })
+        }
+        for (invalid in listOf(outside, clipped.copy(fromX = -40f), clipped.copy(fromY = -.2f, toY = 0f))) {
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, assertThrows(PdfRenderException::class.java) { render(invalid) }.code)
+        }
+    }
+
     @Test fun `joined sides bridge extra spacing only when the following paragraph is on the same canvas`() {
         val borders = PdfParagraphBorders(edge, edge, edge, edge, edge)
         val format = PdfParagraphFormat(exactLineHeight = 16f, collapseSpacing = true)
