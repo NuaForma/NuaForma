@@ -28,13 +28,13 @@ internal object WordInlineContentControls {
                 changed = true
             }
         }
-        for (paragraph in root.descendants().filter { it.word("p") }) {
+        for (owner in root.descendants().filter { it.word("p") || it.word("hyperlink") }) {
             context.checkActive()
-            for (control in paragraph.elements().filter { it.word("sdt") }) {
-                val content = printableRuns(control) ?: continue
-                val index = paragraph.children.indexOf(control)
-                paragraph.children.removeAt(index)
-                paragraph.children.addAll(index, content)
+            for (control in owner.elements().filter { it.word("sdt") }) {
+                val content = printableRuns(control, insideLink = owner.word("hyperlink")) ?: continue
+                val index = owner.children.indexOf(control)
+                owner.children.removeAt(index)
+                owner.children.addAll(index, content)
                 changed = true
             }
         }
@@ -48,7 +48,7 @@ internal object WordInlineContentControls {
         val checkbox = props.elements().singleOrNull { it.name == checkboxName } ?: return null
         val id = props.one("id") ?: return null
         if (!leaf(id, setOf("val")) || id.attribute(word, "val")?.toIntOrNull() == null) return null
-        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = true)) return null }
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, allowWeight = true)) return null }
         control.one("sdtEndPr")?.let { if (!leaf(it, emptySet())) return null }
         val content = control.one("sdtContent") ?: return null
         if (!container(content, setOf("tc"))) return null
@@ -68,7 +68,7 @@ internal object WordInlineContentControls {
         return cell.takeIf { WordCheckboxDisplay.preserveGlyph(checkbox, run, requireMatchingState = true) }
     }
 
-    private fun printableRuns(control: XmlElement): List<XmlElement>? {
+    private fun printableRuns(control: XmlElement, insideLink: Boolean): List<XmlElement>? {
         if (!container(control, setOf("sdtPr", "sdtEndPr", "sdtContent"))) return null
         val props = control.one("sdtPr") ?: return null
         val id = props.one("id") ?: return null
@@ -78,13 +78,19 @@ internal object WordInlineContentControls {
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
         val runs = body.elements()
 
-        if (container(props, setOf("id", "tag"))) {
+        if (container(props, setOf("id", "tag", "rPr"))) {
             val tag = props.one("tag")
-            if (tag != null && (!leaf(tag, setOf("val")) ||
+            val insertion = props.one("rPr")
+            if (tag != null && (insideLink || insertion != null || !leaf(tag, setOf("val")) ||
                     tag.attribute(word, "val")?.let { it.isNotBlank() && bounded(it) } != true)) return null
-            // Preserve run, link and proofing boundaries. The normal reader still validates their contents.
-            return runs.takeIf { it.size <= 64 && if (tag == null) it.all(::printableUntypedItem) else it.all(::printableRun) }
+            // The insertion style governs future edits; every printed run keeps its stored properties.
+            if (insertion != null && !validInsertionStyle(insertion, savedBodyMetadata = true, allowWeight = true)) return null
+            return runs.takeIf { items -> items.size <= 64 && items.all { item ->
+                if (tag != null) printableRun(item)
+                else (!insideLink || !item.word("hyperlink")) && printableUntypedItem(item)
+            } }
         }
+        if (insideLink) return null
 
         val combo = props.one("comboBox")
         val checkbox = props.elements().singleOrNull { it.name == checkboxName }
@@ -93,7 +99,7 @@ internal object WordInlineContentControls {
         props.one("showingPlcHdr")?.let {
             if (!leaf(it, setOf("val")) || it.attribute(word, "val") !in flags) return null
         }
-        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = checkbox != null)) return null }
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, allowWeight = checkbox != null)) return null }
         if (runs.size !in 1..64 || runs.any { !printableRun(it) }) return null
         if (combo != null && !validChoices(combo)) return null
         if (checkbox != null && (props.one("showingPlcHdr") != null ||
@@ -127,10 +133,10 @@ internal object WordInlineContentControls {
     }
 
     fun insertionStyle(node: XmlElement, savedBodyMetadata: Boolean = false): Boolean =
-        validInsertionStyle(node, savedBodyMetadata, savedCheckbox = false)
+        validInsertionStyle(node, savedBodyMetadata, allowWeight = false)
 
-    private fun validInsertionStyle(node: XmlElement, savedBodyMetadata: Boolean, savedCheckbox: Boolean): Boolean =
-        container(node, setOf("rFonts", "sz", "szCs", "color", "lang") + if (savedCheckbox) setOf("b", "bCs") else emptySet()) &&
+    private fun validInsertionStyle(node: XmlElement, savedBodyMetadata: Boolean, allowWeight: Boolean): Boolean =
+        container(node, setOf("rFonts", "sz", "szCs", "color", "lang") + if (allowWeight) setOf("b", "bCs") else emptySet()) &&
         node.elements().all { child ->
             if (child.word("rFonts")) leaf(child, setOf("ascii", "hAnsi", "eastAsia", "cs", "cstheme")) &&
                 child.attributes.isNotEmpty() && child.attributes.values.all { it.isNotBlank() && bounded(it) } &&

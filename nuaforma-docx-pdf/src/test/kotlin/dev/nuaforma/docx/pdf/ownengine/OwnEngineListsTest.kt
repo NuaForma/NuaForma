@@ -1,7 +1,9 @@
 package dev.nuaforma.docx.pdf.ownengine
 
 import dev.nuaforma.pdf.*
+import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -53,6 +55,43 @@ class OwnEngineListsTest {
         }
     }
 
+    @Test
+    fun `numbered paragraphs with zero mirrored indents retain their positions on both pages`() {
+        val numbering = mutate("word/numbering.xml") { xml ->
+            xml.replace("""<w:lvlJc w:val="right"/>""", """<w:lvlJc w:val="left"/>""")
+        }
+        fun input(mirror: Boolean, left: Int = 0) = mutate(numbering, "word/document.xml") { xml ->
+            val toggle = if (mirror) "1" else "0"
+            val pages = (1..2).joinToString("") { i ->
+                val newPage = if (i == 2) "<w:pageBreakBefore/>" else ""
+                """<w:p><w:pPr>$newPage<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>
+                   <w:ind w:left="$left" w:right="0" w:firstLine="0"/><w:mirrorIndents w:val="$toggle"/>
+                   </w:pPr><w:r><w:t>Numbered title $i</w:t></w:r></w:p>"""
+            }
+            xml.substringBefore("<w:body>") + "<w:body>$pages<w:sectPr>" + xml.substringAfter("<w:sectPr>")
+        }
+        val reader = OwnEngineDocxReader()
+        val mirrored = reader.read(input(true))
+        val fonts = fonts()
+        fun render(document: PdfDocument) = Loader.loadPDF(PdfEngine().render(document, fonts))
+        render(mirrored).use { a ->
+            render(reader.read(input(false))).use { b ->
+                assertEquals(2, a.numberOfPages)
+                assertEquals(a.numberOfPages, b.numberOfPages)
+                val first = PDFRenderer(a)
+                val second = PDFRenderer(b)
+                for (page in 0 until a.numberOfPages) {
+                    assertImagesMatch(first.renderImageWithDPI(page, 108f), second.renderImageWithDPI(page, 108f), "Numbered page "+page) {
+                        pixelTolerance = 0.0
+                        allowedDifferentPixelsPercent = 0.0
+                        threshold = 1
+                    }
+                }
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { reader.read(input(true, left = 360)) }
+    }
+
     @Test fun `unsupported numbering redirections formats overrides references and invalid styles fail explicitly`() {
         val cases=listOf(
             "word/numbering.xml" to {s:String->s.replaceFirst("<w:multiLevelType", "<w:numStyleLink w:val=\"Normal\"/><w:multiLevelType")},
@@ -72,9 +111,11 @@ class OwnEngineListsTest {
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT,assertThrows(PdfRenderException::class.java) {PdfEngine().render(OwnEngineDocxReader().read(invalid),fonts())}.code)
     }
 
-    private fun mutate(part:String,change:(String)->String):ByteArray {
+    private fun mutate(part:String,change:(String)->String):ByteArray = mutate(fixture(), part, change)
+
+    private fun mutate(source: ByteArray, part: String, change: (String) -> String): ByteArray {
         val result=ByteArrayOutputStream()
-        ZipOutputStream(result).use { output->ZipInputStream(fixture().inputStream()).use { input->
+        ZipOutputStream(result).use { output->ZipInputStream(source.inputStream()).use { input->
             while(true) {val entry=input.nextEntry?:break;val bytes=input.readBytes();output.putNextEntry(ZipEntry(entry.name));output.write(if(entry.name==part)change(bytes.toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8) else bytes);output.closeEntry()}
         } }
         return result.toByteArray()

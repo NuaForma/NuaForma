@@ -113,6 +113,26 @@ class WordInlineContentControlsTest {
     }
 
     @Test
+    fun `stored text inside a link ignores validated Word caret formatting`() {
+        val style = """<w:rPr><w:b/><w:bCs/><w:color w:val="7030A0"/><w:sz w:val="24"/></w:rPr>"""
+        val saved = """<w:r><w:rPr><w:i/></w:rPr><w:t>Link text</w:t></w:r>"""
+        fun source(metadata: String, text: String = saved) = xml.read("""
+            <w:document xmlns:w="$word"><w:body><w:p><w:hyperlink w:anchor="destination">
+               <w:sdt><w:sdtPr>$metadata<w:id w:val="42"/></w:sdtPr><w:sdtEndPr/>
+                 <w:sdtContent>$text</w:sdtContent></w:sdt>
+            </w:hyperlink></w:p></w:body></w:document>
+        """.trimIndent().toByteArray())
+        val nested = source(style)
+        val link = nested.descendants().single { it.name.localPart == "hyperlink" }
+        val run = nested.descendants().single { it.name.localPart == "r" }
+        assertTrue(WordInlineContentControls.normalizeSource(nested, context))
+        assertSame(run, link.elements().single())
+        assertFalse(WordInlineContentControls.normalizeSource(source(style + "<w:dataBinding/>"), context))
+        assertFalse(WordInlineContentControls.normalizeSource(source(style.replace("7030A0", "invalid")), context))
+        assertFalse(WordInlineContentControls.normalizeSource(source(style, "<w:hyperlink>$saved</w:hyperlink>"), context))
+    }
+
+    @Test
     fun `saved body insertion style accepts known values and rejects foreign or invalid properties`() {
         fun style(contents: String) = xml.read("""<w:rPr xmlns:w="$word" xmlns:other="urn:test">$contents</w:rPr>""".toByteArray())
         val known = """<w:rFonts w:ascii="A" w:cstheme="minorBidi"/><w:lang w:val="es-ES_tradnl"/>

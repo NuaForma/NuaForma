@@ -2285,7 +2285,12 @@ internal class NativeDocxReader(
             val logicalRtlIndent = rtlList || rtlBodyIndent
             val leftIndent = if (logicalRtlIndent) geometry.right else geometry.left
             val rightIndent = if (logicalRtlIndent) geometry.left else geometry.right
-            val pageOffset = if (geometry.mirror) {
+            // Equal zero indents leave a numbered paragraph's horizontal origin unchanged on either side.
+            val inertListMirror = label != null && geometry.direction == null && !fields && topLevelBody &&
+                geometry.left == 0f && geometry.right == 0f && geometry.first == 0f &&
+                geometry.tabStops.all { it.position == label.tabStop && it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE } &&
+                contents == null && content.none { it is PdfTab }
+            val pageOffset = if (geometry.mirror && !inertListMirror) {
                 check(label == null && content.none { it is PdfTab } && contents == null && geometry.direction != PdfTextDirection.RIGHT_TO_LEFT,
                     "Mirrored lists, tab stops, contents and RTL indentation are not qualified")
                 PdfParagraphPageOffset(geometry.right - geometry.left + maxOf(0f, -geometry.first),
