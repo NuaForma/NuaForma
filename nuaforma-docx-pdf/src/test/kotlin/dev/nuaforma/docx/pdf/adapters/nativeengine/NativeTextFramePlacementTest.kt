@@ -38,6 +38,22 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `unrotated fixed and autofit frames inherit omitted wrapping and internal margins`() {
+        val body = Regex("<wps:bodyPr\\b[^>]*>")
+        val explicit = """<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720">"""
+        for (fit in listOf("noAutofit", "spAutoFit")) {
+            val source = document.replace("<a:noAutofit/>", "<a:$fit/>")
+            val omitted = read(source.replaceFirst(body, "<wps:bodyPr>"))
+            val saved = read(source.replaceFirst(body, explicit))
+            assertEquals(PdfMargins(3.6f, 7.2f, 3.6f, 7.2f), omitted.padding)
+            assertEquals(saved.padding, omitted.padding)
+            assertEquals(saved.autoFit, omitted.autoFit)
+            assertEquals(saved.paragraphs.single().runs, omitted.paragraphs.single().runs)
+        }
+        rejected(document.replaceFirst(body, explicit.replace("square", "none")), "Unsupported text direction")
+    }
+
+    @Test
     fun `a fixed first-page side frame measures its percentage width from the text margins`() {
         val relative = """<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH>"""
         val anchored = floating.replace("positionH relativeFrom=\"page\"", "positionH relativeFrom=\"margin\"")

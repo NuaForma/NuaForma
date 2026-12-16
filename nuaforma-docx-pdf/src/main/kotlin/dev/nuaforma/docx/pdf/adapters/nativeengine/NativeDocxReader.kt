@@ -5544,6 +5544,10 @@ internal class NativeDocxReader(
                     "A themed outline requires an unadjusted rectangle")
             }
             val rotation = (transform.attribute("", "rot")?.let(::numeric) ?: 0f) / 60000
+            fun textInset(name: String, unrotatedDefault: Float): Float {
+                val value = bodyProps.attribute("", name)
+                return if (value == null && rotation == 0f) unrotatedDefault else numeric(value) / 12_700f
+            }
 
             val autoFit = if (plainBackdrop) null else WordFrameTextMetadata.validate(bodyProps, rotation == 0f) { origin, message ->
                 source.current = origin
@@ -5563,8 +5567,9 @@ internal class NativeDocxReader(
                 source.current = bodyProps
                 val textRotation = bodyProps.attribute("", "rot") ?: "0".takeIf { rotation == 0f }
                 val textDirection = bodyProps.attribute("", "vert") ?: "horz".takeIf { rotation == 0f }
+                val textWrapping = bodyProps.attribute("", "wrap") ?: "square".takeIf { rotation == 0f }
                 check(textRotation == "0" && (textDirection == "horz" || textAxisRotation != 0f) &&
-                    bodyProps.attribute("", "wrap") == "square", "Unsupported text direction")
+                    textWrapping == "square", "Unsupported text direction")
                 check(bodyProps.attribute("", "vertOverflow") in setOf(null, "overflow"), "Unsupported fixed frame overflow policy")
                 WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f, reject = { origin, message ->
                     source.current = origin
@@ -5750,10 +5755,10 @@ internal class NativeDocxReader(
                 wrap: PdfBoxWrap = PdfBoxWrap.NONE): PdfTextBox {
                 source.current = node
                 val padding = if (outlinedRectangle) PdfMargins(0f, 0f, 0f, 0f)
-                    else PdfMargins(numeric(bodyProps.attribute("", "tIns")) / 12700 + outlineInset + cornerInset,
-                        numeric(bodyProps.attribute("", "rIns")) / 12700 + outlineInset + cornerInset,
-                        numeric(bodyProps.attribute("", "bIns")) / 12700 + outlineInset + cornerInset,
-                        numeric(bodyProps.attribute("", "lIns")) / 12700 + outlineInset + cornerInset)
+                    else PdfMargins(textInset("tIns", 3.6f) + outlineInset + cornerInset,
+                        textInset("rIns", 7.2f) + outlineInset + cornerInset,
+                        textInset("bIns", 3.6f) + outlineInset + cornerInset,
+                        textInset("lIns", 7.2f) + outlineInset + cornerInset)
                 val vertical = when (bodyProps.attribute("", "anchor")) {
                     null, "t" -> PdfVerticalAlignment.TOP
                     "ctr" -> PdfVerticalAlignment.CENTER
