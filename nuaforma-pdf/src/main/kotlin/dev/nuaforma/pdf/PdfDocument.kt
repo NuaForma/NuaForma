@@ -263,7 +263,7 @@ class PdfPageBand private constructor(
     fun withSideWrapBottom(offset: Float): PdfPageBand =
         PdfPageBand(this.offset, maxHeight, blocks, true, false, minimumBodyOffset, offset, leadingWrapTop)
 
-    /** Position the unprinted header anchor after a full-width wrap that intersects its line. */
+    /** Move unprinted header lines below full-width artwork where their line boxes intersect its wrap area. */
     fun withLeadingWrapTop(top: Float?): PdfPageBand =
         PdfPageBand(offset, maxHeight, blocks, true, false, minimumBodyOffset, sideWrapBottom, top)
 

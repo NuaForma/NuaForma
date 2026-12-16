@@ -1341,7 +1341,7 @@ internal object FlowLayouter {
                     val beforeSpacing = top
                     top += ParagraphSpacing.before(block, after, blockIndex == 0)
                     val wrapStart = band.leadingWrapTop
-                    if (!footer && wrapStart != null && !measuredHeaderText &&
+                    if (!footer && wrapStart != null &&
                         block.lines.all { it.pageX && it.pageY && it.drawingOrder?.groupMemberOrder != null } &&
                         unprintedBandAnchor(block.copy(lines = emptyList()))) {
                         val absoluteTop = band.offset + top

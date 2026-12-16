@@ -62,7 +62,7 @@ class PdfPageBandsTest {
     }
 
     @Test
-    fun `an early full-width wrap moves its empty header anchor below the artwork`() {
+    fun `a full-width wrap moves intersecting empty header lines below the artwork`() {
         val blank = p(" ")
         val fixedRule = PdfLineDrawing(36f, 13f, 86f, 13f, PdfLineStroke(width = 1f),
             pageX = true, pageY = true, behindText = false, paragraphWrap = null,
@@ -75,7 +75,8 @@ class PdfPageBandsTest {
 
         assertEquals(28f, height(), .001f)
         assertEquals(58f, height(12f), .001f)
-        assertEquals(28f, height(25f), .001f)
+        assertEquals(44f, height(25f), .001f)
+        assertEquals(28f, height(36f), .001f)
     }
 
     @Test
