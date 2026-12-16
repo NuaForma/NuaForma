@@ -98,7 +98,7 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
-    fun `only tiny saved bottom padding can extend both-sides square image wrapping`() {
+    fun `only tiny saved bottom padding can extend column-relative square image wrapping`() {
         fun sourceWithPadding(kind: String, side: String, amount: Int): ByteArray = rewrite(kind) { xml ->
             val effect = Regex("<[A-Za-z][\\w]*:effectExtent\\b[^>]*/>")
             val properties = Regex("<([A-Za-z][\\w]*):docPr\\b").find(xml)!!
@@ -107,8 +107,9 @@ class OwnEngineAnchoredImagesTest {
                 """$name="${if (name == side) amount else 0}""""
             }
             val padding = "<$prefix:effectExtent $dimensions/>"
-            effect.find(xml)?.let { xml.replaceRange(it.range, padding) }
+            val updated = effect.find(xml)?.let { xml.replaceRange(it.range, padding) }
                 ?: xml.replaceRange(properties.range.first, properties.range.first, padding)
+            updated.replace("<wp:positionH relativeFrom=\"margin\">", "<wp:positionH relativeFrom=\"column\">")
         }
         fun anchor(bytes: ByteArray) = OwnEngineDocxReader().read(bytes).blocks.filterIsInstance<PdfParagraph>()
             .flatMap { it.anchoredImages }.single()
@@ -415,6 +416,10 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(paragraphBaseline.top, paragraphPicture.top)
         assertEquals(.35f, paragraphPicture.distances.right - paragraphBaseline.distances.right, .001f)
         assertEquals(.1f, paragraphPicture.distances.bottom - paragraphBaseline.distances.bottom, .001f)
+        val bottomOnly = picture(5_080, right = 0, verticalReference = "paragraph")
+        assertEquals(.4f, bottomOnly.distances.bottom - paragraphBaseline.distances.bottom, .001f)
+        assertEquals(paragraphBaseline.distances.right, bottomOnly.distances.right)
+        assertEquals(paragraphBaseline.image.height, bottomOnly.image.height)
         assertThrows(IllegalArgumentException::class.java) { picture(12_701, verticalReference = "paragraph") }
     }
 
