@@ -178,35 +178,37 @@ internal object FlowLayouter {
             val end = requireNotNull(columns.endBlockIndex)
             val start = columns.firstBlockIndex
             val ordinaryLines = "Balanced columns require ordinary lines with qualified line heights, spacing and keep rules"
-            val lineBoxes = mutableListOf<Float>()
-            var trailingGap = 0f
-            var singleLineParagraphs = true
+            data class BalanceLine(val height: Float, val canEndColumn: Boolean)
+            val lineBoxes = mutableListOf<BalanceLine>()
+            var precedingAfter = after
             for (index in start until end) {
                 PageLayouter.checkCancellation()
                 val block = document.blocks[index] as? PdfParagraph ?: fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-                if (block.spaceBefore != 0f || block.format.keepWithNext ||
-                    block.format.pageBreakBefore || block.background != null || block.borders != null ||
+                if (block.format.keepWithNext || block.format.pageBreakBefore || block.background != null || block.borders != null ||
                     block.anchoredImages.isNotEmpty() || block.lines.isNotEmpty() || block.listLabel != null ||
                     block.contents != null || block.semantics?.id in attachedFrames ||
                     block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
                 val measured = measuredAt(index)
-                if (index == start) trailingGap = block.spaceAfter
-                if (block.spaceAfter != trailingGap ||
-                    measured.lines.size > 1 && (trailingGap != 0f || block.format.keepLines || block.format.widowControl))
+                if (block.format.keepLines && measured.lines.size > 1)
                     fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-                singleLineParagraphs = singleLineParagraphs && measured.lines.size == 1
-                lineBoxes += measured.heights.map { it + trailingGap }
+                val before = ParagraphSpacing.before(block, precedingAfter, index == start && top <= page.margins.top + .001f)
+                for ((line, height) in measured.heights.withIndex()) {
+                    val remainingLines = measured.heights.lastIndex - line
+                    val endsParagraph = remainingLines == 0
+                    val firstGap = if (line == 0) before else 0f
+                    val lastGap = if (endsParagraph) block.spaceAfter else 0f
+                    val canEndColumn = endsParagraph || !block.format.widowControl || line >= 1 && remainingLines >= 2
+                    lineBoxes += BalanceLine(height + firstGap + lastGap, canEndColumn)
+                }
+                precedingAfter = block.spaceAfter
             }
-            val sameHeight = lineBoxes.all { it == lineBoxes.first() }
-            if (!sameHeight && (trailingGap != 0f || !singleLineParagraphs))
-                fail(PdfFailureCode.UNSUPPORTED_TEXT, ordinaryLines)
-            // Word advances after the first line box that reaches the halfway height.
-            val half = lineBoxes.sumOf { it.toDouble() } / 2
+            // Balance the complete height, counting paragraph gaps once and respecting widow rules.
+            val half = lineBoxes.sumOf { it.height.toDouble() } / 2
             var used = 0.0
-            for (height in lineBoxes) {
-                used += height
-                if (used >= half) break
+            for (line in lineBoxes) {
+                used += line.height
+                if (used >= half && line.canEndColumn) break
             }
             val required = used.toFloat()
             if (!fits(required))

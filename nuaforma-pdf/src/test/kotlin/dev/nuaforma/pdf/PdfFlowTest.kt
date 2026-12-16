@@ -363,9 +363,9 @@ class PdfFlowTest {
             assertEquals((page.width / 2 + 10f) to top, origins.getValue("D"))
             assertEquals(left to top + 42f, origins.getValue("Z"))
         }
-        val irregular = blocks.toMutableList()
-        irregular[1] = irregular[1].copy(spaceAfter = 1f)
-        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { layout(irregular) }.code)
+        val withKeep = blocks.toMutableList()
+        withKeep[1] = withKeep[1].copy(format = withKeep[1].format.copy(keepWithNext = true))
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) { layout(withKeep) }.code)
         val overflow = assertThrows(PdfRenderException::class.java) { layout(blocks, page.copy(height = 100f)) }
         assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
         assertEquals("Balanced columns exceed the available body area; required=42.0 pt; available=40.0 pt", overflow.message)
@@ -428,6 +428,29 @@ class PdfFlowTest {
             assertEquals(30f, following.second, .001f)
             assertTrue(first.third > positions.getValue("C").third)
             assertEquals(31.2f, following.third, .01f)
+        }
+    }
+
+    @Test
+    fun `balanced columns count each paragraph gap once`() {
+        val blocks = ('A'..'D').map { paragraph(it.toString()).copy(spaceBefore = 5f, spaceAfter = 5f) } + paragraph("E")
+        val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumns(PdfBodyColumns(2, 20f, endBlockIndex = 4, balance = true))
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            val positions = mutableMapOf<String, Pair<Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = text.xDirAdj to text.yDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(20f, positions.getValue("A").first, .001f)
+            assertEquals(20f, positions.getValue("B").first, .001f)
+            assertEquals(130f, positions.getValue("C").first, .001f)
+            assertEquals(130f, positions.getValue("D").first, .001f)
+            assertEquals(24f, positions.getValue("B").second - positions.getValue("A").second, .001f)
+            assertEquals(24f, positions.getValue("D").second - positions.getValue("C").second, .001f)
+            assertEquals(24f - 5f, positions.getValue("E").second - positions.getValue("B").second, .001f)
         }
     }
 
