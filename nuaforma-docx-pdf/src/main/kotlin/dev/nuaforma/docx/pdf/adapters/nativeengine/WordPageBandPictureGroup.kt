@@ -20,18 +20,32 @@ internal object WordPageBandPictureGroup {
     data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float)
     data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>)
     private data class Point(val x: Long, val y: Long)
+    private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
+                            val width: Double, val height: Double) {
+        fun x(value: Long) = value * width / size.x
+        fun y(value: Long) = value * height / size.y
+    }
+
+    private val picture = QName(pic, "pic")
+    private val subgroup = QName(wpg, "grpSp")
+    private val rootMetadata = setOf(QName(wpg, "cNvGrpSpPr"), QName(wpg, "grpSpPr"))
+    private val nestedMetadata = rootMetadata + QName(wpg, "cNvPr")
 
     private fun group(drawing: XmlElement): XmlElement? =
         drawing.takeIf { it.name == QName(word, "drawing") }
             ?.child(wp, "anchor")?.child(a, "graphic")?.child(a, "graphicData")?.child(wpg, "wgp")
 
     fun matches(drawing: XmlElement): Boolean =
-        group(drawing)?.elements()?.any { it.name == QName(pic, "pic") } == true
+        group(drawing)?.elements()?.any { it.name == picture } == true
 
     fun matchesHeader(drawing: XmlElement): Boolean =
-        group(drawing)?.elements()?.filterNot { it.name.namespaceURI == wpg && it.name.localPart in
-            setOf("cNvGrpSpPr", "grpSpPr") }?.let { members ->
-            members.isNotEmpty() && members.all { it.name == QName(pic, "pic") }
+        group(drawing)?.elements()?.filterNot { it.name in rootMetadata }?.let { members ->
+            members.isNotEmpty() && members.all { member ->
+                member.name == picture || member.name == subgroup &&
+                    member.elements().filterNot { it.name in nestedMetadata }.let { pictures ->
+                        pictures.isNotEmpty() && pictures.all { it.name == picture }
+                    }
+            }
         } == true
 
     fun read(drawing: XmlElement, alias: (XmlElement, XmlElement) -> Unit, headerPage: PdfPage? = null,
@@ -128,39 +142,77 @@ internal object WordPageBandPictureGroup {
         val data = one(graphic, a, "graphicData")
         valid(data, data.attributes == mapOf(QName("uri") to wpg) && data.elements().size == 1)
         val group = one(data, wpg, "wgp")
-        val pictures = group.elements().filter { it.name == QName(pic, "pic") }
-        val metadata = group.elements().filterNot { it.name == QName(pic, "pic") }.map { it.name }
-        valid(group, group.attributes.isEmpty() && pictures.size in 1..4 &&
-            metadata.all { it in names(wpg, "cNvGrpSpPr", "grpSpPr") } && metadata.distinct().size == metadata.size)
-        group.child(wpg, "cNvGrpSpPr")?.let { frame ->
-            val locks = if (headerPage == null) emptySet() else names(a, "grpSpLocks")
-            plain(frame, locks)
-            frame.elements().forEach { plain(it, emptySet()) }
+        fun drawingMembers(container: XmlElement, root: Boolean): List<XmlElement> {
+            val allowedMetadata = if (root) rootMetadata else nestedMetadata
+            val (metadata, members) = container.elements().partition { it.name in allowedMetadata }
+            valid(container, container.attributes.isEmpty() && members.size in 1..4 &&
+                metadata.map { it.name }.distinct().size == metadata.size && members.all {
+                    it.name == picture || root && headerPage != null && it.name == subgroup
+                })
+            container.child(wpg, "cNvGrpSpPr")?.let { frame ->
+                val locks = if (headerPage == null) emptySet() else names(a, "grpSpLocks")
+                plain(frame, locks)
+                frame.elements().forEach { plain(it, emptySet()) }
+            }
+            container.child(wpg, "cNvPr")?.let { identity ->
+                valid(identity, identity.elements().isEmpty() && identity.attributes.keys.all {
+                    it.namespaceURI.isEmpty() && it.localPart in setOf("id", "name", "descr", "title")
+                })
+            }
+            return members
         }
-        val shape = one(group, wpg, "grpSpPr")
-        plain(shape, names(a, "xfrm"))
-        val transform = one(shape, a, "xfrm")
-        plain(transform, names(a, "off", "ext", "chOff", "chExt"))
-        val childOrigin = point(one(transform, a, "chOff"), "x", "y")
-        val childSize = point(one(transform, a, "chExt"), "cx", "cy")
-        valid(transform, point(one(transform, a, "off"), "x", "y") == Point(0, 0) &&
-            point(one(transform, a, "ext"), "cx", "cy") == extent && childSize.x > 0 && childSize.y > 0)
-        fun x(value: Long) = (value.toDouble() * extent.x / childSize.x / emusPerPoint).toFloat()
-        fun y(value: Long) = (value.toDouble() * extent.y / childSize.y / emusPerPoint).toFloat()
 
-        return Group(left, top, order, pictures.map { picture ->
-            val shapeProperties = one(picture, pic, "spPr")
-            val pictureTransform = one(shapeProperties, a, "xfrm")
-            plain(pictureTransform, names(a, "off", "ext"))
-            val pictureOrigin = point(one(pictureTransform, a, "off"), "x", "y")
-            val size = point(one(pictureTransform, a, "ext"), "cx", "cy")
-            val dx = pictureOrigin.x - childOrigin.x
-            val dy = pictureOrigin.y - childOrigin.y
-            val tolerance = if (headerPage == null) 127 else 0
-            valid(pictureTransform, dx >= 0 && dy >= 0 && size.x > 0 && size.y > 0 &&
-                dx + size.x <= childSize.x + tolerance && dy + size.y <= childSize.y + tolerance)
-            Picture(inlinePicture(picture, pictureTransform, alias), x(dx), y(dy), x(size.x), y(size.y))
-        })
+        fun groupTransform(container: XmlElement): XmlElement {
+            val shape = one(container, wpg, "grpSpPr")
+            plain(shape, names(a, "xfrm"))
+            val transform = one(shape, a, "xfrm")
+            plain(transform, names(a, "off", "ext", "chOff", "chExt"))
+            return transform
+        }
+
+        fun view(transform: XmlElement, left: Double, top: Double, width: Double, height: Double): View {
+            val origin = point(one(transform, a, "chOff"), "x", "y")
+            val size = point(one(transform, a, "chExt"), "cx", "cy")
+            valid(transform, size.x > 0 && size.y > 0)
+            return View(origin, size, left, top, width, height)
+        }
+
+        fun localOrigin(transform: XmlElement, viewport: View, size: Point, tolerance: Int): Point {
+            val offset = point(one(transform, a, "off"), "x", "y")
+            val dx = offset.x - viewport.origin.x
+            val dy = offset.y - viewport.origin.y
+            valid(transform, dx >= 0 && dy >= 0 && size.x > 0 && size.y > 0 &&
+                dx + size.x <= viewport.size.x + tolerance && dy + size.y <= viewport.size.y + tolerance)
+            return Point(dx, dy)
+        }
+
+        fun mapPicture(picture: XmlElement, viewport: View): Picture {
+            val shape = one(picture, pic, "spPr")
+            val transform = one(shape, a, "xfrm")
+            plain(transform, names(a, "off", "ext"))
+            val size = point(one(transform, a, "ext"), "cx", "cy")
+            val offset = localOrigin(transform, viewport, size, if (headerPage == null) 127 else 0)
+            return Picture(inlinePicture(picture, transform, alias), (viewport.left + viewport.x(offset.x)).toFloat(),
+                (viewport.top + viewport.y(offset.y)).toFloat(), viewport.x(size.x).toFloat(), viewport.y(size.y).toFloat())
+        }
+
+        val members = drawingMembers(group, root = true)
+        val transform = groupTransform(group)
+        valid(transform, point(one(transform, a, "off"), "x", "y") == Point(0, 0) &&
+            point(one(transform, a, "ext"), "cx", "cy") == extent)
+        val outer = view(transform, 0.0, 0.0, extent.x / emusPerPoint, extent.y / emusPerPoint)
+        val pictures = members.flatMap { member ->
+            if (member.name == picture) listOf(mapPicture(member, outer)) else {
+                val nested = drawingMembers(member, root = false)
+                val inner = groupTransform(member)
+                val size = point(one(inner, a, "ext"), "cx", "cy")
+                val offset = localOrigin(inner, outer, size, 0)
+                val viewport = view(inner, outer.x(offset.x), outer.y(offset.y), outer.x(size.x), outer.y(size.y))
+                nested.map { mapPicture(it, viewport) }
+            }
+        }
+        valid(group, pictures.size in 1..4)
+        return Group(left, top, order, pictures)
     }
 
     private fun inlinePicture(picture: XmlElement, transform: XmlElement, alias: (XmlElement, XmlElement) -> Unit): XmlElement {

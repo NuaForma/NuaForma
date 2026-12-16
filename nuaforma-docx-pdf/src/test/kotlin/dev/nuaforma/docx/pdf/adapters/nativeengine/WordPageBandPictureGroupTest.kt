@@ -52,6 +52,24 @@ class WordPageBandPictureGroupTest {
     }
 
     @Test
+    fun `a nested picture group uses its own origin and preserves its parent placement`() {
+        val nested = xml.replace("<pic:pic>", """
+            <wpg:grpSp><wpg:grpSpPr><a:xfrm>
+              <a:off x="31" y="27"/><a:ext cx="80" cy="20"/>
+              <a:chOff x="100" y="200"/><a:chExt cx="160" cy="40"/>
+            </a:xfrm></wpg:grpSpPr><pic:pic>
+        """.trimIndent()).replace("</pic:pic>", "</pic:pic></wpg:grpSp>")
+            .replace("""<pic:spPr><a:xfrm><a:off x="31" y="27"/><a:ext cx="80" cy="20"/>""",
+                """<pic:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="160" cy="40"/>""")
+        assertTrue(WordPageBandPictureGroup.matchesHeader(parse(nested)))
+        fun rectangle(markup: String) = read(markup).pictures.single().let { listOf(it.left, it.top, it.width, it.height) }
+        assertEquals(rectangle(xml), rectangle(nested))
+        val overflow = nested.replace("""<a:off x="100" y="200"/><a:ext cx="160" cy="40"/>""",
+            """<a:off x="101" y="200"/><a:ext cx="160" cy="40"/>""")
+        assertThrows(IllegalArgumentException::class.java) { read(overflow) }
+    }
+
+    @Test
     fun `header artwork must stay inside its viewport and above the body margin`() {
         assertFalse(WordPageBandPictureGroup.matchesHeader(parse(xml.replace("</wpg:wgp>", "<wpg:grpSp/></wpg:wgp>"))))
         for (invalid in listOf(
