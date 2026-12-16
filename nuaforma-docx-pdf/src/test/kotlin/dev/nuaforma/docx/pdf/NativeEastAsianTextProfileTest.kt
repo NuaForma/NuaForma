@@ -414,6 +414,22 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Chinese body quotations use the Latin face and follow the Chinese break rules`() {
+        val paragraph = read("Times New Roman", "both", "甲乙“丙丁”甲乙。",
+            defaultEastAsian = "STKaiti",
+            runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+                <w:sz w:val="24"/><w:lang w:val="en-GB" w:eastAsia="zh-CN"/></w:rPr>""".trimIndent(),
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""",
+            settings = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="“"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="”"/>""")
+
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun", "Times-New-Roman", "SimSun"),
+            paragraph.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
+        assertEquals("“", paragraph.eastAsianLineBreakRules?.cannotEndLine)
+        assertEquals("”", paragraph.eastAsianLineBreakRules?.cannotStartLine)
+    }
+
+    @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""

@@ -66,9 +66,10 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
         return remaining.length < text.length && supportsSimplifiedChineseText(remaining)
     }
 
-    fun supportsSimplifiedChineseText(text: String): Boolean =
+    fun supportsSimplifiedChineseText(text: String, allowCurlyQuotes: Boolean = false): Boolean =
         text.isNotEmpty() && text.all {
-            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN || it in "、。，：；（）"
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN || it in "、。，：；（）" ||
+                allowCurlyQuotes && WordEastAsianFontSelection.isFrameQuote(it.code)
         }
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,

@@ -1023,6 +1023,7 @@ internal class NativeDocxReader(
             var qualifiedEastAsianFontSelection = false
             var qualifiedSimSunCell = false
             var qualifiedFrameQuotes = false
+            var unqualifiedBodyQuotes = false
             var officeChineseFontSelection = false
             var extendedSimSunLineSpacing = false
 
@@ -1038,6 +1039,11 @@ internal class NativeDocxReader(
                 val simSunFrame = inlineEastAsianFrame && face.family == "SimSun" && face.eastAsianFamily in setOf(null, "SimSun")
                 val timesFrame = inlineEastAsianFrame && face.family == "Times New Roman" && face.eastAsianFamily == "SimSun"
                 val hasFrameQuotes = (simSunFrame || timesFrame) && text.codePoints().anyMatch(WordEastAsianFontSelection::isFrameQuote)
+                val bodyQuotes = topLevelBody && text.codePoints().anyMatch(WordEastAsianFontSelection::isFrameQuote)
+                val latinBodyQuotes = bodyQuotes && !eastAsianHint && face.family == "Times New Roman" &&
+                    face.eastAsianFamily == "SimSun" && face.eastAsianLanguageTag == "zh-CN" &&
+                    geometry.automatic?.multiple == 1f && !face.bold && !face.italic
+                if (bodyQuotes && !latinBodyQuotes) unqualifiedBodyQuotes = true
                 // The explicit East Asian hint selects SimSun for these ambiguous characters.
                 val quotesUseSimSun = simSunFrame || timesFrame && eastAsianHint
                 val eastAsianFamily = (face.eastAsianFamily ?: face.family).takeIf {
@@ -1121,7 +1127,7 @@ internal class NativeDocxReader(
                         } else style
                     }
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
-                        simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinFrameQuotes = hasFrameQuotes && !quotesUseSimSun,
+                        simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinQuotes = latinBodyQuotes || hasFrameQuotes && !quotesUseSimSun,
                         latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman")
                         .map { it.text to if (it.eastAsian) eastAsianStyle else run.style }
                 } else if (symbolFont != null) {
@@ -2005,9 +2011,12 @@ internal class NativeDocxReader(
                     run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() }
             val chineseBodyText = if (ordinarySimplifiedChineseBody) content.filterIsInstance<PdfTextRun>().joinToString("") { it.text } else ""
             val parenthesizedLatinBody = automaticTextSpacing.hasParenthesizedLatinWords(chineseBodyText)
+            val chineseQuoteBody = !unqualifiedBodyQuotes && chineseBodyText.any { WordEastAsianFontSelection.isFrameQuote(it.code) } &&
+                automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText, allowCurlyQuotes = true)
             val justifiedChineseBody = geometry.alignment == PdfAlignment.JUSTIFY && content.all { run ->
-                run is PdfTextRun && run.style.languageTag == "zh-CN"
-            } && automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText)
+                run is PdfTextRun && (run.style.languageTag == "zh-CN" ||
+                    chineseQuoteBody && run.text.all { WordEastAsianFontSelection.isFrameQuote(it.code) })
+            } && (chineseQuoteBody || automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText))
             val hangingChinesePunctuation = geometry.alignment == PdfAlignment.JUSTIFY && (parenthesizedLatinBody || justifiedChineseBody)
             if (geometry.overflowPunctuation == true && !emptyBreakParagraph && !hangingChinesePunctuation) {
                 val normalText = content.all {
@@ -2202,7 +2211,8 @@ internal class NativeDocxReader(
                                 run.text.none(Char::isWhitespace)
                             val ordinaryLatin = qualifiedEastAsianFontSelection && settings.language.equals("zh-CN", ignoreCase = true) &&
                                 run.text.all { it in ' '..'~' && it !in settings.rules.cannotStartLine && it !in settings.rules.cannotEndLine }
-                            !matching && !ordinaryLatin
+                            val chineseQuote = chineseQuoteBody && run.text.all { WordEastAsianFontSelection.isFrameQuote(it.code) }
+                            !matching && !ordinaryLatin && !chineseQuote
                         }) {
                         source.current = settings.source
                         throw source.failure("Custom East Asian line breaks require uniformly tagged horizontal text", "word/settings.xml")
@@ -2229,6 +2239,8 @@ internal class NativeDocxReader(
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
                     PdfEastAsianLineBreakRules(cannotStartLine = "）", cannotEndLine = "（")
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
+                else if (chineseQuoteBody)
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，：；）”", cannotEndLine = "（“")
                 else if (parenthesizedLatinBody || justifiedChineseBody)
                     PdfEastAsianLineBreakRules(cannotStartLine = "、。，：；）", cannotEndLine = "（")
                 else if (ordinaryChineseCell && content.filterIsInstance<PdfTextRun>().any { run ->
