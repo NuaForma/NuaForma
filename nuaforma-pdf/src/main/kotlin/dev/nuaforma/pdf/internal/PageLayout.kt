@@ -310,12 +310,13 @@ internal object PageLayouter {
                                 sourceStart = fragment.sourceStart + index)
                         }
                     } } else words
+                    val tabCount = block.runs.count { it is PdfTab }
                     val rightTabFields = format.alignment == PdfAlignment.RIGHT && format.textDirection == null &&
-                        label == null && lineArea == null && block.runs.count { it is PdfTab } == 2 &&
+                        label == null && lineArea == null && tabCount in 1..2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
                         format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT)
                     val centeredTabFields = format.alignment == PdfAlignment.CENTER && format.textDirection == null &&
-                        label == null && lineArea == null && block.runs.count { it is PdfTab } in 1..2 &&
+                        label == null && lineArea == null && tabCount in 1..2 &&
                         block.runs.all { it is PdfTextRun || it is PdfTab } &&
                         format.tabs?.stops?.map { it.alignment } == listOf(PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT) &&
                         format.tabs.stops.all { it.leader == PdfTabLeader.NONE }
@@ -756,8 +757,11 @@ internal object PageLayouter {
                         val stopCursor = maxOf(cursor, previousEdgeStop ?: cursor)
                         val explicit = settings.stops.firstOrNull { it.position > stopCursor + .001f }
                         if ((rightTabFields || centeredTabFields) && explicit != settings.stops[alignedFieldIndex++]) {
-                            val message = if (rightTabFields) "Right-aligned tab fields require both explicit stops"
-                                else "Centered tab fields require their explicit stops in order"
+                            val message = when {
+                                rightTabFields && tabCount == 1 -> "A single right-aligned tab field requires the explicit center stop"
+                                rightTabFields -> "Right-aligned tab fields require both explicit stops"
+                                else -> "Centered tab fields require their explicit stops in order"
+                            }
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, message)
                         }
                         val position = explicit?.position ?: if (firstLine && defaultTabHyphenation &&

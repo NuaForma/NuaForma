@@ -49,6 +49,23 @@ class PdfAlignedTabFieldsTest {
     }
 
     @Test
+    fun `right alignment puts a single centered tab field at the final line edge`() {
+        val settings = PdfTabSettings(listOf(PdfTabStop(110f, PdfTabAlignment.CENTER), PdfTabStop(220f, PdfTabAlignment.RIGHT)))
+        val format = PdfParagraphFormat(PdfAlignment.RIGHT, exactLineHeight = 14f, tabs = settings)
+        fun positions(prefix: String) = PageLayouter.layout(PdfDocument(page, listOf(PdfParagraph(
+            listOfNotNull(prefix.takeIf { it.isNotEmpty() }?.let { PdfTextRun(it, style) }, PdfTab(style), PdfTextRun("Page 2", style)),
+            0f, 0f, format))), measure).elements.filterIsInstance<PositionedText>().associateBy { it.text }
+
+        for (prefix in listOf("", "Lead")) {
+            val result = positions(prefix)
+            assertEquals(220f, result.getValue("Page").x, .001f)
+            if (prefix.isNotEmpty()) assertEquals(125f, result.getValue(prefix).x, .001f)
+        }
+        val error = assertThrows(PdfRenderException::class.java) { positions("A".repeat(23)) }
+        assertEquals("A single right-aligned tab field requires the explicit center stop", error.message)
+    }
+
+    @Test
     fun `centered lines apply tab fields before centering their final width`() {
         fun centered(tabs: Int, prefix: String = "Left"): Map<String, PositionedText> {
             val settings = PdfTabSettings(listOf(PdfTabStop(110f, PdfTabAlignment.CENTER), PdfTabStop(220f, PdfTabAlignment.RIGHT)))
