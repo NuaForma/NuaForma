@@ -35,6 +35,26 @@ class WordPageNumberControlsTest {
     }
 
     @Test
+    fun `page-band table cells retain block and inline gallery contents in place`() {
+        fun table(cell: String) = "<w:tbl><w:tr><w:tc>$cell</w:tc></w:tr></w:tbl>"
+        val paragraph = "<w:p>$field</w:p>"
+        val adjacent = "<w:p><w:r><w:t>Neighbor</w:t></w:r></w:p>"
+        val page = gallery(paragraph, "Page Numbers (Bottom of Page)")
+        val inline = "<w:p>${gallery(field, "Page Numbers (Bottom of Page)")}</w:p>"
+        val unqualified = gallery(paragraph, "Other control")
+        for (control in listOf(page, inline)) {
+            val root = story(table(adjacent + control + unqualified), "ftr")
+            val original = root.descendants().first { it.name.localPart == "fldSimple" }
+            assertTrue(WordPageNumberControls.normalizeSource(root))
+            assertSame(original, root.descendants().first { it.name.localPart == "fldSimple" })
+            assertArrayEquals(xml.write(story(table(adjacent + paragraph + unqualified), "ftr")), xml.write(root))
+            assertFalse(WordPageNumberControls.normalizeSource(root))
+        }
+        assertFalse(WordPageNumberControls.normalizeSource(story(table(page), "body")))
+        assertFalse(WordPageNumberControls.normalizeSource(story(table(table(page)), "ftr")))
+    }
+
+    @Test
     fun `legacy insertion font theme does not change retained footer fields`() {
         val plain = gallery("<w:p>$field</w:p>", "Page Numbers (Bottom of Page)")
         val oldWord = plain.replaceFirst("""w:ascii="Liberation Sans"""", """w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cstheme="minorHAnsi"""")

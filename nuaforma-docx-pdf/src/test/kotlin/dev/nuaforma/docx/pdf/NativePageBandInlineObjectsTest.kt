@@ -156,18 +156,10 @@ class NativePageBandInlineObjectsTest {
         val support = NativeWordFeatureSupport(temporary)
         val space = """<w:r><w:t xml:space="preserve"> </w:t></w:r>"""
         val logo = picture.replace("""cy="609600"""", """cy="304800"""")
-        fun footer(trailing: String) = """
-            <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4800"/><w:tblLayout w:type="fixed"/>
-              <w:tblCellMar><w:top w:type="dxa" w:w="0"/><w:left w:type="dxa" w:w="108"/>
-                <w:bottom w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
-            </w:tblPr>
-              <w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>
-              <w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4800"/></w:tcPr>
-                <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>
-                  $logo$trailing</w:p>
-              </w:tc></w:tr>
-            </w:tbl><w:p/>
-        """.trimIndent()
+        fun footer(trailing: String) = footerTable("""
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>
+                $logo$trailing</w:p>
+        """.trimIndent())
         for (profile in listOf("standard", "pdfa-3b")) {
             fun render(trailing: String): BufferedImage =
                 Loader.loadPDF(support.generate(source(footer = footer(trailing), footerPictures = true), profile)).use { pdf ->
@@ -184,6 +176,45 @@ class NativePageBandInlineObjectsTest {
             support.generate(source(footer = footer(space.replace("> <", ">Visible<")), footerPictures = true), "standard")
         }
     }
+
+    @Test
+    fun `a page gallery in a footer table preserves the live page number`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val paragraph = """
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="right"/></w:pPr>
+              <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>
+              <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+            </w:p>
+        """.trimIndent()
+        val gallery = """
+            <w:sdt><w:sdtPr><w:rPr><w:color w:val="7030A0"/></w:rPr><w:id w:val="5"/><w:docPartObj>
+              <w:docPartGallery w:val="Page Numbers (Bottom of Page)"/><w:docPartUnique/>
+            </w:docPartObj></w:sdtPr><w:sdtEndPr/><w:sdtContent>$paragraph</w:sdtContent></w:sdt>
+        """.trimIndent()
+        for (profile in listOf("standard", "pdfa-3b")) {
+            fun render(content: String): BufferedImage =
+                Loader.loadPDF(support.generate(source(footer = footerTable(content)), profile)).use { pdf ->
+                    val text = PDFTextStripper().getText(pdf).lineSequence().map(String::trim).toList()
+                    assertTrue("1" in text)
+                    assertFalse("9" in text)
+                    PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+                }
+            assertImagesMatch(render(paragraph), render(gallery), "Live page gallery in a footer table") {
+                pixelTolerance = 0.0
+                allowedDifferentPixelsPercent = 0.0
+                threshold = 1
+            }
+        }
+    }
+
+    private fun footerTable(content: String) = """
+        <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="4800"/><w:tblLayout w:type="fixed"/>
+          <w:tblCellMar><w:top w:type="dxa" w:w="0"/><w:left w:type="dxa" w:w="108"/>
+            <w:bottom w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
+        </w:tblPr><w:tblGrid><w:gridCol w:w="4800"/></w:tblGrid>
+          <w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4800"/></w:tcPr>$content</w:tc></w:tr>
+        </w:tbl><w:p/>
+    """.trimIndent()
 
     @Test
     fun `grouped footer artwork keeps its curved fill, painted text and physical right clip`() {

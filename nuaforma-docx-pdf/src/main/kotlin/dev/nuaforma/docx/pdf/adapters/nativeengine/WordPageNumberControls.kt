@@ -42,7 +42,12 @@ internal object WordPageNumberControls {
                     (marker.attribute(WORD, "id") == id || marker.attribute(WORD, "name").equals(name, ignoreCase = true))
             }
         }
-        return normalizeChildren(root, inline = false, ::exclusiveBookmark)
+        var changed = normalizeChildren(root, inline = false, ::exclusiveBookmark)
+        val cells = root.elements().asSequence().filter { it.isWord("tbl") }
+            .flatMap { table -> table.elements().asSequence().filter { it.isWord("tr") } }
+            .flatMap { row -> row.elements().asSequence().filter { it.isWord("tc") } }
+        for (cell in cells) changed = normalizeChildren(cell, inline = false, ::exclusiveBookmark) || changed
+        return changed
     }
 
     private fun normalizeChildren(parent: XmlElement, inline: Boolean,
