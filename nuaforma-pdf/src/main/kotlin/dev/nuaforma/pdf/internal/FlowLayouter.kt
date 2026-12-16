@@ -383,10 +383,25 @@ internal object FlowLayouter {
                                     }
                             }
                     }.orEmpty()
+                    val contourOrnaments = if (!inColumns && sideFrames.size == 1 && block.anchoredImages.isEmpty()) {
+                        val companions = frames.filterNot { it.wrap == PdfBoxWrap.BOTH }
+                        companions.takeIf { group ->
+                            group.size in 1..2 && frames.all { it.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND } &&
+                                frames.map(PdfTextBox::drawingOrder).distinct().size == frames.size &&
+                                group.all { frame ->
+                                    frame.anchor == PdfBoxAnchor.PARAGRAPH && frame.wrap == PdfBoxWrap.NONE &&
+                                        frame.backgroundPath != null && frame.autoFit == null && frame.inlineParagraph == null &&
+                                        frame.width <= 34f && frame.height <= 34f && frame.paragraphs.all { paragraph ->
+                                            paragraph.runs.all { run -> run is PdfTextRun && run.text.isBlank() && run.navigation == null }
+                                        }
+                                }
+                        }.orEmpty()
+                    } else emptyList()
                     val marginPictureWithFrame = sideFrames.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                         block.anchoredImages.singleOrNull()?.wrapLimitedToEmptyHost == true &&
                         top <= page.margins.top + .001f
-                    if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size || sideFrames.size > 2 || format.keepWithNext || format.keepLines ||
+                    if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size + contourOrnaments.size || sideFrames.size > 2 ||
+                            format.keepWithNext || format.keepLines ||
                             format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
@@ -531,7 +546,7 @@ internal object FlowLayouter {
                         }
                         val result = ImageFlow.paragraph(imageOwner, page, pages, top, after, floating, measurer,
                             minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables, pictureLabel ?: pageArtwork,
-                            backdropOrnaments)
+                            backdropOrnaments + contourOrnaments)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom

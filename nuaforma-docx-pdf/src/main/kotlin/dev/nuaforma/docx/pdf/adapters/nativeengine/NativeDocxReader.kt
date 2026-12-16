@@ -6472,7 +6472,9 @@ internal class NativeDocxReader(
                                         anchor.attribute("", "allowOverlap") in setOf("1", "true")
                                 } == true
                             }
-                        val savedSideContour = boxes.singleOrNull()?.let { box ->
+                        val bodyArrows = if (!fields && !sectionHasBodyColumns && images.isEmpty() && boxes.size in 1..3)
+                            boxes.filter(WordCellArrow::matchesBody) else emptyList()
+                        val savedSideContour = boxes.filterNot { it in bodyArrows }.singleOrNull()?.let { box ->
                             listOf("wrapTight", "wrapThrough").any { kind ->
                                 val anchor = anchorWithWrap(box, kind)
                                 val wrap = anchor?.elements()?.singleOrNull { it.name == QName(wp, kind) }
@@ -6578,7 +6580,20 @@ internal class NativeDocxReader(
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
                         val vmlBodyGroup = boxes.singleOrNull()?.takeIf { !fields && WordInlineVmlPolygons.matchesBodyRectangles(it) }
                         val placedBoxes = boxes.filterNot { it === vmlBodyGroup }.mapNotNull { drawing ->
-                            if (!fields && WordBodyRectangleGroup.matches(drawing)) {
+                            if (drawing in bodyArrows) {
+                                source.current = drawing
+                                val owner = bodyOwner ?: ellipseOwner
+                                check(owner != null && paragraph.background == null && paragraph.lines.isEmpty() &&
+                                    paragraph.format.textDirection == null && paragraph.listLabel == null &&
+                                    paragraph.runs.none { it is PdfPageBreak },
+                                    "A body arrow requires an ordinary paragraph anchor")
+                                val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, allowPageBreak = false)
+                                val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
+                                WordCellArrow.readBody(drawing, page, requireNotNull(owner), style, theme, themeColors) { node, message ->
+                                    source.current = node
+                                    reject(message)
+                                }
+                            } else if (!fields && WordBodyRectangleGroup.matches(drawing)) {
                                 source.current = drawing
                                 check(bodyOwner != null && frames.size == 1 && paragraph.format.textDirection == null &&
                                     paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty(),

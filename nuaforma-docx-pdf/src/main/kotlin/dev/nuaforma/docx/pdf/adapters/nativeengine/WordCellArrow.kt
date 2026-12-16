@@ -5,17 +5,39 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.*
 import javax.xml.namespace.QName
 
-/** Fixed, unwrapped DrawingML arrows that Word paints above the contents of a table cell. */
+/** Fixed, unwrapped DrawingML arrows painted above their owning paragraph or table cell. */
 internal object WordCellArrow {
     private const val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     private const val wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
     private const val a = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private const val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
 
-    fun matches(drawing: XmlElement): Boolean = drawing.child(wp, "anchor")?.child(a, "graphic")?.child(a, "graphicData")
-        ?.child(wps, "wsp")?.child(wps, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "rightArrow"
+    fun matches(drawing: XmlElement): Boolean = preset(drawing) == "rightArrow"
 
-    fun read(drawing: XmlElement, theme: XmlElement?, colors: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfCellPath {
+    fun matchesBody(drawing: XmlElement): Boolean = preset(drawing) == "downArrow"
+
+    private fun preset(drawing: XmlElement): String? = drawing.child(wp, "anchor")?.child(a, "graphic")?.child(a, "graphicData")
+        ?.child(wps, "wsp")?.child(wps, "spPr")?.child(a, "prstGeom")?.attribute("", "prst")
+
+    fun read(drawing: XmlElement, theme: XmlElement?, colors: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfCellPath =
+        readPath(drawing, "rightArrow", theme, colors, reject)
+
+    fun readBody(drawing: XmlElement, page: PdfPage, owner: String, placeholder: PdfTextStyle, theme: XmlElement?,
+                 colors: WordThemeColors, reject: (XmlElement, String) -> Nothing): PdfTextBox {
+        val arrow = readPath(drawing, "downArrow", theme, colors, reject)
+        val left = page.margins.left + arrow.left
+        if (left < 0f || arrow.top < 0f || left + arrow.width > page.width + .001f ||
+            arrow.top + arrow.height > page.height)
+            reject(drawing, "A body arrow requires bounded physical geometry")
+        val blank = PdfParagraph(listOf(PdfTextRun(" ", placeholder.copy(size = 1f))), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 3f))
+        return PdfTextBox(left, arrow.top, arrow.width, arrow.height, listOf(blank), PdfBoxAnchor.PARAGRAPH,
+            padding = PdfMargins(0f, 0f, 0f, 0f), fill = arrow.fill, border = arrow.border)
+            .withBackgroundPath(arrow.path).withDrawingOrder(arrow.drawingOrder).withAnchorParagraph(owner)
+    }
+
+    private fun readPath(drawing: XmlElement, preset: String, theme: XmlElement?, colors: WordThemeColors,
+                         reject: (XmlElement, String) -> Nothing): PdfCellPath {
         fun valid(node: XmlElement, condition: Boolean, reason: String) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) reject(node, reason)
         }
@@ -61,6 +83,8 @@ internal object WordCellArrow {
             ?: reject(extent, "Invalid floating cell arrow size")) / 12_700f
         val width = dimension("cx")
         val height = dimension("cy")
+        if (preset == "downArrow") valid(extent, width <= 24f && height <= 24f,
+            "Only small fixed body arrows are qualified")
 
         val graphic = anchor.requireChild(a, "graphic")
         val data = graphic.requireChild(a, "graphicData")
@@ -85,7 +109,7 @@ internal object WordCellArrow {
         properties.child(a, "effectLst")?.let(::empty)
         val geometry = properties.requireChild(a, "prstGeom")
         open(geometry, a to "avLst")
-        valid(geometry, geometry.attributes == mapOf(QName("prst") to "rightArrow"), "Unsupported floating cell arrow preset")
+        valid(geometry, geometry.attributes == mapOf(QName("prst") to preset), "Unsupported floating cell arrow preset")
         empty(geometry.requireChild(a, "avLst"))
         val transform = properties.requireChild(a, "xfrm")
         open(transform, a to "off", a to "ext")
@@ -109,7 +133,7 @@ internal object WordCellArrow {
         if (fill == null && stroke == null) reject(properties, "A floating cell arrow requires visible paint")
         val padding = (stroke?.width ?: 0f) * 2.5f
         if (padding > 5f) reject(properties, "Floating cell arrow outline exceeds the qualified width")
-        return path(left, top, width, height, rotation, padding, fill, stroke, order)
+        return path(left, top, width, height, rotation, padding, fill, stroke, order, preset == "downArrow")
     }
 
     private fun validateStyle(style: XmlElement, reject: (XmlElement, String) -> Nothing) {
@@ -149,7 +173,7 @@ internal object WordCellArrow {
     }
 
     private fun path(left: Float, top: Float, width: Float, height: Float, rotation: String, padding: Float,
-                     fill: PdfColor?, stroke: PdfBorder?, order: PdfDrawingOrder): PdfCellPath {
+                     fill: PdfColor?, stroke: PdfBorder?, order: PdfDrawingOrder, down: Boolean): PdfCellPath {
         val quarterTurn = rotation == "5400000" || rotation == "16200000"
         val rotatedWidth = if (quarterTurn) height else width
         val rotatedHeight = if (quarterTurn) width else height
@@ -163,7 +187,11 @@ internal object WordCellArrow {
             }
             return PdfPathPoint(rx + padding, ry + padding)
         }
-        val vertices = listOf(point(0f, height / 4f), point(neck, height / 4f), point(neck, 0f), point(width, height / 2f),
+        val vertices = if (down) {
+            val shoulder = height - minOf(width, height) / 2f
+            listOf(point(width / 4f, 0f), point(3f * width / 4f, 0f), point(3f * width / 4f, shoulder),
+                point(width, shoulder), point(width / 2f, height), point(0f, shoulder), point(width / 4f, shoulder))
+        } else listOf(point(0f, height / 4f), point(neck, height / 4f), point(neck, 0f), point(width, height / 2f),
             point(neck, height), point(neck, 3f * height / 4f), point(0f, 3f * height / 4f))
         return PdfCellPath(left + (width - rotatedWidth) / 2f - padding, top + (height - rotatedHeight) / 2f - padding,
             rotatedWidth + 2f * padding, rotatedHeight + 2f * padding,

@@ -660,6 +660,55 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a small DrawingML down arrow keeps the shape and the owning paragraph`() {
+        val arrow = floating
+            .replace("""positionH relativeFrom="page"""", """positionH relativeFrom="column"""")
+            .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+            .replace(">1651000</wp:posOffset>", ">152400</wp:posOffset>")
+            .replace("""cx="2286000" cy="508000"""", """cx="113030" cy="72390"""")
+            .replace("""<wps:cNvSpPr txBox="1"/>""", "<wps:cNvSpPr/>")
+            .replace("""prst="rect"""", """prst="downArrow"""")
+            .replace(Regex("<wps:txbx>.*?</wps:txbx>", RegexOption.DOT_MATCHES_ALL), "")
+        val payload = document.replace(floating, arrow)
+        val model = readModel(payload)
+        val frame = model.blocks.filterIsInstance<PdfTextBox>().single()
+        assertTrue(model.blocks.filterIsInstance<PdfParagraph>().any { it.semantics?.id == frame.anchorParagraphId })
+        assertEquals(PdfBoxWrap.NONE, frame.wrap)
+        assertEquals(PdfColor(255, 0, 0), frame.fill)
+        val outline = requireNotNull(frame.backgroundPath)
+        assertEquals(6, outline.segments.size)
+        val vertices = listOf(outline.start) + outline.segments.map { it.end }
+        assertEquals(8.9f, vertices.maxOf { it.x } - vertices.minOf { it.x }, .001f)
+        assertEquals(5.7f, vertices.maxOf { it.y } - vertices.minOf { it.y }, .001f)
+        val tip = vertices.maxBy { it.y }
+        assertEquals((vertices.maxOf { it.x } + vertices.minOf { it.x }) / 2f, tip.x, .001f)
+
+        val contour = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
+            <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
+        val companion = floating.replace(">1270000</wp:posOffset>", ">4953000</wp:posOffset>")
+            .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
+            .replace(">1651000</wp:posOffset>", ">12700</wp:posOffset>")
+            .replace("<wp:wrapNone/>", contour)
+            .replace("""id="1" name="frame1"""", """id="2" name="frame2"""")
+            .replace("""relativeHeight="0"""", """relativeHeight="1"""")
+        val combined = document.replace(floating, "$companion</w:drawing></w:r><w:r><w:drawing>$arrow")
+        val sharedOwner = readModel(combined)
+        val frames = sharedOwner.blocks.filterIsInstance<PdfTextBox>()
+        assertEquals(listOf(PdfBoxWrap.BOTH, PdfBoxWrap.NONE), frames.map { it.wrap })
+        assertEquals(1, frames.mapNotNull { it.anchorParagraphId }.distinct().size)
+        val font = requireNotNull(javaClass.getResourceAsStream("/own-engine-fonts/LiberationSans-Regular.ttf")).use { it.readBytes() }
+        Loader.loadPDF(PdfEngine().render(sharedOwner, listOf(PdfFont("fixture", font)))).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            assertTrue(PDFTextStripper().getText(pdf).contains("F00_BODY"))
+            val operators = PDFStreamParser(pdf.getPage(0)).parse().filterIsInstance<Operator>()
+            assertTrue(operators.count { it.name == "l" } >= 6)
+        }
+
+        rejected(payload.replace("""cx="113030"""", """cx="500000""""), "Only small fixed body arrows are qualified")
+    }
+
+    @Test
     fun `each ordinary margin frame retains its stored contour and paragraph anchor`() {
         fun drawing(wrap: String) = floating.replace("<wp:posOffset>1270000</wp:posOffset>", "<wp:posOffset>4953000</wp:posOffset>")
             .replace("""positionV relativeFrom="page"""", """positionV relativeFrom="paragraph"""")
