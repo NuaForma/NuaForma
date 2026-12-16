@@ -58,7 +58,7 @@ class NativeFloatingDrawingTest {
         val frame = drawings.first().replace("</w:r></w:p></w:txbxContent>", "<w:t>COVER_FRAME</w:t></w:r></w:p></w:txbxContent>")
         fun document(wrapped: Boolean, pageBreak: Boolean, visibleBorder: Boolean = false,
             pictureBeyondPage: Boolean = false, paragraphRelativePicture: Boolean = false,
-            relativeAutofit: Boolean = false): ByteArray {
+            relativeAutofit: Boolean = false, foregroundPicture: Boolean = false): ByteArray {
             var image = if (pictureBeyondPage) backdrop
                 .replace("""cx="${width * 635}"""", """cx="${width * 635 + 20_320}"""")
                 .replace("""cy="${height * 635}"""", """cy="${height * 635 + 15_240}"""") else backdrop
@@ -68,6 +68,10 @@ class NativeFloatingDrawingTest {
                     """<ns1:positionV relativeFrom="page"><ns1:posOffset>0</ns1:posOffset>""",
                     """<ns1:positionV relativeFrom="paragraph"><ns1:posOffset>${-requireNotNull(top) * 635}</ns1:posOffset>""",
                 )
+            }
+            if (foregroundPicture) {
+                image = image.replaceFirst("""behindDoc="1"""", """behindDoc="0"""")
+                    .replaceFirst("""relativeHeight="10"""", """relativeHeight="4"""")
             }
             var rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
                 .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""")
@@ -115,6 +119,11 @@ class NativeFloatingDrawingTest {
         val onPage = pixels(document(false, true, pictureBeyondPage = true))
         val atParagraph = pixels(document(false, true, pictureBeyondPage = true, paragraphRelativePicture = true))
         onPage.zip(atParagraph).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
+        val foreground = pixels(document(false, true, pictureBeyondPage = true, paragraphRelativePicture = true, foregroundPicture = true))
+        atParagraph.zip(foreground).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
+        assertThrows(GenerationException::class.java) {
+            support.generate(document(false, false, pictureBeyondPage = true, foregroundPicture = true), "standard")
+        }
         Loader.loadPDF(support.generate(document(false, true, relativeAutofit = true), "standard")).use { pdf ->
             assertEquals(2, pdf.numberOfPages)
             val stripper = PDFTextStripper().apply { startPage = 1; endPage = 1 }

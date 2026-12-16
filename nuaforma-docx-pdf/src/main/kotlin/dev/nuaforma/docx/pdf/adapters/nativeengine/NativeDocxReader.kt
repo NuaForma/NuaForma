@@ -2965,12 +2965,12 @@ internal class NativeDocxReader(
                 one("positionH").attribute("", "relativeFrom") == "page" && horizontal >= 0f && coverTop >= 0f &&
                 (horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f) &&
                 (coversBody || pageFixed && !continuousTail)
-            val clipBackdrop = coverArtworkBackdrop && policy == PdfImageWrap.NONE && link == null &&
-                order.layer == PdfDrawingLayer.BACKGROUND && relativeSizes.isEmpty() && spansBodyWidth && startsAboveBody &&
+            val clipCoverArtwork = coverArtworkBackdrop && policy == PdfImageWrap.NONE && link == null &&
+                relativeSizes.isEmpty() && spansBodyWidth && startsAboveBody &&
                 minOf(horizontal, coverTop) >= -4f && horizontal + converted.width <= page.width + 4f && coverBottom <= page.height + 4f &&
                 coverBottom >= page.height - page.margins.bottom && (horizontal < 0f || coverTop < 0f ||
                     horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f)
-            if (clipCover || clipBackdrop) {
+            if (clipCover || clipCoverArtwork) {
                 source.current = anchor
                 val visible = WordPageBandPictureClip.clip(converted, horizontal, coverTop, page)
                     ?: reject("Cover picture has no usable area inside the page")
