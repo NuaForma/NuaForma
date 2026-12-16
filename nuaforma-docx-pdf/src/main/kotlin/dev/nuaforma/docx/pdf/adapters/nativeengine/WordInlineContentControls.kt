@@ -70,20 +70,29 @@ internal object WordInlineContentControls {
     private fun printableRuns(control: XmlElement): List<XmlElement>? {
         if (!container(control, setOf("sdtPr", "sdtEndPr", "sdtContent"))) return null
         val props = control.one("sdtPr") ?: return null
-        val combo = props.one("comboBox")
-        val checkbox = props.elements().singleOrNull { it.name == checkboxName }
-        if ((combo == null) == (checkbox == null) ||
-            !container(props, setOf("id", "rPr", "showingPlcHdr", "comboBox"), extension = checkboxName)) return null
         val id = props.one("id") ?: return null
         if (!leaf(id, setOf("val")) || id.attribute(word, "val")?.toIntOrNull() == null) return null
-        props.one("showingPlcHdr")?.let {
-            if (!leaf(it, setOf("val")) || it.attribute(word, "val") !in flags) return null
-        }
-        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = checkbox != null)) return null }
         control.one("sdtEndPr")?.let { if (!leaf(it, emptySet())) return null }
         val body = control.one("sdtContent") ?: return null
         if (body.attributes.isNotEmpty() || !whitespace(body)) return null
         val runs = body.elements()
+
+        // A tag on an empty inline control has no printable content or placeholder.
+        if (runs.isEmpty() && container(props, setOf("id", "tag"))) {
+            val tag = props.one("tag") ?: return null
+            if (!leaf(tag, setOf("val")) || tag.attribute(word, "val")?.let { it.isNotBlank() && bounded(it) } != true)
+                return null
+            return emptyList()
+        }
+
+        val combo = props.one("comboBox")
+        val checkbox = props.elements().singleOrNull { it.name == checkboxName }
+        if ((combo == null) == (checkbox == null) ||
+            !container(props, setOf("id", "rPr", "showingPlcHdr", "comboBox"), extension = checkboxName)) return null
+        props.one("showingPlcHdr")?.let {
+            if (!leaf(it, setOf("val")) || it.attribute(word, "val") !in flags) return null
+        }
+        props.one("rPr")?.let { if (!validInsertionStyle(it, savedBodyMetadata = false, savedCheckbox = checkbox != null)) return null }
         if (runs.size !in 1..64 || runs.any { !printableRun(it) }) return null
         if (combo != null && !validChoices(combo)) return null
         if (checkbox != null && (props.one("showingPlcHdr") != null ||

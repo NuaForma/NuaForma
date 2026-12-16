@@ -55,6 +55,44 @@ class WordInlineContentControlsTest {
     }
 
     @Test
+    fun `remove only empty tagged inline controls and keep both neighboring runs`() {
+        val tag = """<w:tag w:val="editor label"/>"""
+        val properties = """<w:sdtPr>$tag<w:id w:val="42"/></w:sdtPr>"""
+        val empty = "<w:sdt>$properties<w:sdtEndPr/><w:sdtContent/></w:sdt>"
+        fun document(control: String) = xml.read("""
+            <w:document xmlns:w="$word"><w:body><w:p>
+                <w:r><w:t>Before</w:t></w:r>$control<w:r><w:t>After</w:t></w:r>
+            </w:p></w:body></w:document>
+        """.trimIndent().toByteArray())
+
+        val original = document(empty)
+        val paragraph = original.descendants().single { it.name.localPart == "p" }
+        val before = paragraph.elements().first()
+        val after = paragraph.elements().last()
+        assertTrue(WordInlineContentControls.normalizeSource(original, context))
+        assertEquals(2, paragraph.elements().size)
+        assertSame(before, paragraph.elements().first())
+        assertSame(after, paragraph.elements().last())
+
+        for (invalid in listOf(
+            empty.replace("<w:sdtContent/>", "<w:sdtContent><w:r><w:t>Printable</w:t></w:r></w:sdtContent>"),
+            empty.replace("<w:sdtContent/>", "<w:sdtContent>Raw text</w:sdtContent>"),
+            empty.replace(tag, tag + "<w:dataBinding/>"),
+            empty.replace(tag, tag + "<w:showingPlcHdr/>"),
+            empty.replace(tag, tag + "<w:placeholder/>"),
+            empty.replace(tag, tag + "<w:lock/>"),
+            empty.replace(tag, tag.repeat(2)),
+            empty.replace(tag, ""),
+            empty.replace(tag, """<w:tag unexpected="editor label"/>"""),
+            empty.replace("<w:sdtEndPr/>", "<w:sdtEndPr><w:rPr/></w:sdtEndPr>"),
+        )) {
+            val changed = document(invalid)
+            assertFalse(WordInlineContentControls.normalizeSource(changed, context))
+            assertTrue(changed.descendants().any { it.name.localPart == "sdt" })
+        }
+    }
+
+    @Test
     fun `saved body insertion style accepts known values and rejects foreign or invalid properties`() {
         fun style(contents: String) = xml.read("""<w:rPr xmlns:w="$word" xmlns:other="urn:test">$contents</w:rPr>""".toByteArray())
         val known = """<w:rFonts w:ascii="A" w:cstheme="minorBidi"/><w:lang w:val="es-ES_tradnl"/>
