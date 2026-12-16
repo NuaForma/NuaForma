@@ -63,6 +63,28 @@ class PdfNumberingTest {
     }
 
     @Test
+    fun `centering a list glyph preserves the body baseline and list advance`() {
+        val style = PdfTextStyle("body", 10f)
+        val marker = PdfListLabel(PdfListValue("list", 0, null, "\u2022"), PdfTextStyle("marker", 10f), tabStop = 36f)
+        val measure = TextMeasurer { text, font ->
+            if (font.fontId == "marker") TextMetrics(text.length * 5f, 9.5f, 2.5f, lineGap = 0f)
+            else TextMetrics(text.length * 5f, 8.5f, 2.5f, lineGap = 0f)
+        }
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Body", style)),
+            format = PdfParagraphFormat(leftIndent = 36f, firstLineIndent = -12f), listLabel = marker)
+            .withMinimumLineHeight(16f)
+
+        fun positions(block: PdfParagraph) = FlowLayouter.paragraph(block, 150f, measure).lines.single()
+            .filterIsInstance<PositionedText>().associateBy { it.text }
+
+        val baseline = positions(paragraph)
+        val centered = positions(paragraph.withCenteredListMarker(true).copy())
+        assertEquals(baseline.getValue("Body"), centered.getValue("Body"))
+        assertEquals(baseline.getValue("\u2022").x, centered.getValue("\u2022").x)
+        assertEquals(.5f, centered.getValue("\u2022").baseline - baseline.getValue("\u2022").baseline, .001f)
+    }
+
+    @Test
     fun `a consumed stop and a distant ruler stop keep the generated suffix near the list indent`() {
         val style = PdfTextStyle("regular", 10f)
         val marker = "1.1."

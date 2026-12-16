@@ -2321,13 +2321,20 @@ internal class NativeDocxReader(
                 source.current = direct?.one("shd") ?: paragraph
                 reject("Paragraph backgrounds on generated contents are not qualified")
             }
+            val centeredListMarker = geometry.textAlignment?.value("val") == "center" &&
+                (topLevelBody || bodyCell && !mergedContinuation) && !fields && currentNoteKind == null && geometry.minimum != null &&
+                geometry.line == null && geometry.direction == null && geometry.automatic == null &&
+                label != null && label.value.ordinal == null && label.value.text in setOf("\uF0B7", "\u2022") &&
+                label.markerOutline == null && label.markerPicture == null && label.style.baselineShift == 0f &&
+                !label.style.underline && !label.style.strikethrough && label.style.background == null &&
+                label.style.runBorder == null && !label.highlightSuffix
             geometry.textAlignment?.let { node ->
                 source.current = node
                 activePart = provenance[node] ?: activePart
                 val rendered = content.filterIsInstance<PdfTextRun>()
                 val styles = rendered.map { it.style } + listOfNotNull(markStyle)
-                check(geometry.line == null && geometry.direction == null && label == null && contents == null &&
-                    lineDrawings.isEmpty() && (geometry.automatic?.multiple ?: 1f) in 1f..1.5f &&
+                check(geometry.line == null && geometry.direction == null && (label == null || centeredListMarker) &&
+                    contents == null && lineDrawings.isEmpty() && (geometry.automatic?.multiple ?: 1f) in 1f..1.5f &&
                     rendered.size == content.size && rendered.all { automaticTextSpacing.supportsUniformAlignment(it.text) } &&
                     styles.all { it.baselineShift == 0f } && styles.map { it.fontId to it.size }.distinct().size <= 1,
                     "Explicit paragraph text alignment requires uniform unshifted text in natural-height lines")
@@ -2638,6 +2645,7 @@ internal class NativeDocxReader(
                 .withSpacing(PdfParagraphSpacing(automaticBefore, modernTableAlignment, automaticAfter))
                 .withPageOffset(pageOffset)
                 .withListMarkerAffectsLineHeight(!markerUsesBodyHeight)
+                .withCenteredListMarker(centeredListMarker)
                 .withMinimumLineHeight(geometry.minimum)
                 .withUnderlineTrailingSpaces(formatting.underlineTrailingSpaces)
                 .withMinimumLineStyle(if (splitTerminalMark || content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&

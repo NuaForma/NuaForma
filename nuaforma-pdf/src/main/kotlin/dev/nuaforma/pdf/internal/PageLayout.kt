@@ -508,12 +508,24 @@ internal object PageLayouter {
                             val markerX = page.margins.left + area().left + markerLeft + if (alignedList) alignmentOffset else 0f
                             val outline = label.markerOutline
                             val picture = label.markerPicture
+                            val markerBaseline = if (block.centeredListMarker && picture == null && outline == null) {
+                                val body = metricLine.firstOrNull { it.style != null && it.text.isNotBlank() }?.metrics
+                                val mark = requireNotNull(marker)
+                                if (body == null) baseline else {
+                                    val center = (body.naturalAscent - body.naturalDescent -
+                                        mark.naturalAscent + mark.naturalDescent) / 2f
+                                    if (!center.isFinite()) throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE,
+                                        "Centered list glyph requires natural font metrics")
+                                    baseline - center
+                                }
+                            } else baseline
                             elements += if (picture != null)
                                 PositionedImage(picture, markerX, baseline - label.style.baselineShift - picture.height, requiresPhysicalBounds = true)
                             else if (outline != null) PositionedVector(outline, markerX, baseline - outline.advanceHeight)
-                            else PositionedText(markerText, label.style, markerX, baseline, logicalOwner = block.semantics?.id,
+                            else PositionedText(markerText, label.style, markerX, markerBaseline, logicalOwner = block.semantics?.id,
                                 span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) },
-                                logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds || markerUsesBodyBox,
+                                logicalOffset = block.semantics?.let { 0 },
+                                requiresPhysicalBounds = deferInkBounds || markerUsesBodyBox || block.centeredListMarker,
                                 background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
                                 physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker || rtlListUsesMargins)
                         }

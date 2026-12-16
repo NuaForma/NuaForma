@@ -1018,7 +1018,8 @@ class PdfParagraph private constructor(
         val listMarkerAffectsLineHeight: Boolean = true, val eastAsianLineBreakRules: PdfEastAsianLineBreakRules? = null,
         val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
         val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
-        val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false)
+        val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false,
+        val centeredListMarker: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -1134,6 +1135,12 @@ class PdfParagraph private constructor(
     /** Keep the painted marker on the text baseline while letting the body text determine its line box. */
     fun withListMarkerAffectsLineHeight(enabled: Boolean): PdfParagraph =
         if (enabled == listMarkerAffectsLineHeight) this else withDecoration(decoration.copy(listMarkerAffectsLineHeight = enabled))
+
+    /** Align the list glyph to the vertical center of the first text line. */
+    val centeredListMarker: Boolean get() = decoration.centeredListMarker
+
+    fun withCenteredListMarker(enabled: Boolean): PdfParagraph =
+        if (enabled == centeredListMarker) this else withDecoration(decoration.copy(centeredListMarker = enabled))
 
     /** Break an oversized unshaped word at grapheme boundaries after ordinary wrapping. */
     fun withLongWordBreaking(enabled: Boolean): PdfParagraph = withDecoration(decoration.copy(breakLongWords = enabled))
