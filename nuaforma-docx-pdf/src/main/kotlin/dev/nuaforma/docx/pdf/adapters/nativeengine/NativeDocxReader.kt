@@ -6790,7 +6790,7 @@ internal class NativeDocxReader(
             val nextHeight = nextSize?.value("h")?.toIntOrNull()
             val portraitToLandscape = sectionMarkAfterTable && page.width < page.height &&
                 nextWidth != null && nextHeight != null && nextWidth > nextHeight &&
-                sectionStart(section) in setOf(null, "nextPage") &&
+                (index == 0 || sectionStart(section) in setOf(null, "nextPage")) &&
                 sectionStart(ranges[index + 1].first) in setOf(null, "nextPage")
             val previousSize = ranges.getOrNull(index - 1)?.first?.one("pgSz")
             val previousWidth = previousSize?.value("w")?.toIntOrNull()

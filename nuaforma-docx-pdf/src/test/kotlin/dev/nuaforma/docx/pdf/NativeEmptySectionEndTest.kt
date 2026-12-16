@@ -53,17 +53,20 @@ class NativeEmptySectionEndTest {
         format: String, width: Int, height: Int, fillerCount: Int, firstLine: Int,
     ) {
         val support = NativeWordFeatureSupport(temporary)
-        for (contents in listOf("", "<w:r><w:t>VISIBLE_SECTION_END</w:t></w:r>")) {
-            val template = source(width, height, fillerCount, firstLine, "", contents, nextLandscape = true)
-            Loader.loadPDF(support.generate(template, "standard")).use { pdf ->
-                assertEquals(if (contents.isEmpty()) 2 else 3, pdf.numberOfPages, format)
-                assertTrue(pdf.getPage(0).mediaBox.width < pdf.getPage(0).mediaBox.height)
-                val final = pdf.getPage(pdf.numberOfPages - 1).mediaBox
-                assertTrue(final.width > final.height)
-                if (contents.isNotEmpty()) assertTrue(PDFTextStripper().apply {
-                    startPage = 2
-                    endPage = 2
-                }.getText(pdf).contains("VISIBLE_SECTION_END"))
+        for (start in listOf("", """<w:type w:val="continuous"/>""")) {
+            for (contents in listOf("", "<w:r><w:t>VISIBLE_SECTION_END</w:t></w:r>")) {
+                val template = source(width, height, fillerCount, firstLine, "", contents, nextLandscape = true,
+                    firstSectionStart = start, nextSectionStart = start)
+                Loader.loadPDF(support.generate(template, "standard")).use { pdf ->
+                    assertEquals(if (contents.isEmpty()) 2 else 3, pdf.numberOfPages, format)
+                    assertTrue(pdf.getPage(0).mediaBox.width < pdf.getPage(0).mediaBox.height)
+                    val final = pdf.getPage(pdf.numberOfPages - 1).mediaBox
+                    assertTrue(final.width > final.height)
+                    if (contents.isNotEmpty()) assertTrue(PDFTextStripper().apply {
+                        startPage = 2
+                        endPage = 2
+                    }.getText(pdf).contains("VISIBLE_SECTION_END"))
+                }
             }
         }
     }
@@ -135,7 +138,7 @@ class NativeEmptySectionEndTest {
 
     private fun source(width: Int, height: Int, fillerCount: Int, firstLine: Int, properties: String, contents: String,
                        nextLandscape: Boolean = false, finalTableEnd: String? = null, markAfter: Int = 560,
-                       nextBefore: Int = 0): ByteArray {
+                       nextBefore: Int = 0, firstSectionStart: String = "", nextSectionStart: String = ""): ByteArray {
         val section = """<w:sectPr><w:pgSz w:w="$width" w:h="$height"/>""" +
             """<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>"""
         val tableWidth = width - 2268
@@ -147,10 +150,12 @@ class NativeEmptySectionEndTest {
             line("TABLE_START") + line("TABLE_END") + "</w:tc></w:tr></w:tbl>"
         val markSpacing = if (nextLandscape) """<w:spacing w:before="120" w:after="$markAfter" w:line="240" w:lineRule="auto"/>"""
             else spacing(256)
-        val terminator = "<w:p><w:pPr>$properties$markSpacing$section</w:pPr>$contents</w:p>"
+        val firstSection = section.replace("<w:sectPr>", "<w:sectPr>$firstSectionStart")
+        val terminator = "<w:p><w:pPr>$properties$markSpacing$firstSection</w:pPr>$contents</w:p>"
         val parts = PdfFixture.parts()
-        val nextSection = if (nextLandscape) section.replace("w:w=\"$width\" w:h=\"$height\"",
-            "w:w=\"$height\" w:h=\"$width\" w:orient=\"landscape\"") else section
+        val savedNext = section.replace("<w:sectPr>", "<w:sectPr>$nextSectionStart")
+        val nextSection = if (nextLandscape) savedNext.replace("w:w=\"$width\" w:h=\"$height\"",
+            "w:w=\"$height\" w:h=\"$width\" w:orient=\"landscape\"") else savedNext
         parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
             .replace("DejaVu Sans", "Liberation Sans").replace("""w:val="22"""", """w:val="20"""").toByteArray()
         val finalTable = finalTableEnd?.let { "$table<w:p><w:pPr>$markSpacing</w:pPr>$it</w:p>" }.orEmpty()
