@@ -6030,10 +6030,13 @@ internal class NativeDocxReader(
             fun runContent(run: XmlElement): List<XmlElement> =
                 run.elements().filter { it.name != QName(word, "rPr") }
 
+            val terminalPageBreak = trailing.singleOrNull()?.let { runContent(it).singleOrNull() }?.takeIf {
+                leading.isEmpty() && block !in sectionEnds && it.name == QName(word, "br") && it.value("type") == "page"
+            }
             check(elements.all { it.name == QName(word, "r") } &&
                 runContent(ownerRun).singleOrNull() === drawingNode &&
                 (leading.isEmpty() || leading.singleOrNull()?.let { runContent(it).singleOrNull()?.name } == QName(word, "br")) &&
-                trailing.all { run -> runContent(run).all { it.name == QName(word, "t") } },
+                (terminalPageBreak != null || trailing.all { run -> runContent(run).all { it.name == QName(word, "t") } }),
                 "Inline text frames require a dedicated body paragraph")
             val placeholder = XmlElement(block.name, block.attributes, block.namespaces)
             placeholder.children.addAll(block.children.filter { it !is XmlElement || it.name == QName(word, "pPr") })
@@ -6046,7 +6049,17 @@ internal class NativeDocxReader(
             val controls = XmlElement(block.name, block.attributes, block.namespaces)
             controls.children.addAll(block.children.filterNot { it === ownerRun })
             neighbors[controls] = neighbors[block] ?: (null to null)
-            val runs = readParagraph(controls, partRelations).runs
+            val control = readParagraph(controls, partRelations)
+            if (terminalPageBreak != null) {
+                val marker = control.runs.singleOrNull() as? PdfPageBreak
+                    ?: reject("An inline frame requires one terminal physical page break")
+                val boundary = if (marker.followingParagraphMark == null) {
+                    PdfParagraph(listOf(marker), spaceAfter = 0f,
+                        format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1f / 240f)))
+                } else control
+                return listOfNotNull(readDrawingBox(drawingNode, partRelations, inlineHost = host), boundary)
+            }
+            val runs = control.runs
             source.current = drawingNode
             val start = runs.firstOrNull() as? PdfLineBreak
             val mark = (host.runs.singleOrNull() as? PdfTextRun)?.style

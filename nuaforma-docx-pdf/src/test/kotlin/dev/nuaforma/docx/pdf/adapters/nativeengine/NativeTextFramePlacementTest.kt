@@ -485,6 +485,22 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `an inline text frame keeps a terminal physical page break after the frame`() {
+        val plain = document.replace(floating, inline)
+            .replaceFirst(Regex("</w:drawing></w:r><w:r>.*?F00_BODY</w:t></w:r>"), "</w:drawing></w:r>")
+        val hardBreak = """<w:r><w:br w:type="page"/></w:r>"""
+        val saved = plain.replaceFirst("</w:drawing></w:r>", "</w:drawing></w:r>$hardBreak")
+        val blocks = readModel(saved).blocks
+        val frame = blocks[0] as PdfTextBox
+        val boundary = blocks[1] as PdfParagraph
+        assertEquals(read(plain).inlineParagraph?.format, frame.inlineParagraph?.format)
+        assertTrue(boundary.runs.single() is PdfPageBreak)
+        assertEquals(1f / 240f, boundary.format.automaticLineSpacing?.multiple)
+        rejected(saved.replace(hardBreak, hardBreak.replace("page", "column")),
+            "Inline text frames require a dedicated body paragraph")
+    }
+
+    @Test
     fun `inline text frames next to visible text report the frame rather than a picture property`() {
         val adjacentRun = document.replace(floating, inline)
         val sameRun = adjacentRun.replaceFirst("</w:drawing></w:r><w:r>", "</w:drawing>")
