@@ -446,11 +446,18 @@ internal object NoteFlowLayouter {
         // The right-side policy continues to accept only blank lines in the exclusion.
         val blankLinesOnLeft = picture.anchor == PdfBoxAnchor.PARAGRAPH && left > page.margins.left + .001f &&
             (picture.wrap == PdfImageWrap.LEFT || picture.wrap == PdfImageWrap.BOTH && right >= bodyRight - .001f)
-        if (picture.drawingOrder == null || (!textOnRight && !blankLinesOnLeft) ||
-            top < anchorTop - .001f || bottom > page.height - page.margins.bottom + .001f ||
-            picture.left + picture.image.width > page.width + .001f || imageTop < -.001f ||
-            imageTop + picture.image.height > page.height + .001f)
+        if (picture.drawingOrder == null || (!textOnRight && !blankLinesOnLeft))
             unsupported("Image wrapping with notes is not qualified")
+        if (picture.left + picture.image.width > page.width + .001f || imageTop < -.001f ||
+            imageTop + picture.image.height > page.height + .001f)
+            unsupported("Anchored image exceeds the physical page")
+        if (top < anchorTop - .001f)
+            throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                "Wrapped image extends above its anchor paragraph; required=${anchorTop - top} pt; available=0.0 pt")
+        val bodyBottom = page.height - page.margins.bottom
+        if (bottom > bodyBottom + .001f)
+            throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW,
+                "Wrapped image exceeds the bottom of the body area; required=${bottom - anchorTop} pt; available=${bodyBottom - anchorTop} pt")
         return ImageWrap(if (textOnRight) right else left, top, bottom, textOnRight)
     }
 

@@ -190,6 +190,27 @@ class PdfNotesTest {
         assertEquals("Text beside a left-side wrapped image with notes requires ordinary lines without note calls", failure.message)
     }
 
+    @Test fun `wrapped image overflow reports the available body space with footnotes`() {
+        val foot = note("overflow", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("overflow-call", foot.id, marker)))
+        val cases = mapOf(
+            -7f to "Wrapped image extends above its anchor paragraph; required=7.0 pt; available=0.0 pt",
+            282f to "Wrapped image exceeds the bottom of the body area; required=312.0 pt; available=302.0 pt",
+        )
+        for ((top, message) in cases) {
+            val picture = PdfAnchoredImage(PdfImage(ByteArray(24), 60f, 30f), 17f, top, wrap = PdfImageWrap.BOTH)
+                .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 1))
+            val anchor = text(" ").copy(anchoredImages = listOf(picture))
+            val document = PdfDocument(page, listOf(owner, anchor), PdfFlow(), notes = listOf(foot))
+
+            val failure = assertThrows(PdfRenderException::class.java) {
+                ReferenceLayouter.layout(document, measure, PdfRenderControl())
+            }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+            assertEquals(message, failure.message)
+        }
+    }
+
     @Test fun `a reserved floating table stays between its body neighbors and above their footnote`() {
         val foot = note("float", PdfNoteKind.FOOTNOTE)
         val call = PdfNoteCall("float-call", foot.id, marker)
