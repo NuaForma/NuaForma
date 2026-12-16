@@ -58,9 +58,27 @@ internal class NativeDocxBookmarks(private val context: GenerationContext) {
             if (parent.children.any { it === end }) endParent = parent
         }
         val parents = listOfNotNull(startParent, endParent)
-        if (parents.size != 2 || parents.any { !isWord(it, "p") && !isWord(it, "body") }) return
+        if (parents.size != 2) return
+        val ordinarySelection = parents.all { isWord(it, "p") || isWord(it, "body") }
+        val contentsSelection = startParent === endParent &&
+            isContentsCursor(owner, requireNotNull(startParent), start, end)
+        if (!ordinarySelection && !contentsSelection) return
         requireNotNull(startParent).children.remove(start)
         requireNotNull(endParent).children.remove(end)
+    }
+
+    private fun isContentsCursor(root: XmlElement, content: XmlElement, start: XmlElement, end: XmlElement): Boolean {
+        if (!isWord(content, "sdtContent")) return false
+        val blocks = content.elements()
+        val at = blocks.indexOf(start)
+        if (at < 0 || blocks.getOrNull(at + 1) !== end) return false
+        val body = root.elements().singleOrNull { isWord(it, "body") } ?: return false
+        val control = body.elements().singleOrNull { isWord(it, "sdt") && it.elements().any { child -> child === content } }
+            ?: return false
+        val properties = control.elements().singleOrNull { isWord(it, "sdtPr") } ?: return false
+        val builtIn = properties.elements().singleOrNull { isWord(it, "docPartObj") } ?: return false
+        val gallery = builtIn.elements().singleOrNull { isWord(it, "docPartGallery") }
+        return gallery?.attribute(word, "val") == "Table of Contents"
     }
 
     /** A zero-length hidden selection at the end of one frame paragraph does not affect its printed text. */

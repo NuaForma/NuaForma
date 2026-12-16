@@ -30,6 +30,30 @@ class WordEditingBookmarkTest {
     }
 
     @Test
+    fun `an unreferenced cursor between stored contents paragraphs is omitted`() {
+        val paragraph = """<w:p><w:r><w:t>Contents text</w:t></w:r></w:p>"""
+        fun control(selection: String, gallery: String = "Table of Contents") =
+            """<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="$gallery"/></w:docPartObj></w:sdtPr>
+                <w:sdtContent>$paragraph$selection$paragraph</w:sdtContent></w:sdt>"""
+
+        val root = document(control(pair))
+        normalize(listOf(root))
+        assertArrayEquals(xml.write(document(control(""))), xml.write(root))
+
+        val protectedSelections = listOf(
+            control(pair, "Other gallery"),
+            control(pair.replace("/><w:bookmarkEnd", "/>$paragraph<w:bookmarkEnd")),
+            control(pair.replace("_GoBack", "ContentsDestination")),
+            control(pair) + """<w:p><w:hyperlink w:anchor="_GoBack"><w:r><w:t>Link</w:t></w:r></w:hyperlink></w:p>"""
+        )
+        for (selection in protectedSelections) {
+            val protectedRoot = document(selection)
+            normalize(listOf(protectedRoot))
+            assertArrayEquals(xml.write(document(selection)), xml.write(protectedRoot))
+        }
+    }
+
+    @Test
     fun `simple and split complex field references and internal links preserve the editing range`() {
         val fields = listOf("<w:p><w:fldSimple w:instr=\"REF _GoBack\"/></w:p>",
             "<w:p><w:fldSimple w:instr=\"PAGEREF _GoBack\"/></w:p>",
