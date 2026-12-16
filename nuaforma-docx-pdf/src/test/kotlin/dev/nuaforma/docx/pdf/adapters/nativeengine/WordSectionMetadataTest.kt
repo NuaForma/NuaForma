@@ -321,6 +321,34 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `balanced opening columns can return to full width before an open ended column region`() {
+        val parts = PdfFixture.parts()
+        val name = "word/document.xml"
+        val source = parts.getValue(name).decodeToString()
+        val body = Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)
+        val geometry = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val continuous = geometry.replace("<w:sectPr>", """<w:sectPr><w:type w:val="continuous"/>""")
+        val opening = geometry.replace("</w:sectPr>", """<w:cols w:num="2" w:space="360"/></w:sectPr>""")
+        val finalSection = continuous.replace("</w:sectPr>", """<w:cols w:num="3" w:space="360"/></w:sectPr>""")
+        fun end(properties: String) = "<w:p><w:pPr>$properties</w:pPr></w:p>"
+        fun text(value: String) = "<w:p><w:r><w:t>$value</w:t></w:r></w:p>"
+        fun read(tail: String): PdfPageSequence {
+            val content = "<w:body>" + (1..4).joinToString("") { text("Opening $it") } + end(opening) +
+                text("Full width") + end(continuous) + text("Terminal columns") + tail + "</w:body>"
+            parts[name] = source.replace(body) { content }.toByteArray()
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+        }
+
+        val sequence = read(finalSection)
+        assertEquals(6, sequence.blocks.size)
+        assertEquals(listOf(PdfBodyColumns(2, 18f, endBlockIndex = 4, balance = true), PdfBodyColumns(3, 18f, 5)),
+            sequence.bodyColumnRegions)
+        val changedMargin = finalSection.replace(Regex("""w:left="[0-9]+""""), """w:left="1200"""")
+        val failure = assertThrows(NativeDocxReadException::class.java) { read(changedMargin) }
+        assertTrue(failure.message.orEmpty().contains("compatible page geometry"))
+    }
+
+    @Test
     fun `only text at a continuous column boundary counts as a numbered item`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"

@@ -528,7 +528,21 @@ internal class NativeDocxReader(
                 sectionStart(ranges.getOrNull(start + 2)?.first) != "continuous"
         }.toSet()
         val tailContinuationIndices = columnTails.map { it + 1 }.toSet()
+        fun equalColumnCount(section: XmlElement): Int? =
+            section.one("cols")?.takeIf { it.value("equalWidth") in setOf(null, "1", "true", "on") }
+                ?.value("num")?.toIntOrNull()
+
+        val balancedColumnTails = (0 until ranges.size - 2).filter { start ->
+            val opening = ranges[start].first
+            val middle = ranges[start + 1].first
+            val tail = ranges[start + 2].first
+            sectionStart(opening) in setOf(null, "nextPage") && equalColumnCount(opening) == 2 &&
+                sectionStart(middle) == "continuous" && middle.one("cols")?.value("num")?.toIntOrNull() !in 2..3 &&
+                sectionStart(tail) == "continuous" && equalColumnCount(tail) in 2..3 &&
+                sectionStart(ranges.getOrNull(start + 3)?.first) != "continuous"
+        }.toSet()
         val successiveColumns = ranges.indices.mapNotNull { start ->
+            if (start in balancedColumnTails) return@mapNotNull start to (start..start + 2)
             val first = ranges[start].first
             if (sectionStart(first) == "continuous" || first.one("cols")?.value("num")?.toIntOrNull() in 2..3)
                 return@mapNotNull null
@@ -7174,6 +7188,7 @@ internal class NativeDocxReader(
             val first = parsedSequences[indices.first]
             val opening = ranges[indices.first].first
             val tail = parsedSequences[indices.last]
+            val balancedTail = indices.first in balancedColumnTails
             val references = setOf("headerReference", "footerReference")
             val settings = setOf("type", "pgSz", "pgMar", "docGrid", "cols", "pgBorders", "pgNumType") + references
             val blocks = mutableListOf<PdfBlock>()
@@ -7192,6 +7207,7 @@ internal class NativeDocxReader(
                         opening.elements().any { it.name == ref.name && it.attributes == ref.attributes }
                     } && paper.width == first.page.width && paper.height == first.page.height &&
                     paper.margins.left == left && paper.margins.right == right && sequence.pageFrame == first.pageFrame &&
+                    (!balancedTail || paper.margins == first.page.margins) &&
                     flow.firstPageBands == null && flow.evenPageBands == null &&
                     (index == indices.first || paper.margins == tail.page.margins && sequence.numbering == PdfPageNumbering() &&
                         sequence.startingPageParity == null),
@@ -7206,10 +7222,20 @@ internal class NativeDocxReader(
                 }
                 check(content.isNotEmpty(), "Successive continuous column sections require printable body blocks")
                 sequence.bodyColumns?.let { layout ->
-                    check(layout.firstWidth != null && content.filterIsInstance<PdfParagraph>().sumOf { paragraph ->
+                    val storedBreaks = content.filterIsInstance<PdfParagraph>().sumOf { paragraph ->
                         paragraph.runs.count { it is PdfPageBreak && it.advancesColumn }
-                    } == 1, "A bounded unequal column region requires one stored column break")
-                    columns += layout.copy(firstBlockIndex = blocks.size, endBlockIndex = blocks.size + content.size)
+                    }
+                    columns += if (balancedTail && index == indices.first) {
+                        check(layout.firstWidth == null && storedBreaks == 0,
+                            "A balanced opening column region requires equal widths without manual column breaks")
+                        layout.copy(firstBlockIndex = blocks.size, endBlockIndex = blocks.size + content.size, balance = true)
+                    } else if (balancedTail && index == indices.last) {
+                        layout.copy(firstBlockIndex = blocks.size)
+                    } else {
+                        check(layout.firstWidth != null && storedBreaks == 1,
+                            "A bounded unequal column region requires one stored column break")
+                        layout.copy(firstBlockIndex = blocks.size, endBlockIndex = blocks.size + content.size)
+                    }
                 }
                 blocks += content
             }
