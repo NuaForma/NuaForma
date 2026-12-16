@@ -240,7 +240,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             reject(group, "Unsupported VML body artwork group members")
         var points = 0
         val paints = polygons.map { shape ->
-            paintedPath(shape, view, reject, savedSize = width to height) {
+            paintedPath(shape, view, reject, savedSize = width to height, bodyRounding = true) {
                 if (++points > 512) reject(shape, "VML polygon point budget exceeded")
             }
         }
@@ -545,7 +545,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun paintedPath(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
-                            implicitClose: Boolean = false, savedSize: Pair<Float, Float>? = null,
+                            implicitClose: Boolean = false, savedSize: Pair<Float, Float>? = null, bodyRounding: Boolean = false,
                             countPoint: () -> Unit): PaintedPath {
         context.checkActive()
         val props = shape.elements()
@@ -572,7 +572,8 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         // Word can save paths at a higher resolution than their enclosing group's coordinates.
         val shapeLimit = if (savedInline) 5_400_000 else 2_160_000
         val view = viewBox(shape, reject, implicitOrigin = true, coordinateLimit = shapeLimit)
-        val (left, top, width, height) = placement(shape, group, reject, savedArtwork = savedInline)
+        val (left, top, width, height) = placement(shape, group, reject, savedArtwork = savedInline,
+            bodySize = if (bodyRounding) savedSize else null)
         val storedPath = shape.attribute("", "path")?.takeIf { it.length in 1..4096 && it.startsWith("m") }
             ?: reject(shape, "Invalid VML polygon path")
         val rawPath = when {
@@ -645,7 +646,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     }
 
     private fun placement(shape: XmlElement, group: ViewBox, reject: (XmlElement, String) -> Nothing,
-                          savedArtwork: Boolean = false): ViewBox {
+                          savedArtwork: Boolean = false, bodySize: Pair<Float, Float>? = null): ViewBox {
         val css = style(shape, reject)
         val placement = if (savedArtwork) {
             if (css["visibility"] !in setOf(null, "visible") || css["mso-wrap-style"] !in setOf(null, "square") ||
@@ -657,11 +658,16 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         val limit = if (savedArtwork) maxOf(group.x + group.width, group.y + group.height) else 21_600
         val left = coordinate(placement["left"], shape, reject, limit) - group.x
         val top = coordinate(placement["top"], shape, reject, limit) - group.y
-        val width = coordinate(css["width"], shape, reject, limit)
-        val height = coordinate(css["height"], shape, reject, limit)
-        if (minOf(left, top) < 0 || minOf(width, height) == 0 || left + width > group.width || top + height > group.height)
+        val width = coordinate(css["width"], shape, reject, if (bodySize == null) limit else limit + 2)
+        val height = coordinate(css["height"], shape, reject, if (bodySize == null) limit else limit + 2)
+        val outsideX = (left + width - group.width).coerceAtLeast(0)
+        val outsideY = (top + height - group.height).coerceAtLeast(0)
+        // Word rounds the child and group dimensions independently when saving body artwork.
+        val roundedEdge = bodySize != null && outsideX <= 2 && outsideY <= 2 &&
+            outsideX * bodySize.first / group.width <= .02f && outsideY * bodySize.second / group.height <= .02f
+        if (minOf(left, top) < 0 || width <= outsideX || height <= outsideY || (outsideX != 0 || outsideY != 0) && !roundedEdge)
             reject(shape, "VML artwork leaves its group")
-        return ViewBox(left, top, width, height)
+        return ViewBox(left, top, width - outsideX, height - outsideY)
     }
 
     private fun color(shape: XmlElement, reject: (XmlElement, String) -> Nothing, attribute: String = "fillcolor"): Color {

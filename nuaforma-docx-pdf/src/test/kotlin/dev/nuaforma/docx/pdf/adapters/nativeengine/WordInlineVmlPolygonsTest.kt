@@ -200,6 +200,10 @@ class WordInlineVmlPolygonsTest {
         assertEquals(PdfImageWrap.NONE, group.wrap)
         assertEquals(PdfDrawingLayer.BACKGROUND, group.drawingOrder?.layer)
         assertEquals(79.15f, group.image.width)
+        val fineGrid = xml.replace("<v:group coordsize=\"100,100\"", "<v:group coordsize=\"10000,10000\"")
+            .replace("width:100;height:100", "width:10000;height:10002")
+        assertArrayEquals(group.image.bytes(), read(fineGrid).image.bytes())
+        assertThrows(IllegalArgumentException::class.java) { read(fineGrid.replace("height:10002", "height:10003")) }
         assertThrows(IllegalArgumentException::class.java) {
             read(xml.replace("""<w10:wrap anchorx="page"/>""", """<w10:wrap type="square" anchorx="page"/>"""))
         }
