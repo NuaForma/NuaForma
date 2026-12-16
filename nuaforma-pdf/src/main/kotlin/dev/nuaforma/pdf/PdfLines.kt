@@ -97,12 +97,13 @@ data class PdfLineWrap(val top: Float, val bottom: Float) {
 }
 
 /** A line anchored to the paragraph's outer origin or physical page axes. */
-data class PdfLineDrawing(
+data class PdfLineDrawing @JvmOverloads constructor(
     val fromX: Float, val fromY: Float, val toX: Float, val toY: Float,
     val stroke: PdfLineStroke,
     val pageX: Boolean, val pageY: Boolean,
     val behindText: Boolean,
     val paragraphWrap: PdfLineWrap?,
+    val drawingOrder: PdfDrawingOrder? = null,
 ) {
     @JvmOverloads
     constructor(fromX: Float, fromY: Float, toX: Float, toY: Float, stroke: PdfLineStroke = PdfLineStroke(),
@@ -112,6 +113,10 @@ data class PdfLineDrawing(
     init {
         require(listOf(fromX, fromY, toX, toY).all { it.isFinite() && it in -14_400f..14_400f }) { "Invalid line coordinates" }
         require(fromX != toX || fromY != toY) { "A line requires distinct endpoints" }
+        require(drawingOrder == null || pageX && pageY && paragraphWrap == null &&
+            behindText == (drawingOrder.layer == PdfDrawingLayer.BACKGROUND)) {
+            "An ordered line requires a matching physical page layer"
+        }
         require(paragraphWrap == null || !pageY && fromY == toY &&
             fromY in paragraphWrap.top..paragraphWrap.bottom) { "Line wrapping requires a horizontal paragraph-relative line" }
     }

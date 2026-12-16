@@ -80,7 +80,8 @@ internal object ParagraphLines {
     fun drawing(line: PdfLineDrawing, paragraphTop: Float): PositionedStroke {
         val origin = if (line.pageY) 0f else paragraphTop
         return PositionedStroke(line.fromX, line.fromY + origin, line.toX, line.toY + origin, line.stroke,
-            line.pageX, line.pageY, if (line.behindText) StrokeLayer.BACKGROUND else StrokeLayer.FOREGROUND)
+            line.pageX, line.pageY, if (line.behindText) StrokeLayer.BACKGROUND else StrokeLayer.FOREGROUND,
+            drawingOrder = line.drawingOrder)
     }
 
     /** Connect only actual neighboring fragments on the same canvas, after pagination is final. */

@@ -98,6 +98,9 @@ class WordPageBandPictureGroupTest {
             <a:srgbClr val="CCCCCC"/></a:outerShdw>""".trimIndent()
         val withShadow = withSaved.replace("<a14:hiddenEffects><a:effectLst/>", "<a14:hiddenEffects><a:effectLst>$shadow</a:effectLst>")
         assertEquals(line, read(withShadow).rules.single())
+        val overlapping = read(mixed.replace("""y="49"""", """y="35""""))
+        assertEquals(1, overlapping.rules.single().drawingOrder?.groupMemberOrder)
+        assertEquals(0, overlapping.pictures.first().memberIndex)
         for (invalid in listOf(
             withShadow.replaceFirst("<a:effectLst/>", "<a:effectLst>$shadow</a:effectLst>"),
             withShadow.replace("35921", "-1"),
@@ -106,7 +109,6 @@ class WordPageBandPictureGroupTest {
         }
         for (invalid in listOf(
             mixed.replace("""cx="40" cy="0"""", """cx="40" cy="1""""),
-            mixed.replace("""y="49"""", """y="35""""),
             mixed.replace("<a:round/>", """<a:headEnd type="triangle"/>"""),
         )) {
             assertThrows(IllegalArgumentException::class.java) { read(invalid) }

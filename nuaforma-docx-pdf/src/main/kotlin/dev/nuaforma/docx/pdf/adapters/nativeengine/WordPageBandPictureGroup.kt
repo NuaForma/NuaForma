@@ -257,7 +257,8 @@ internal object WordPageBandPictureGroup {
             val x = (viewport.left + viewport.x(dx)).toFloat()
             val y = (viewport.top + viewport.y(dy)).toFloat()
             rules += PdfLineDrawing(x, y, x + viewport.x(size.x).toFloat(), y + viewport.y(size.y).toFloat(), stroke,
-                pageX = true, pageY = true, behindText = order.layer == PdfDrawingLayer.BACKGROUND)
+                pageX = true, pageY = true, behindText = order.layer == PdfDrawingLayer.BACKGROUND, paragraphWrap = null,
+                drawingOrder = order.copy(groupMemberOrder = memberIndex))
             valid(member, rules.size <= 4)
         }
         for (member in members) {
@@ -278,11 +279,8 @@ internal object WordPageBandPictureGroup {
             val minY = rule.fromY - if (horizontal) halfStroke else 0f
             val maxY = rule.toY + if (horizontal) halfStroke else 0f
             val page = requireNotNull(headerPage)
-            valid(group, left + minX >= 0 && left + maxX <= page.width && top + minY >= 0 && top + maxY < page.height - page.margins.bottom &&
-                pictures.none { image -> image.left < maxX && image.left + image.width > minX &&
-                    image.top < maxY && image.top + image.height > minY } &&
-                frames.none { (frame, _) -> frame.left < maxX && frame.left + frame.width > minX &&
-                    frame.top < maxY && frame.top + frame.height > minY })
+            valid(group, left + minX >= 0 && left + maxX <= page.width &&
+                top + minY >= 0 && top + maxY < page.height - page.margins.bottom)
         }
         val pageRules = rules.map {
             it.copy(fromX = it.fromX + left, fromY = it.fromY + top, toX = it.toX + left, toY = it.toY + top)

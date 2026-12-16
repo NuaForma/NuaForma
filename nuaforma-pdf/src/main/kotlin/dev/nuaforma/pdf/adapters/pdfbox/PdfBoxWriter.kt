@@ -177,6 +177,7 @@ internal object PdfBoxWriter {
                             is PositionedBox -> element.box.drawingOrder
                             is PositionedImage -> element.drawingOrder
                             is PositionedRectangle -> element.drawingOrder
+                            is PositionedStroke -> element.drawingOrder
                             else -> null
                         }
 
