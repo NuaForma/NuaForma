@@ -6129,6 +6129,25 @@ internal class NativeDocxReader(
 
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean, headerOffset: Float? = null,
                        reserveHeaderBody: (Float) -> Unit = {}): List<PdfBlock> {
+            val headerTail = headerOffset?.let {
+                root.elements().drop(1).takeIf { tail ->
+                    tail.size <= 3 && tail.all { paragraph ->
+                        paragraph.name == QName(word, "p") && paragraph.elements().all { it.name == QName(word, "pPr") } &&
+                            paragraph.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+                    }
+                }
+            }
+
+            // Only explicit exact empty-line heights are known independently of the resolved fonts and page fields.
+            val occupiedHeaderFloor = if (headerTail != null && headerOffset != null && verticalPageMargin(margins, "top") >= 0f) {
+                headerOffset + headerTail.sumOf { trailing ->
+                    val properties = trailing.one("pPr")
+                    val spacing = properties?.one("spacing")
+                    if (properties?.elements() == listOf(spacing) && spacing?.value("lineRule") == "exact")
+                        spacing.value("line")?.toIntOrNull()?.takeIf { it in 1..2400 }?.div(20.0) ?: 0.0
+                    else 0.0
+                }.toFloat()
+            } else 0f
             fun unprintedTail(block: PdfBlock, syntheticMark: Boolean = false): Boolean = block is PdfParagraph && block.background == null &&
                 block.endDestinations.isEmpty() && block.borders == null && block.lines.isEmpty() &&
                 block.anchoredImages.isEmpty() && block.contents == null && block.listLabel == null &&
@@ -6190,7 +6209,7 @@ internal class NativeDocxReader(
                                 WordInlineVmlPolygons.matchesHeader(it)
                         }
                         val headerPictureGroup = drawings.singleOrNull()?.takeIf {
-                            fields && headerOffset != null && root.elements().size == 1 && WordPageBandPictureGroup.matchesHeader(it)
+                            fields && index == 0 && headerTail != null && WordPageBandPictureGroup.matchesHeader(it)
                         }
                         val bandPictureGroup = headerPictureGroup ?: drawings.singleOrNull()?.takeIf {
                             fields && root.name == QName(word, "ftr") && WordPageBandPictureGroup.matches(it)
@@ -6211,7 +6230,8 @@ internal class NativeDocxReader(
                                 paragraph.lines.isEmpty() && paragraph.endDestinations.isEmpty(),
                                 "Grouped page-band pictures require an empty leading anchor paragraph")
                             val headerPage = page.takeIf { headerPictureGroup != null }
-                            val group = WordPageBandPictureGroup.read(bandPictureGroup, source::alias, headerPage, themeColors) { node, message ->
+                            val group = WordPageBandPictureGroup.read(bandPictureGroup, source::alias, headerPage, themeColors,
+                                occupiedHeaderFloor) { node, message ->
                                 source.current = node
                                 reject(message)
                             }

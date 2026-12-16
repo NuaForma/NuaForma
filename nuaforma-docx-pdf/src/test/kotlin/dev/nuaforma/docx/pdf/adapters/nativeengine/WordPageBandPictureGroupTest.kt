@@ -132,6 +132,18 @@ class WordPageBandPictureGroupTest {
     }
 
     @Test
+    fun `an existing occupied header can keep a narrow wrapping group away from the body`() {
+        val wrapped = xml.replace("254000", "1016000").replace("<wpg:grpSpPr>", """<wpg:grpSpPr bwMode="auto">""")
+        fun readBelow(offset: Float, markup: String = wrapped) =
+            WordPageBandPictureGroup.read(parse(markup), { _, _ -> }, page, occupiedHeaderFloor = offset) { _, message ->
+                throw IllegalArgumentException(message)
+            }
+        assertEquals(0f, readBelow(112f).minimumBodyOffset)
+        assertThrows(IllegalArgumentException::class.java) { readBelow(109f) }
+        assertThrows(IllegalArgumentException::class.java) { readBelow(112f, wrapped.replace("auto", "gray")) }
+    }
+
+    @Test
     fun `header artwork must stay inside its viewport and above the body margin`() {
         assertFalse(WordPageBandPictureGroup.matchesHeader(parse(xml.replace("</wpg:wgp>", "<wpg:grpSp/></wpg:wgp>"))))
         for (invalid in listOf(

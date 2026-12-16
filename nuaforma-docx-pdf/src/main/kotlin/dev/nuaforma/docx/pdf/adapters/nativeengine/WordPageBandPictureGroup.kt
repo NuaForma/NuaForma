@@ -63,7 +63,8 @@ internal object WordPageBandPictureGroup {
             node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "rect"
 
     fun read(drawing: XmlElement, alias: (XmlElement, XmlElement) -> Unit, headerPage: PdfPage? = null,
-             theme: WordThemeColors? = null, reject: (XmlElement, String) -> Nothing): Group {
+             theme: WordThemeColors? = null, occupiedHeaderFloor: Float = 0f,
+             reject: (XmlElement, String) -> Nothing): Group {
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Unsupported page-band picture group geometry: ${node.name.localPart}")
@@ -72,9 +73,10 @@ internal object WordPageBandPictureGroup {
         fun one(node: XmlElement, ns: String, local: String) = node.child(ns, local)
             ?: reject(node, "Missing or duplicate page-band picture group $local")
 
-        fun plain(node: XmlElement, names: Set<QName>) {
+        fun plain(node: XmlElement, names: Set<QName>, allowAutoPaint: Boolean = false) {
             val children = node.elements().map { it.name }
-            valid(node, node.attributes.isEmpty() && children.all { it in names } && children.distinct().size == children.size)
+            val neutral = node.attributes.isEmpty() || allowAutoPaint && node.attributes == mapOf(QName("bwMode") to "auto")
+            valid(node, neutral && children.all { it in names } && children.distinct().size == children.size)
         }
 
         fun names(namespace: String, vararg names: String) = names.map { QName(namespace, it) }.toSet()
@@ -148,7 +150,7 @@ internal object WordPageBandPictureGroup {
             val paintBottom = top + extent.y / emusPerPoint + padding("b")
             valid(anchor, x - padding("l") >= 0 && x + width + padding("r") <= headerPage.width &&
                 top - padding("t") >= 0 && paintBottom < headerPage.height - headerPage.margins.bottom)
-            if (squareWrap != null && paintBottom > headerPage.margins.top) {
+            if (squareWrap != null && paintBottom > maxOf(headerPage.margins.top, occupiedHeaderFloor)) {
                 val leftDistance = (anchor.attribute("", "distL")?.toLongOrNull() ?: 114300L) / emusPerPoint
                 val rightDistance = (anchor.attribute("", "distR")?.toLongOrNull() ?: 114300L) / emusPerPoint
                 if (x - padding("l") - leftDistance > headerPage.margins.left ||
@@ -183,7 +185,7 @@ internal object WordPageBandPictureGroup {
 
         fun groupTransform(container: XmlElement): XmlElement {
             val shape = one(container, wpg, "grpSpPr")
-            plain(shape, names(a, "xfrm"))
+            plain(shape, names(a, "xfrm"), allowAutoPaint = headerPage != null)
             val transform = one(shape, a, "xfrm")
             plain(transform, names(a, "off", "ext", "chOff", "chExt"))
             return transform
