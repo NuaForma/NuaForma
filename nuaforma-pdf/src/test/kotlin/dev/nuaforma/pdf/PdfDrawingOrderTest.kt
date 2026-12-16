@@ -42,6 +42,26 @@ class PdfDrawingOrderTest {
     }
 
     @Test
+    fun `overlapping header members share an anchor but keep their saved paint order`() {
+        val headerPage = page.copy(margins = page.margins.copy(top = 130f))
+        val anchor = PdfDrawingOrder(foreground, 7, 9)
+        val frame = box(PdfColor(255, 0, 0), anchor.copy(groupMemberOrder = 0))
+        val image = PdfAnchoredImage(picture(), 40f, 80f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+        fun color(drawingOrder: PdfDrawingOrder, textbox: PdfTextBox): Int {
+            val owner = text.copy(anchoredImages = listOf(image.withDrawingOrder(drawingOrder)))
+            val band = PdfPageBand(10f, 120f, listOf(owner, textbox)).withContentReservation()
+            val document = PdfDocument(headerPage, listOf(text), PdfFlow(header = band))
+            return Loader.loadPDF(PdfEngine().render(document, FoundationLetter.fonts())).use {
+                PDFRenderer(it).renderImageWithDPI(0, 72f).getRGB(55, 95) and 0xFFFFFF
+            }
+        }
+
+        assertEquals(0x00FF00, color(anchor.copy(groupMemberOrder = 1), frame))
+        assertEquals(0xFF0000, color(anchor.copy(groupMemberOrder = 0), frame.withDrawingOrder(anchor.copy(groupMemberOrder = 1))))
+        assertThrows(PdfRenderException::class.java) { color(anchor.copy(groupMemberOrder = 0), frame) }
+    }
+
+    @Test
     fun `raster and frame order share one painter without changing layout or image identity`() {
         val source = PdfAnchoredImage(picture(), 40f, 80f, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
         val ordered = source.withDrawingOrder(PdfDrawingOrder(foreground, 7, 3))

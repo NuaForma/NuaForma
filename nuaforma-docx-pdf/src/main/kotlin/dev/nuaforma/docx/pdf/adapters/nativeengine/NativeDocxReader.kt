@@ -6139,7 +6139,7 @@ internal class NativeDocxReader(
             }
 
             // Only explicit exact empty-line heights are known independently of the resolved fonts and page fields.
-            val occupiedHeaderFloor = if (headerTail != null && headerOffset != null && verticalPageMargin(margins, "top") >= 0f) {
+            val occupiedHeaderFloor = if (headerTail != null && verticalPageMargin(margins, "top") >= 0f) {
                 headerOffset + headerTail.sumOf { trailing ->
                     val properties = trailing.one("pPr")
                     val spacing = properties?.one("spacing")
@@ -6236,7 +6236,7 @@ internal class NativeDocxReader(
                                 reject(message)
                             }
                             reserveHeaderBody(group.minimumBodyOffset)
-                            val anchored = group.pictures.mapIndexed { childIndex, picture ->
+                            val anchored = group.pictures.map { picture ->
                                 context.checkActive()
                                 val left = (if (headerPage == null) page.margins.left else 0f) + group.left + picture.left
                                 source.current = bandPictureGroup
@@ -6245,16 +6245,18 @@ internal class NativeDocxReader(
                                 val resolved = image(picture.inline, partRelations, parts, themeColors,
                                     renderedSize = picture.width to picture.height)
                                 val anchor = if (headerPage == null) PdfBoxAnchor.PARAGRAPH else PdfBoxAnchor.PAGE
+                                val paintOrder = if (headerPage == null) group.order.copy(tieBreak = picture.memberIndex.toLong())
+                                    else group.order.copy(groupMemberOrder = picture.memberIndex)
                                 PdfAnchoredImage(resolved.image, left, group.top + picture.top, anchor, PdfImageWrap.NONE)
-                                    .withDrawingOrder(group.order.copy(tieBreak = childIndex.toLong()))
+                                    .withDrawingOrder(paintOrder)
                             }
-                            val textFrames = group.frames.map { frame ->
+                            val textFrames = group.frames.map { (frame, memberIndex) ->
                                 val contents = frame.content.elements().map { child ->
                                     readParagraph(child, partRelations, fields = true, allowPageBreak = false)
                                 }
                                 PdfTextBox(frame.left, frame.top, frame.width, frame.height, contents, PdfBoxAnchor.PAGE,
                                     padding = frame.padding, fill = frame.fill).withVisibleTextOverflow(frame.visibleTextOverflow)
-                                    .withDrawingOrder(group.order)
+                                    .withDrawingOrder(group.order.copy(groupMemberOrder = memberIndex))
                             }
                             return@flatMapIndexed textFrames + paragraph.copy(anchoredImages = anchored, lines = group.rules)
                         }

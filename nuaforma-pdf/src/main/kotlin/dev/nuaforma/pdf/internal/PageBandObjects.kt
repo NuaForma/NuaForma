@@ -68,7 +68,9 @@ internal object PageBandObjects {
         }
         val a = order(first) ?: return false
         val b = order(second) ?: return false
-        return a.layer != b.layer || a.stackingOrder != b.stackingOrder
+        return a.layer != b.layer || a.stackingOrder != b.stackingOrder ||
+            a.tieBreak == b.tieBreak && a.groupMemberOrder != null && b.groupMemberOrder != null &&
+            a.groupMemberOrder != b.groupMemberOrder
     }
 
     private fun explicitFooterArtworkStack(first: PositionedElement, second: PositionedElement): Boolean {

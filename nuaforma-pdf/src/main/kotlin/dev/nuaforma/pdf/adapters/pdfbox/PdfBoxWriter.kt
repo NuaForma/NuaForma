@@ -194,7 +194,8 @@ internal object PdfBoxWriter {
                         }
 
                         val ordered = elements.sortedWith(compareBy<PositionedElement>(::layer)
-                            .thenBy { drawingOrder(it)?.stackingOrder ?: 0L }.thenBy { drawingOrder(it)?.tieBreak ?: 0L })
+                            .thenBy { drawingOrder(it)?.stackingOrder ?: 0L }.thenBy { drawingOrder(it)?.tieBreak ?: 0L }
+                            .thenBy { drawingOrder(it)?.groupMemberOrder ?: 0 })
 
                         fun backgroundGroup(value: PositionedElement?) = value is PositionedText || value is PositionedStroke && value.layer != StrokeLayer.BACKGROUND ||
                             value is PositionedTableBorder || value is PositionedRectangle && value.paragraph != null

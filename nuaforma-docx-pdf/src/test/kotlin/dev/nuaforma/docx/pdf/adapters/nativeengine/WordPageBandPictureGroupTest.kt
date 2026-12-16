@@ -124,7 +124,7 @@ class WordPageBandPictureGroupTest {
             </wps:wsp>""".trimIndent()
         val mixed = xml.replace("</wpg:wgp>", box + "</wpg:wgp>")
         assertTrue(WordPageBandPictureGroup.matchesHeader(parse(mixed)))
-        val frame = read(mixed).frames.single()
+        val frame = read(mixed).frames.single().geometry
         assertEquals(listOf(332f, 22f, 51f, 24f), listOf(frame.left, frame.top, frame.width, frame.height))
         assertEquals(PdfMargins(2.85f, 2.85f, 2.85f, 2.85f), frame.padding)
         assertEquals(PdfColor(233, 239, 208), frame.fill)
@@ -133,14 +133,19 @@ class WordPageBandPictureGroupTest {
             .replace("<a:extLst/>", """<a:extLst xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
                <a:ext uri="{AF507438-7753-43E0-B8FC-AC1667EBCBE1}"><a14:hiddenEffects><a:effectLst/></a14:hiddenEffects></a:ext>
                </a:extLst>""".trimIndent())
-        val savedFrame = read(saved).frames.single()
+        val savedFrame = read(saved).frames.single().geometry
         assertEquals(frame.padding, savedFrame.padding)
         assertEquals(frame.fill, savedFrame.fill)
         assertThrows(IllegalArgumentException::class.java) {
             read(saved.replace("<a14:hiddenEffects><a:effectLst/>", "<a14:hiddenEffects><a:effectLst><a:outerShdw/></a:effectLst>"))
         }
+        val overlap = box.replace("""x="124" y="24"""", """x="54" y="24"""")
+        val boxAbove = read(xml.replace("</wpg:wgp>", overlap + "</wpg:wgp>"))
+        val pictureAbove = read(xml.replace("<pic:pic>", overlap + "<pic:pic>"))
+        assertTrue(boxAbove.pictures.single().memberIndex < boxAbove.frames.single().memberIndex)
+        assertTrue(pictureAbove.pictures.single().memberIndex > pictureAbove.frames.single().memberIndex)
         for (invalid in listOf(
-            mixed.replace("""x="124" y="24"""", """x="54" y="24""""),
+            mixed.replace("""x="124" y="24"""", """x="175" y="24""""),
             mixed.replace("noAutofit", "spAutoFit"),
             mixed.replace("E9EFD0", "bogus"),
         )) {

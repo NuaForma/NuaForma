@@ -22,9 +22,11 @@ internal object WordPageBandPictureGroup {
     private const val emusPerPoint = 12_700.0
     private const val maxCoordinate = 12_700_000L
 
-    data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float)
+    data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float,
+                       val memberIndex: Int)
+    data class Frame(val geometry: WordHeaderDrawingGroup.Frame, val memberIndex: Int)
     data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>,
-                     val rules: List<PdfLineDrawing>, val frames: List<WordHeaderDrawingGroup.Frame>, val minimumBodyOffset: Float)
+                     val rules: List<PdfLineDrawing>, val frames: List<Frame>, val minimumBodyOffset: Float)
     private data class Point(val x: Long, val y: Long)
     private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
                             val width: Double, val height: Double) {
@@ -207,14 +209,14 @@ internal object WordPageBandPictureGroup {
             return Point(dx, dy)
         }
 
-        fun mapPicture(picture: XmlElement, viewport: View): Picture {
+        fun mapPicture(picture: XmlElement, viewport: View, memberIndex: Int): Picture {
             val shape = one(picture, pic, "spPr")
             val transform = one(shape, a, "xfrm")
             plain(transform, names(a, "off", "ext"))
             val size = point(one(transform, a, "ext"), "cx", "cy")
             val offset = localOrigin(transform, viewport, size, if (headerPage == null) 127 else 0)
             return Picture(inlinePicture(picture, transform, alias), (viewport.left + viewport.x(offset.x)).toFloat(),
-                (viewport.top + viewport.y(offset.y)).toFloat(), viewport.x(size.x).toFloat(), viewport.y(size.y).toFloat())
+                (viewport.top + viewport.y(offset.y)).toFloat(), viewport.x(size.x).toFloat(), viewport.y(size.y).toFloat(), memberIndex)
         }
 
         val members = drawingMembers(group, root = true)
@@ -224,10 +226,11 @@ internal object WordPageBandPictureGroup {
         val outer = view(transform, 0.0, 0.0, extent.x / emusPerPoint, extent.y / emusPerPoint)
         val pictures = mutableListOf<Picture>()
         val rules = mutableListOf<PdfLineDrawing>()
-        val frames = mutableListOf<WordHeaderDrawingGroup.Frame>()
+        val frames = mutableListOf<Frame>()
         fun addMember(member: XmlElement, viewport: View) {
+            val memberIndex = pictures.size + frames.size + rules.size
             if (member.name == picture) {
-                pictures += mapPicture(member, viewport)
+                pictures += mapPicture(member, viewport, memberIndex)
                 valid(member, pictures.size <= 4)
                 return
             }
@@ -242,7 +245,7 @@ internal object WordPageBandPictureGroup {
                     (viewport.left + viewport.x(offset.x)).toFloat(), (viewport.top + viewport.y(offset.y)).toFloat(),
                     viewport.x(size.x).toFloat(), viewport.y(size.y).toFloat(),
                     theme ?: WordThemeColors(null, reject), anchored = true, reject = reject)
-                frames += frame
+                frames += Frame(frame, memberIndex)
                 return
             }
             val offset = point(one(local, a, "off"), "x", "y")
@@ -278,16 +281,14 @@ internal object WordPageBandPictureGroup {
             valid(group, left + minX >= 0 && left + maxX <= page.width && top + minY >= 0 && top + maxY < page.height - page.margins.bottom &&
                 pictures.none { image -> image.left < maxX && image.left + image.width > minX &&
                     image.top < maxY && image.top + image.height > minY } &&
-                frames.none { frame -> frame.left < maxX && frame.left + frame.width > minX &&
+                frames.none { (frame, _) -> frame.left < maxX && frame.left + frame.width > minX &&
                     frame.top < maxY && frame.top + frame.height > minY })
         }
         val pageRules = rules.map {
             it.copy(fromX = it.fromX + left, fromY = it.fromY + top, toX = it.toX + left, toY = it.toY + top)
         }
-        val pageFrames = frames.map { frame ->
-            valid(group, pictures.none { image -> frame.left < image.left + image.width && frame.left + frame.width > image.left &&
-                frame.top < image.top + image.height && frame.top + frame.height > image.top })
-            frame.copy(left = left + frame.left, top = top + frame.top)
+        val pageFrames = frames.map { (frame, index) ->
+            Frame(frame.copy(left = left + frame.left, top = top + frame.top), index)
         }
         return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset)
     }
