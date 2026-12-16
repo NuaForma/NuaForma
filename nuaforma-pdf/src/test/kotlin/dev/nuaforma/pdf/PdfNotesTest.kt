@@ -158,6 +158,38 @@ class PdfNotesTest {
         assertThrows(PdfRenderException::class.java) { layout(picture.copy(left = 190f), text(" ")) }
     }
 
+    @Test fun `body lines narrow beside a left-side image while an earlier footnote stays reserved`() {
+        val foot = note("wrapped-left", PdfNoteKind.FOOTNOTE)
+        val owner = p(listOf(PdfTextRun("Owner", style), PdfNoteCall("left-call", foot.id, marker)))
+        val picture = PdfAnchoredImage(PdfImage(ByteArray(24), 60f, 30f), 17f, 40f,
+            anchor = PdfBoxAnchor.PAGE, wrap = PdfImageWrap.BOTH)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 1))
+        val anchor = text(" ").copy(anchoredImages = listOf(picture))
+        val words = (1..16).joinToString(" ") { "word${it.toString().padStart(2, '0')}" }
+        fun layout(content: PdfParagraph, extraNotes: List<PdfNote> = emptyList()) = ReferenceLayouter.layout(
+            PdfDocument(page, listOf(owner, anchor, content), PdfFlow(), notes = listOf(foot) + extraNotes), measure,
+            PdfRenderControl()).pages.single().elements
+
+        val elements = layout(text(words))
+        val placedPicture = elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(17f, placedPicture.x)
+        assertEquals(40f, placedPicture.top)
+        val text = DocumentLayouter.texts(elements).toList()
+        val wrappedWords = text.filter { it.text.contains("word") }
+        assertEquals(77f, wrappedWords.first().x, .001f)
+        val lastLine = wrappedWords.filter { it.baseline == wrappedWords.last().baseline }
+        assertEquals(page.margins.left, lastLine.first().x, .001f)
+        val extracted = wrappedWords.joinToString(" ") { it.text }
+        for (index in 1..16) assertEquals(1, Regex("word${index.toString().padStart(2, '0')}").findAll(extracted).count())
+        val note = text.single { it.navigation?.destinations?.any { destination -> destination.name == foot.id } == true }
+        assertTrue(note.baseline > wrappedWords.last().baseline)
+        val laterNote = note("inside-wrap", PdfNoteKind.FOOTNOTE, number = 2)
+        val failure = assertThrows(PdfRenderException::class.java) {
+            layout(p(listOf(PdfTextRun(words, style), PdfNoteCall("inside-wrap-call", laterNote.id, marker))), listOf(laterNote))
+        }
+        assertEquals("Text beside a left-side wrapped image with notes requires ordinary lines without note calls", failure.message)
+    }
+
     @Test fun `a reserved floating table stays between its body neighbors and above their footnote`() {
         val foot = note("float", PdfNoteKind.FOOTNOTE)
         val call = PdfNoteCall("float-call", foot.id, marker)
