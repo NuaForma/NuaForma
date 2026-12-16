@@ -2580,7 +2580,7 @@ internal class NativeDocxReader(
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
             backgroundCoverPicture: Boolean = false,
             isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
-            headerPictureOrigin: Float? = null, marginPicturePair: Boolean = false): PdfAnchoredImage? {
+            headerPictureOrigin: Float? = null, marginPicturePair: Boolean = false, coverArtworkBackdrop: Boolean = false): PdfAnchoredImage? {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -2909,12 +2909,17 @@ internal class NativeDocxReader(
                 one("positionH").attribute("", "relativeFrom") == "page" && horizontal >= 0f && coverTop >= 0f &&
                 (horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f) &&
                 (coversBody || pageFixed && !continuousTail)
-            if (clipCover) {
+            val clipBackdrop = coverArtworkBackdrop && policy == PdfImageWrap.NONE && link == null &&
+                order.layer == PdfDrawingLayer.BACKGROUND && relativeSizes.isEmpty() && spansBodyWidth && startsAboveBody &&
+                minOf(horizontal, coverTop) >= -4f && horizontal + converted.width <= page.width + 4f && coverBottom <= page.height + 4f &&
+                coverBottom >= page.height - page.margins.bottom && (horizontal < 0f || coverTop < 0f ||
+                    horizontal + converted.width > page.width + .001f || coverBottom > page.height + .001f)
+            if (clipCover || clipBackdrop) {
                 source.current = anchor
                 val visible = WordPageBandPictureClip.clip(converted, horizontal, coverTop, page)
                     ?: reject("Cover picture has no usable area inside the page")
                 // A wrap spanning the whole body cannot leave room for a following continuous section.
-                coverForcesPageBoundary = coversBody
+                if (clipCover) coverForcesPageBoundary = coversBody
                 return PdfAnchoredImage(visible.image, visible.left, visible.top, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
                     .withDrawingOrder(order)
             }
@@ -5527,7 +5532,7 @@ internal class NativeDocxReader(
             content?.let {
                 children(it, setOf("p"))
                 if (coverOverlay) NativeDocxBookmarks(context).omitTerminalFrameSelection(it, parsed.values)
-                if ((inline || (backgroundCoverFrame || trailingSquare) && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
+                if ((inline || (backgroundCoverFrame || trailingSquare || coverArtworkOnly) && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
                     // The drawing's horizontal body mode controls layout for these fixed frames.
                     for (paragraph in it.elements()) {
                         val properties = paragraph.one("pPr") ?: continue
@@ -6547,7 +6552,7 @@ internal class NativeDocxReader(
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
                                 isolatedFooterPicture = isolatedFooterPicture, headerPictureOrigin = localHeaderOrigin,
-                                marginPicturePair = marginPicturePair,
+                                marginPicturePair = marginPicturePair, coverArtworkBackdrop = coverArtworkOnly,
                                 firstMarginPicture = firstMarginPicture &&
                                     (boxes.isEmpty() || boxes.size <= 3 && placedBoxes.all { frame ->
                                         frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||

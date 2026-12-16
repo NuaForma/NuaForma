@@ -14,7 +14,6 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
-import java.util.zip.ZipInputStream
 
 class NativeFloatingDrawingTest {
     @TempDir lateinit var temporary: Path
@@ -44,27 +43,36 @@ class NativeFloatingDrawingTest {
     fun `a cover ending in a hard page break keeps the saved frame placement`(paper: String) {
         val support = NativeWordFeatureSupport(temporary)
         val source = support.bytes("/floating-drawings/image-over-frame/$paper/source.docx")
-        val parts = linkedMapOf<String, ByteArray>()
-        ZipInputStream(source.inputStream()).use { input ->
-            generateSequence { input.nextEntry }.forEach { entry -> parts[entry.name] = input.readBytes() }
-        }
+        val parts = PdfFixture.unzip(source)
         val original = parts.getValue("word/document.xml").decodeToString()
         val body = original.substringAfter("<w:body>")
         val drawings = Regex("""<(w|ns0):drawing\b.*?</\1:drawing>""", RegexOption.DOT_MATCHES_ALL)
             .findAll(body).map(MatchResult::value).toList()
         assertEquals(2, drawings.size)
         val (width, height) = if (paper == "a4") 11906 to 16838 else 12240 to 15840
-        val image = drawings.last()
+        val backdrop = drawings.last()
             .replaceFirst("""behindDoc="0"""", """behindDoc="1"""")
             .replace(Regex("""<ns1:posOffset>[^<]+</ns1:posOffset>"""), "<ns1:posOffset>0</ns1:posOffset>")
             .replace("""cx="2286000"""", """cx="${width * 635}"""")
             .replace("""cy="508000"""", """cy="${height * 635}"""")
         val frame = drawings.first().replace("</w:r></w:p></w:txbxContent>", "<w:t>COVER_FRAME</w:t></w:r></w:p></w:txbxContent>")
-        fun document(wrapped: Boolean, pageBreak: Boolean, visibleBorder: Boolean = false): ByteArray {
+        fun document(wrapped: Boolean, pageBreak: Boolean, visibleBorder: Boolean = false,
+            pictureBeyondPage: Boolean = false, paragraphRelativePicture: Boolean = false): ByteArray {
+            var image = if (pictureBeyondPage) backdrop
+                .replace("""cx="${width * 635}"""", """cx="${width * 635 + 20_320}"""")
+                .replace("""cy="${height * 635}"""", """cy="${height * 635 + 15_240}"""") else backdrop
+            if (paragraphRelativePicture) {
+                val top = Regex("""<w:pgMar\b[^>]*w:top="([0-9]+)"""").find(body)?.groupValues?.get(1)?.toInt()
+                image = image.replace(
+                    """<ns1:positionV relativeFrom="page"><ns1:posOffset>0</ns1:posOffset>""",
+                    """<ns1:positionV relativeFrom="paragraph"><ns1:posOffset>${-requireNotNull(top) * 635}</ns1:posOffset>""",
+                )
+            }
             val rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
                 .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""")
                 .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2282000" cy="500000"/>""")
-                .replace("<a:noAutofit/>", "") else frame
+                .replace("<a:noAutofit/>", "")
+                .replace("</w:pPr>", """<w:textDirection w:val="btLr"/></w:pPr>""") else frame
             val end = if (pageBreak) """<w:r><w:br w:type="page"/></w:r>""" else "<w:r><w:t>Live cover text</w:t></w:r>"
             val bookmark = """<w:bookmarkStart w:id="11" w:name="CoverArtwork"/><w:bookmarkEnd w:id="11"/>"""
             val top = if (visibleBorder) """<w:top w:val="single" w:sz="8" w:color="000000"/>""" else """<w:top w:val="nil"/>"""
@@ -77,7 +85,7 @@ class NativeFloatingDrawingTest {
             return PdfFixture.zip(parts + ("word/document.xml" to xml.toByteArray()))
         }
 
-        fun pixels(wrapped: Boolean) = Loader.loadPDF(support.generate(document(wrapped, true), "standard")).use { pdf ->
+        fun pixels(source: ByteArray) = Loader.loadPDF(support.generate(source, "standard")).use { pdf ->
             assertEquals(2, pdf.numberOfPages)
             val destination = pdf.documentCatalog.findNamedDestinationPage(PDNamedDestination("CoverArtwork"))
             assertEquals(0, destination.retrievePageNumber())
@@ -93,7 +101,12 @@ class NativeFloatingDrawingTest {
             }
         }
 
-        pixels(false).zip(pixels(true)).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
+        pixels(document(false, true)).zip(pixels(document(true, true))).forEach { (expected, actual) ->
+            assertArrayEquals(expected, actual)
+        }
+        val onPage = pixels(document(false, true, pictureBeyondPage = true))
+        val atParagraph = pixels(document(false, true, pictureBeyondPage = true, paragraphRelativePicture = true))
+        onPage.zip(atParagraph).forEach { (expected, actual) -> assertArrayEquals(expected, actual) }
         assertThrows(GenerationException::class.java) { support.generate(document(true, false), "standard") }
         assertThrows(GenerationException::class.java) { support.generate(document(true, true, visibleBorder = true), "standard") }
     }
