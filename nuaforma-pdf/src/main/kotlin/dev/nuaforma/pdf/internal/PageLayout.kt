@@ -189,13 +189,22 @@ internal object PageLayouter {
                     }
                     val markerLeft = markerAnchor - (marker?.width ?: 0f) * anchorFactor
                     val markerEnd = markerLeft + (marker?.width ?: 0f)
+                    val rtlListCanUseMargins = rtlList && ordinaryBody && permitMarginOverflow && lineArea == null
+                    val rtlListUsesMargins = rtlListCanUseMargins && (format.leftIndent < 0f || markerEnd > width + .001f)
                     val rtlTextEdge = if (rtlList) {
                         val number = requireNotNull(label)
+                        val marginAllowance = if (rtlListCanUseMargins) rightMarginAllowance else 0f
                         if ((format.alignment != PdfAlignment.RIGHT && !rtlJustification) || lineArea != null || format.rightIndent < 0f ||
-                            format.leftIndent < 0f || format.firstLineIndent >= 0f || markerEnd > width + .001f)
+                            format.leftIndent < 0f && !rtlListCanUseMargins || format.firstLineIndent >= 0f ||
+                            markerEnd > width + marginAllowance + .001f)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list geometry is outside the qualified profile")
                         val markerDistance = width - markerLeft
-                        val stop = number.tabStop ?: format.rightIndent.takeIf { number.useIndentAsImplicitTab && !number.ignoreIndentTab }
+                        val rulerStop = if (rtlListUsesMargins && markerEnd > width + .001f)
+                            format.tabs?.stops?.firstOrNull {
+                                it.position > markerDistance + .001f && it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
+                            }?.position else null
+                        val stop = rulerStop ?: number.tabStop ?:
+                            format.rightIndent.takeIf { number.useIndentAsImplicitTab && !number.ignoreIndentTab }
                         val indent = stop?.takeIf { it > markerDistance + .001f }
                             ?: ((kotlin.math.floor(markerDistance / number.defaultTabInterval) + 1) * number.defaultTabInterval)
                         width - indent
@@ -503,7 +512,7 @@ internal object PageLayouter {
                                 span = block.semantics?.let { PdfSpanSemantics(semanticChildId(it.id, "label"), PdfSemanticRole.LABEL) },
                                 logicalOffset = block.semantics?.let { 0 }, requiresPhysicalBounds = deferInkBounds || markerUsesBodyBox,
                                 background = background(label.style, if (label.highlightSuffix) firstTextLeft - markerLeft else requireNotNull(marker).width),
-                                physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker)
+                                physicalLeftOverhang = (-markerLeft).takeIf { marginMarker }, checkHorizontalInk = paddedMarker || rtlListUsesMargins)
                         }
                         var x = page.margins.left + lineLeft() + alignmentOffset
                         val lastTab = line.indexOfLast { it.tab != null }
@@ -550,7 +559,8 @@ internal object PageLayouter {
                                 val expansion = gapWidths[run.sourceStart]
                                 val width = measurer.measure(run.text, run.style).width + (expansion ?: 0f)
                                 elements += PositionedText(run.text, run.style, x, baseline, logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix }, requiresPhysicalBounds = deferInkBounds,
-                                    trailingDecorationWidth = expansion?.let { width }, background = background(run.style, width))
+                                    trailingDecorationWidth = expansion?.let { width }, background = background(run.style, width),
+                                    checkHorizontalInk = rtlListUsesMargins)
                                 x += width
                             }
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {

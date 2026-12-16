@@ -229,6 +229,40 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `Hebrew list text and marker can reach their physical page margins`() {
+        val text = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה ".repeat(2).trim()
+        val base = paragraph(text)
+        val tabs = PdfTabSettings(listOf(PdfTabStop(4.55f, PdfTabAlignment.LEFT)))
+        val format = base.format.copy(alignment = PdfAlignment.JUSTIFY, leftIndent = -12f,
+            rightIndent = 8f, firstLineIndent = -18f, tabs = tabs)
+        val label = PdfListLabel(PdfListValue("rtl", 0, 1, "1."), style)
+        val listed = base.copy(format = format, listLabel = label)
+        val engine = PdfEngine()
+        val fonts = FoundationLetter.fonts()
+
+        Loader.loadPDF(engine.render(document(listed), fonts)).use { pdf ->
+            val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                    if (text.unicode.any { it.isLetterOrDigit() }) positions += text
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            val first = positions.groupBy { it.yDirAdj }.toSortedMap().values.first()
+            val textPositions = first.filter { it.unicode.any(Char::isLetter) }
+            assertEquals(8f, textPositions.minOf { it.xDirAdj }, .05f)
+            assertEquals(375.45f, textPositions.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+            assertTrue(first.single { it.unicode == "1" }.xDirAdj > 380f)
+        }
+
+        for (offPage in listOf(format.copy(leftIndent = -21f), format.copy(firstLineIndent = -30f))) {
+            val error = assertThrows(PdfRenderException::class.java) {
+                engine.render(document(listed.copy(format = offPage)), fonts)
+            }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        }
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()
