@@ -29,7 +29,7 @@ internal object PageBandReservation {
                 val content = FlowLayouter.bandContent(it, base, start + local, total, count, measurer, numbering = sequence.numbering)
                 val bodyTop = maxOf(base.margins.top, it.offset + content.second, it.minimumBodyOffset)
                 if (bodyTop < it.sideWrapBottom - .001f) {
-                    val clearTop = bodyTop + blankLeadingHeight(sequence, base, measurer, local)
+                    val clearTop = bodyTop + blankLeadingHeight(sequence, base, measurer, local, it.sideWrapBottom - bodyTop)
                     if (clearTop < it.sideWrapBottom - .001f) {
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Header artwork wraps beside printable body content")
                     }
@@ -47,15 +47,22 @@ internal object PageBandReservation {
         return base.copy(margins = base.margins.copy(top = top, bottom = bottom))
     }
 
-    private fun blankLeadingHeight(sequence: PdfPageSequence, page: PdfPage, measurer: TextMeasurer, local: Int): Float {
-        if (local != 0 || sequence.bodyColumns != null || sequence.bodyColumnRegions.isNotEmpty()) return 0f
-        val first = sequence.blocks.firstOrNull() as? PdfParagraph ?: return 0f
-        if (!FlowLayouter.unprintedBandAnchor(first) || first.anchoredImages.isNotEmpty() || first.pageOffset != null ||
-            first.format.pageBreakBefore || first.format.keepWithNext ||
-            (first.format.exactLineHeight == null && first.format.automaticLineSpacing == null && first.minimumLineHeight == null)) return 0f
-        val next = sequence.blocks.getOrNull(1) as? PdfParagraph
+    private fun blankLeadingHeight(sequence: PdfPageSequence, page: PdfPage, measurer: TextMeasurer, local: Int,
+                                   required: Float): Float {
+        if (local != 0 || sequence.bodyColumnRegions.isNotEmpty()) return 0f
         val width = page.width - page.margins.left - page.margins.right
-        val blank = FlowLayouter.paragraph(first, width, measurer, next = next, ordinaryBody = true)
-        return blank.height()
+        var height = 0f
+        // Blank paragraphs provide at least their line height even with collapsed or suppressed spacing.
+        for ((index, block) in sequence.blocks.withIndex()) {
+            PageLayouter.checkCancellation()
+            val blank = block as? PdfParagraph ?: break
+            if (!FlowLayouter.unprintedBandAnchor(blank) || blank.anchoredImages.isNotEmpty() || blank.pageOffset != null ||
+                blank.format.pageBreakBefore || blank.format.keepWithNext ||
+                (blank.format.exactLineHeight == null && blank.format.automaticLineSpacing == null && blank.minimumLineHeight == null)) break
+            val next = sequence.blocks.getOrNull(index + 1) as? PdfParagraph
+            height += FlowLayouter.paragraph(blank, width, measurer, next = next, ordinaryBody = true).height()
+            if (height >= required - .001f) break
+        }
+        return height
     }
 }

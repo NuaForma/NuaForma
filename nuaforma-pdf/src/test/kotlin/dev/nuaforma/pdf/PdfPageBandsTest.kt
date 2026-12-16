@@ -50,6 +50,11 @@ class PdfPageBandsTest {
         }
 
         assertArrayEquals(pixels(render(plain, body)), pixels(render(guarded, body)))
+        val deeperWrap = plain.withSideWrapBottom(50f)
+        val twoBlankLines = listOf(blank, blank, visible)
+        assertArrayEquals(pixels(render(plain, twoBlankLines)), pixels(render(deeperWrap, twoBlankLines)))
+        assertThrows(PdfRenderException::class.java) { render(deeperWrap, body) }
+
         for (blocked in listOf(listOf(visible), listOf(blank.withBackground(PdfColor(255, 0, 0)), visible))) {
             val error = assertThrows(PdfRenderException::class.java) { render(guarded, blocked) }
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
