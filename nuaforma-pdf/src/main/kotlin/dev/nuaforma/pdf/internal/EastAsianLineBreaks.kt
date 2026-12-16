@@ -13,7 +13,7 @@ internal object EastAsianLineBreaks {
 
     fun isUnshapedScript(script: Character.UnicodeScript): Boolean = script in unshapedScripts
 
-    fun offsets(runs: List<PdfInline>, rules: PdfEastAsianLineBreakRules?): BitSet {
+    fun offsets(runs: List<PdfInline>, rules: PdfEastAsianLineBreakRules?, keepNoteWithPrevious: Boolean): BitSet {
         val breaks = BitSet()
         val noteStarts = BitSet()
         var sourceOffset = 0
@@ -21,7 +21,8 @@ internal object EastAsianLineBreaks {
         for (run in runs) {
             PageLayouter.checkCancellation()
             if (run is PdfTextRun) {
-                if (run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) noteStarts.set(sourceOffset + sequence.length)
+                if (keepNoteWithPrevious && run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE)
+                    noteStarts.set(sourceOffset + sequence.length)
                 sequence.append(run.text)
             } else {
                 add(sequence, sourceOffset, breaks, rules)
@@ -30,7 +31,7 @@ internal object EastAsianLineBreaks {
             }
         }
         add(sequence, sourceOffset, breaks, rules)
-        // A superscript note marker follows the preceding character when the line wraps.
+        // A superscript note marker in ordinary body text follows the preceding character.
         breaks.andNot(noteStarts)
         return breaks
     }

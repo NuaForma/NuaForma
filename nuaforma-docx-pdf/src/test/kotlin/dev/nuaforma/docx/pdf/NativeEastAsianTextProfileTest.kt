@@ -6,6 +6,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
+import dev.nuaforma.pdf.PdfNoteCall
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTextRun
@@ -447,7 +448,26 @@ class NativeEastAsianTextProfileTest {
 
     @Test
     fun `a justified Chinese list keeps its marker and character wrapping`() {
-        val paragraph = read("Times New Roman", "both", "甲乙丙丁。",
+        val paragraph = chineseList("甲乙丙丁。", withFootnote = false)
+
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals("1.", paragraph.listLabel?.value?.text)
+        assertEquals(48.2f, paragraph.format.leftIndent, .001f)
+        assertEquals(-22.7f, paragraph.format.firstLineIndent, .001f)
+    }
+
+    @Test
+    fun `a justified Chinese list keeps its footnote and parenthesized Latin text`() {
+        val paragraph = chineseList("甲乙（ABC）丙丁", withFootnote = true)
+
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals("1.", paragraph.listLabel?.value?.text)
+        assertEquals(listOf("甲乙（", "ABC", "）丙丁"), paragraph.runs.filterIsInstance<PdfTextRun>().map { it.text })
+        assertTrue(paragraph.runs.last() is PdfNoteCall)
+    }
+
+    private fun chineseList(sample: String, withFootnote: Boolean): PdfParagraph =
+        read("Times New Roman", "both", sample,
             defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
             runProperties = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
                 <w:sz w:val="24"/></w:rPr>""".trimIndent(),
@@ -456,13 +476,8 @@ class NativeEastAsianTextProfileTest {
                 <w:ind w:left="964" w:hanging="454"/>""".trimIndent(),
             numbering = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>
                 <w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>
-                <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""".trimIndent())
-
-        assertTrue(paragraph.eastAsianCharacterWrapping)
-        assertEquals("1.", paragraph.listLabel?.value?.text)
-        assertEquals(48.2f, paragraph.format.leftIndent, .001f)
-        assertEquals(-22.7f, paragraph.format.firstLineIndent, .001f)
-    }
+                <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""".trimIndent(),
+            withFootnote = withFootnote)
 
     @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
@@ -619,7 +634,7 @@ class NativeEastAsianTextProfileTest {
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
-        cellVerticalAlignment: String? = null, numbering: String? = null): PdfParagraph {
+        cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -633,8 +648,10 @@ class NativeEastAsianTextProfileTest {
         val document = "word/document.xml"
         val start = bookmark?.let { """<w:bookmarkStart w:id="7" w:name="$it"/>""" }.orEmpty()
         val end = bookmark?.let { """<w:bookmarkEnd w:id="7"/>""" }.orEmpty()
+        val call = if (withFootnote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
+            <w:footnoteReference w:id="1"/></w:r>""" else ""
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
-            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$end</w:p>""".trimIndent()
+            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$call$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
         val span = if (leadingCellColumns == 1) "" else """<w:gridSpan w:val="$leadingCellColumns"/>"""
@@ -667,6 +684,17 @@ class NativeEastAsianTextProfileTest {
             parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
                 """<Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>""").toByteArray()
             parts["word/numbering.xml"] = """<w:numbering xmlns:w="${PdfFixture.W}">$numbering</w:numbering>""".toByteArray()
+        }
+        if (withFootnote) {
+            val types = "[Content_Types].xml"
+            val relations = "word/_rels/document.xml.rels"
+            parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
+                """<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>""").toByteArray()
+            parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
+                """<Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>""").toByteArray()
+            parts["word/footnotes.xml"] = """<w:footnotes xmlns:w="${PdfFixture.W}"><w:footnote w:id="1"><w:p>
+                <w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note</w:t></w:r>
+                </w:p></w:footnote></w:footnotes>""".trimIndent().toByteArray()
         }
         val result = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
             .read(PdfFixture.zip(parts)).blocks.single()

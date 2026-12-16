@@ -289,7 +289,7 @@ internal object PageLayouter {
                                 numberSpacing != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
-                        defaultTabHyphenation, block.eastAsianLineBreakRules)
+                        defaultTabHyphenation, block.eastAsianLineBreakRules, keepNoteWithPrevious = label == null)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
                         if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
@@ -1221,7 +1221,7 @@ internal object PageLayouter {
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
         val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping,
-            eastAsianRules = paragraph.eastAsianLineBreakRules)
+            eastAsianRules = paragraph.eastAsianLineBreakRules, keepNoteWithPrevious = paragraph.listLabel == null)
         var widestDottedFiller = 0f
         val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { !it.isBreakSpace() } } }.maxOfOrNull { group ->
             val full = group.sumOf { it.metrics.width.toDouble() }.toFloat()
@@ -1475,7 +1475,8 @@ internal object PageLayouter {
     }
 
     private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean,
-                      defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null): List<List<Fragment>> {
+                      defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null,
+                      keepNoteWithPrevious: Boolean = true): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1484,7 +1485,7 @@ internal object PageLayouter {
         val horizontalEastAsian = eastAsianWrap && !bidi && shaped.none {
             it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
         }
-        val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped, eastAsianRules) else null
+        val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped, eastAsianRules, keepNoteWithPrevious) else null
         val terminalBorderSpaces by lazy(LazyThreadSafetyMode.NONE) { terminalBorderedSpaces(shaped) }
         for ((runIndex, run) in shaped.withIndex()) {
             if (run is PdfPageField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields require page-band resolution")

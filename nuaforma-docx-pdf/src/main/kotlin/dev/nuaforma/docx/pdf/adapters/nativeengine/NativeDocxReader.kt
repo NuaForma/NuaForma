@@ -2217,7 +2217,7 @@ internal class NativeDocxReader(
                 geometry.direction == null && geometry.textAlignment == null &&
                 (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
-                    run is PdfLineBreak || justifiedChineseBody && run === chineseFootnote ||
+                    run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         preservesEastAsianDestinations(run.navigation) &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
