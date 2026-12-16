@@ -18,12 +18,18 @@ internal enum class NativeConversionBudget(private val description: String, priv
     SUPPLIED_FONT_COUNT("Supplied PDF font resources", "fonts"),
     SUPPLIED_FONT_SIZE("Current supplied PDF font resource"),
     SVG_IMAGES("Rasterized SVG images"),
-    PICTURE_EFFECT_IMAGES("Rasterized picture effects");
+    PICTURE_EFFECT_IMAGES("Rasterized picture effects"),
+    JPEG_DIMENSION("JPEG image dimension", "pixels"),
+    JPEG_IMAGE_PIXELS("JPEG image", "pixels"),
+    JPEG_DECODED_PIXELS("Cumulative JPEG image decoding", "pixels"),
+    JPEG_RASTER_SIZE("Normalized JPEG images");
 
-    fun check(context: GenerationContext, required: Long, available: Long) {
+    fun check(context: GenerationContext, required: Long, available: Long, part: String? = null) {
         if (required <= available) return
-        val diagnostic = Diagnostic(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, RejectionReason.PDF_CONVERSION_BYTE_BUDGET_WAS_EXCEEDED)
-        if (context.logging.mode != LoggingMode.DEVELOPMENT) throw GenerationException(listOf(diagnostic))
+        val development = context.logging.mode == LoggingMode.DEVELOPMENT
+        val diagnostic = Diagnostic(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, RejectionReason.PDF_CONVERSION_BYTE_BUDGET_WAS_EXCEEDED,
+            part = part.takeIf { development })
+        if (!development) throw GenerationException(listOf(diagnostic))
         val detail = "$description exceeds its limit (required at least $required $unit, available ${available.coerceAtLeast(0)} $unit)"
         throw GenerationException(listOf(diagnostic.withSourceContext(DocumentSourceContext(detail, null, null, ""))))
     }

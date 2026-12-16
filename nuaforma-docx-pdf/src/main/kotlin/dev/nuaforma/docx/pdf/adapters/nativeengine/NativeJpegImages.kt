@@ -2,6 +2,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.*
 import dev.nuaforma.docx.DocxImages
+import dev.nuaforma.docx.pdf.NativeConversionBudget
 
 /** Request-local JPEG decoding, with a bounded fallback when the PNG representation is too large. */
 internal class NativeJpegImages(private val context: GenerationContext) {
@@ -29,7 +30,8 @@ internal class NativeJpegImages(private val context: GenerationContext) {
     }.also { raster ->
         context.checkActive()
         if (!allowPreservation) raster.normalizationFailure?.let { throw it }
-        resource(raster.bytes.size <= minOf(16_777_216L, context.limits.maxExpandedBytes) - encodedBytes)
+        NativeConversionBudget.JPEG_RASTER_SIZE.check(context, encodedBytes + raster.bytes.size,
+            minOf(16_777_216L, context.limits.maxExpandedBytes), part)
         encodedBytes += raster.bytes.size
     }
 
@@ -68,8 +70,11 @@ internal class NativeJpegImages(private val context: GenerationContext) {
                 val height = (byte(bytes, offset + 3) shl 8) + byte(bytes, offset + 4)
                 val width = (byte(bytes, offset + 5) shl 8) + byte(bytes, offset + 6)
                 val count = width.toLong() * height
-                resource(width in 1..8192 && height in 1..8192 && count in 1..16_000_000 &&
-                    count <= minOf(16_000_000L, context.limits.maxExpandedBytes / 12) - pixels)
+                resource(width >= 1 && height >= 1)
+                NativeConversionBudget.JPEG_DIMENSION.check(context, maxOf(width, height).toLong(), 8192L, part)
+                NativeConversionBudget.JPEG_IMAGE_PIXELS.check(context, count, 16_000_000L, part)
+                NativeConversionBudget.JPEG_DECODED_PIXELS.check(context, pixels + count,
+                    minOf(16_000_000L, context.limits.maxExpandedBytes / 12), part)
                 pixels += count
                 pixelCount = count
                 frame = true

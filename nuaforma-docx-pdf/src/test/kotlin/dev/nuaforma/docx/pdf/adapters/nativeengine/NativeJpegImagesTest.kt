@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.time.Clock
 import javax.imageio.ImageIO
 import javax.imageio.IIOImage
 import javax.imageio.ImageWriteParam
@@ -114,6 +115,32 @@ class NativeJpegImagesTest {
             repeat(64_000 / encodedSize) { repeated.decode(bytes, "word/media/repeated.jpg") }
         }
         assertEquals(DiagnosticCodes.RESOURCE_LIMIT_EXCEEDED, repeatedLimit.diagnostics.single().code)
+    }
+
+    @Test
+    fun `development reports the consumed JPEG pixel budget and the image part`() {
+        val bytes = jpeg()
+        val limit = GenerationLimits(maxExpandedBytes = 64_000)
+        val context = GenerationContext(limit, CancellationToken.NONE, null, Clock.systemUTC(),
+            GenerationLogging(LoggingMode.DEVELOPMENT))
+        val development = NativeJpegImages(context)
+        development.decode(bytes, "word/media/first.jpg")
+        val fault = assertThrows(GenerationException::class.java) {
+            development.decode(bytes, "word/media/second.jpg")
+        }.diagnostics.single()
+        assertEquals(RejectionReason.PDF_CONVERSION_BYTE_BUDGET_WAS_EXCEEDED, fault.rejectionReason)
+        assertEquals("word/media/second.jpg", fault.part)
+        assertEquals("Cumulative JPEG image decoding exceeds its limit (required at least 6400 pixels, available 5333 pixels)",
+            fault.sourceContext?.explanation)
+
+        val production = NativeJpegImages(GenerationContext(limit))
+        production.decode(bytes, "word/media/first.jpg")
+        val redacted = assertThrows(GenerationException::class.java) {
+            production.decode(bytes, "word/media/second.jpg")
+        }.diagnostics.single()
+        assertEquals(fault.rejectionReason, redacted.rejectionReason)
+        assertNull(redacted.part)
+        assertNull(redacted.sourceContext)
     }
 
     @Test
