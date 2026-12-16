@@ -90,11 +90,12 @@ class OwnEngineAnchoredImagesTest {
 
     @Test
     fun `body table pictures preserve their signed offsets and Word square wrapping flag`() {
-        fun source(wrap: String) = rewrite("both-sides") { xml ->
+        fun source(wrap: String, bottom: Int = 0) = rewrite("both-sides") { xml ->
             val drawing = requireNotNull(Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml))
             val anchored = drawing.value.replace("""relativeFrom="margin"""", """relativeFrom="column"""")
                 .replace(">1524000<", ">-1016000<")
-                .replace(Regex("<wp:wrapSquare[^>]*/>"), wrap)
+                .replace(Regex("<wp:effectExtent[^>]*/>"), "")
+                .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:effectExtent l="0" t="0" r="0" b="$bottom"/>$wrap""")
             val table = """
                 <w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                 <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
@@ -106,10 +107,21 @@ class OwnEngineAnchoredImagesTest {
             xml.removeRange(drawing.range).replace("<w:body>", "<w:body>$table")
         }
         val cases = listOf("""<wp:wrapSquare wrapText="bothSides"/>""" to PdfImageWrap.BOTH, "<wp:wrapNone/>" to PdfImageWrap.NONE)
+        fun anchor(model: PdfDocument) = (model.blocks.first() as PdfTable).rows.single()
+            .cells.single().paragraphs.single().anchoredImages.single()
         for ((wrap, policy) in cases) {
             val model = OwnEngineDocxReader().read(source(wrap))
-            val host = (model.blocks.first() as PdfTable).rows.single().cells.single().paragraphs.single()
-            val picture = host.anchoredImages.single()
+            val picture = anchor(model)
+            if (policy == PdfImageWrap.BOTH) {
+                val padded = anchor(OwnEngineDocxReader().read(source(wrap, bottom = 3810)))
+                assertEquals(picture.distances, padded.distances)
+                assertEquals(picture.top, padded.top)
+                assertEquals(picture.image.height, padded.image.height)
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    OwnEngineDocxReader().read(source(wrap, bottom = 6351))
+                }
+                assertTrue(failure.message.orEmpty().contains("effectExtent/@b"), failure.message)
+            }
             assertTrue(picture.cellRelative)
             assertEquals(-80f, picture.left, .001f)
             assertEquals(policy, picture.wrap)

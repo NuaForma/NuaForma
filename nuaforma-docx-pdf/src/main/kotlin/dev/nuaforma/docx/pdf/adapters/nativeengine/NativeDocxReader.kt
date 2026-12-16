@@ -2888,6 +2888,10 @@ internal class NativeDocxReader(
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.05f
                 val footerBottom = footerSquare &&
                     padding.left == 0f && padding.top == 0f && padding.right == 0f && padding.bottom in 0f..0.5f
+                // Word can save a sub-point bottom extent for a cell picture without changing its local wrapping.
+                val cellSquareBottom = cellRelative && bodyCell && wrap.name.localPart == "wrapSquare" &&
+                    policy == PdfImageWrap.BOTH && padding.left == 0f && padding.top == 0f &&
+                    padding.right == 0f && padding.bottom in 0f..0.5f
                 val contourRounding = (bodyContour || bodyCell) && padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.25f && padding.bottom in 0f..(if (bodyCell) 0.05f else 0f)
                 // A plain picture can save its right/bottom contour inset a second time as an effect extent.
@@ -2912,7 +2916,8 @@ internal class NativeDocxReader(
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
-                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !contourRounding && !repeatedContourInset &&
+                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !cellSquareBottom && !contourRounding &&
+                    !repeatedContourInset &&
                     !passiveTopBottomRight && !squarePictureEffects && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&
                     padding != PdfMargins(0f, 0f, 0f, 0f)) {
                     val side = listOf("l", "t", "r", "b").first { effect.attribute("", it)?.toLongOrNull() != 0L }
