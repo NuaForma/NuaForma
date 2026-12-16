@@ -548,6 +548,9 @@ class PdfAnchoredImageTest {
         assertTrue(narrow[1].baseline > narrow[0].baseline)
         val wider = positions(90f, "Background")
         assertEquals(listOf("Background"), wider.map { it.text })
+        val label = positions(21f, "AB12.")
+        assertEquals(listOf("AB12", "."), label.map { it.text })
+        assertTrue(label[1].baseline > label[0].baseline)
     }
 
     @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {

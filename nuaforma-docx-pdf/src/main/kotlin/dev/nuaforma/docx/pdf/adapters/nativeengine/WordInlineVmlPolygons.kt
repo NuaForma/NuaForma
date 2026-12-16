@@ -10,6 +10,7 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.emf.EmfPng
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfImage
+import dev.nuaforma.pdf.PdfImageRun
 import dev.nuaforma.pdf.PdfAnchoredImage
 import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfColor
@@ -40,6 +41,7 @@ import java.nio.ByteBuffer
 import javax.xml.namespace.QName
 import javax.imageio.ImageIO
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Rasterizes bounded opaque VML polygons with the physical advance of an inline picture. */
 internal class WordInlineVmlPolygons(private val context: GenerationContext) {
@@ -299,11 +301,11 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             0f, 0f, PdfParagraphFormat(exactLineHeight = 1.5f))
         val result = mutableListOf<PdfTextBox>()
 
-        fun add(bounds: Bounds, fill: PdfColor, path: PdfFillPath) {
+        fun add(bounds: Bounds, fill: PdfColor? = null, path: PdfFillPath? = null, paragraph: PdfParagraph = placeholder) {
             if (result.size >= 16 || bounds.left < 0f || bounds.left + bounds.width > page.width ||
                 bounds.top < minimumTop || bounds.top + bounds.height > page.height)
                 reject(group, "A VML rectangle leaves its supported drawing area")
-            result += PdfTextBox(bounds.left, bounds.top, bounds.width, bounds.height, listOf(placeholder), anchor,
+            result += PdfTextBox(bounds.left, bounds.top, bounds.width, bounds.height, listOf(paragraph), anchor,
                 padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withBackgroundPath(path).withAnchorParagraph(owner)
                 .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, zIndex.toLong() - Int.MIN_VALUE, result.size.toLong()))
         }
@@ -338,9 +340,10 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
                 return
             }
             val paint = node.elements().singleOrNull()
+            val gradient = paint?.takeIf { legacyMarginGroup && it.name == QName(vml, "fill") }
             val pathOptions = mapOf(QName("shadowok") to "f", QName("arrowok") to "t")
             if (node.name != QName(vml, "rect") || node.elements().size > 1 ||
-                paint != null && (paint.name != QName(vml, "path") || !blank(paint) || paint.elements().isNotEmpty() ||
+                paint != null && gradient == null && (paint.name != QName(vml, "path") || !blank(paint) || paint.elements().isNotEmpty() ||
                     paint.attributes.isEmpty() || paint.attributes.any { (key, value) -> pathOptions[key] != value }) ||
                 !bodyRectangleAttributes(node, setOf("id", "style", "fillcolor", "filled", "stroked", "strokecolor", "strokeweight"), editingMetadata)
             ) reject(node, "Unsupported paint in a VML body rectangle group")
@@ -351,8 +354,15 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             }
             if (paintEnabled("filled")) {
                 val fill = if (legacyMarginGroup) rectangleFill(node, reject) else color(node, reject)
-                add(placed, PdfColor(fill.red, fill.green, fill.blue), rectangleOutline(placed.width, placed.height))
-            }
+                if (gradient == null) add(placed, PdfColor(fill.red, fill.green, fill.blue), rectangleOutline(placed.width, placed.height))
+                else {
+                    val image = rectangleGradient(gradient, fill, placed, reject)
+                    val paintRun = PdfImageRun(image).withLineClipping(true).withBaselineShift(-placed.height * .2f)
+                    val content = PdfParagraph(listOf(paintRun), 0f, 0f,
+                        PdfParagraphFormat(exactLineHeight = placed.height))
+                    add(placed, paragraph = content)
+                }
+            } else if (gradient != null) reject(gradient, "Unsupported disabled VML rectangle gradient")
             if (paintEnabled("stroked")) {
                 val raw = node.attribute("", "strokecolor") ?: "#000000"
                 val ink = raw.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }?.drop(1)?.toInt(16)?.let(::Color)
@@ -387,11 +397,51 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
             }
         }
 
-    private fun rectangleFill(node: XmlElement, reject: (XmlElement, String) -> Nothing): Color {
-        val label = node.attribute("", "fillcolor").orEmpty()
+    private fun rectangleFill(node: XmlElement, reject: (XmlElement, String) -> Nothing, attribute: String = "fillcolor"): Color {
+        val label = node.attribute("", attribute).orEmpty()
         val literal = Regex("(white|#[0-9A-Fa-f]{6})(?: \\[[0-9]{1,6}\\])?").matchEntire(label)?.groupValues?.get(1)
             ?: reject(node, "Unsupported VML rectangle fill color")
         return if (literal == "white") Color.WHITE else Color(literal.drop(1).toInt(16))
+    }
+
+    private fun rectangleGradient(node: XmlElement, fill: Color, bounds: Bounds,
+                                  reject: (XmlElement, String) -> Nothing): PdfImage {
+        val enclosed = node.elements().singleOrNull()
+        val opacity = node.attribute("", "opacity").orEmpty()
+        val focus = node.attribute("", "focus").orEmpty()
+        val peakOpacity = opacity.takeIf { it.matches(Regex("[0-9]{1,5}f")) }?.dropLast(1)?.toIntOrNull()
+        val focusPercent = focus.takeIf { it.matches(Regex("[0-9]{1,2}%")) }?.dropLast(1)?.toIntOrNull()
+        val gradientAttributes = setOf(QName("opacity"), QName("color2"), QName(office, "opacity2"),
+            QName("angle"), QName("focus"), QName("type"))
+        if (!blank(node) || node.attributes.keys != gradientAttributes || peakOpacity !in 1..65_536 ||
+            focusPercent !in 1..99 || node.attribute("", "type") != "gradient" || node.attribute("", "angle") != "270" ||
+            node.attribute(office, "opacity2") != "0" || rectangleFill(node, reject, "color2") != fill ||
+            enclosed?.name != QName(office, "fill") || !blank(enclosed) || enclosed.elements().isNotEmpty() ||
+            enclosed.attributes != mapOf(QName(vml, "ext") to "view", QName("type") to "gradientUnscaled"))
+            reject(node, "Unsupported VML rectangle gradient")
+        // Word's focus value determines the peak from the right edge. The saved second opacity applies on both edges.
+        val peak = 1.0 - requireNotNull(focusPercent) / 100.0
+        val opacityFraction = requireNotNull(peakOpacity) / 65_536.0
+        val columns = 512
+        val rows = 2
+        pixels += columns.toLong() * rows
+        resource(pixels <= minOf(4_194_304L, context.limits.maxExpandedBytes / 4))
+        val image = BufferedImage(columns, rows, BufferedImage.TYPE_INT_ARGB)
+        try {
+            for (x in 0 until columns) {
+                val position = (x + .5) / columns
+                val relativeOpacity = if (position <= peak) position / peak else (1.0 - position) / (1.0 - peak)
+                val alpha = (255 * relativeOpacity * opacityFraction).roundToInt()
+                val argb = (alpha shl 24) or (fill.rgb and 0xffffff)
+                for (y in 0 until rows) image.setRGB(x, y, argb)
+            }
+            val png = EmfPng.encode(image, context)
+            bytes += png.size
+            resource(bytes <= minOf(16_777_216L, context.limits.maxExpandedBytes))
+            return PdfImage(png, bounds.width, bounds.height)
+        } finally {
+            image.flush()
+        }
     }
 
     private fun rectangleOutline(width: Float, height: Float, stroke: Float? = null): PdfFillPath {

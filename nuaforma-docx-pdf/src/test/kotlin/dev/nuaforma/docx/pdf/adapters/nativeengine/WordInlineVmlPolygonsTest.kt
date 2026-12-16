@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
+import dev.nuaforma.pdf.PdfImageRun
 import dev.nuaforma.pdf.PdfImageWrap
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
@@ -308,6 +309,25 @@ class WordInlineVmlPolygonsTest {
         assertEquals(PdfDrawingLayer.BACKGROUND, teal.drawingOrder?.layer)
         assertEquals(1L, teal.drawingOrder?.tieBreak)
         assertEquals(read(xml).map { it.backgroundPath }, read(xml.replace("coordorigin=\"-1330", "coordorigin=\"-1330,0")).map { it.backgroundPath })
+        val gradient = """<v:fill opacity="19005f" color2="#5caab2 [3209]" o:opacity2="0"
+            angle="270" focus="35%" type="gradient"><o:fill v:ext="view" type="gradientUnscaled"/></v:fill>"""
+        val withGradient = xml.replace(
+            """fillcolor="#5caab2 [3209]" stroked="f"/>""",
+            """fillcolor="#5caab2 [3209]" stroked="f">$gradient</v:rect>""",
+        )
+        val raster = (read(withGradient).last().paragraphs.single().runs.single() as PdfImageRun).image
+        val image = ImageIO.read(raster.bytes().inputStream())
+        try {
+            assertEquals(0, image.getRGB(0, 0) ushr 24)
+            assertEquals(74, image.getRGB((image.width * .65).toInt(), 0) ushr 24)
+            assertEquals(0, image.getRGB(image.width - 1, 0) ushr 24)
+            assertEquals(0x5caab2, image.getRGB((image.width * .65).toInt(), 0) and 0xffffff)
+        } finally {
+            image.flush()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(withGradient.replace("""angle="270"""", """angle="90""""))
+        }
         for (invalid in listOf(
             xml.replace("UEsDB", "not-a-zip"),
             xml.replace("mso-width-relative:margin", "mso-width-relative:page"),

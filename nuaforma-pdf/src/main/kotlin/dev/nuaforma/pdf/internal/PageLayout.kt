@@ -1092,9 +1092,10 @@ internal object PageLayouter {
                             label == null && format.textDirection == null && !area().continuesLine &&
                             wordWidth <= width - format.leftIndent - format.rightIndent + .001f &&
                             word.all { fragment ->
+                                val text = if (fragment === word.last()) fragment.text.removeSuffix(".") else fragment.text
                                 fragment.navigation == null && fragment.semantics == null && !fragment.decoration &&
                                     fragment.style?.let { it.runBorder == null && (!it.fontFeatures.active || word.size == 1) } == true &&
-                                    fragment.text.isNotEmpty() && fragment.text.all {
+                                    text.isNotEmpty() && text.all {
                                         Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN || it in '0'..'9' || it == '-'
                                     }
                             }
