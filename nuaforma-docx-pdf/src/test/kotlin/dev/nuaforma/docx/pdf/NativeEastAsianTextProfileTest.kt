@@ -535,6 +535,19 @@ class NativeEastAsianTextProfileTest {
         assertTrue(anchor.style.underline)
     }
 
+    @Test
+    fun `an empty Chinese paragraph retains the automatic height of its explicit mark font`() {
+        fun emptyMark(family: String): PdfTextRun = read("Times New Roman", "both", "",
+            defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>
+                <w:rPr><w:rFonts w:ascii="$family" w:hAnsi="$family" w:eastAsia="$family"/>
+                <w:b/><w:sz w:val="24"/></w:rPr>""".trimIndent()).runs.single() as PdfTextRun
+
+        assertEquals(3.8844f, emptyMark("STXihei").style.additionalLineLeading, .001f)
+        assertEquals(12f * 184f / 220f, requireNotNull(emptyMark("SimSun").style.lineMetricSize), .001f)
+        assertEquals(0f, emptyMark("Times New Roman").style.additionalLineLeading)
+    }
+
     private fun chineseList(sample: String, withFootnote: Boolean): PdfParagraph =
         read("Times New Roman", "both", sample,
             defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",

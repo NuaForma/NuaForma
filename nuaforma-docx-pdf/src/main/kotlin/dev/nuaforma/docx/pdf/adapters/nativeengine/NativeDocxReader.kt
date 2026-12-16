@@ -1034,6 +1034,14 @@ internal class NativeDocxReader(
             fun preservesEastAsianDestinations(navigation: PdfTextNavigation?): Boolean =
                 navigation == null || topLevelBody && navigation.link == null && navigation.logicalId == null && navigation.destinations.isNotEmpty()
 
+            fun simSunAutomaticLineStyle(style: PdfTextStyle): PdfTextStyle {
+                // Word centers the automatic line box even though the font puts its line gap above the baseline.
+                val metricScale = 184f / 220f
+                val centeredLeading = 2f * (220f / 256f + .148f - metricScale)
+                return style.withLineMetricSize(style.size * metricScale)
+                    .withAdditionalLineLeading(style.size * centeredLeading)
+            }
+
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false,
                          eastAsianHint: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
@@ -1127,12 +1135,7 @@ internal class NativeDocxReader(
                         if (officeChineseSpacing) {
                             style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
                         } else if (geometry.line == null && eastAsianFamily == "SimSun") {
-                            // Word centers the automatic line box for SimSun even though
-                            // SimSun's metrics put its line gap above the baseline.
-                            val metricScale = 184f / 220f
-                            val centeredLeading = 2f * (220f / 256f + .148f - metricScale)
-                            style.withLineMetricSize(style.size * metricScale)
-                                .withAdditionalLineLeading(style.size * centeredLeading)
+                            simSunAutomaticLineStyle(style)
                         } else style
                     }
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
@@ -1782,7 +1785,23 @@ internal class NativeDocxReader(
                         !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
                 }
             val markStyle = markFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
-                runs.isEmpty() || alignedTabSpacer) }?.let(::textStyle)
+                runs.isEmpty() || alignedTabSpacer) }?.let { face ->
+                val style = textStyle(face)
+                val family = face.family
+                val markFonts = direct?.one("rPr")?.one("rFonts")
+                val emptyChineseMark = runs.isEmpty() && topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
+                    geometry.direction == null && geometry.textAlignment == null && geometry.line == null && geometry.minimum == null &&
+                    geometry.automatic?.multiple == 1f && style.baselineShift == 0f && !face.italic && style.size in 8f..14f &&
+                    family != null && (face.eastAsianFamily ?: family) == family && markFonts != null &&
+                    markFonts.value("eastAsia") in setOf(null, family) &&
+                    markFonts.value("ascii") == family && markFonts.value("hAnsi") == family
+                when {
+                    emptyChineseMark && family == "SimSun" -> simSunAutomaticLineStyle(style)
+                    emptyChineseMark && family != null && WordEastAsianFontSelection.isQualifiedOfficeChineseFace(family) ->
+                        style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(family, style.size))
+                    else -> style
+                }
+            }
             val firstText = runs.firstOrNull() as? PdfTextRun
             // Ordinary modern text measures the printed runs, including inside table cells.
             val usesModernPrintedMetrics = modernTableAlignment && !complexText && !fields && currentNoteKind == null &&
