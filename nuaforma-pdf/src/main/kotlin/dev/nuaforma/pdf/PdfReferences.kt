@@ -52,19 +52,22 @@ data class PdfContentsLevel @JvmOverloads constructor(val level: Int, val style:
 /** A marker paragraph expands to these styled logical heading references before pagination. */
 class PdfContents private constructor(
     levels: List<PdfContentsLevel>, val linked: Boolean, val leader: PdfTabLeader, entryLevels: Map<String, Int>?,
-    internal val eastAsianHeadingFaces: Boolean,
+    internal val eastAsianHeadingFaces: Boolean, capitalization: Map<Int, PdfCapitalization>,
 ) {
     @JvmOverloads
     constructor(levels: List<PdfContentsLevel>, linked: Boolean = true, leader: PdfTabLeader = PdfTabLeader.DOT) :
-        this(levels, linked, leader, null, false)
+        this(levels, linked, leader, null, false, emptyMap())
 
     val levels: List<PdfContentsLevel> = Collections.unmodifiableList(ArrayList(levels))
 
     /** Optional body-paragraph semantic IDs with their entry levels. Null selects outline headings. */
     val entryLevels: Map<String, Int>? = entryLevels?.let { Collections.unmodifiableMap(LinkedHashMap(it)) }
 
+    internal val capitalization = Collections.unmodifiableMap(LinkedHashMap(capitalization))
+
     init {
         val available = this.levels.map { it.level }.toSet()
+        require(this.capitalization.keys.all { it in available }) { "Missing style for contents capitalization" }
         require(this.levels.size in 1..9 && available.size == this.levels.size) { "Invalid contents level selection" }
         this.entryLevels?.forEach { (id, level) ->
             requireSemanticId(id)
@@ -73,8 +76,12 @@ class PdfContents private constructor(
     }
 
     /** Use these paragraphs in document order with the levels assigned for this contents table. */
-    fun withEntryLevels(entries: Map<String, Int>): PdfContents = PdfContents(levels, linked, leader, entries, eastAsianHeadingFaces)
+    fun withEntryLevels(entries: Map<String, Int>): PdfContents = PdfContents(levels, linked, leader, entries, eastAsianHeadingFaces, capitalization)
 
     /** Retain the heading face for qualified East Asian titles while using the contents style for page numbers. */
-    fun withEastAsianHeadingFaces(enabled: Boolean): PdfContents = PdfContents(levels, linked, leader, entryLevels, enabled)
+    fun withEastAsianHeadingFaces(enabled: Boolean): PdfContents = PdfContents(levels, linked, leader, entryLevels, enabled, capitalization)
+
+    /** Format the generated entry titles at the specified zero-based levels. */
+    fun withCapitalization(levels: Map<Int, PdfCapitalization>): PdfContents =
+        PdfContents(this.levels, linked, leader, entryLevels, eastAsianHeadingFaces, levels)
 }

@@ -42,7 +42,7 @@ internal object ReferenceLayouter {
         for (iteration in 1..8) {
             control.checkActive()
             val values = evaluator.evaluate(positions, pageCount, sequenceCounts)
-            val prepared = prepare(normalized, fields, values, positions)
+            val prepared = prepare(normalized, fields, values, positions, control)
             prepared.document.validateNavigation()
             val structure = LogicalStructureBuilder.build(prepared.document, containers)
             val ids = structure.nodes.map { it.id }
@@ -62,7 +62,7 @@ internal object ReferenceLayouter {
                 else -> Unit
             }
             val nextValues = evaluator.evaluate(actual, placed.pages.size, placed.sequenceCounts)
-            val next = prepare(normalized, fields, nextValues, actual)
+            val next = prepare(normalized, fields, nextValues, actual, control)
             if (next.values == prepared.values) return placed.copy(structure = structure, identities = snapshots.toList(), fieldValues = prepared.values)
             if (!seen.add(prepared.values)) unsupported("Field pagination contains a cycle")
             positions = actual
@@ -75,7 +75,8 @@ internal object ReferenceLayouter {
     private data class Prepared(val document: PdfDocument, val values: Map<String, String>)
     private data class Heading(val paragraph: PdfParagraph, val id: String, val level: Int, val title: String)
 
-    private fun prepare(document: PdfDocument, fields: List<PdfReferenceField>, values: Map<String, String>, positions: Map<String, String>): Prepared {
+    private fun prepare(document: PdfDocument, fields: List<PdfReferenceField>, values: Map<String, String>,
+        positions: Map<String, String>, control: PdfRenderControl): Prepared {
         val expanded = values.toMutableMap()
 
         fun navigation(original: PdfTextNavigation?, link: PdfLink?, id: String): PdfTextNavigation? {
@@ -183,7 +184,22 @@ internal object ReferenceLayouter {
                         PdfTabAlignment.RIGHT, contents.leader)))
                     val headingFace = if (contents.eastAsianHeadingFaces) eastAsianHeadingFace(heading) else null
                     val titleStyle = headingFace?.let { level.style.copy(fontId = it.fontId, languageTag = it.languageTag) } ?: level.style
-                    PdfParagraph(listOf(PdfTextRun(heading.title, titleStyle, nav, span), PdfTab(level.style.copy(underline = false)), PdfTextRun(page, level.style, nav, span)),
+                    val title = when (contents.capitalization[level.level]) {
+                        null -> listOf(PdfTextRun(heading.title, titleStyle, nav, span))
+                        PdfCapitalization.UPPERCASE -> listOf(PdfTextRun(
+                            PdfCapitalization.display(heading.title, titleStyle.languageTag, ::unsupported), titleStyle, nav, span))
+                        PdfCapitalization.SMALL_CAPS -> {
+                            if (headingFace != null || titleStyle.baselineShift != 0f || titleStyle.underline ||
+                                titleStyle.strikethrough || titleStyle.fontFeatures.active || level.format.textDirection != null)
+                                unsupported("Small caps with baseline shifts, line decorations, shaping or bidi are not qualified")
+                            val reduced = kotlin.math.round(titleStyle.size * 1.6f) / 2f
+                            if (reduced < 1f) unsupported("Reduced small caps exceed the qualified font size range")
+                            val small = titleStyle.copy(size = reduced).withLineMetricSize(titleStyle.size)
+                            PdfCapitalization.smallCaps(heading.title, titleStyle.languageTag, 998, control::checkActive, ::unsupported)
+                                .map { PdfTextRun(it.text, if (it.reduced) small else titleStyle, nav, span) }
+                        }
+                    }
+                    PdfParagraph(title + PdfTab(level.style.copy(underline = false)) + PdfTextRun(page, level.style, nav, span),
                         level.spaceBefore + if (index == 0) p.spaceBefore else 0f, level.spaceAfter + if (index == selected.lastIndex) p.spaceAfter else 0f,
                         level.format.copy(tabs = tab), semantics = PdfBlockSemantics(id, PdfSemanticRole.CONTENTS_ENTRY, heading.level, parent))
                         .withEastAsianCharacterWrapping(headingFace != null)

@@ -8,6 +8,7 @@ import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfSemanticRole
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -119,6 +120,42 @@ class NativeCustomContentsTest {
         val model = OwnEngineDocxReader().read(PdfFixture.zip(parts))
         assertTrue(model.pageSequences.single().suppressExactBottomLeading)
         assertNotNull(model.blocks.filterIsInstance<PdfParagraph>().first().contents)
+    }
+
+    @Test
+    fun `contents capitalization keeps page numbers and heading text in their original formatting`() {
+        for (paper in listOf("a4", "letter")) for (property in listOf("caps", "smallCaps")) {
+            val selector = """TOC \o &quot;1-1&quot; \h"""
+            val parts = PdfFixture.unzip(source(paper, selector)).toMutableMap()
+            val styles = "word/styles.xml"
+            val original = parts.getValue(styles).decodeToString()
+            val tocStyle = Regex("""<w:style\b[^>]*w:styleId="TOC1"[^>]*>.*?</w:style>""", RegexOption.DOT_MATCHES_ALL)
+            assertNotNull(tocStyle.find(original))
+            parts[styles] = original.replace(tocStyle) { match ->
+                val format = """<w:$property/>"""
+                if (match.value.contains("<w:rPr>")) match.value.replace("<w:rPr>", "<w:rPr>$format")
+                else match.value.replace("</w:style>", "<w:rPr>$format</w:rPr></w:style>")
+            }.toByteArray()
+
+            val model = OwnEngineDocxReader().read(PdfFixture.zip(parts))
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+                val positions = mutableListOf<TextPosition>()
+                val contents = object : PDFTextStripper() {
+                    override fun writeString(text: String, textPositions: List<TextPosition>) {
+                        positions += textPositions
+                        super.writeString(text, textPositions)
+                    }
+                }.apply { endPage = 1 }.getText(pdf)
+                assertTrue(contents.replace(Regex("""\s+"""), "").contains("ORDINARYHEADING"), contents)
+                val first = positions.first { it.unicode == "O" }.fontSizeInPt
+                val lower = positions.first { it.unicode == "R" }.fontSizeInPt
+                val number = positions.last { it.unicode == "3" }.fontSizeInPt
+                assertEquals(first, number)
+                if (property == "smallCaps") assertTrue(lower < first) else assertEquals(first, lower)
+                assertTrue(pdf.getPage(0).annotations.isNotEmpty())
+                assertEquals("Ordinary Heading", pdf.documentCatalog.documentOutline.firstChild.title)
+            }
+        }
     }
 
     @Test

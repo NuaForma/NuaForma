@@ -1112,7 +1112,7 @@ internal class NativeDocxReader(
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false,
                          eastAsianHint: Boolean = false): List<PdfTextRun> {
-                val text = if (face.capitals) WordCapitalization.display(run.text, face.languageTag, ::reject) else run.text
+                val text = if (face.capitals) PdfCapitalization.display(run.text, face.languageTag, ::reject) else run.text
                 val usesSmallCaps = face.smallCaps && !face.capitals
                 val mixed = !scriptFaceResolved && mixedFonts(face)
                 val alternateEastAsianLanguage = face.eastAsianLanguageTag != null && face.eastAsianLanguageTag != face.languageTag
@@ -1215,7 +1215,7 @@ internal class NativeDocxReader(
                 } else if (usesSmallCaps) buildList {
                     for (segment in segments) {
                         val style = selectedStyle(segment)
-                        val spans = WordCapitalization.smallCaps(segment.text, face.languageTag,
+                        val spans = PdfCapitalization.smallCaps(segment.text, face.languageTag,
                             1_000 - emittedTextRuns - size, context::checkActive, ::reject)
                         for (span in spans) {
                             val qualified = if (span.reduced) {
@@ -1314,6 +1314,7 @@ internal class NativeDocxReader(
                             candidates.single().key
                         }
                         val requested = ((outline?.toList().orEmpty()) + explicit.values).distinct().sorted()
+                        val capitalization = mutableMapOf<Int, PdfCapitalization>()
                         val levels = requested.mapNotNull { level ->
                             val candidates = styles.entries.filter { (_, style) -> style.value("type") == "paragraph" &&
                                 (style.value("styleId").equals("TOC${level + 1}", true) || style.one("name")?.value("val").equals("toc ${level + 1}", true)) }
@@ -1324,10 +1325,20 @@ internal class NativeDocxReader(
                             props.children += XmlElement(javax.xml.namespace.QName(word, "pStyle", "w"), linkedMapOf(javax.xml.namespace.QName(word, "val", "w") to style.key))
                             sample.children += props
                             val textRun = XmlElement(javax.xml.namespace.QName(word, "r", "w"))
-                            textRun.children += XmlElement(javax.xml.namespace.QName(word, "t", "w"), children = mutableListOf(XmlText("Contents")))
+                            textRun.children += XmlElement(javax.xml.namespace.QName(word, "t", "w"), children = mutableListOf(XmlText("Aa")))
                             sample.children += textRun
                             val resolved = readParagraph(sample, partRelations, uniformFonts = true)
-                            PdfContentsLevel(level, (resolved.runs.single() as PdfTextRun).style, resolved.format, resolved.spaceBefore, resolved.spaceAfter)
+                            source.current = style.value
+                            activePart = provenance[style.value] ?: activePart
+                            val text = resolved.runs.filterIsInstance<PdfTextRun>()
+                            check(text.size == resolved.runs.size, "Unsupported contents style sample")
+                            when (text.map(PdfTextRun::text)) {
+                                listOf("Aa") -> Unit
+                                listOf("AA") -> capitalization[level] = PdfCapitalization.UPPERCASE
+                                listOf("A", "A") -> capitalization[level] = PdfCapitalization.SMALL_CAPS
+                                else -> reject("Unsupported capitalization in a contents style")
+                            }
+                            PdfContentsLevel(level, text.first().style, resolved.format, resolved.spaceBefore, resolved.spaceAfter)
                         }
                         check(levels.isNotEmpty(), "Explicit contents paragraph styles are required")
                         val missing = requested.toSet() - levels.map { it.level }.toSet()
@@ -1335,6 +1346,7 @@ internal class NativeDocxReader(
                             customContents[logicalId] = ContentsSelection(run, explicit, outline, distinguishDirectOutlines, instruction.directOutlineLevels)
                         } else if (missing.isNotEmpty()) missingContentsStyles += run to missing
                         contents = PdfContents(levels, instruction.linked).withEastAsianHeadingFaces(hasEastAsianScript)
+                            .withCapitalization(capitalization)
                         return emptyList()
                     }
                     val cached = run.elements()
