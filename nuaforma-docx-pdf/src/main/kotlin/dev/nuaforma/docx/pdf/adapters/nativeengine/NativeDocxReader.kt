@@ -5477,7 +5477,15 @@ internal class NativeDocxReader(
                 size.attributes.size == 2 && extent.attributes.size == 2 && size.elements().isEmpty() && extent.elements().isEmpty() &&
                 size.attribute("", "cx") == extent.attribute("", "cx") &&
                 listOf(size, extent).all { it.attribute("", "cy")?.toLongOrNull()?.let { height -> height in 1L..182_880_000L } == true }
-            check((size.attributes == extent.attributes || roundedExtent || cachedInlineAutofitHeight) &&
+            val cachedCoverExtent = coverArtworkOnly && wrapped == null && transform.attribute("", "rot") in setOf(null, "0") &&
+                size.attributes.size == 2 && extent.attributes.size == 2 && size.elements().isEmpty() && extent.elements().isEmpty() &&
+                listOf("cx", "cy").all { name ->
+                    val internal = size.attribute("", name)?.toLongOrNull()
+                    val external = extent.attribute("", name)?.toLongOrNull()
+                    internal != null && external != null && internal in 1L..182_880_000L && external in 1L..182_880_000L &&
+                        kotlin.math.abs(internal - external) <= 12_700L
+                }
+            check((size.attributes == extent.attributes || roundedExtent || cachedInlineAutofitHeight || cachedCoverExtent) &&
                 (geometry.attribute("", "prst") == "rect" || rounding != null),
                 "Inconsistent frame geometry")
             if (outlinedRectangle) {
@@ -5513,7 +5521,7 @@ internal class NativeDocxReader(
                 WordFrameTextMetadata.validateFixed(bodyProps, rotation == 0f, reject = { origin, message ->
                     source.current = origin
                     reject(message)
-                }, allowImplicitFixed = backgroundCoverFrame || trailingSquare)
+                }, allowImplicitFixed = backgroundCoverFrame || trailingSquare || coverArtworkOnly)
             }
             val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
             content?.let {
@@ -6350,7 +6358,7 @@ internal class NativeDocxReader(
                                 pictureOrder != null && frameOrder != null && frameOrder > pictureOrder
                         }
                         val terminalCoverBreak = (paragraph.runs.lastOrNull() as? PdfPageBreak)?.takeIf {
-                            !it.advancesColumn && it.destinations.isEmpty()
+                            !it.advancesColumn
                         }
                         val coverArtworkOnly = !fields && sequenceIndex == 0 && index == 0 && boxes.size in 1..4 && marks.isEmpty() &&
                             !paragraph.format.pageBreakBefore && paragraph.background == null &&
@@ -6604,8 +6612,9 @@ internal class NativeDocxReader(
                             }
                             val host = output.copy(runs = coverRuns, spaceAfter = 0f,
                                 format = output.format.copy(keepWithNext = false, keepLines = false))
-                            val boundary = output.copy(runs = listOf(pageBreak), spaceBefore = 0f, anchoredImages = emptyList(),
-                                semantics = null, format = host.format).withEndDestinations(emptyList())
+                                .withEndDestinations(pageBreak.destinations)
+                            val boundary = output.copy(runs = listOf(pageBreak.withDestinations(emptyList())), spaceBefore = 0f,
+                                anchoredImages = emptyList(), semantics = null, format = host.format)
                             placedBoxes + listOf(host, boundary)
                         } else placedBoxes + output
                     }

@@ -332,7 +332,7 @@ internal object ImageFlow {
             val target = used[index]
             pages[target.page].addAll(line.map { element ->
                 when (element) {
-                    is PositionedText -> element.copy(x = element.x + page.margins.left, baseline = element.baseline + target.top)
+                    is PositionedText, is PositionedDestination -> FlowLayouter.translate(element, page.margins.left, target.top)
                     else -> fail(PdfFailureCode.UNSUPPORTED_TEXT, "Unexpected object in wrapped text")
                 }
             })

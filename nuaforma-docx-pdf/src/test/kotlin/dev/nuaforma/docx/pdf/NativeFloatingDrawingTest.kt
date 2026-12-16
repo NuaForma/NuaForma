@@ -2,10 +2,13 @@ package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationException
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -56,13 +59,16 @@ class NativeFloatingDrawingTest {
             .replace(Regex("""<ns1:posOffset>[^<]+</ns1:posOffset>"""), "<ns1:posOffset>0</ns1:posOffset>")
             .replace("""cx="2286000"""", """cx="${width * 635}"""")
             .replace("""cy="508000"""", """cy="${height * 635}"""")
-        val frame = drawings.first()
+        val frame = drawings.first().replace("</w:r></w:p></w:txbxContent>", "<w:t>COVER_FRAME</w:t></w:r></w:p></w:txbxContent>")
         fun document(wrapped: Boolean, pageBreak: Boolean): ByteArray {
             val rectangle = if (wrapped) frame.replace("<wp:wrapNone/>", """<wp:wrapSquare wrapText="bothSides"/>""")
-                .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""") else frame
+                .replace("""<a:off x="0" y="0"/>""", """<a:off x="700000" y="900000"/>""")
+                .replace("""<a:ext cx="2286000" cy="508000"/>""", """<a:ext cx="2282000" cy="500000"/>""")
+                .replace("<a:noAutofit/>", "") else frame
             val end = if (pageBreak) """<w:r><w:br w:type="page"/></w:r>""" else "<w:r><w:t>Live cover text</w:t></w:r>"
-            val cover = "<w:p><w:r>$image</w:r><w:r>$rectangle</w:r>$end</w:p>"
-            val next = "<w:p><w:r><w:t>NEXT_COVER_PAGE</w:t></w:r></w:p>"
+            val bookmark = """<w:bookmarkStart w:id="11" w:name="CoverArtwork"/><w:bookmarkEnd w:id="11"/>"""
+            val cover = "<w:p>$bookmark<w:r>$image</w:r><w:r>$rectangle</w:r>$end</w:p>"
+            val next = """<w:p><w:hyperlink w:anchor="CoverArtwork"><w:r><w:t>NEXT_COVER_PAGE</w:t></w:r></w:hyperlink></w:p>"""
             val xml = original.substringBefore("<w:body>") + "<w:body>" + cover + next + "<w:sectPr>" +
                 body.substringAfter("<w:sectPr>")
             return PdfFixture.zip(parts + ("word/document.xml" to xml.toByteArray()))
@@ -70,6 +76,9 @@ class NativeFloatingDrawingTest {
 
         fun pixels(wrapped: Boolean) = Loader.loadPDF(support.generate(document(wrapped, true), "standard")).use { pdf ->
             assertEquals(2, pdf.numberOfPages)
+            val destination = pdf.documentCatalog.findNamedDestinationPage(PDNamedDestination("CoverArtwork"))
+            assertEquals(0, destination.retrievePageNumber())
+            assertTrue(PDFTextStripper().getText(pdf).contains("COVER_FRAME"))
             val renderer = PDFRenderer(pdf)
             (0 until pdf.numberOfPages).map { page ->
                 val image = renderer.renderImageWithDPI(page, 72f)
