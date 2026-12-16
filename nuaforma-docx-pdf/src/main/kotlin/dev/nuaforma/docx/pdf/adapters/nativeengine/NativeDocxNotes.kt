@@ -100,6 +100,11 @@ internal class NativeDocxNotes(
 
     fun callLabel(call: PdfNoteCall): String = used.getValue(call.noteId).value.text
 
+    fun isDecimalFootnote(call: PdfNoteCall): Boolean {
+        val note = used.getValue(call.noteId)
+        return note.definition.kind == PdfNoteKind.FOOTNOTE && note.value.text.all { it in '0'..'9' }
+    }
+
     fun readDefinitions(read: (XmlElement, PdfNoteKind, String?) -> List<PdfParagraph>): List<PdfNote> {
         val notice = blankFootnoteNotice?.takeIf { used.values.any { it.definition.kind == PdfNoteKind.FOOTNOTE } }
             ?.let { read(it, PdfNoteKind.FOOTNOTE, null).single() }

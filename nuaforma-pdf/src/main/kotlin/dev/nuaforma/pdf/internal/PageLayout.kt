@@ -284,6 +284,7 @@ internal object PageLayouter {
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
                             run.text.all { !it.isSurrogate() && (EastAsianLineBreaks.canJustifyCharacter(it.code) ||
+                                run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE && it in '0'..'9' ||
                                 containsLatinWord && (EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9') ||
                                 numberSpacing != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
@@ -493,6 +494,7 @@ internal object PageLayouter {
                         val extraPerSpace = if (spaceCount == 0) 0f else remaining / spaceCount
                         val characterBoundaries = if (justify && justifyEastAsian && remaining > 0f) line.zipWithNext().map { (left, right) ->
                             when {
+                                right.semantics?.role == PdfSemanticRole.NOTE_REFERENCE -> 0
                                 right.text.isNotEmpty() && right.text.all { it == ' ' } -> 0
                                 left.text.isNotEmpty() && left.text.all { it == ' ' } -> 2
                                 left.text.lastOrNull() == '…' && right.text.firstOrNull() == '…' -> 0

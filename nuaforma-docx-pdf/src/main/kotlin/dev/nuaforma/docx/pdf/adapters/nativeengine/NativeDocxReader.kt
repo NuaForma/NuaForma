@@ -2003,19 +2003,25 @@ internal class NativeDocxReader(
             }
             val emptyBreakParagraph = label == null && contents == null &&
                 content.all { it is PdfLineBreak || it is PdfPageBreak }
+            val chineseFootnote = if (topLevelBody && geometry.alignment == PdfAlignment.JUSTIFY) {
+                content.filterIsInstance<PdfNoteCall>().singleOrNull()?.takeIf { call ->
+                    sourceNotes.isDecimalFootnote(call) && call.navigation == null && call.style.baselineShift > 0f
+                }
+            } else null
             val ordinarySimplifiedChineseBody = defaultEastAsianSpacing?.value("eastAsia") == "STKaiti" &&
                 topLevelBody && qualifiedEastAsianFontSelection && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                 geometry.direction == null && geometry.textAlignment == null && label == null && contents == null &&
                 geometry.automatic?.multiple == 1f && content.all { run -> run is PdfTextRun &&
                     run.navigation == null && run.style.baselineShift == 0f && run.style.horizontalScale == 1f &&
-                    run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() }
+                    run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.fontFeatures == PdfFontFeatures() ||
+                    run === chineseFootnote }
             val chineseBodyText = if (ordinarySimplifiedChineseBody) content.filterIsInstance<PdfTextRun>().joinToString("") { it.text } else ""
             val parenthesizedLatinBody = automaticTextSpacing.hasParenthesizedLatinWords(chineseBodyText)
             val chineseQuoteBody = !unqualifiedBodyQuotes && chineseBodyText.any { WordEastAsianFontSelection.isFrameQuote(it.code) } &&
                 automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText, allowCurlyQuotes = true)
             val justifiedChineseBody = geometry.alignment == PdfAlignment.JUSTIFY && content.all { run ->
                 run is PdfTextRun && (run.style.languageTag == "zh-CN" ||
-                    chineseQuoteBody && run.text.all { WordEastAsianFontSelection.isFrameQuote(it.code) })
+                    chineseQuoteBody && run.text.all { WordEastAsianFontSelection.isFrameQuote(it.code) }) || run === chineseFootnote
             } && (chineseQuoteBody || automaticTextSpacing.supportsSimplifiedChineseText(chineseBodyText))
             val hangingChinesePunctuation = geometry.alignment == PdfAlignment.JUSTIFY && (parenthesizedLatinBody || justifiedChineseBody)
             if (geometry.overflowPunctuation == true && !emptyBreakParagraph && !hangingChinesePunctuation) {
@@ -2046,7 +2052,7 @@ internal class NativeDocxReader(
                     characterGrid == null && qualifiedEastAsianFontSelection && first != null &&
                     first.text.isNotEmpty() && WordEastAsianFontSelection.usesEastAsianSlot(first.text.codePointAt(0)) &&
                     first.style.horizontalScale == 1f && first.style.characterSpacing == 0f &&
-                    content.all { it is PdfTextRun && it.navigation == null },
+                    content.all { it is PdfTextRun && it.navigation == null || justifiedChineseBody && it === chineseFootnote },
                     "Character indentation requires ordinary horizontal East Asian body text")
                 val printedSize = requireNotNull(first).style.size
                 fun characters(name: String, pointSize: Float): Float? {
@@ -2193,7 +2199,8 @@ internal class NativeDocxReader(
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 label == null && contents == null && lineDrawings.isEmpty() && content.all { run ->
-                    run is PdfLineBreak || run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
+                    run is PdfLineBreak || justifiedChineseBody && run === chineseFootnote ||
+                        run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         preservesEastAsianDestinations(run.navigation) &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
                 } && content.filterIsInstance<PdfTextRun>().any { run ->

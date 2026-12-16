@@ -212,6 +212,19 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `a Chinese footnote marker stays on the same line as the preceding character`() {
+        val note = PdfTextRun("1", style, semantics = PdfSpanSemantics("call", PdfSemanticRole.NOTE_REFERENCE, "note"))
+        val source = paragraph(PdfTextRun("東京都", style), note, PdfTextRun("。日本", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。"))
+        val lines = layout(source).elements.filterIsInstance<PositionedText>().groupBy { it.baseline }.values.toList()
+
+        assertEquals(listOf("東京", "都1。", "日本"), lines.map { line -> line.joinToString("") { it.text } })
+        assertEquals(10f, lines[1][1].x - lines[1][0].x, .01f)
+    }
+
+    @Test
     fun `Chinese justification keeps dotted numbers together and stretches the following space once`() {
         val source = paragraph(PdfTextRun("1.1. 中文文字", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 105f, exactLineHeight = 10f))

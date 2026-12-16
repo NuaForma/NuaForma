@@ -34,7 +34,9 @@ internal object NoteFlowLayouter {
         fun paragraph(p: PdfParagraph) = measured.getOrPut(p) {
             val runs = if (p.hasHandledLeadingPageBreak(ordinaryBody = endnotes == null)) p.runs.drop(1) else p.runs
             FlowLayouter.paragraph(p.copy(runs = runs, anchoredImages = emptyList()), width, measurer,
-                previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p)
+                previous = neighbors[p]?.first, next = neighbors[p]?.second, owner = p,
+                permitMarginOverflow = p.hangingEastAsianPunctuation,
+                rightMarginAllowance = if (p.hangingEastAsianPunctuation) page.margins.right else 0f)
         }
 
         fun closePage() {

@@ -2,6 +2,7 @@ package dev.nuaforma.pdf.internal
 
 import dev.nuaforma.pdf.PdfEastAsianLineBreakRules
 import dev.nuaforma.pdf.PdfInline
+import dev.nuaforma.pdf.PdfSemanticRole
 import dev.nuaforma.pdf.PdfTextRun
 import java.util.BitSet
 
@@ -14,18 +15,23 @@ internal object EastAsianLineBreaks {
 
     fun offsets(runs: List<PdfInline>, rules: PdfEastAsianLineBreakRules?): BitSet {
         val breaks = BitSet()
+        val noteStarts = BitSet()
         var sourceOffset = 0
         val sequence = StringBuilder()
         for (run in runs) {
             PageLayouter.checkCancellation()
-            if (run is PdfTextRun) sequence.append(run.text)
-            else {
+            if (run is PdfTextRun) {
+                if (run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE) noteStarts.set(sourceOffset + sequence.length)
+                sequence.append(run.text)
+            } else {
                 add(sequence, sourceOffset, breaks, rules)
                 sourceOffset += sequence.length + 1
                 sequence.setLength(0)
             }
         }
         add(sequence, sourceOffset, breaks, rules)
+        // A superscript note marker follows the preceding character when the line wraps.
+        breaks.andNot(noteStarts)
         return breaks
     }
 
