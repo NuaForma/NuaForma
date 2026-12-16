@@ -400,12 +400,14 @@ internal object FlowLayouter {
                     val marginPictureWithFrame = sideFrames.singleOrNull()?.anchor == PdfBoxAnchor.PAGE &&
                         block.anchoredImages.singleOrNull()?.wrapLimitedToEmptyHost == true &&
                         top <= page.margins.top + .001f
+                    val coverTitle = !inColumns && pages.lastIndex == 0 &&
+                        ImageFlow.coverTitleBackdrop(block, sideFrames.singleOrNull(), page, top) != null
                     if (sideFrames.isNotEmpty() && (frames.size != sideFrames.size + contourOrnaments.size || sideFrames.size > 2 ||
                             format.keepWithNext || format.keepLines ||
                             format.textDirection != null || !pictureOwner && block.runs.any { it !is PdfTextRun }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
-                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame && pictureLabel == null &&
+                            block.anchoredImages.isNotEmpty() && !marginPictureWithFrame && !coverTitle && pictureLabel == null &&
                                 pageArtwork == null && backdropOrnaments.isEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
                             sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))

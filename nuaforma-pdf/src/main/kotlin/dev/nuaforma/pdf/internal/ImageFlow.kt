@@ -42,6 +42,23 @@ internal object ImageFlow {
 
     fun singlePictureOwner(paragraph: PdfParagraph) = paragraph.runs.singleOrNull() is PdfImageRun && paragraph.listLabel == null
 
+    fun coverTitleBackdrop(paragraph: PdfParagraph, frame: PdfTextBox?, page: PdfPage, top: Float): PdfAnchoredImage? {
+        val picture = paragraph.anchoredImages.singleOrNull() ?: return null
+        val pictureOrder = picture.drawingOrder ?: return null
+        val title = frame ?: return null
+        val frameOrder = title.drawingOrder ?: return null
+        return picture.takeIf {
+            top <= page.margins.top + .001f && title.wrap == PdfBoxWrap.BOTH &&
+                title.anchor == PdfBoxAnchor.PARAGRAPH && frameOrder.layer == PdfDrawingLayer.FOREGROUND &&
+                pictureOrder.stackingOrder < frameOrder.stackingOrder &&
+                picture.anchor == PdfBoxAnchor.PAGE && picture.wrap == PdfImageWrap.NONE && picture.link == null &&
+                picture.left == 0f && picture.top == 0f && picture.image.width >= page.width - .001f &&
+                picture.image.height >= page.height - .001f && paragraph.listLabel == null &&
+                paragraph.runs.all { run -> run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                    !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null }
+        }
+    }
+
     fun fixedColumnPicture(paragraph: PdfParagraph): PdfAnchoredImage? =
         paragraph.anchoredImages.singleOrNull()?.takeIf { image ->
             !image.cellRelative && image.wrap == PdfImageWrap.NONE && image.anchor == PdfBoxAnchor.PARAGRAPH &&
@@ -253,11 +270,14 @@ internal object ImageFlow {
             if (fitted != null && anchorGeometry == page && frameOrigin == page.margins.top) fitted
             else BoxLayouter.layout(box, anchorGeometry, frameOrigin, measurer)
         }
+        val coverBackdrop = if (anchorPage == 0 &&
+            coverTitleBackdrop(p, sideFrames.singleOrNull(), anchorGeometry, frameOrigin) != null)
+            placements.single().first else null
         val fixedArtwork = fixedFrame?.let { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
         val ornaments = backdropOrnaments.map { BoxLayouter.layout(it, anchorGeometry, frameOrigin, measurer) }
         val frameExclusions = frames.map {
             val bounds = it.paintBounds()
-            if (preceding.any { image -> bounds.overlaps(image.paintBounds()) } || precedingFrames.any { previous ->
+            if (preceding.any { image -> image !== coverBackdrop && bounds.overlaps(image.paintBounds()) } || precedingFrames.any { previous ->
                     bounds.overlaps(previous.paintBounds()) && !separatedTransparentFrameText(previous, it, measurer)
                 })
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A side-wrapped frame overlaps a floating object")

@@ -133,6 +133,48 @@ class OwnEngineAnchoredImagesTest {
     }
 
     @Test
+    fun `a full page cover picture stays behind its independently wrapped title`() {
+        val template = rewrite("both-sides") { xml ->
+            val saved = requireNotNull(Regex("""<wp:anchor\b.*?</wp:anchor>""", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            val cover = saved.replace("""positionH relativeFrom="margin"""", """positionH relativeFrom="column"""")
+                .replace(">1524000</wp:posOffset>", ">-737870</wp:posOffset>")
+                .replace(">0</wp:posOffset>", ">-730250</wp:posOffset>")
+                .replace("""cx="1219200" cy="1219200"""", """cx="7594600" cy="10719000"""")
+                .replace("""<wp:wrapSquare wrapText="bothSides"/>""", "<wp:wrapNone/>")
+                .replace("""relativeHeight="0"""", """relativeHeight="1"""")
+            val title = """<w:drawing xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="2" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+                <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>4076700</wp:posOffset></wp:positionH>
+                <wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV>
+                <wp:extent cx="2032000" cy="508000"/><wp:effectExtent l="0" t="0" r="0" b="0"/>
+                <wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+                <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
+                <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight><wp:docPr id="2" name="Title"/>
+                <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                <wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2032000" cy="508000"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>
+                <wps:txbx><w:txbxContent><w:p><w:r><w:t>Cover title</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+                <wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>"""
+            val section = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(xml)).value
+            xml.substringBefore("<w:body>") + "<w:body><w:p><w:r><w:drawing>$cover</w:drawing></w:r><w:r>$title</w:r></w:p>" +
+                "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Second page text</w:t></w:r></w:p>" +
+                "$section</w:body></w:document>"
+        }
+        val model = OwnEngineDocxReader().read(template)
+        val picture = model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        assertEquals(PdfBoxAnchor.PAGE, picture.anchor)
+        assertEquals(PdfImageWrap.NONE, picture.wrap)
+        assertEquals(model.page.width, picture.image.width, .001f)
+        assertEquals(model.page.height, picture.image.height, .001f)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            assertTrue(pdf.getPage(0).resources.xObjectNames.any { pdf.getPage(0).resources.isImageXObject(it) })
+            assertFalse(pdf.getPage(1).resources.xObjectNames.any { pdf.getPage(1).resources.isImageXObject(it) })
+            assertTrue(PDFTextStripper().apply { endPage = 1 }.getText(pdf).contains("Cover title"))
+        }
+    }
+
+    @Test
     fun `only tiny saved bottom padding can extend column-relative square image wrapping`() {
         fun sourceWithPadding(kind: String, side: String, amount: Int): ByteArray = rewrite(kind) { xml ->
             val effect = Regex("<[A-Za-z][\\w]*:effectExtent\\b[^>]*/>")

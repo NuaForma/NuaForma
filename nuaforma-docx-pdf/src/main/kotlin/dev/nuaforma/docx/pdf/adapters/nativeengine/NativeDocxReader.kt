@@ -1802,9 +1802,16 @@ internal class NativeDocxReader(
                     children(node, setOf("r", "fldSimple"))
                     val id = node.attribute(rel, "id")
                     val anchor = node.value("anchor")
-                    check(id != null || anchor != null, "Hyperlinks require a target")
-                    val internalTarget = if (id == null) {
-                        val requested = PdfLink.Internal(requireNotNull(anchor))
+                    val linkRuns = node.elements()
+                    val savedPlainRuns = id == null && anchor == null && topLevelBody && !fields &&
+                        node.attributes.isEmpty() && linkRuns.isNotEmpty() && linkRuns.all { run ->
+                            run.name == QName(word, "r") &&
+                                run.elements().all { it.name == QName(word, "rPr") || it.name == QName(word, "t") } &&
+                                run.elements().any { it.name == QName(word, "t") }
+                        }
+                    check(id != null || anchor != null || savedPlainRuns, "Hyperlinks require a target")
+                    val internalTarget = if (id == null && anchor != null) {
+                        val requested = PdfLink.Internal(anchor)
                         bookmarkTarget(requested.destination)?.let { PdfLink.Internal(it) }
                     } else null
                     val link = if (id == null) internalTarget else {
@@ -1817,8 +1824,9 @@ internal class NativeDocxReader(
                             link.uri.substringBefore(':').lowercase(java.util.Locale.ROOT) in setOf("http", "https"),
                             "Unsupported hyperlink target frame")
                     }
-                    val linkRuns = node.elements()
-                    if (linkRuns.isEmpty()) {
+                    if (savedPlainRuns) {
+                        linkRuns.flatMap { readRun(it) }
+                    } else if (linkRuns.isEmpty()) {
                         check(topLevelBody && !fields && link is PdfLink.External &&
                             node.attributes.keys.singleOrNull() == QName(rel, "id") &&
                             node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Empty hyperlink")
@@ -2670,7 +2678,8 @@ internal class NativeDocxReader(
             paragraphRelativeBandCell: Boolean = false, isolatedCoverPicture: Boolean = false,
             backgroundCoverPicture: Boolean = false,
             isolatedFooterPicture: Boolean = false, firstMarginPicture: Boolean = false,
-            headerPictureOrigin: Float? = null, marginPicturePair: Boolean = false, coverArtworkBackdrop: Boolean = false): PdfAnchoredImage? {
+            headerPictureOrigin: Float? = null, marginPicturePair: Boolean = false, coverArtworkBackdrop: Boolean = false,
+            coverTitleBackdrop: Boolean = false): PdfAnchoredImage? {
             source.current = node
             val anchor = node.elements().single()
             val bodyCell = cellRelative && !pageBand
@@ -3010,6 +3019,18 @@ internal class NativeDocxReader(
                 spansBodyWidth && startsAboveBody && coverBottom >= page.height - page.margins.bottom) {
                 // Preserve Word's page transition even though the stacked cover paints without a flow exclusion.
                 coverForcesPageBoundary = true
+            }
+            if (coverTitleBackdrop) {
+                source.current = anchor
+                check(policy == PdfImageWrap.NONE && link == null && relativeSizes.isEmpty() &&
+                    horizontal in -4f..0f && coverTop in -4f..0f &&
+                    horizontal + converted.width in page.width..(page.width + 4f) &&
+                    coverBottom in page.height..(page.height + 4f),
+                    "A cover title backdrop must completely cover the physical page")
+                val visible = WordPageBandPictureClip.clip(converted, horizontal, coverTop, page)
+                    ?: reject("Cover picture has no usable area inside the page")
+                return PdfAnchoredImage(visible.image, visible.left, visible.top, PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+                    .withDrawingOrder(order)
             }
             val clipCover = isolatedCoverPicture && policy == PdfImageWrap.BOTH && link == null &&
                 one("positionH").attribute("", "relativeFrom") == "page" && horizontal >= 0f && coverTop >= 0f &&
@@ -6491,10 +6512,24 @@ internal class NativeDocxReader(
                                     polygon?.attribute("", "edited") in setOf("0", "false")
                             }
                         } == true
+                        val coverTitleBackdrop = emptyArtHost && sequenceIndex == 0 && !sectionHasBodyColumns &&
+                            savedSideContour && boxes.size == 1 && images.singleOrNull()?.let { image ->
+                                val pictureAnchor = anchorWithWrap(image, "wrapNone")
+                                val titleAnchor = anchorWithWrap(boxes.single(), "wrapTight")
+                                val pictureOrder = pictureAnchor?.attribute("", "relativeHeight")?.toLongOrNull()
+                                val titleOrder = titleAnchor?.attribute("", "relativeHeight")?.toLongOrNull()
+                                pictureAnchor != null && verticalReference(pictureAnchor) in setOf("page", "paragraph") &&
+                                    pictureAnchor.elements().singleOrNull { it.name == QName(wp, "extent") }?.let { size ->
+                                        val width = (size.attribute("", "cx")?.toLongOrNull() ?: 0) / 12_700f
+                                        val height = (size.attribute("", "cy")?.toLongOrNull() ?: 0) / 12_700f
+                                        width in page.width..(page.width + 8f) && height in page.height..(page.height + 8f)
+                                    } == true && pictureOrder != null && titleOrder != null && pictureOrder < titleOrder
+                            } == true
                         val bodyOwner = paragraph.semantics?.id?.takeIf {
                             !fields && (index > 0 && frames.size == 1 || squareBodyFrames ||
                                 contourFrame != null || savedSideContour || pictureWithLabel) &&
-                                (images.isEmpty() || firstMarginPicture && contourFrame != null || pictureWithLabel) && paragraph.contents == null &&
+                                (images.isEmpty() || firstMarginPicture && contourFrame != null ||
+                                    pictureWithLabel || coverTitleBackdrop) && paragraph.contents == null &&
                                 paragraph.runs.none { it is PdfPageBreak }
                         }
                         val ellipseOwner = paragraph.semantics?.id?.takeIf {
@@ -6727,6 +6762,7 @@ internal class NativeDocxReader(
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
                                 isolatedFooterPicture = isolatedFooterPicture, headerPictureOrigin = localHeaderOrigin,
                                 marginPicturePair = marginPicturePair, coverArtworkBackdrop = coverArtworkOnly,
+                                coverTitleBackdrop = coverTitleBackdrop,
                                 firstMarginPicture = firstMarginPicture &&
                                     (boxes.isEmpty() || boxes.size <= 3 && placedBoxes.all { frame ->
                                         frame.anchor == PdfBoxAnchor.PAGE && (frame.wrap == PdfBoxWrap.BOTH ||
