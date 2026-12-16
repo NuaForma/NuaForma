@@ -7,6 +7,7 @@ import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingLayer
 import dev.nuaforma.pdf.PdfMargins
 import dev.nuaforma.pdf.PdfPage
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -51,6 +52,18 @@ class WordInlineVmlPolygonsTest {
         val inspection = ImageIO.read(ByteArrayInputStream(picture(inspect = true).bytes()))
         assertEquals(1, inspection.width)
         assertEquals(1, inspection.height)
+    }
+
+    @Test
+    fun `relative VML segments and omitted zero coordinates preserve the outlines and holes`() {
+        val relative = picture(path = "m,r100,,0,100,-100,0xm30,30r,40,40,0,0,-40xe")
+        val mixed = picture(path = "m0,l100,0r0,100l,100xm30,30l30,70r40,,0,-40xe")
+        val absolute = picture()
+        assertArrayEquals(absolute.bytes(), relative.bytes())
+        assertArrayEquals(absolute.bytes(), mixed.bytes())
+
+        assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0r-1,,100,100,0,-50xe") }
+        assertThrows(IllegalArgumentException::class.java) { picture(path = "m0,0r100,0,0xe", inspect = true) }
     }
 
     @Test

@@ -78,6 +78,7 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
     data class HeaderArt(val images: List<PdfAnchoredImage>, val edge: PdfLineDrawing?)
 
     private val savedHeaders = mutableMapOf<Pair<XmlElement, Boolean>, HeaderArt>()
+    private val polygonCommand = Regex("[mlr][0-9,-]*")
     private var pixels = 0L
     private var bytes = 0L
 
@@ -412,20 +413,39 @@ internal class WordInlineVmlPolygons(private val context: GenerationContext) {
         if (segments.size !in 1..8) reject(shape, "VML polygon contour budget exceeded")
         val result = Path2D.Double(Path2D.WIND_NON_ZERO)
         for ((index, segment) in segments.withIndex()) {
-            val commands = segment.removePrefix(if (index == 0) "m" else "").split('l', limit = 3)
-            if (commands.size != 2 || commands[0].count { it == ',' } != 1) reject(shape, "Invalid VML polygon commands")
-            val coordinates = (commands[0] + "," + commands[1]).split(',')
-            if (coordinates.size !in 6..512 || coordinates.size % 2 != 0) reject(shape, "Invalid VML polygon coordinates")
-            for (i in coordinates.indices step 2) {
-                context.checkActive()
-                val x = coordinate(coordinates[i], shape, reject) - view.x
-                val y = coordinate(coordinates[i + 1], shape, reject) - view.y
-                if (x !in 0..view.width || y !in 0..view.height) reject(shape, "VML polygon leaves its shape bounds")
-                countPoint()
-                val dx = left + x.toDouble() * width / view.width
-                val dy = top + y.toDouble() * height / view.height
-                if (i == 0) result.moveTo(dx, dy) else result.lineTo(dx, dy)
+            val contour = if (index == 0) segment else "m$segment"
+            var consumed = 0
+            var points = 0
+            var x = 0
+            var y = 0
+            for (token in polygonCommand.findAll(contour)) {
+                val command = token.value.first()
+                if (token.range.first != consumed || (command == 'm') != (points == 0))
+                    reject(shape, "Invalid VML polygon commands")
+                consumed = token.range.last + 1
+                val coordinates = token.value.drop(1).split(',')
+                if (coordinates.size % 2 != 0 || command == 'm' && coordinates.size != 2)
+                    reject(shape, "Invalid VML polygon coordinates")
+                fun number(value: String): Int {
+                    if (value.isEmpty()) return 0
+                    val range = if (command == 'r') -21_600..21_600 else 0..21_600
+                    return value.toIntOrNull()?.takeIf { it in range }
+                        ?: reject(shape, "Invalid VML polygon coordinate")
+                }
+                for (i in coordinates.indices step 2) {
+                    context.checkActive()
+                    x = number(coordinates[i]) + if (command == 'r') x else -view.x
+                    y = number(coordinates[i + 1]) + if (command == 'r') y else -view.y
+                    if (x !in 0..view.width || y !in 0..view.height)
+                        reject(shape, "VML polygon leaves its shape bounds")
+                    if (++points > 256) reject(shape, "VML polygon contour point budget exceeded")
+                    countPoint()
+                    val dx = left + x.toDouble() * width / view.width
+                    val dy = top + y.toDouble() * height / view.height
+                    if (command == 'm') result.moveTo(dx, dy) else result.lineTo(dx, dy)
+                }
             }
+            if (consumed != contour.length || points < 3) reject(shape, "Invalid VML polygon commands")
             result.closePath()
         }
         return PaintedPath(fill, result)
