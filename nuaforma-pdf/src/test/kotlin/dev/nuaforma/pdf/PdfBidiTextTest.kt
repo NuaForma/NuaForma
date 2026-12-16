@@ -83,6 +83,30 @@ class PdfBidiTextTest {
         assertTrue(marker.all { it.yDirAdj == positions.last().yDirAdj })
     }
 
+    @Test fun `a justified Hebrew list keeps its marker and right-aligns the final line`() {
+        val content = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה ".repeat(2).trim()
+        val p = paragraph(content)
+        val label = PdfListLabel(PdfListValue("rtl", 0, 15, "טו)"), style)
+        val listed = p.copy(format = p.format.copy(alignment = PdfAlignment.JUSTIFY, rightIndent = 36f, firstLineIndent = -18f),
+            listLabel = label)
+        val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+        Loader.loadPDF(PdfEngine().render(document(listed, 260f), FoundationLetter.fonts())).use { pdf ->
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                    if (text.unicode.any { !it.isWhitespace() }) positions += text
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+        }
+        val lines = positions.groupBy { it.yDirAdj }.toSortedMap().values.toList()
+        assertTrue(lines.size >= 3)
+        val marker = lines.first().filter { it.xDirAdj > 204f }.sortedBy { it.xDirAdj }
+        assertEquals(listOf("(", "ו", "ט"), marker.map { it.unicode })
+        assertEquals(222f, marker.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+        assertEquals(20f, lines.first().minOf { it.xDirAdj }, .05f)
+        assertEquals(204f, lines.last().maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()

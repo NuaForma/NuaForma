@@ -122,7 +122,7 @@ internal object PageLayouter {
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
                     val rtlJustification = format.alignment == PdfAlignment.JUSTIFY &&
-                        format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && label == null && lineArea == null &&
+                        format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && lineArea == null &&
                         block.runs.all { run ->
                             run is PdfLineBreak || run is PdfTextRun && !run.style.underline && !run.style.strikethrough &&
                                 run.style.background == null && run.style.runBorder == null
@@ -176,7 +176,7 @@ internal object PageLayouter {
                     val markerEnd = markerLeft + (marker?.width ?: 0f)
                     val rtlTextEdge = if (rtlList) {
                         val number = requireNotNull(label)
-                        if (format.alignment != PdfAlignment.RIGHT || lineArea != null || format.rightIndent < 0f ||
+                        if ((format.alignment != PdfAlignment.RIGHT && !rtlJustification) || lineArea != null || format.rightIndent < 0f ||
                             format.leftIndent < 0f || format.firstLineIndent >= 0f || markerEnd > width + .001f)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list geometry is outside the qualified profile")
                         val markerDistance = width - markerLeft
