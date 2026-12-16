@@ -198,7 +198,11 @@ internal object WordFramePaint {
     fun passivePaintMetadata(parent: XmlElement, reject: (XmlElement, String) -> Nothing): Set<XmlElement> =
         passivePaintMetadata(parent, allowSavedNoFill = false, reject)
 
-    fun passivePaintMetadata(parent: XmlElement, allowSavedNoFill: Boolean, reject: (XmlElement, String) -> Nothing): Set<XmlElement> {
+    fun passivePaintMetadata(parent: XmlElement, allowSavedNoFill: Boolean, reject: (XmlElement, String) -> Nothing): Set<XmlElement> =
+        passivePaintMetadata(parent, allowSavedNoFill, allowStoredOuterShadow = false, reject = reject)
+
+    fun passivePaintMetadata(parent: XmlElement, allowSavedNoFill: Boolean, allowStoredOuterShadow: Boolean,
+                             reject: (XmlElement, String) -> Nothing): Set<XmlElement> {
         val effects = parent.childrenNamed("effectLst")
         val emptyEffects = effects.singleOrNull()?.takeIf(::emptyEffectList)
         val lists = parent.childrenNamed("extLst")
@@ -243,12 +247,32 @@ internal object WordFramePaint {
                     if (visible == null || strokePaint(visible, reject) != null || strokePaint(saved, reject, stored = true) == null)
                         reject(saved, "Saved frame outline requires an explicit invisible outline and stored solid color")
                 }
-                "hiddenEffects" -> if (emptyEffects == null || saved.attributes.isNotEmpty() ||
-                    saved.elements().singleOrNull()?.let(::emptyEffectList) != true)
-                    reject(saved, "Saved frame effects require empty visible and stored effects")
+                "hiddenEffects" -> {
+                    val storedEffects = saved.elements().singleOrNull()
+                    val qualified = storedEffects != null && (emptyEffectList(storedEffects) ||
+                        allowStoredOuterShadow && inactiveOuterShadow(storedEffects))
+                    if (emptyEffects == null || saved.attributes.isNotEmpty() || !qualified)
+                        reject(saved, "Saved effects require an empty visible effect list and a qualified stored effect")
+                }
             }
         }
         return setOfNotNull(list, emptyEffects)
+    }
+
+    private fun inactiveOuterShadow(effects: XmlElement): Boolean {
+        if (effects.name != QName(drawing, "effectLst") || effects.attributes.isNotEmpty() || hasText(effects)) return false
+        val shadow = effects.elements().singleOrNull()?.takeIf { it.name == QName(drawing, "outerShdw") } ?: return false
+        val attributes = setOf("dist", "dir", "algn", "rotWithShape")
+        if (shadow.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in attributes } || hasText(shadow))
+            return false
+        fun integer(name: String, allowed: LongRange): Boolean =
+            shadow.attribute("", name)?.let { value -> value.toLongOrNull()?.let { it in allowed } == true } ?: true
+        if (!integer("dist", 0..914_400L) || !integer("dir", 0L until 21_600_000L) ||
+            shadow.attribute("", "algn") !in setOf(null, "ctr") || shadow.attribute("", "rotWithShape") !in
+            setOf(null, "0", "1", "false", "true")) return false
+        val color = shadow.elements().singleOrNull()?.takeIf { it.name == QName(drawing, "srgbClr") } ?: return false
+        return color.attributes.keys == setOf(QName("val")) && color.attribute("", "val")?.matches(Regex("[0-9A-Fa-f]{6}")) == true &&
+            color.elements().isEmpty() && !hasText(color)
     }
 
     private fun XmlElement.childrenNamed(local: String) =

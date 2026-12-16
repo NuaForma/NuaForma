@@ -94,6 +94,16 @@ class WordPageBandPictureGroupTest {
         assertThrows(IllegalArgumentException::class.java) {
             read(withSaved.replace("<a14:hiddenEffects><a:effectLst/>", "<a14:hiddenEffects><a:effectLst><a:outerShdw/></a:effectLst>"))
         }
+        val shadow = """<a:outerShdw dist="35921" dir="2700000" algn="ctr" rotWithShape="0">
+            <a:srgbClr val="CCCCCC"/></a:outerShdw>""".trimIndent()
+        val withShadow = withSaved.replace("<a14:hiddenEffects><a:effectLst/>", "<a14:hiddenEffects><a:effectLst>$shadow</a:effectLst>")
+        assertEquals(line, read(withShadow).rules.single())
+        for (invalid in listOf(
+            withShadow.replaceFirst("<a:effectLst/>", "<a:effectLst>$shadow</a:effectLst>"),
+            withShadow.replace("35921", "-1"),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
         for (invalid in listOf(
             mixed.replace("""cx="40" cy="0"""", """cx="40" cy="1""""),
             mixed.replace("""y="49"""", """y="35""""),
