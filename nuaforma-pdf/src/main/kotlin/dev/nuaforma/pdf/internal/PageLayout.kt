@@ -153,9 +153,10 @@ internal object PageLayouter {
                     if (block.runs.any { it is PdfImageRun && it.baselineShift != 0f &&
                             (!it.clipToLine || !exactShiftedPicture && !automaticShiftedPicture) })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline image baseline positioning requires a qualified clipped line")
-                    val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && rtlBodyIndent && block.lineGridPitch == null && block.runs.all { run ->
-                        run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
-                    } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
+                    val ordinaryHebrewMetrics = automaticSpacing && ordinaryBody && (rtlBodyIndent || rtlList && lineArea == null) &&
+                        block.lineGridPitch == null && block.runs.all { run ->
+                            run is PdfTextRun && run.style.runBorder == null && run.style.baselineShift == 0f
+                        } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
                     if (automaticSpacing && format.textDirection != null && !ordinaryHebrewMetrics)
                         automaticBox(block, measurer, allowMixed = false)
                     if (format.textDirection != null && block.runs.any { it !is PdfTextRun && it !is PdfLineBreak })

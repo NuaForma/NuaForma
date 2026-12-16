@@ -169,6 +169,38 @@ class PdfBidiTextTest {
         assertEquals("Bidi justification with inline objects or tabs is not qualified", error.message)
     }
 
+    @Test fun `Hebrew list line height follows the largest face used on the line`() {
+        val format = paragraph("שלום").format.copy(alignment = PdfAlignment.JUSTIFY, exactLineHeight = null,
+            automaticLineSpacing = PdfAutomaticLineSpacing(), rightIndent = 36f, firstLineIndent = -18f)
+        val label = PdfListLabel(PdfListValue("rtl", 0, 1, "1."), style)
+        val fonts = FoundationLetter.fonts()
+        val engine = PdfEngine()
+        fun positions(size: Float): List<org.apache.pdfbox.text.TextPosition> {
+            val item = PdfParagraph(listOf(PdfTextRun("שלום ", style), PdfTextRun("עולם", style.copy(size = size))),
+                0f, 0f, format, listLabel = label)
+            val following = paragraph("בדיקה")
+            val paper = PdfDocument(document(item).page, listOf(item, following), PdfFlow())
+            return Loader.loadPDF(engine.render(paper, fonts)).use { pdf ->
+                val found = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode.any { it in '\u05D0'..'\u05EA' }) found += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+                found
+            }
+        }
+
+        val uniform = positions(11f).groupBy { it.yDirAdj }.toSortedMap()
+        val mixed = positions(16f).groupBy { it.yDirAdj }.toSortedMap()
+        assertEquals(2, mixed.size)
+        assertEquals(listOf(8, 5), mixed.values.map { it.size })
+        assertTrue(mixed.firstKey() > uniform.firstKey())
+        assertTrue(mixed.lastKey() > uniform.lastKey())
+        assertEquals(344f, mixed.getValue(mixed.firstKey()).maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+    }
+
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {
         val pool = Executors.newFixedThreadPool(4)
         val engine = PdfEngine(); val fonts = FoundationLetter.fonts()
