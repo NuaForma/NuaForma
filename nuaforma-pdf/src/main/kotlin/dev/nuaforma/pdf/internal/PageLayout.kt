@@ -1087,7 +1087,19 @@ internal object PageLayouter {
                             ordinaryWebAddress(word) && (!movesToNextLine || displaysWebLink(word)) &&
                             WebAddressBreaks.isSimplePath(word.map { it.text })
                         val filler = if (oversizedWord) fillerRange(word, format.textDirection) else null
-                        if (oversizedWord && inlineImage == null && (block.breakLongWords || simpleWebPath || addressTooWideForColumn || filler != null)) {
+                        // A narrow line beside a drawing can break an otherwise ordinary word that fits the full line.
+                        val wrappedLatinWord = oversizedWord && lineArea != null && line.isEmpty() && spaces.isEmpty() &&
+                            label == null && format.textDirection == null && !area().continuesLine &&
+                            wordWidth <= width - format.leftIndent - format.rightIndent + .001f &&
+                            word.all { fragment ->
+                                fragment.navigation == null && fragment.semantics == null && !fragment.decoration &&
+                                    fragment.style?.let { it.runBorder == null && (!it.fontFeatures.active || word.size == 1) } == true &&
+                                    fragment.text.isNotEmpty() && fragment.text.all {
+                                        Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN || it in '0'..'9' || it == '-'
+                                    }
+                            }
+                        if (oversizedWord && inlineImage == null &&
+                            (block.breakLongWords || wrappedLatinWord || simpleWebPath || addressTooWideForColumn || filler != null)) {
                             if (format.textDirection != null || word.any { it.style == null || it.text.isEmpty() })
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with bidi or inline objects is not qualified")
                             val leadingWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()

@@ -542,8 +542,12 @@ class PdfAnchoredImageTest {
         }
         assertEquals(positions(0f), positions(3.675f))
         assertEquals(positions(0f, "i"), positions(3.675f, "i"))
-        val error = assertThrows(PdfRenderException::class.java) { positions(5f) }
-        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+        val narrow = positions(31.775f, "Background")
+        assertEquals(listOf("Backgr", "ound"), narrow.map { it.text })
+        assertEquals(listOf(20f, 20f), narrow.map { it.x })
+        assertTrue(narrow[1].baseline > narrow[0].baseline)
+        val wider = positions(90f, "Background")
+        assertEquals(listOf("Background"), wider.map { it.text })
     }
 
     @Test fun `a frame contour releases the unused lower part of its right-side exclusion`() {
