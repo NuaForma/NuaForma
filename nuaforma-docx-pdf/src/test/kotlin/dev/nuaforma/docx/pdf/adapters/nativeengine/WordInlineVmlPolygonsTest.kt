@@ -23,6 +23,7 @@ class WordInlineVmlPolygonsTest {
 
     private fun picture(path: String = "m0,0l100,0,100,100,0,100xm30,30l30,70,70,70,70,30xe",
                         left: Int = 80, solid: String = "solid", inspect: Boolean = false,
+                        png: (String) -> ByteArray? = { null },
                         edit: (String) -> String = { it }) =
         WordInlineVmlPolygons(context).read(ConversionXml(context).read(
             edit("""<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml">
@@ -38,7 +39,7 @@ class WordInlineVmlPolygonsTest {
               </v:shape>
             </v:group>
             </w:pict>""").toByteArray(),
-        ), inspect) { _, reason -> throw IllegalArgumentException(reason) }
+        ), inspect, png) { _, reason -> throw IllegalArgumentException(reason) }
 
     @Test
     fun `closed contours preserve holes and transformed shapes keep their own paint`() {
@@ -100,6 +101,47 @@ class WordInlineVmlPolygonsTest {
                 it.replace("<v:shape coordorigin=\"0,0\" coordsize=\"100,100\"", "<v:shape coordsize=\"2160001,1000000\"")
             }
         }
+    }
+
+    @Test
+    fun `a bounded internal PNG paints over an inline VML polygon`() {
+        val source = BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB)
+        val graphics = source.createGraphics()
+        try {
+            graphics.color = Color(0x1bd487)
+            graphics.fillRect(0, 0, 4, 4)
+        } finally {
+            graphics.dispose()
+        }
+        val png = ByteArrayOutputStream().also { ImageIO.write(source, "PNG", it) }.toByteArray()
+        val type = """
+            <v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t"
+                path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">
+              <v:stroke joinstyle="miter"/>
+              <v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/>
+                <v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/>
+                <v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/>
+                <v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas>
+              <v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/>
+            </v:shapetype>
+            <v:shape type="#_x0000_t75" style="position:absolute;left:40;top:40;width:20;height:20;visibility:visible;mso-wrap-style:square">
+              <v:imagedata r:id="rIdImage"/>
+            </v:shape><w10:anchorlock/>
+        """
+        fun mixed(sourceType: String, images: (String) -> ByteArray?) = picture(png = images) {
+            it.replace("<v:group ", """<v:group xmlns:o="urn:schemas-microsoft-com:office:office"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                xmlns:w10="urn:schemas-microsoft-com:office:word" """)
+                .replace("</v:group>", "$sourceType</v:group>")
+        }
+        val result = mixed(type) { id -> png.takeIf { id == "rIdImage" } }
+        val serialized = mixed(type.replace("o:spt=\"75\"", "o:spt=\"75.0\"")) { id -> png.takeIf { id == "rIdImage" } }
+        assertArrayEquals(result.bytes(), serialized.bytes())
+        val raster = ImageIO.read(ByteArrayInputStream(result.bytes()))
+        assertEquals(Color(0x1bd487).rgb, raster.getRGB(raster.width / 2, raster.height / 2))
+        assertEquals(Color(0xbe1b34).rgb, raster.getRGB(raster.width / 10, raster.height / 10))
+        assertThrows(IllegalArgumentException::class.java) { mixed(type) { null } }
+        assertThrows(IllegalArgumentException::class.java) { mixed(type.replace("sum @10 21600 0", "val 0")) { png } }
     }
 
     @Test

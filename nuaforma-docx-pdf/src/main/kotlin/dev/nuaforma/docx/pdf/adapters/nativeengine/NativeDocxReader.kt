@@ -1632,11 +1632,14 @@ internal class NativeDocxReader(
                                 source.current = origin
                                 throw source.failure(message, provenance[origin] ?: activePart)
                             }
-                        } else if (WordInlineVmlPolygons.matches(item)) {
+                        } else if (WordInlineVmlPolygons.matches(item) || WordInlineVmlPolygons.matchesMixedArtwork(item)) {
                             check(tableCell && !fields && currentNoteKind == null && geometry.direction == null && link == null &&
                                 pendingDestinations.isEmpty() && !face.underline && !face.strikethrough && face.script == null,
                                 "Inline VML polygons require ordinary left-to-right table text without navigation or text decorations")
-                            PdfImageRun(inlineVmlPolygons.read(item, sourceInspection) { origin, message ->
+                            PdfImageRun(inlineVmlPolygons.read(item, sourceInspection, { id ->
+                                partRelations[id]?.takeIf { it.startsWith("media/") && it.endsWith(".png", ignoreCase = true) }
+                                    ?.let { parts["word/$it"] }
+                            }) { origin, message ->
                                 source.current = origin
                                 throw source.failure(message, provenance[origin] ?: activePart)
                             }).withLineClipping(true)
