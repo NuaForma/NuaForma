@@ -63,6 +63,27 @@ class PdfTabsTest {
     }
 
     @Test
+    fun `en spaces contribute to explicit and default tab positioning`() {
+        val measure = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        fun layout(tabs: Int, settings: PdfTabSettings, trailing: String = ""): Map<String, PositionedText> {
+            val runs = listOf(PdfTextRun("A\u2002\u2002", style)) + List(tabs) { PdfTab(style) } + PdfTextRun("B\u2002C$trailing", style)
+            return PageLayouter.layout(PdfDocument(page, listOf(p(runs, settings))), measure)
+                .elements.filterIsInstance<PositionedText>().associateBy { it.text }
+        }
+        val repeated = layout(5, PdfTabSettings(defaultInterval = 20f))
+        assertEquals(120f, repeated.getValue("B").x, .001f)
+        assertEquals(130f, repeated.getValue("C").x, .001f)
+        for (trailing in listOf("", "\u2002\u2002\u2002")) {
+            val right = layout(1, PdfTabSettings(listOf(PdfTabStop(100f, PdfTabAlignment.RIGHT))), trailing)
+            assertEquals(105f, right.getValue("B").x, .001f)
+            assertEquals(115f, right.getValue("C").x, .001f)
+            val center = layout(1, PdfTabSettings(listOf(PdfTabStop(100f, PdfTabAlignment.CENTER))), trailing)
+            assertEquals(112.5f, center.getValue("B").x, .001f)
+            assertEquals(122.5f, center.getValue("C").x, .001f)
+        }
+    }
+
+    @Test
     fun `the first default tab before a hanging indent lands at that indent`() {
         val format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = -20f, exactLineHeight = 14f,
             tabs = PdfTabSettings(defaultInterval = 24f))

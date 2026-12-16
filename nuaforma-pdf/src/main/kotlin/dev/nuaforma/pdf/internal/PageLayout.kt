@@ -728,10 +728,15 @@ internal object PageLayouter {
                         val followingGroups = groups.subList(groupIndex + 1, groups.size)
                         val fieldGroups = followingGroups.takeWhile { group -> group.none { it.tab != null || it.lineBreak != null } }
                         val following = fieldGroups.flatten()
-                        val payloadWidth = following.sumOf { it.metrics.width.toDouble() }.toFloat()
+                        // Plain en spaces at the end of the paragraph do not anchor the visible tab field in Word.
+                        val measuredField = if (fieldGroups.size == followingGroups.size) following.dropLastWhile { fragment ->
+                            fragment.text.isNotEmpty() && fragment.text.all { it == enSpace } && fragment.navigation == null &&
+                                fragment.style?.let { !it.underline && !it.strikethrough && it.background == null } == true
+                        } else following
+                        val payloadWidth = measuredField.sumOf { it.metrics.width.toDouble() }.toFloat()
                         var decimalWidth = 0f
-                        var decimalPrefix = DecimalTabs.prefixLength(following.joinToString("") { it.text }, settings)
-                        for (fragment in following) {
+                        var decimalPrefix = DecimalTabs.prefixLength(measuredField.joinToString("") { it.text }, settings)
+                        for (fragment in measuredField) {
                             if (decimalPrefix < fragment.text.length) {
                                 if (decimalPrefix > 0) decimalWidth += measurer.measure(fragment.text.take(decimalPrefix), requireNotNull(fragment.style)).width
                                 break
@@ -1553,8 +1558,8 @@ internal object PageLayouter {
             }
             run as PdfTextRun
             if (enSpace in run.text && (bidi || horizontalEastAsian || run.style.fontFeatures.active ||
-                    run.style.characterSpacing != 0f || run.style.runBorder != null || runs.any { it is PdfTab }))
-                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "An en space with shaping, tracking, run borders or tabs is not qualified")
+                    run.style.characterSpacing != 0f || run.style.runBorder != null))
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "An en space with shaping, tracking or run borders is not qualified")
             if (softHyphen in run.text && (bidi || runs.any { it is PdfTextRun && it.style.fontFeatures.active } ||
                     runs.any { it is PdfTab } || run.navigation?.destinations?.isNotEmpty() == true))
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Discretionary hyphens with bidi, tabs, shaping or destinations are not qualified")
