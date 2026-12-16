@@ -379,6 +379,34 @@ class NativeIndependentTableEdgesTest {
     }
 
     @Test
+    fun `centered spans retain their complete cell strokes over a partial table outline`() {
+        val margins = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="170" w:type="dxa"/>""" }
+        val outline = listOf("top", "left", "bottom", "insideH").joinToString("", transform = ::simpleBorder)
+        val edges = listOf("top", "left", "bottom", "right").joinToString("", transform = ::simpleBorder)
+        fun cell(width: Int, span: Int) = """<w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>
+            ${if (span > 1) """<w:gridSpan w:val="$span"/>""" else ""}<w:tcBorders>$edges</w:tcBorders></w:tcPr>
+            <w:p><w:r><w:t>Text</w:t></w:r></w:p></w:tc>"""
+        val firstPair = cell(1600, 1) + cell(2400, 2)
+        val fixture = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:jc w:val="center"/>
+            <w:tblBorders>$outline</w:tblBorders><w:tblCellMar>$margins</w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="1600"/><w:gridCol w:w="400"/><w:gridCol w:w="2000"/></w:tblGrid>
+            <w:tr>${cell(4000, 3)}</w:tr><w:tr>$firstPair</w:tr>
+            <w:tr>${cell(2000, 2)}${cell(2000, 1)}</w:tr></w:tbl>"""
+        val table = readTable(fixture, mode = 15)
+        assertEquals(PdfTableAlignment.CENTER, table.alignment)
+        assertEquals(listOf(80f, 20f, 100f), table.columnWidths)
+        assertEquals(listOf(listOf(3), listOf(1, 2), listOf(2, 1)), table.rows.map { row -> row.cells.map { it.columnSpan } })
+        assertTrue(table.rows.flatMap { it.cells }.all { cell -> cell.borders?.let {
+            listOf(it.top, it.left, it.bottom, it.right).all { edge -> edge?.border?.width == .5f }
+        } == true })
+        for (invalid in listOf(
+            fixture.replaceFirst(firstPair, firstPair.replaceFirst(simpleBorder("right"), "")),
+            fixture.replaceFirst(firstPair, firstPair.replaceFirst("000000", "0000FF")),
+            fixture.replaceFirst("""w:tcW w:w="2400"""", """w:tcW w:w="2399""""),
+        )) assertThrows(NativeDocxReadException::class.java) { readTable(invalid, mode = 15) }
+    }
+
+    @Test
     fun `a fixed single column accepts repeated matching outer edges without inner rules`() {
         val margins = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:w="108" w:type="dxa"/>""" }
         val outline = listOf("top", "left", "bottom", "right").joinToString("", transform = ::simpleBorder)

@@ -3697,7 +3697,23 @@ internal class NativeDocxReader(
                     borderValues.size == 1, "Compound cell borders require an ordinary uniform body grid")
             }
             val sparseBorders = borderValues.size > 1 && !overriddenOutline
-            val centeredMergedEdges = sparseBorders && modernTableAlignment && depth == 0 && !fields && !naturalWidths &&
+            val centeredDirectSpans = sparseBorders && centeredAutomaticBody && !regions.active && headerCount == 0 &&
+                cellMargins?.elements()?.map { it.name.localPart }?.toSet() == marginSides &&
+                properties.one("tblBorders")?.let { it === borderLayers.singleOrNull() } == true &&
+                tableWidth?.value("type") == "dxa" && preferredTableWidth?.points?.let { requested ->
+                    kotlin.math.abs(requested - widths.sum()) <= .01f
+                } == true && tableBorders["top"]?.let { stroke ->
+                    stroke.width == .5f && tableBorders.values.all { it == stroke } &&
+                        declarations.values.all { it.value("val") == "single" }
+                } == true && grid != null && rowNodes.none { it.one("tblPrEx") != null } &&
+                WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true) &&
+                WordTableBorders.allCellsOverrideOutline(rowNodes, grid.elements(), context, verifiedSpanningGrid = true) { edge ->
+                    edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
+                        source.current = origin
+                        reject(message)
+                    } == tableBorders["top"]
+                }
+            val centeredMergedEdges = centeredDirectSpans || sparseBorders && modernTableAlignment && depth == 0 && !fields && !naturalWidths &&
                 position == null && alignment == PdfTableAlignment.CENTER && headerCount == 0 &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
                 tableBorders["insideH"] == null && tableBorders["top"]?.let { outline ->
