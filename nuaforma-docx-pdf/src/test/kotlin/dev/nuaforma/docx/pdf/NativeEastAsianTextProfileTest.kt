@@ -430,6 +430,22 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `an East Asian run hint preserves the inherited Chinese font slot`() {
+        fun chinese(hint: String) = read("Candara", "both", "甲乙丙丁。",
+            defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
+            runProperties = """<w:rPr>$hint<w:sz w:val="24"/></w:rPr>""",
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""",
+            settings = """<w:noLineBreaksAfter w:lang="zh-CN" w:val="（"/><w:noLineBreaksBefore w:lang="zh-CN" w:val="。"/>""")
+
+        val hinted = chinese("""<w:rFonts w:hint="eastAsia"/>""")
+        val inherited = chinese("")
+        assertTrue(hinted.eastAsianCharacterWrapping)
+        assertEquals(inherited.runs, hinted.runs)
+        assertEquals("。", hinted.eastAsianLineBreakRules?.cannotStartLine)
+        assertEquals("STKaiti", hinted.runs.filterIsInstance<PdfTextRun>().single().style.fontId)
+    }
+
+    @Test
     fun `an unmerged Chinese cell retains its visible font when the cell mark is hidden`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
             w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""

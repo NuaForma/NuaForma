@@ -1079,10 +1079,13 @@ internal class NativeDocxReader(
                     check(WordEastAsianFontSelection.isQualifiedFace(eastAsianFamily),
                         "A separate East Asian face used by visible text is outside this profile")
                     val officeChineseFace = WordEastAsianFontSelection.isQualifiedOfficeChineseFace(eastAsianFamily)
+                    val pureInheritedChinese = topLevelBody && eastAsianFamily == "STKaiti" &&
+                        face.family == "Candara" && face.eastAsianLanguageTag == "zh-CN" && !face.bold &&
+                        geometry.automatic?.multiple == 1f && automaticTextSpacing.supportsSimplifiedChineseText(text)
                     val officeChineseSpacing = officeChineseFace &&
                         geometry.automatic?.multiple in setOf(1f, 1.15f) && geometry.minimum == null &&
                         geometry.textAlignment == null && !face.italic &&
-                        (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman")) &&
+                        (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman") || pureInheritedChinese) &&
                         run.style.size in 8f..16f
                     val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
                     val boldSimSunBody = topLevelBody && simSunAndTimes && geometry.automatic?.multiple == 1f &&
@@ -1392,7 +1395,12 @@ internal class NativeDocxReader(
                     ascii in setOf("SimSun", "Times New Roman")
                 val standaloneCellPunctuation = ordinaryEastAsianCell && directHorizontalText &&
                     contents.all { node -> node.children.all { it is XmlText && it.text.all { char -> char in "、。" } } }
-                val ordinaryEastAsianHint = (directBodyText || directFrameFont || standaloneCellPunctuation) &&
+                val inheritsChineseFont = directBodyText &&
+                    (runFonts == null || fontHint == "eastAsia" && runFonts.attributes.size == 1) &&
+                    base.family == "Candara" && base.eastAsianFamily == "STKaiti" && base.eastAsianLanguageTag == "zh-CN" &&
+                    geometry.automatic?.multiple == 1f && contents.any { node -> node.children.isNotEmpty() } &&
+                    contents.all { node -> node.children.all { it is XmlText && automaticTextSpacing.supportsSimplifiedChineseText(it.text) } }
+                val directEastAsianHint = (directBodyText || directFrameFont || standaloneCellPunctuation) &&
                     fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
@@ -1403,6 +1411,7 @@ internal class NativeDocxReader(
                         text.text.codePoints().anyMatch { point -> WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                             directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) }
                     } }
+                val ordinaryEastAsianHint = directEastAsianHint || fontHint == "eastAsia" && inheritsChineseFont
                 val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly || standaloneWrappingBreak,
                     allowVisibleBorder = directBodyText, allowEastAsianHint = ordinaryEastAsianHint)
                 properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
@@ -1516,7 +1525,8 @@ internal class NativeDocxReader(
                                 val directFonts = properties?.one("rFonts")
                                 val directLanguage = properties?.one("lang")?.value("eastAsia")
                                 val effectiveFont = face.eastAsianFamily ?: face.family
-                                val markedFont = directFonts?.value("eastAsia") == effectiveFont &&
+                                val markedFont = inheritsChineseFont && effectiveFont == "STKaiti" ||
+                                    directFonts?.value("eastAsia") == effectiveFont &&
                                     (directLanguage != null && effectiveFont == face.family ||
                                         WordEastAsianFontSelection.isQualifiedFace(effectiveFont))
                                 val matchingLanguage = (directLanguage ?: face.eastAsianLanguageTag).equals(settings.language, ignoreCase = true)
