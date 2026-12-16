@@ -134,13 +134,27 @@ internal object WordFooterCanvas {
             })
             val line = child(paint, drawing, "ln")
             val inactive = WordFramePaint.passivePaintMetadata(paint, reject)
-            require(paint, paint.attributes.isEmpty() && noPaint(line) &&
+            val automaticPaint = paint.attributes.isEmpty() || paint.attributes == mapOf(QName("bwMode") to "auto")
+            require(paint, automaticPaint && noPaint(line) &&
                 paint.elements().all { it.name.namespaceURI == drawing && it.name.localPart in setOf("xfrm", "prstGeom", "solidFill", "ln", "extLst") } &&
                 paint.elements().map { it.name }.distinct().size == paint.elements().size &&
                 paint.child(drawing, "extLst")?.let { it in inactive } != false)
             WordFramePaint.fill(paint, theme, reject)
         }
+        omitEmptyFontHints(frame.content)
         return Canvas(points(bounds.width), points(bounds.height), frame)
+    }
+
+    private fun omitEmptyFontHints(content: XmlElement) {
+        for (paragraph in content.elements()) {
+            val properties = paragraph.child(word, "pPr") ?: continue
+            if (paragraph.elements() != listOf(properties) ||
+                paragraph.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) continue
+            val mark = properties.child(word, "rPr") ?: continue
+            val hint = mark.child(word, "rFonts") ?: continue
+            if (hint.attributes == mapOf(QName(word, "hint") to "cs") && hint.children.isEmpty() &&
+                mark.elements() == listOf(hint)) mark.children.remove(hint)
+        }
     }
 
     private fun XmlElement.child(namespace: String, local: String): XmlElement? =
