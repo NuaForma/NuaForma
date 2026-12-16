@@ -332,9 +332,9 @@ class WordSectionMetadataTest {
         val finalSection = continuous.replace("</w:sectPr>", """<w:cols w:num="3" w:space="360"/></w:sectPr>""")
         fun end(properties: String) = "<w:p><w:pPr>$properties</w:pPr></w:p>"
         fun text(value: String) = "<w:p><w:r><w:t>$value</w:t></w:r></w:p>"
-        fun read(tail: String): PdfPageSequence {
+        fun read(tail: String, middle: String = continuous): PdfPageSequence {
             val content = "<w:body>" + (1..4).joinToString("") { text("Opening $it") } + end(opening) +
-                text("Full width") + end(continuous) + text("Terminal columns") + tail + "</w:body>"
+                text("Full width") + end(middle) + text("Terminal columns") + tail + "</w:body>"
             parts[name] = source.replace(body) { content }.toByteArray()
             return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
         }
@@ -343,8 +343,16 @@ class WordSectionMetadataTest {
         assertEquals(6, sequence.blocks.size)
         assertEquals(listOf(PdfBodyColumns(2, 18f, endBlockIndex = 4, balance = true), PdfBodyColumns(3, 18f, 5)),
             sequence.bodyColumnRegions)
-        val changedMargin = finalSection.replace(Regex("""w:left="[0-9]+""""), """w:left="1200"""")
-        val failure = assertThrows(NativeDocxReadException::class.java) { read(changedMargin) }
+        fun changedMargins(section: String) = section.replace(Regex("""w:left="[0-9]+""""), """w:left="1200"""")
+            .replace(Regex("""w:top="[0-9]+""""), """w:top="1140"""")
+        val moved = read(changedMargins(finalSection))
+        val terminal = moved.bodyColumnRegions.last()
+        assertEquals(60f, terminal.leftMargin)
+        assertEquals(sequence.page.margins.right, terminal.rightMargin)
+        assertEquals(sequence.page.margins.copy(top = 57f), moved.continuationMargins)
+        assertEquals(terminal.firstBlockIndex, moved.continuationStartBlock)
+
+        val failure = assertThrows(NativeDocxReadException::class.java) { read(finalSection, changedMargins(continuous)) }
         assertTrue(failure.message.orEmpty().contains("compatible page geometry"))
     }
 

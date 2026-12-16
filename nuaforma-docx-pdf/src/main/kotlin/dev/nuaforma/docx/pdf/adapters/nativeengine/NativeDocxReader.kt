@@ -7201,15 +7201,20 @@ internal class NativeDocxReader(
                 val paper = sequence.page
                 val flow = requireNotNull(sequence.flow)
                 val (left, right) = first.page.margins.let { it.left to it.right }
+                val finalBalancedRegion = balancedTail && index == indices.last
+                val changesHorizontalMargins = paper.margins.left != left || paper.margins.right != right
+                val terminalMargins = finalBalancedRegion && first.pageFrame == null &&
+                    first.flow?.header == null && first.flow?.footer == null && flow.header == null && flow.footer == null
                 check(section.elements().all { it.name.localPart in settings } &&
                     section.one("docGrid")?.attributes == opening.one("docGrid")?.attributes &&
                     section.elements().filter { it.name.localPart in references }.all { ref ->
                         opening.elements().any { it.name == ref.name && it.attributes == ref.attributes }
                     } && paper.width == first.page.width && paper.height == first.page.height &&
-                    paper.margins.left == left && paper.margins.right == right && sequence.pageFrame == first.pageFrame &&
-                    (!balancedTail || paper.margins == first.page.margins) &&
+                    (!changesHorizontalMargins || terminalMargins) && sequence.pageFrame == first.pageFrame &&
+                    (!balancedTail || paper.margins == first.page.margins || terminalMargins) &&
                     flow.firstPageBands == null && flow.evenPageBands == null &&
-                    (index == indices.first || paper.margins == tail.page.margins && sequence.numbering == PdfPageNumbering() &&
+                    (index == indices.first || (balancedTail || paper.margins == tail.page.margins) &&
+                        sequence.numbering == PdfPageNumbering() &&
                         sequence.startingPageParity == null),
                     "Successive continuous columns require compatible page geometry and inherited page bands")
                 val content = if (index == indices.last) withoutClosingMarkBeforeNextPage(sequence.blocks, index) else {
@@ -7229,8 +7234,10 @@ internal class NativeDocxReader(
                         check(layout.firstWidth == null && storedBreaks == 0,
                             "A balanced opening column region requires equal widths without manual column breaks")
                         layout.copy(firstBlockIndex = blocks.size, endBlockIndex = blocks.size + content.size, balance = true)
-                    } else if (balancedTail && index == indices.last) {
-                        layout.copy(firstBlockIndex = blocks.size)
+                    } else if (finalBalancedRegion) {
+                        layout.copy(firstBlockIndex = blocks.size,
+                            leftMargin = paper.margins.left.takeIf { changesHorizontalMargins },
+                            rightMargin = paper.margins.right.takeIf { changesHorizontalMargins })
                     } else {
                         check(layout.firstWidth != null && storedBreaks == 1,
                             "A bounded unequal column region requires one stored column break")
@@ -7239,10 +7246,15 @@ internal class NativeDocxReader(
                 }
                 blocks += content
             }
+            // Horizontal margins follow the column region on the shared page. Vertical margins
+            // follow that section only once a new physical page begins.
+            val continuationMargins = tail.page.margins.copy(left = first.page.margins.left, right = first.page.margins.right)
+                .takeIf { it != first.page.margins }
+            val continuationStart = columns.lastOrNull()?.firstBlockIndex?.takeIf { balancedTail && continuationMargins != null }
             return PdfPageSequence(first.page, blocks, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity).withBodyColumnRegions(columns)
-                .withContinuationMargins(tail.page.margins.takeIf { it != first.page.margins })
+                .withContinuationMargins(continuationMargins, continuationStart)
         }
 
         val sequences = if (samePageTail) listOf(continuousTailSequence(0))
@@ -7405,7 +7417,7 @@ internal class NativeDocxReader(
                 PdfPageSequence(sequence.page, blocks, sequence.flow, sequence.numbering).withPageFrame(sequence.pageFrame)
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
                     .withBodyColumnRegions(sequence.bodyColumnRegions)
-                    .withContinuationMargins(sequence.continuationMargins)
+                    .withContinuationMargins(sequence.continuationMargins, sequence.continuationStartBlock)
             }
         }
         val pageBudget = when {

@@ -403,6 +403,35 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `terminal columns change horizontal margins immediately and vertical margins on the next page`() {
+        val next = paragraph("E")
+        val blocks = listOf(paragraph("A"), paragraph("B"), paragraph("C"), paragraph("D"),
+            next.copy(format = next.format.copy(pageBreakBefore = true)))
+        val regions = listOf(PdfBodyColumns(2, 20f, endBlockIndex = 2, balance = true),
+            PdfBodyColumns(3, 10f, firstBlockIndex = 3, leftMargin = 30f, rightMargin = 25f))
+        val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumnRegions(regions)
+            .withContinuationMargins(page.margins.copy(top = 20f), 3)
+        Loader.loadPDF(PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val positions = mutableMapOf<String, Triple<Int, Float, Float>>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = Triple(currentPageNo, text.xDirAdj, text.yDirAdj)
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            val first = positions.getValue("D")
+            val following = positions.getValue("E")
+            assertEquals(1, first.first)
+            assertEquals(2, following.first)
+            assertEquals(30f, first.second, .001f)
+            assertEquals(30f, following.second, .001f)
+            assertTrue(first.third > positions.getValue("C").third)
+            assertEquals(31.2f, following.third, .01f)
+        }
+    }
+
+    @Test
     fun `balanced columns account for fixed paragraph gaps and differing one-line heights`() {
         val cases = listOf(
             Triple(listOf(14f, 14f, 14f, 14f, 14f), 3f, 3),

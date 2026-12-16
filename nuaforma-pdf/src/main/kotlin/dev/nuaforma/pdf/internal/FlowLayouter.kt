@@ -72,7 +72,7 @@ internal object FlowLayouter {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "A text frame requires one owning body paragraph")
         }
 
-        fun textLeft(): Float = page.margins.left + (activeColumns?.offset(page, columnIndex) ?: 0f)
+        fun textLeft(): Float = activeColumns?.let { it.leftEdge(page) + it.offset(page, columnIndex) } ?: page.margins.left
 
         fun checkFloatingTableOverlap(y: Float, height: Float) {
             if (floatingTables[pages.lastIndex].orEmpty().any { (start, end) -> y < end - .001f && y + height > start + .001f })

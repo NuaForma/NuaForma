@@ -86,14 +86,17 @@ internal object DocumentTransforms {
                 pair(it.firstPageBands, "$key-first"), pair(it.evenPageBands, "$key-even")) }
             val transformed = mutableListOf<PdfBlock>()
             var start = 0
-            val continuationStart = sequence.continuationStartBlock?.let { index ->
-                transformed += blocks(sequence.blocks.subList(0, index), key, Scope.BODY)
-                start = index
-                transformed.size
+            val savedContinuationStart = sequence.continuationStartBlock
+            var continuationStart: Int? = null
+            if (savedContinuationStart != null && sequence.bodyColumnRegions.isEmpty()) {
+                transformed += blocks(sequence.blocks.subList(0, savedContinuationStart), key, Scope.BODY)
+                start = savedContinuationStart
+                continuationStart = transformed.size
             }
             val regions = sequence.bodyColumnRegions.map { columns ->
                 transformed += blocks(sequence.blocks.subList(start, columns.firstBlockIndex), key, Scope.BODY, start)
                 val mappedStart = transformed.size
+                if (columns.firstBlockIndex == savedContinuationStart) continuationStart = mappedStart
                 start = columns.endBlockIndex ?: sequence.blocks.size
                 transformed += blocks(sequence.blocks.subList(columns.firstBlockIndex, start), key, Scope.BODY, columns.firstBlockIndex)
                 columns.copy(firstBlockIndex = mappedStart, endBlockIndex = columns.endBlockIndex?.let { transformed.size })

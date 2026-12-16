@@ -114,8 +114,11 @@ class PdfPageSequence private constructor(
             }
         }
         require(continuationStartBlock == null || continuationMargins != null && flow != null &&
-            this.bodyColumnRegions.isEmpty() && continuationStartBlock in 1 until this.blocks.size) {
-            "A continuation block requires a bounded full-width section with vertical margins"
+            continuationStartBlock in 1 until this.blocks.size &&
+            (this.bodyColumnRegions.isEmpty() || this.bodyColumnRegions.last().let {
+                it.firstBlockIndex == continuationStartBlock && it.endBlockIndex == null
+            })) {
+            "A continuation block requires a full-width section or the final column region"
         }
         pageFrame?.let { frame ->
             val (top, right, bottom, left) = frame.offsets
@@ -150,7 +153,7 @@ class PdfPageSequence private constructor(
     fun withContinuationMargins(margins: PdfMargins?): PdfPageSequence =
         withContinuationMargins(margins, null)
 
-    /** Use these vertical margins when starting pages after reaching a full-width continuation block. */
+    /** Use these vertical margins when starting pages after reaching the continuation block. */
     fun withContinuationMargins(margins: PdfMargins?, startBlockIndex: Int?): PdfPageSequence =
         PdfPageSequence(page, blocks, flow, numbering, pageFrame, suppressExactBottomLeading, startingPageParity, bodyColumnRegions,
             margins, startBlockIndex)
@@ -170,12 +173,17 @@ data class PdfBodyColumns @JvmOverloads constructor(
     val keepFollowingBlocksOnSamePage: Boolean = false,
     /** Balance a bounded region of uniform lines before returning to full width. */
     val balance: Boolean = false,
+    /** Optional physical margins for this region while sharing a page with another section. */
+    val leftMargin: Float? = null,
+    val rightMargin: Float? = null,
 ) {
     init {
         require(endBlockIndex == null || endBlockIndex > firstBlockIndex) { "An empty column region is invalid" }
         require(!keepFollowingBlocksOnSamePage || endBlockIndex != null) { "A page constraint requires a return to full-width flow" }
         require(count in 2..3 && gap.isFinite() && gap >= 0f && firstBlockIndex >= 0) { "Invalid body columns" }
         require(firstWidth == null || count == 2 && firstWidth.isFinite() && firstWidth >= 1f) { "Invalid first column width" }
+        require((leftMargin == null) == (rightMargin == null) &&
+            listOfNotNull(leftMargin, rightMargin).all { it.isFinite() && it >= 0f }) { "Invalid column region margins" }
         require(!balance || count == 2 && firstWidth == null && endBlockIndex != null) {
             "Balanced columns require a bounded region with two equal widths"
         }
@@ -183,26 +191,39 @@ data class PdfBodyColumns @JvmOverloads constructor(
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance,
+            leftMargin, rightMargin)
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
         firstWidth: Float? = this.firstWidth): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance,
+            leftMargin, rightMargin)
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
         firstWidth: Float? = this.firstWidth, endBlockIndex: Int? = this.endBlockIndex): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance,
+            leftMargin, rightMargin)
 
     @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
     fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
         firstWidth: Float? = this.firstWidth, endBlockIndex: Int? = this.endBlockIndex,
         keepFollowingBlocksOnSamePage: Boolean = this.keepFollowingBlocksOnSamePage): PdfBodyColumns =
-        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance)
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance,
+            leftMargin, rightMargin)
+
+    @Deprecated("Retained for previously compiled callers", level = DeprecationLevel.HIDDEN)
+    fun copy(count: Int = this.count, gap: Float = this.gap, firstBlockIndex: Int = this.firstBlockIndex,
+        firstWidth: Float? = this.firstWidth, endBlockIndex: Int? = this.endBlockIndex,
+        keepFollowingBlocksOnSamePage: Boolean = this.keepFollowingBlocksOnSamePage, balance: Boolean = this.balance): PdfBodyColumns =
+        PdfBodyColumns(count, gap, firstBlockIndex, firstWidth, endBlockIndex, keepFollowingBlocksOnSamePage, balance,
+            leftMargin, rightMargin)
+
+    internal fun leftEdge(page: PdfPage): Float = leftMargin ?: page.margins.left
 
     internal fun width(page: PdfPage, index: Int): Float {
-        val content = page.width - page.margins.left - page.margins.right - (count - 1) * gap
+        val content = page.width - leftEdge(page) - (rightMargin ?: page.margins.right) - (count - 1) * gap
         return firstWidth?.let { if (index == 0) it else content - it } ?: content / count
     }
 
