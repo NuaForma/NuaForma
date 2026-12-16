@@ -212,6 +212,21 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `left aligned Chinese note text can hang a closing stop while keeping its preceding character`() {
+        val source = paragraph(PdfTextRun("東京都。", style))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。"))
+            .withHangingEastAsianPunctuation(true)
+
+        fun lines(margin: Float) = FlowLayouter.paragraph(source, 31f, measure,
+            permitMarginOverflow = true, rightMarginAllowance = margin).lines
+            .map { line -> line.filterIsInstance<PositionedText>().joinToString("") { it.text } }
+
+        assertEquals(listOf("東京都。"), lines(10f))
+        assertEquals(listOf("東京", "都。"), lines(0f))
+    }
+
+    @Test
     fun `a Chinese footnote marker stays on the same line as the preceding character`() {
         val note = PdfTextRun("1", style, semantics = PdfSpanSemantics("call", PdfSemanticRole.NOTE_REFERENCE, "note"))
         val source = paragraph(PdfTextRun("東京都", style), note, PdfTextRun("。日本", style),

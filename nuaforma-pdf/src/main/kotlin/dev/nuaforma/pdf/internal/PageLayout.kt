@@ -944,18 +944,25 @@ internal object PageLayouter {
                             WebAddressBreaks.isExplicitAddress(word.map { it.text })
                         if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
-                        val hangingPunctuation = word.lastOrNull()?.takeIf { it.text == "）" || it.text == "。" }
-                        if (block.hangingEastAsianPunctuation && justifyEastAsian && permitMarginOverflow && lineArea == null &&
+                        if (block.hangingEastAsianPunctuation && (justifyEastAsian || format.alignment == PdfAlignment.LEFT) &&
+                            permitMarginOverflow && lineArea == null &&
                             label == null && line.isNotEmpty() && spaces.isEmpty() && numberGap == 0f &&
-                            line.none { it.tab != null } && excess > .001f && hangingPunctuation != null &&
-                            excess <= hangingPunctuation.metrics.width + .001f &&
-                            hangingPunctuation.metrics.width <= rightMarginAllowance + format.rightIndent + .001f) {
-                            // The rest of the grouped word must fit. Justification excludes its hanging glyph.
-                            line += word
-                            lineWidth += wordWidth - hangingPunctuation.metrics.width
-                            val terminal = groupIndex == groups.lastIndex
-                            flush(justify = !terminal, terminal = terminal)
-                            continue
+                            line.none { it.tab != null } && excess > .001f) {
+                            val lastFragment = word.lastOrNull()
+                            val closing = lastFragment?.text?.lastOrNull()
+                            if (lastFragment?.style != null && closing in setOf('）', '。')) {
+                                val hangingWidth = if (lastFragment.text.length == 1) lastFragment.metrics.width
+                                    else measurer.measure(requireNotNull(closing).toString(), lastFragment.style).width
+                                if (excess <= hangingWidth + .001f &&
+                                    hangingWidth <= rightMarginAllowance + format.rightIndent + .001f) {
+                                    // The rest of the grouped word must fit. Justification excludes its hanging glyph.
+                                    line += word
+                                    lineWidth += wordWidth - hangingWidth
+                                    val terminal = groupIndex == groups.lastIndex
+                                    flush(justify = justifyEastAsian && !terminal, terminal = terminal)
+                                    continue
+                                }
+                            }
                         }
                         // A small trailing glyph bearing can reach past the edge without painting outside it.
                         val finalWordFitsByInk = excess > .001f && excess <= .25f &&

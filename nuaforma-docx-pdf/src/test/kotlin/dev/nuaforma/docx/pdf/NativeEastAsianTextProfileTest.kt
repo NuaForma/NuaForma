@@ -466,6 +466,22 @@ class NativeEastAsianTextProfileTest {
         assertTrue(paragraph.runs.last() is PdfNoteCall)
     }
 
+    @Test
+    fun `a Chinese footnote keeps its font slots and hanging tab`() {
+        val note = read("Times New Roman", "left", "Footnote reference", defaultEastAsian = "STKaiti",
+            defaultEastAsianLanguage = "zh-CN",
+            noteParagraph = """<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/>
+                <w:ind w:left="284" w:hanging="284"/></w:pPr>
+                <w:r><w:footnoteRef/></w:r><w:r><w:tab/></w:r>
+                <w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
+                <w:sz w:val="18"/></w:rPr><w:t>甲乙（ABC）丙丁。</w:t></w:r></w:p>""".trimIndent())
+
+        assertTrue(note.eastAsianCharacterWrapping)
+        assertTrue(note.hangingEastAsianPunctuation)
+        assertEquals(14.2f, note.format.tabs?.stops?.single()?.position)
+        assertEquals(listOf("SimSun", "Times-New-Roman", "SimSun"), note.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
+    }
+
     private fun chineseList(sample: String, withFootnote: Boolean): PdfParagraph =
         read("Times New Roman", "both", sample,
             defaultEastAsian = "STKaiti", defaultEastAsianLanguage = "zh-CN",
@@ -634,7 +650,8 @@ class NativeEastAsianTextProfileTest {
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
-        cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false): PdfParagraph {
+        cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
+        noteParagraph: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -648,7 +665,8 @@ class NativeEastAsianTextProfileTest {
         val document = "word/document.xml"
         val start = bookmark?.let { """<w:bookmarkStart w:id="7" w:name="$it"/>""" }.orEmpty()
         val end = bookmark?.let { """<w:bookmarkEnd w:id="7"/>""" }.orEmpty()
-        val call = if (withFootnote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
+        val hasFootnote = withFootnote || noteParagraph != null
+        val call = if (hasFootnote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
             <w:footnoteReference w:id="1"/></w:r>""" else ""
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$call$end</w:p>""".trimIndent()
@@ -685,19 +703,20 @@ class NativeEastAsianTextProfileTest {
                 """<Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>""").toByteArray()
             parts["word/numbering.xml"] = """<w:numbering xmlns:w="${PdfFixture.W}">$numbering</w:numbering>""".toByteArray()
         }
-        if (withFootnote) {
+        if (hasFootnote) {
             val types = "[Content_Types].xml"
             val relations = "word/_rels/document.xml.rels"
             parts[types] = parts.getValue(types).decodeToString().replace("</Types>",
                 """<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>""").toByteArray()
             parts[relations] = parts.getValue(relations).decodeToString().replace("</Relationships>",
                 """<Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>""").toByteArray()
-            parts["word/footnotes.xml"] = """<w:footnotes xmlns:w="${PdfFixture.W}"><w:footnote w:id="1"><w:p>
-                <w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note</w:t></w:r>
-                </w:p></w:footnote></w:footnotes>""".trimIndent().toByteArray()
+            val note = noteParagraph ?: """<w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note</w:t></w:r></w:p>"""
+            parts["word/footnotes.xml"] = """<w:footnotes xmlns:w="${PdfFixture.W}"><w:footnote w:id="1">$note</w:footnote></w:footnotes>""".toByteArray()
         }
-        val result = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
-            .read(PdfFixture.zip(parts)).blocks.single()
+        val documentModel = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
+            .read(PdfFixture.zip(parts))
+        if (noteParagraph != null) return documentModel.notes.single().paragraphs.single()
+        val result = documentModel.blocks.single()
         return if (!inCell) result as PdfParagraph else (result as PdfTable).rows.single().cells.first().blocks.single() as PdfParagraph
     }
 }

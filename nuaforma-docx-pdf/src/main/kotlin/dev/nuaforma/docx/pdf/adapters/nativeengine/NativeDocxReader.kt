@@ -934,6 +934,10 @@ internal class NativeDocxReader(
             val automaticAfter = geometry.autoAfter && !formatting.additiveParagraphSpacing
             geometry = geometry.copy(before = if (automaticBefore) 14f else geometry.beforeLines ?: geometry.before,
                 after = if (automaticAfter) 14f else geometry.afterLines ?: geometry.after)
+            val ordinaryChineseFootnote = currentNoteKind == PdfNoteKind.FOOTNOTE &&
+                currentNoteLabel?.all { it in '0'..'9' } == true && geometry.alignment == PdfAlignment.LEFT &&
+                geometry.direction == null && geometry.textAlignment == null && geometry.line == null &&
+                geometry.automatic?.multiple == 1f && geometry.minimum == null
             // The legacy Word switch preserves cell spacing. Modern Word still applies the style's contextual policy.
             if (geometry.contextual && !(tableCell && !modernTableAlignment && formatting.preserveSameStyleSpacingInTables)) {
 
@@ -1105,7 +1109,9 @@ internal class NativeDocxReader(
                         geometry.textAlignment == null && (!face.bold || boldSimSunBody) && !face.italic &&
                         (face.family.equals("Arial", ignoreCase = true) || face.family in setOf("MS Gothic", "SimSun") || simSunAndTimes) &&
                         run.style.size in 8f..14f
-                    check((topLevelBody || ordinaryEastAsianCell || frameFont) && currentNoteKind == null && !fields &&
+                    val noteFace = ordinaryChineseFootnote && simSunAndTimes && run.style.size == 9f &&
+                        face.eastAsianLanguageTag == "zh-CN" && !face.bold && !face.italic && !hasFrameQuotes
+                    check(((topLevelBody || ordinaryEastAsianCell || frameFont) && currentNoteKind == null || noteFace) && !fields &&
                         (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         preservesEastAsianDestinations(run.navigation) && run.style.fontFeatures == PdfFontFeatures() &&
@@ -1370,8 +1376,9 @@ internal class NativeDocxReader(
                 val ascii = runFonts?.value("ascii")
                 val sameDirectLatinFace = runFonts != null && geometry.direction == null && !ascii.isNullOrBlank() &&
                     ascii == runFonts.value("hAnsi") && runFonts.value("asciiTheme") == null && runFonts.value("hAnsiTheme") == null
-                val directHorizontalRun = currentNoteKind == null && !fields && geometry.direction == null &&
+                val plainHorizontalRun = !fields && geometry.direction == null &&
                     link == null && pendingDestinations.isEmpty() && storedFormat == null && properties?.one("rStyle") == null
+                val directHorizontalRun = currentNoteKind == null && plainHorizontalRun
                 val directHorizontalText = directHorizontalRun && contents.all { it.name.localPart == "t" }
                 // Word retains the Latin advance of standalone ASCII spaces in ordinary table text.
                 val standaloneWesternSpaces = bodyCell && directHorizontalText && sameDirectLatinFace && fontHint == "eastAsia" &&
@@ -1393,6 +1400,9 @@ internal class NativeDocxReader(
                 val directBodyText = topLevelBody && directHorizontalText
                 val directFrameFont = inlineEastAsianFrame && directHorizontalText && runFonts?.value("eastAsia") == "SimSun" &&
                     ascii in setOf("SimSun", "Times New Roman")
+                val directNoteFont = ordinaryChineseFootnote && plainHorizontalRun && ascii == "Times New Roman" &&
+                    runFonts.value("eastAsia") == "SimSun" && properties.one("sz")?.value("val") == "18" &&
+                    contents.all { it.name.localPart == "t" }
                 val standaloneCellPunctuation = ordinaryEastAsianCell && directHorizontalText &&
                     contents.all { node -> node.children.all { it is XmlText && it.text.all { char -> char in "、。" } } }
                 val inheritsChineseFont = directBodyText &&
@@ -1400,7 +1410,7 @@ internal class NativeDocxReader(
                     base.family == "Candara" && base.eastAsianFamily == "STKaiti" && base.eastAsianLanguageTag == "zh-CN" &&
                     geometry.automatic?.multiple == 1f && contents.any { node -> node.children.isNotEmpty() } &&
                     contents.all { node -> node.children.all { it is XmlText && automaticTextSpacing.supportsSimplifiedChineseText(it.text) } }
-                val directEastAsianHint = (directBodyText || directFrameFont || standaloneCellPunctuation) &&
+                val directEastAsianHint = (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation) &&
                     fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
@@ -2155,7 +2165,19 @@ internal class NativeDocxReader(
                     run.style.baselineShift == 0f && run.style.fontFeatures == PdfFontFeatures() } &&
                 content.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '0'..'9' } } &&
                 content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().size == 1
-            val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame && !parenthesizedLatinBody) {
+            val chineseNoteText = ordinaryChineseFootnote && qualifiedEastAsianFontSelection &&
+                content.firstOrNull() is PdfNoteLabel && content.drop(1).withIndex().all { (index, run) ->
+                    run is PdfTextRun && run.style.size == 9f || index == 0 && run is PdfTab && run.navigation == null
+                }
+            check(!ordinaryChineseFootnote || !qualifiedEastAsianFontSelection || chineseNoteText,
+                "Chinese footnote text requires a decimal label followed by ordinary text or an initial tab")
+            val chineseNoteCharacters = if (chineseNoteText)
+                content.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.trimStart(' ') else ""
+            val noteHasParenthesizedLatin = automaticTextSpacing.hasParenthesizedLatinWords(chineseNoteCharacters)
+            check(!chineseNoteText || noteHasParenthesizedLatin || automaticTextSpacing.supportsSimplifiedChineseText(chineseNoteCharacters),
+                "Automatic spacing in a Chinese footnote requires ordinary Han text or parenthesized Latin text")
+            val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame &&
+                !parenthesizedLatinBody && !noteHasParenthesizedLatin) {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
@@ -2213,11 +2235,12 @@ internal class NativeDocxReader(
                 centeredChineseCell || parenthesizedLatinBody || justifiedChineseBody) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
-            val eastAsian = (allowEastAsianText || inlineEastAsianFrame) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
+            val eastAsian = (allowEastAsianText || inlineEastAsianFrame || chineseNoteText) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
+                        chineseNoteText && (run is PdfNoteLabel || run is PdfTab) ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         preservesEastAsianDestinations(run.navigation) &&
                         run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
@@ -2266,7 +2289,7 @@ internal class NativeDocxReader(
                 } else if (qualifiedFrameQuotes) PdfEastAsianLineBreakRules(cannotStartLine = "\u201D", cannotEndLine = "\u201C")
                 else if (chineseQuoteBody)
                     PdfEastAsianLineBreakRules(cannotStartLine = "、。，：；）”", cannotEndLine = "（“")
-                else if (parenthesizedLatinBody || justifiedChineseBody)
+                else if (parenthesizedLatinBody || justifiedChineseBody || chineseNoteText)
                     PdfEastAsianLineBreakRules(cannotStartLine = "、。，：；）", cannotEndLine = "（")
                 else if (ordinaryChineseCell && content.filterIsInstance<PdfTextRun>().any { run ->
                         run.text.any { it in chineseCellClosingPunctuation || it in chineseCellOpeningPunctuation }
@@ -2284,7 +2307,9 @@ internal class NativeDocxReader(
             }
             val usesTabs = content.any { it is PdfTab }
             // Word preserves the hanging indent as a reachable left stop after a leading inline picture.
-            val rawStops = if (clippedBodyPictureWithText && usesTabs && geometry.first < 0f && geometry.left > 0f &&
+            val hangingChineseNoteTab = chineseNoteText && content.getOrNull(1) is PdfTab && geometry.tabStops.isEmpty() &&
+                geometry.left > 0f && geometry.first == -geometry.left
+            val rawStops = if ((clippedBodyPictureWithText || hangingChineseNoteTab) && usesTabs && geometry.first < 0f && geometry.left > 0f &&
                 geometry.tabStops.none { kotlin.math.abs(it.position - geometry.left) < .001f }) {
                 (geometry.tabStops + PdfTabStop(geometry.left, PdfTabAlignment.LEFT)).sortedBy { it.position }
             } else geometry.tabStops
@@ -2439,7 +2464,8 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
-                .withHangingEastAsianPunctuation(eastAsian && hangingChinesePunctuation && geometry.overflowPunctuation != false)
+                .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
+                    geometry.overflowPunctuation != false)
                 .withEastAsianNumberSpacing(if (eastAsian && (justifiedChineseCell || eastAsianNumericFrame || chineseCellNumberSize != null)) {
                     val size = if (eastAsianNumericFrame) (content.first() as PdfTextRun).style.size else chineseCellNumberSize
                     if (size == null || automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) {

@@ -43,7 +43,9 @@ internal class FootnoteFlow(document: PdfDocument, private val measurer: TextMea
         for ((index, paragraph) in note.paragraphs.withIndex()) {
             control.checkActive()
             if (paragraph.format.pageBreakBefore || paragraph.runs.any { it is PdfPageBreak }) unsupported("Explicit page breaks inside notes are not qualified")
-            val measured = FlowLayouter.paragraph(paragraph, width, measurer, previous = note.paragraphs.getOrNull(index - 1), next = note.paragraphs.getOrNull(index + 1))
+            val measured = FlowLayouter.paragraph(paragraph, width, measurer, previous = note.paragraphs.getOrNull(index - 1),
+                next = note.paragraphs.getOrNull(index + 1), permitMarginOverflow = paragraph.hangingEastAsianPunctuation,
+                rightMarginAllowance = if (paragraph.hangingEastAsianPunctuation) page.margins.right else 0f)
             val before = ParagraphSpacing.before(paragraph, previousAfter, index == 0)
             measured.lines.forEachIndexed { line, elements ->
                 val gap = if (line == 0) before else 0f
