@@ -401,7 +401,25 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             val localStroke = properties?.onlyChild(a, "ln") ?: reject("Missing unconnected header line stroke")
             readConnectorStroke(localStroke, connectorStyle, theme, requireNotNull(colors))
         } else null
-        val ignoredConnectorMetadata = if (connectorStroke == null) emptyList() else
+        val bodyConnectorMetadata = if (topLevelBody && !header && connector != null && connectorStyle == null && custom == null) {
+            val owner = requireNotNull(shape)
+            val lock = connector.onlyChild(a, "cxnSpLocks")
+            focus(connector)
+            requireThat((blankLeaf(connector) || lock != null && connector.attributes.isEmpty() &&
+                connector.elements() == listOf(lock) &&
+                connector.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() } &&
+                lock.attributes.keys == setOf(QName("noChangeShapeType")) &&
+                lock.attribute("", "noChangeShapeType") in setOf("0", "1", "false", "true") &&
+                lock.elements().isEmpty() && lock.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() }) &&
+                owner.attributes.isEmpty() && owner.elements().all {
+                    it === connector || it.name == QName(wps, "spPr") || it.name == QName(wps, "bodyPr")
+                } && owner.elements().map { it.name }.toSet().size == owner.elements().size &&
+                owner.onlyChild(wps, "bodyPr")?.let(::blankLeaf) != false, "Unsupported unconnected body line metadata")
+            val join = properties?.onlyChild(a, "ln")?.onlyChild(a, "round")
+            join?.let { focus(it); requireThat(blankLeaf(it), "Unsupported round join on a body connector") }
+            listOfNotNull(connector, join)
+        } else emptyList()
+        val ignoredConnectorMetadata = if (connectorStroke == null) bodyConnectorMetadata else
             listOfNotNull(connector, connectorStyle, properties?.onlyChild(a, "ln"))
         val passive = (savedPaint + listOfNotNull(custom?.geometry, passiveWarp) + ignoredConnectorMetadata)
             .flatMap { it.descendants().toList() }.toSet()
@@ -475,6 +493,11 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         val stroke = connectorStroke ?: lineStroke(one(a, "ln"), one(a, "srgbClr"),
             all.singleOrNull { it.name.localPart == "prstDash" }?.attribute("", "val") ?: "solid")
         val rotation = transform.attribute("", "rot")?.let { it.toIntOrNull() ?: reject("Invalid line rotation") } ?: 0
+        if (bodyConnectorMetadata.isNotEmpty()) {
+            focus(requireNotNull(connector))
+            requireThat(!wrapsBody && !x.second && !y.second && rotation == 0 && height == 0f && localHeight == 0f && width > 0f,
+                "Unconnected body rules require horizontal paragraph-relative geometry")
+        }
         if (connectorStroke != null) {
             focus(requireNotNull(connector))
             requireThat(!wrapsBody && y.second && rotation == 0 && height <= 1f && width > 0f,

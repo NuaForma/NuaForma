@@ -99,6 +99,23 @@ class NativeLinesTest {
         assertEquals("Invalid original drawing order or distance", error.message)
     }
 
+    @Test fun `a saved connector lock and a round join preserve a horizontal body rule`() {
+        fun sourceWith(lock: String) = mutate { xml ->
+            val original = requireNotNull(Regex("""<wp:anchor\b.*?</wp:anchor>""", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val saved = original.value.replace("<wps:cNvSpPr/>", "<wps:cNvCnPr>$lock</wps:cNvCnPr>")
+                .replace("</a:ln>", "<a:round/></a:ln>")
+            xml.replaceRange(original.range, saved)
+        }
+        fun lines(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>().flatMap { it.lines }
+        val expected = lines(source())
+        for (flag in listOf("1", "true")) {
+            assertEquals(expected, lines(sourceWith("""<a:cxnSpLocks noChangeShapeType="$flag"/>""")))
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            lines(sourceWith("""<a:stCxn id="12" idx="0"/>"""))
+        }
+    }
+
     @Test fun `drawn lines inside cells retain their local origin`() {
         val line = """<w:r><w:pict><v:line id="cellLine" style="position:absolute;mso-position-horizontal-relative:text;mso-position-vertical-relative:text" from="220pt,8pt" to="260pt,8pt" strokeweight="1pt" strokecolor="#008B90"/></w:pict></w:r>"""
         val input = mutate {

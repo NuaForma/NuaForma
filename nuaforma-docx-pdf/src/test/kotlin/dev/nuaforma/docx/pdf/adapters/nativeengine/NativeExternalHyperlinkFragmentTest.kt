@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NativeExternalHyperlinkFragmentTest {
-    private fun read(address: String, fragment: String, targetFrame: String = ""): PdfTextRun {
+    private fun read(address: String, fragment: String?, targetFrame: String = "", empty: Boolean = false): PdfTextRun {
         val parts = PdfFixture.parts()
         val relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val relPart = "word/_rels/document.xml.rels"
@@ -18,10 +18,24 @@ class NativeExternalHyperlinkFragmentTest {
         parts[relPart] = parts.getValue(relPart).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray()
         val documentPart = "word/document.xml"
         val run = "<w:r><w:rPr><w:b/></w:rPr><w:t>Hello {name}</w:t></w:r>"
-        val markup = """<w:hyperlink xmlns:r="$relationships" r:id="weblink" w:anchor="$fragment"$targetFrame>$run</w:hyperlink>"""
-        parts[documentPart] = parts.getValue(documentPart).decodeToString().replace(run, markup).toByteArray()
+        val anchor = fragment?.let { """ w:anchor="$it"""" }.orEmpty()
+        val markup = """<w:hyperlink xmlns:r="$relationships" r:id="weblink"$anchor$targetFrame>${if (empty) "" else run}</w:hyperlink>"""
+        val replacement = if (empty) markup + run else markup
+        parts[documentPart] = parts.getValue(documentPart).decodeToString().replace(run, replacement).toByteArray()
         val document = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
         return (document.blocks.single() as PdfParagraph).runs.filterIsInstance<PdfTextRun>().single()
+    }
+
+    @Test
+    fun `a saved empty external link contributes no printable run`() {
+        val label = read("https://example.test/report", null, empty = true)
+        assertEquals("Hello {name}", label.text)
+        assertEquals(null, label.navigation)
+        assertThrows(NativeDocxReadException::class.java) { read("file:///local", null, empty = true) }
+        assertThrows(NativeDocxReadException::class.java) { read("https://example.test/report", "chapter", empty = true) }
+        assertThrows(NativeDocxReadException::class.java) {
+            read("https://example.test/report", null, """ w:tgtFrame="_blank"""", empty = true)
+        }
     }
 
     @Test

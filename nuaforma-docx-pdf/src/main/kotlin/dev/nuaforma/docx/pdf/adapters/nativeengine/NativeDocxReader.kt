@@ -1817,9 +1817,16 @@ internal class NativeDocxReader(
                             link.uri.substringBefore(':').lowercase(java.util.Locale.ROOT) in setOf("http", "https"),
                             "Unsupported hyperlink target frame")
                     }
-                    check(node.elements().isNotEmpty(), "Empty hyperlink")
-                    val linkIdentity = "source-link${linkCounter++}"
-                    node.elements().flatMap { readRun(it, link, linkIdentity, unresolvedBookmark) }
+                    val linkRuns = node.elements()
+                    if (linkRuns.isEmpty()) {
+                        check(topLevelBody && !fields && link is PdfLink.External &&
+                            node.attributes.keys.singleOrNull() == QName(rel, "id") &&
+                            node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Empty hyperlink")
+                        emptyList()
+                    } else {
+                        val linkIdentity = "source-link${linkCounter++}"
+                        linkRuns.flatMap { readRun(it, link, linkIdentity, unresolvedBookmark) }
+                    }
                 }
                 else -> readRun(node)
             }.also { converted ->
