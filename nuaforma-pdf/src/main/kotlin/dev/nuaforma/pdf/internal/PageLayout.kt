@@ -1205,7 +1205,7 @@ internal object PageLayouter {
         val all = metrics + listOfNotNull(minimum)
         val vectorHeight = p.runs.filterIsInstance<PdfInlineVector>().maxOfOrNull { it.advanceHeight } ?: 0f
         val imageHeight = mixedImage?.let { it.image.height + it.padding.top + it.padding.bottom } ?: 0f
-        if (mixedImage != null && mixedImage.baselineShift != 0f) {
+        if (mixedImage != null && (mixedImage.baselineShift != 0f || multiple > 1f && p.lineGridPitch == null)) {
             val textAscent = all.maxOf { it.naturalAscent + it.lineGap }
             val textDescent = all.maxOf { it.naturalDescent }
             val textHeight = textAscent + textDescent

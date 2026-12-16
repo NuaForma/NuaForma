@@ -1927,11 +1927,15 @@ internal class NativeDocxReader(
                 content.first() is PdfImageRun && content.last() is PdfLineBreak
             val plainBodyPicture = allowPageBreak && !fields && !bodyCell && currentNoteKind == null &&
                 listEntry == null && contents == null && lineDrawings.isEmpty() &&
-                geometry.alignment == PdfAlignment.LEFT && geometry.direction == null && geometry.minimum == null &&
+                geometry.direction == null && geometry.minimum == null &&
                 content.size > 1 && content.count { it is PdfImageRun } == 1
-            val ordinaryInlinePictureWithText = plainBodyPicture && geometry.automatic?.multiple == 1f &&
-                content.all { it is PdfImageRun || it is PdfTextRun && it.navigation == null }
             val leadingPicture = content.firstOrNull() as? PdfImageRun
+            val ordinaryPictureSpacing = geometry.alignment == PdfAlignment.LEFT && geometry.automatic?.multiple == 1f
+            val leadingPictureWithNaturalText = leadingPicture != null &&
+                geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                geometry.automatic?.multiple in setOf(1f, 1.5f)
+            val ordinaryInlinePictureWithText = plainBodyPicture && (ordinaryPictureSpacing || leadingPictureWithNaturalText) &&
+                content.all { it is PdfImageRun || it is PdfTextRun && it.navigation == null }
             val clippedBodyPictureWithText = topLevelBody && !fields && !bodyCell && currentNoteKind == null &&
                 listEntry == null && contents == null && lineDrawings.isEmpty() && leadingPicture != null &&
                 (geometry.line != null || geometry.automatic != null && geometry.minimum == null && leadingPicture.baselineShift != 0f) &&
@@ -1944,7 +1948,7 @@ internal class NativeDocxReader(
             val tabbedPicture = content.lastOrNull() as? PdfImageRun
             val tabbedWidth = tabbedPicture?.let { it.image.width + it.padding.left + it.padding.right }
             val savedDefaultTabs = parsed["word/settings.xml"]?.one("defaultTabStop") != null
-            val fitsTabbedPicture = plainBodyPicture && savedDefaultTabs && tabbedWidth != null &&
+            val fitsTabbedPicture = plainBodyPicture && geometry.alignment == PdfAlignment.LEFT && savedDefaultTabs && tabbedWidth != null &&
                 geometry.automatic?.multiple in setOf(1f, 1.15f) && geometry.tabStops.isEmpty() &&
                 geometry.left == 0f && geometry.right == 0f && geometry.first == 0f &&
                 tabbedPicture.image.height >= 24f && content.size <= 17 &&

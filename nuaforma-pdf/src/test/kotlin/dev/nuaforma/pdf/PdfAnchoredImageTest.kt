@@ -778,6 +778,14 @@ class PdfAnchoredImageTest {
         assertEquals(70f, label.x)
         assertEquals(60f, label.baseline)
         assertEquals(73.2f, next.baseline, .001f)
+
+        val spaced = sameLine.copy(format = sameLine.format.copy(alignment = PdfAlignment.JUSTIFY,
+            automaticLineSpacing = PdfAutomaticLineSpacing(1.5f)))
+        val spacedLine = layout(listOf(spaced, paragraph("Below"))).single().elements
+        assertEquals(image.top, spacedLine.filterIsInstance<PositionedImage>().single().top)
+        val spacedText = spacedLine.filterIsInstance<PositionedText>().associateBy { it.text }
+        assertEquals(label.baseline, spacedText.getValue("Label").baseline)
+        assertEquals(next.baseline + 5f, spacedText.getValue("Below").baseline, .001f)
     }
 
     @Test
