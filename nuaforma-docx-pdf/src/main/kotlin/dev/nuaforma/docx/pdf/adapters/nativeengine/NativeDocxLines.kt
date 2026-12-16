@@ -171,7 +171,7 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
     }
 
     private fun vmlWrappedRule(group: XmlElement, page: PdfPage): PdfLineDrawing {
-        joinedRuleAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), root = true)
+        groupedLineAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), groupRoot = true)
         val css = vmlStyle(group)
         val vertical = css["mso-position-vertical-relative"]
         requireThat(css.keys.all { it in vmlPlacement || it in setOf("width", "height", "mso-wrap-distance-left", "mso-wrap-distance-right") } &&
@@ -197,7 +197,7 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         requireThat(wrap.attribute("", "anchorx") == "page" && wrap.children.all { it is XmlText && it.text.isBlank() },
             "Unsupported wrapped VML rule anchor")
         val segments = members.take(2).map { line ->
-            joinedRuleAttributes(line, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
+            groupedLineAttributes(line, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"), connector = true)
             val segmentStyle = vmlStyle(line)
             requireThat(segmentStyle.keys.all { it in setOf("position", "visibility", "mso-wrap-style") } &&
                 segmentStyle["position"] == "absolute" && segmentStyle["visibility"] in setOf(null, "visible") &&
@@ -219,21 +219,22 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return first.copy(toX = last.toX, paragraphWrap = if (fixed) null else PdfLineWrap(top, top + height))
     }
 
-    private fun joinedRuleAttributes(node: XmlElement, allowed: Set<String>, root: Boolean = false) {
+    private fun groupedLineAttributes(node: XmlElement, allowed: Set<String>, groupRoot: Boolean = false, connector: Boolean = false) {
         focus(node)
         requireThat(node.attributes.all { (key, value) -> when {
             key.namespaceURI.isEmpty() -> key.localPart in allowed
-            key.namespaceURI == word14 && key.localPart == "anchorId" -> root && value.matches(Regex("[0-9A-Fa-f]{8}"))
+            key.namespaceURI == word14 && key.localPart == "anchorId" -> groupRoot && value.matches(Regex("[0-9A-Fa-f]{8}"))
             key.namespaceURI == office && key.localPart == "spid" -> value.matches(Regex("_x0000_s[0-9]{1,9}"))
-            key.namespaceURI == office && key.localPart == "connectortype" -> !root && value == "straight"
+            key.namespaceURI == office && key.localPart == "connectortype" -> connector && value == "straight"
             key.namespaceURI == office && key.localPart == "gfxdata" -> value.length in 24..262_144 &&
                 value.startsWith("UEsDB") && value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "+/=" || it.isWhitespace() }
             else -> false
-        } }, "Unsupported wrapped VML rule attributes")
+        } }, "Unsupported VML line group attributes")
     }
 
     private fun vmlGroup(group: XmlElement, page: PdfPage): List<PdfLineDrawing> {
-        attrs(group, setOf("id", "style", "coordsize", "coordorigin"))
+        val members = requireLineMembers(group)
+        groupedLineAttributes(group, setOf("id", "style", "coordsize", "coordorigin"), groupRoot = true)
         val css = vmlStyle(group)
         val horizontal = css["mso-position-horizontal-relative"]
         val vertical = css["mso-position-vertical-relative"]
@@ -248,7 +249,7 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
             "VML line group exceeds the physical page")
         val z = css["z-index"]?.let { it.toLongOrNull() ?: reject("Invalid VML line group stacking order") } ?: 0
         val result = mutableListOf<PdfLineDrawing>()
-        appendGroupLines(group, lineGroupGeometry(group, left, top, width, height), z < 0, 1, result)
+        appendGroupLines(members, lineGroupGeometry(group, left, top, width, height), z < 0, 1, result)
         return result
     }
 
@@ -266,18 +267,14 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
         return LineGroupGeometry(left, top, width, height, originX, originY, unitsWide, unitsHigh)
     }
 
-    private fun appendGroupLines(group: XmlElement, geometry: LineGroupGeometry, behindText: Boolean, depth: Int,
+    private fun appendGroupLines(members: List<XmlElement>, geometry: LineGroupGeometry, behindText: Boolean, depth: Int,
                                  output: MutableList<PdfLineDrawing>) {
-        focus(group)
-        requireThat(depth <= 4, "VML line group nesting exceeds its limit")
-        val members = group.elements()
-        requireThat(members.isNotEmpty() && members.all { it.name.namespaceURI == v && it.name.localPart in setOf("line", "group") } &&
-            group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() }, "VML line groups require line members only")
-        requireThat(members.size <= 32, "Paragraph line budget exceeded")
         for (child in members) {
             focus(child)
             if (child.name.localPart == "group") {
-                attrs(child, setOf("id", "style", "coordsize", "coordorigin"))
+                requireThat(depth < 4, "VML line group nesting exceeds its limit")
+                val nestedMembers = requireLineMembers(child)
+                groupedLineAttributes(child, setOf("id", "style", "coordsize", "coordorigin"))
                 val css = vmlStyle(child)
                 requireThat(css.keys == setOf("position", "left", "top", "width", "height") && css["position"] == "absolute",
                     "Unsupported nested VML line group transform")
@@ -287,10 +284,10 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
                     geometry.contains(left + width, top + height), "Nested VML line group leaves its parent coordinates")
                 val nested = lineGroupGeometry(child, geometry.x(left), geometry.y(top),
                     width * geometry.width / geometry.unitsWide, height * geometry.height / geometry.unitsHigh)
-                appendGroupLines(child, nested, behindText, depth + 1, output)
+                appendGroupLines(nestedMembers, nested, behindText, depth + 1, output)
             } else {
                 requireThat(output.size < 32, "Paragraph line budget exceeded")
-                attrs(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"))
+                groupedLineAttributes(child, setOf("id", "style", "from", "to", "strokecolor", "strokeweight"), connector = true)
                 requireThat(vmlStyle(child) == mapOf("position" to "absolute"), "Unsupported grouped VML line transform")
                 val (x0, y0) = groupPoint(child.attribute("", "from"))
                 val (x1, y1) = groupPoint(child.attribute("", "to"))
@@ -299,6 +296,20 @@ internal class NativeDocxLines(private val focus: (XmlElement) -> Unit, private 
                     pageX = true, pageY = true, behindText = behindText)
             }
         }
+    }
+
+    private fun requireLineMembers(group: XmlElement): List<XmlElement> {
+        val members = group.elements()
+        requireThat(members.isNotEmpty() && group.children.filterIsInstance<XmlText>().none { it.text.isNotBlank() },
+            "Empty or invalid VML line group")
+        requireThat(members.size <= 32, "Paragraph line budget exceeded")
+        for (child in members) {
+            focus(child)
+            requireThat(child.name.namespaceURI == v && child.name.localPart in setOf("line", "group"),
+                "Mixed VML drawing groups with line and non-line objects are not qualified")
+        }
+        focus(group)
+        return members
     }
 
     private fun groupPoint(value: String?): Pair<Int, Int> {

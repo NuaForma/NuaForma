@@ -222,6 +222,30 @@ class NativeDocxLinesTest {
     }
 
     @Test
+    fun `passive saved VML line group metadata preserves geometry and mixed artwork identifies its first member`() {
+        val source = """<v:group coordsize="400,300"
+            style="position:absolute;margin-left:100pt;margin-top:100pt;width:80pt;height:60pt;
+                mso-position-horizontal-relative:page;mso-position-vertical-relative:page">
+            <v:group coordsize="200,200" style="position:absolute;left:100;top:50;width:200;height:200">
+                <v:line style="position:absolute" from="0,100" to="200,100" strokeweight="1.5pt"/>
+            </v:group></v:group>"""
+        val saved = source.replaceFirst("<v:group", """<v:group xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:anchorId="AB12CD34"
+            o:spid="_x0000_s1026" o:gfxdata="UEsDBAAAAAAAAAAAAAAAAAAA"""".trimIndent())
+            .replace("""<v:group coordsize="200,200"""", """<v:group o:spid="_x0000_s1027" coordsize="200,200"""")
+            .replace("<v:line", """<v:line o:connectortype="straight" o:spid="_x0000_s1028"""")
+        assertEquals(reader.drawing(xml(source), page), reader.drawing(xml(saved), page))
+        for (invalid in listOf(saved.replace("straight", "elbow"), saved.replace("AB12CD34", "bad"),
+            saved.replace("UEsDBA", "notzip"), saved.replace("o:spid=", "o:href="))) {
+            assertThrows(IllegalArgumentException::class.java) { reader.drawing(xml(invalid), page) }
+        }
+        val mixed = xml(saved.replace("<v:line", "<v:shape/><v:line"))
+        val error = assertThrows(IllegalArgumentException::class.java) { reader.drawing(mixed, page) }
+        assertEquals("Mixed VML drawing groups with line and non-line objects are not qualified", error.message)
+        assertEquals("shape", current?.name?.localPart)
+    }
+
+    @Test
     fun `a VML group resolves each margin anchor against its own page axis`() {
         fun group(horizontal: String, vertical: String, left: Int, top: Int) = xml("""
             <v:group coordsize="300,400" style="position:absolute;margin-left:${left}pt;margin-top:${top}pt;width:80pt;height:110pt;
