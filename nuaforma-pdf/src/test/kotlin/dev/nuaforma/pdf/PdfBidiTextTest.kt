@@ -1,6 +1,9 @@
 package dev.nuaforma.pdf
 
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.contentstream.operator.Operator
+import org.apache.pdfbox.cos.COSNumber
+import org.apache.pdfbox.pdfparser.PDFStreamParser
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -105,6 +108,35 @@ class PdfBidiTextTest {
         assertEquals(222f, marker.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
         assertEquals(20f, lines.first().minOf { it.xDirAdj }, .05f)
         assertEquals(204f, lines.last().maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+    }
+
+    @Test fun `solid decoration spans expanded spaces in justified Hebrew text`() {
+        val text = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה"
+        val base = paragraph(text)
+        val justified = base.copy(format = base.format.copy(alignment = PdfAlignment.JUSTIFY))
+        val fonts = FoundationLetter.fonts()
+        val engine = PdfEngine()
+        for (paint in listOf(style.copy(underline = true), style.withStrikethrough(true))) {
+            val decorated = justified.copy(runs = listOf(PdfTextRun(text, paint)))
+            assertEquals(text, extract(decorated, width = 180f))
+            Loader.loadPDF(engine.render(document(decorated, 180f), fonts)).use { pdf ->
+                val tokens = PDFStreamParser(pdf.getPage(0)).parse()
+                val bars = tokens.mapIndexedNotNull { index, token ->
+                    if (token is Operator && token.name == "re")
+                        (index - 4 until index).map { (tokens[it] as COSNumber).floatValue() }
+                    else null
+                }
+                val firstLine = bars.groupBy { it[1] }.maxBy { it.key }.value.sortedBy { it[0] }
+                assertEquals(20f, firstLine.first()[0], .02f)
+                assertEquals(160f, firstLine.last()[0] + firstLine.last()[2], .02f)
+                for ((left, right) in firstLine.zipWithNext()) assertEquals(left[0] + left[2], right[0], .02f)
+            }
+        }
+        val dotted = style.copy(underline = true).withUnderlinePattern(PdfUnderlinePattern.DOTTED)
+        val unsupported = justified.copy(runs = listOf(PdfTextRun(text, dotted)))
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
+            engine.render(document(unsupported), fonts)
+        }.code)
     }
 
     @Test fun `shared engine isolates Hebrew numbers under concurrency`() {

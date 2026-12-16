@@ -124,7 +124,8 @@ internal object PageLayouter {
                     val rtlJustification = format.alignment == PdfAlignment.JUSTIFY &&
                         format.textDirection == PdfTextDirection.RIGHT_TO_LEFT && lineArea == null &&
                         block.runs.all { run ->
-                            run is PdfLineBreak || run is PdfTextRun && !run.style.underline && !run.style.strikethrough &&
+                            run is PdfLineBreak || run is PdfTextRun && !run.style.thickUnderline &&
+                                run.style.underlinePattern == PdfUnderlinePattern.SOLID &&
                                 run.style.background == null && run.style.runBorder == null
                         } && block.runs.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in '\u05D0'..'\u05EA' } }
                     if (format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null && !rtlJustification)
@@ -532,9 +533,10 @@ internal object PageLayouter {
                                 .filter { stretch[it] > 0 }.associate { line[it].sourceStart to stretch[it] * extraPerSpace }
                             else emptyMap()
                             for (run in BidiLine.visualRuns(paragraphBidi, slices)) {
-                                val width = measurer.measure(run.text, run.style).width + (gapWidths[run.sourceStart] ?: 0f)
+                                val expansion = gapWidths[run.sourceStart]
+                                val width = measurer.measure(run.text, run.style).width + (expansion ?: 0f)
                                 elements += PositionedText(run.text, run.style, x, baseline, logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix }, requiresPhysicalBounds = deferInkBounds,
-                                    background = background(run.style, width))
+                                    trailingDecorationWidth = expansion?.let { width }, background = background(run.style, width))
                                 x += width
                             }
                         } else for ((fragmentIndex, fragment) in line.withIndex()) {
