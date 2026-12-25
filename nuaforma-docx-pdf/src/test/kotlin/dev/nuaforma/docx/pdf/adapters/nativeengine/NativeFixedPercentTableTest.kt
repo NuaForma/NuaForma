@@ -23,6 +23,24 @@ class NativeFixedPercentTableTest {
     }
 
     @Test
+    fun `fixed percentage cells fit a saved grid within the table edges`() {
+        fun grid(xml: String) = xml.replace("""<w:gridCol w:w="2400"/>""", """<w:gridCol w:w="2390"/>""")
+            .replace("""<w:gridCol w:w="2280"/>""", """<w:gridCol w:w="2270"/>""")
+        val flat = read("2500", percentCells = true, editTable = ::grid)
+        val sides = """<w:tcBorders><w:left w:val="single" w:sz="8" w:color="FFFFFF"/>
+            <w:right w:val="single" w:sz="8" w:color="FFFFFF"/></w:tcBorders>"""
+        val bordered = read("2500", percentCells = true) { grid(it).replace("</w:tcPr>", "$sides</w:tcPr>") }
+
+        assertEquals(234f, flat.columnWidths.sum(), .01f)
+        assertEquals(0f, flat.leftIndent, .01f)
+        assertEquals(listOf(119.5f, 113.5f), bordered.columnWidths)
+        assertEquals(.5f, bordered.leftIndent, .01f)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("2500", percentCells = true) { grid(it).replace("""<w:gridCol w:w="2390"/>""", """<w:gridCol w:w="2360"/>""") }
+        }
+    }
+
+    @Test
     fun `conflicting widths and unqualified legacy fixed percentage tables remain explicit errors`() {
         for (invalid in listOf(
             { read("3000") }, { read("2500", cellWidth = 2100) }, { read("2500", compatibility = "12") },

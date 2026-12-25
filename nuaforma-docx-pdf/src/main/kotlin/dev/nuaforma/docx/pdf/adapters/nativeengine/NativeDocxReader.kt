@@ -3927,7 +3927,14 @@ internal class NativeDocxReader(
                     it in 1..288_000
                 }?.let { WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths, it / 20f) }
             else null
-            val widths = fittedLegacyWidths ?: fixedPercentageWidths ?: explicitRows ?:
+            val modernFixedPercentageGrid = if (modernTableAlignment && !automaticLayout && depth == 0 && !fields &&
+                position == null && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "pct" &&
+                regions.borderLayers().isEmpty() && regions.indentation()?.let { it.value("type") != "dxa" || it.value("w") != "0" } != true) {
+                tableWidth.value("w")?.toIntOrNull()?.takeIf { it in 1..5_000 }?.let { width ->
+                    WordTableWidths.fixedPercentageGrid(rowNodes, savedWidths, sectionWidth * width / 5_000f)
+                }
+            } else null
+            val widths = fittedLegacyWidths ?: fixedPercentageWidths ?: modernFixedPercentageGrid?.widths ?: explicitRows ?:
                 centeredFloatingGrid ?: centeredPhysicalWidths?.takeUnless { centeredSavedFit } ?: savedWidths
 
             fun dimension(node: XmlElement): Float {
@@ -3997,8 +4004,8 @@ internal class NativeDocxReader(
                         alignment == PdfTableAlignment.LEFT &&
                         (indentation == null || indentation.value("type") == "dxa" && indentation.value("w") == "0") &&
                         rowNodes.none { it.one("tblPrEx") != null } &&
-                        kotlin.math.abs(textWidth * percent / 100f - widths.sum()) < .01f &&
-                        WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths),
+                        (modernFixedPercentageGrid != null || kotlin.math.abs(textWidth * percent / 100f - widths.sum()) < .01f &&
+                            WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths)),
                         "A fixed percentage table requires a complete grid matching its physical text width")
                 } else {
                     val preferred = dimension(fixedWidth)
@@ -4865,7 +4872,7 @@ internal class NativeDocxReader(
                         else if (!automaticLayout && cellWidth == null) {
                             val savedWidth = savedFixedWidths && span == 1 && cp.one("vMerge") == null
                             check(independentPhysicalEdges || fixedNestedMargins || savedWidth, "Missing cell width")
-                        } else if (!automaticLayout && !legacyFixedPercentageGrid) {
+                        } else if (!automaticLayout && !legacyFixedPercentageGrid && modernFixedPercentageGrid == null) {
                             val preferred = dimension(requireNotNull(cellWidth))
                             val declared = widths.subList(column, column + span).sum()
                             val difference = declared - preferred
@@ -5468,7 +5475,7 @@ internal class NativeDocxReader(
                 val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
                 val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
                     else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
-                val halfBorder = (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
+                val halfBorder = modernFixedPercentageGrid?.leftInset ?: (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
                 val physicalIndent = when (alignment) {
                     PdfTableAlignment.CENTER -> 0f
                     PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f

@@ -117,6 +117,36 @@ internal object WordTableWidths {
         }
     }
 
+    data class FixedPercentageGrid(val widths: List<Float>, val leftInset: Float)
+
+    /** Word fits a complete percentage grid between the centers of its exterior cell rules. */
+    fun fixedPercentageGrid(rows: List<XmlElement>, widths: List<Float>, preferred: Float): FixedPercentageGrid? {
+        if (!matchesSavedPercentageGrid(rows, widths)) return null
+
+        fun inset(cell: XmlElement, side: String): Float? {
+            val edge = cell.child("tcPr")?.child("tcBorders")?.child(side) ?: return 0f
+            if (edge.attribute(word, "val") in setOf("nil", "none")) return 0f
+            if (edge.attribute(word, "val") != "single") return null
+            return edge.attribute(word, "sz")?.toIntOrNull()?.takeIf { it in 2..24 }?.div(16f)
+        }
+
+        val insets = rows.map { row ->
+            val cells = row.elements().filter { it.name == QName(word, "tc") }
+            if (cells.size != widths.size || cells.any { cell ->
+                    cell.child("tcPr")?.let { it.child("gridSpan") != null || it.child("vMerge") != null } != false
+                }) return null
+            val left = inset(cells.first(), "left") ?: return null
+            val right = inset(cells.last(), "right") ?: return null
+            left to right
+        }
+        val (left, right) = insets.distinct().singleOrNull() ?: return null
+        val available = preferred - left - right
+        val saved = widths.sum()
+        val tolerance = if (left == 0f && right == 0f) 1.051f else .051f
+        if (available < widths.size || saved - available !in -tolerance.. .051f) return null
+        return FixedPercentageGrid(widths.map { it * available / saved }, left)
+    }
+
     /** Check that complete fixed rows retain the same grid to within one rounded twip per cell. */
     fun matchesRoundedPhysicalGrid(rows: List<XmlElement>, widths: List<Float>): Boolean = rows.isNotEmpty() && rows.all { row ->
         val physical = physicalRowWidths(row, widths.size) ?: return@all false
