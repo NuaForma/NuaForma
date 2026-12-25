@@ -93,6 +93,20 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `a fixed body row may shorten only unpainted trailing paragraph spacing`() {
+        val content = paragraph("Fixed").copy(spaceAfter = 10f)
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(content))))
+        val fitted = TableLayouter.measure(table(listOf(row.withExactHeight(15f))), measure, 100f)
+        assertEquals(listOf(15f), fitted.heights)
+        assertEquals(14f, fitted.rowCells(0).single().pieces.single().height)
+
+        val failure = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(listOf(row.withExactHeight(13f))), measure, 100f)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+    }
+
+    @Test
     fun `natural content above a small floor retains all fragmented lines`() {
         val row = PdfTableRow(listOf(PdfTableCell((0 until 40).map { paragraph("L${it.toString().padStart(2, '0')}") })),
             allowSplit = true, minimumHeight = 30f)

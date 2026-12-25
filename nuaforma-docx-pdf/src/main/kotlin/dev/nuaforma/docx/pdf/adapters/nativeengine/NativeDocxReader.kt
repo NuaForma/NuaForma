@@ -8271,7 +8271,10 @@ internal class NativeDocxReader(
                     "Only Hebrew complex-script language metadata is qualified")
                 result = result.copy(hebrewLanguageTag = if (language.length == 2) "he" else "he-IL")
             }
-            it.value("eastAsia")?.takeUnless { dormantTableEastAsianLanguage }?.let { language ->
+            // Some Hebrew Word documents save the inherited bidi locale in the unused East Asian slot.
+            val dormantHebrewAlias = hasHebrew && !hasEastAsianScript && result.hebrewLanguageTag != null &&
+                eastAsianLanguage.equals(result.hebrewLanguageTag, ignoreCase = true)
+            eastAsianLanguage?.takeUnless { dormantTableEastAsianLanguage || dormantHebrewAlias }?.let { language ->
                 val locale = when (language.lowercase()) {
                     "zh-cn" -> "zh-CN"
                     "zh-tw" -> "zh-TW"

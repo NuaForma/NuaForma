@@ -443,7 +443,16 @@ internal object TableLayouter {
                 addPaths(mark, top + ParagraphSpacing.before(mark, after, atStart = blocks.isEmpty()))
             }
             val cellFrame = margins.top + margins.bottom + if (customBorders) topInsets[placement.row] else (table.border?.width ?: 0f)
-            if (placement.cell.rowSpan == 1) grow(placement.row, top + cellFrame)
+            if (placement.cell.rowSpan == 1) {
+                val exact = table.rows[placement.row].exactHeight
+                if (exact != null && ordinaryParagraphRows && placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
+                    pictures.isEmpty() && rectangle == null && paths.isEmpty() && top + cellFrame > exact + .001f &&
+                    top - after + cellFrame <= exact + .001f) {
+                    // Word suppresses the part of the unpainted final paragraph spacing that cannot fit.
+                    top = maxOf(top - after, exact - cellFrame)
+                }
+                grow(placement.row, top + cellFrame)
+            }
             Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle, pictures = pictures, paths = paths,
                 verticalKeeps = verticalKeeps)
         }

@@ -66,6 +66,21 @@ class OwnEngineHebrewTest {
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
     }
 
+    @Test fun `a Hebrew alias in the unused East Asian language slot preserves the Hebrew run`() {
+        val original = """<w:lang w:val="he-IL"/>"""
+        fun source(alias: String?) = mutate("word/document.xml") { xml ->
+            val eastAsian = alias?.let { """ w:eastAsia="$it"""" }.orEmpty()
+            xml.replace(original, """<w:lang w:bidi="he-IL"$eastAsian/>""")
+        }
+        fun runs(bytes: ByteArray) = read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        val baseline = runs(source(null))
+        assertTrue(baseline.any { run -> run.style.languageTag == "he-IL" })
+        assertEquals(baseline, runs(source("he-IL")))
+        val invalid = assertThrows(IllegalArgumentException::class.java) { read(source("ja-JP")) }
+        assertTrue(invalid.message.orEmpty().contains("Separate East Asian run language"))
+    }
+
     @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
         val parts = PdfFixture.unzip(fixture()).toMutableMap()
         fun insert(part: String, closing: String, entry: String) {
