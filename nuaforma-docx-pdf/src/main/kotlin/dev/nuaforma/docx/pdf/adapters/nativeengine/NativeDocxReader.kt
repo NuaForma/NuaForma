@@ -3519,6 +3519,25 @@ internal class NativeDocxReader(
             return false
         }
 
+        fun cellFrameRun(paragraph: XmlElement): Pair<XmlElement, XmlElement>? =
+            paragraph.elements().mapNotNull { run ->
+                if (run.name != QName(word, "r")) return@mapNotNull null
+                val frame = run.elements().filterNot { it.name == QName(word, "rPr") }.singleOrNull()
+                    ?.takeIf { it.name == QName(word, "drawing") } ?: return@mapNotNull null
+                val anchor = frame.elements().singleOrNull()?.takeIf { it.name == QName(wp, "anchor") }
+                    ?: return@mapNotNull null
+                val graphics = anchor.elements().singleOrNull { it.name == QName(drawing, "graphic") }
+                val data = graphics?.elements()?.singleOrNull { it.name == QName(drawing, "graphicData") }
+                if (data?.attribute("", "uri") != "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")
+                    return@mapNotNull null
+                if (run.one("rPr")?.elements()?.all {
+                    it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs", "lang")
+                } == false) return@mapNotNull null
+                run to frame
+            }.singleOrNull()
+
+        lateinit var readCellTextFrame: (XmlElement, Map<String, String>) -> PdfTextBox
+
         fun readTable(table: XmlElement, partRelations: Map<String, String>, fields: Boolean, depth: Int = 0,
             nestedCellAvailable: Float? = null, frameTable: Boolean = false): PdfTable {
             source.current = table
@@ -4817,44 +4836,58 @@ internal class NativeDocxReader(
                         val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
                             span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
                             cp.one("textDirection") == null && sourceBlocks.all { it.name == QName(word, "p") }
-                        val blocks = sourceBlocks.mapIndexed { blockIndex, child ->
+                        val blocks = sourceBlocks.flatMapIndexed { blockIndex, child ->
                             when (child.name.localPart) {
-                                "p" -> (if (fields) readBandCellParagraph(child, partRelations, cellStyles,
-                                    allowCellPictures && (!reverseBandGrid || blockIndex == 0), paragraphRelativePicture = reverseBandGrid)
-                                    else readBodyCellParagraph(child, partRelations, cellStyles,
-                                        allowRectangle = allowCellRectangle,
-                                        mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
-                                            it.value("val") in setOf(null, "continue")
-                                        } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
-                                        allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
-                                            cp.one("textDirection") == null,
-                                        cellContentPictureAnchors = cellContentPictureAnchors.takeIf { depth == 0 && position != null &&
-                                            horizontalAnchor == null && floatingOffset == null && cp.one("vMerge") == null &&
-                                            cp.one("textDirection") == null },
-                                        allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
-                                        characterGrid = characterGrid,
-                                        allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell) &&
-                                            cp.one("noWrap") == null,
-                                        legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14", frameTableCell = frameTable)).let { paragraph ->
-                                    val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
-                                    val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
-                                        properties.one("tblInd") != null && preferredTableWidth?.points?.let {
-                                            kotlin.math.abs(it - widths.sum()) <= 2f
-                                        } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
-                                    val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
-                                    val fixedFrameWrapping = frameTable && fixedWrapping && ordinaryText
-                                    val resolved = paragraph.withLongWordBreaking(fixedFrameWrapping || depth == 0 && (fixedWrapping || savedGridWrapping))
-                                    if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
-                                        // The first cell controls row keep-with-next. A single empty paragraph in a
-                                        // later cell of an indivisible row has no successor within its own cell.
-                                        val neutralKeep = !allowSplit && column > leading &&
-                                            cell.elements().count { it.name.localPart != "tcPr" } == 1 &&
-                                            resolved.anchoredImages.isEmpty() && resolved.lines.isEmpty() &&
-                                            resolved.runs.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null } &&
-                                            resolved.endDestinations.isEmpty() && resolved.contents == null && resolved.listLabel == null
-                                        resolved.copy(format = resolved.format.copy(keepLines = false, widowControl = false,
-                                            keepWithNext = resolved.format.keepWithNext && !neutralKeep))
-                                    } else resolved
+                                "p" -> {
+                                    val frame = if (!fields && !frameTable && depth == 0 && position == null &&
+                                        headerFlags.lastOrNull() != true && span == 1 && cp.one("vMerge") == null &&
+                                        cp.one("textDirection") == null && hideMark == null && alignment == PdfVerticalAlignment.TOP &&
+                                        characterGrid == null) cellFrameRun(child) else null
+                                    val host = frame?.let { (run, _) ->
+                                        XmlElement(child.name, child.attributes, child.namespaces).also { plain ->
+                                            plain.children.addAll(child.children.filterNot { it === run })
+                                            numbering.alias(child, plain)
+                                            neighbors[plain] = neighbors[child] ?: (null to null)
+                                        }
+                                    } ?: child
+                                    val resolvedHost = (if (fields) readBandCellParagraph(host, partRelations, cellStyles,
+                                        allowCellPictures && (!reverseBandGrid || blockIndex == 0), paragraphRelativePicture = reverseBandGrid)
+                                        else readBodyCellParagraph(host, partRelations, cellStyles,
+                                            allowRectangle = allowCellRectangle,
+                                            mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
+                                                it.value("val") in setOf(null, "continue")
+                                            } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
+                                            allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
+                                                cp.one("textDirection") == null,
+                                            cellContentPictureAnchors = cellContentPictureAnchors.takeIf { depth == 0 && position != null &&
+                                                horizontalAnchor == null && floatingOffset == null && cp.one("vMerge") == null &&
+                                                cp.one("textDirection") == null },
+                                            allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
+                                            characterGrid = characterGrid,
+                                            allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell) &&
+                                                cp.one("noWrap") == null,
+                                            legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14", frameTableCell = frameTable)).let { paragraph ->
+                                        val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
+                                        val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
+                                            properties.one("tblInd") != null && preferredTableWidth?.points?.let {
+                                                kotlin.math.abs(it - widths.sum()) <= 2f
+                                            } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
+                                        val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
+                                        val fixedFrameWrapping = frameTable && fixedWrapping && ordinaryText
+                                        val resolved = paragraph.withLongWordBreaking(fixedFrameWrapping || depth == 0 && (fixedWrapping || savedGridWrapping))
+                                        if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
+                                            // The first cell controls row keep-with-next. A single empty paragraph in a
+                                            // later cell of an indivisible row has no successor within its own cell.
+                                            val neutralKeep = !allowSplit && column > leading &&
+                                                cell.elements().count { it.name.localPart != "tcPr" } == 1 &&
+                                                resolved.anchoredImages.isEmpty() && resolved.lines.isEmpty() &&
+                                                resolved.runs.all { it is PdfTextRun && it.text.isBlank() && it.navigation == null } &&
+                                                resolved.endDestinations.isEmpty() && resolved.contents == null && resolved.listLabel == null
+                                            resolved.copy(format = resolved.format.copy(keepLines = false, widowControl = false,
+                                                keepWithNext = resolved.format.keepWithNext && !neutralKeep))
+                                        } else resolved
+                                    }
+                                    listOfNotNull(resolvedHost, frame?.let { (_, node) -> readCellTextFrame(node, partRelations) })
                                 }
                                 "tbl" -> {
                                     val nestedPosition = child.one("tblPr")?.one("tblpPr")
@@ -4868,7 +4901,7 @@ internal class NativeDocxReader(
                                         }
                                     val available = (widths.subList(column, column + span).sum() -
                                         effectiveMargins.left - effectiveMargins.right).takeIf { blankHost }
-                                    readTable(child, partRelations, fields, depth + 1, available)
+                                    listOf(readTable(child, partRelations, fields, depth + 1, available))
                                 }
                                 else -> reject("Unsupported cell block")
                             }
@@ -5722,7 +5755,8 @@ internal class NativeDocxReader(
             bodyOwner: String? = null, maySkipEmptyMarginFrame: Boolean = false,
             leadingMarginFrames: MutableList<Pair<PdfTextBox, Boolean>>? = null,
             isolatedCoverFrame: Boolean = false, backgroundCoverFrame: Boolean = false, emptyHeaderHost: Boolean = false,
-            blankHeaderBackdropHost: Boolean = false, trailingBodyFrame: Boolean = false, coverArtworkOnly: Boolean = false): PdfTextBox? {
+            blankHeaderBackdropHost: Boolean = false, trailingBodyFrame: Boolean = false, coverArtworkOnly: Boolean = false,
+            cellRelativeFrame: Boolean = false): PdfTextBox? {
             source.current = node
             val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
             val anchor = node.elements().singleOrNull() ?: reject("Invalid floating drawing")
@@ -5767,6 +5801,11 @@ internal class NativeDocxReader(
                 check(position.attributes.size == 1 && position.elements().size == 1 &&
                     (reference in setOf("page", "margin", "column") || footer && reference == "rightMargin"),
                     "Unsupported horizontal frame reference")
+                if (cellRelativeFrame) {
+                    check(reference == "column" && position.elements().single().name == QName(wp, "posOffset"),
+                        "Cell text frames require an explicit column offset")
+                    return offset(position) to null
+                }
                 val origin = when (reference) {
                     "page" -> 0f
                     "rightMargin" -> page.width - page.margins.right
@@ -5804,6 +5843,14 @@ internal class NativeDocxReader(
             val wrapping = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart in wrapKinds }
             check(inline || wrapping.size == 1, "A floating text frame requires one wrap policy")
             val wrapPolicy = wrapping.singleOrNull()
+            if (cellRelativeFrame) {
+                source.current = anchor
+                check(anchor.attribute("", "layoutInCell") in setOf("1", "true") &&
+                    anchor.attribute("", "allowOverlap") in setOf("1", "true") && order?.layer == PdfDrawingLayer.FOREGROUND &&
+                    wrapPolicy?.name == QName(wp, "wrapNone") && wrapPolicy.attributes.isEmpty() && wrapPolicy.elements().isEmpty() &&
+                    wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() },
+                    "Cell text frames require a foreground in-cell anchor without wrapping")
+            }
             val savedVertical = anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
             val headerContour = wrapPolicy?.takeIf { it.name == QName(wp, "wrapTight") &&
                 blankHeaderBackdropHost && order?.layer == PdfDrawingLayer.BACKGROUND }
@@ -6128,7 +6175,7 @@ internal class NativeDocxReader(
             if (wedgeCallout) {
                 source.current = geometry
                 check(!inline && !fields && !plainBackdrop && !outlinedRectangle && wrapped == null && autoFit == null &&
-                    rotation == 0f && anchor.elements().none { it.name.namespaceURI == wp14 } &&
+                    rotation == 0f && (cellRelativeFrame || anchor.elements().none { it.name.namespaceURI == wp14 }) &&
                     listOf("positionH", "positionV").all { name ->
                         one(anchor, wp, name).elements().singleOrNull()?.name == QName(wp, "posOffset")
                     }, "Rectangular callouts require a fixed unrotated body frame with explicit offsets")
@@ -6216,10 +6263,17 @@ internal class NativeDocxReader(
                     } else blank
                     listOf(placeholder)
                 }
-            val relativeSizes = anchor.elements().filter { it.name.namespaceURI == wp14 }.mapNotNull { element ->
+            val relativeElements = anchor.elements().filter { it.name.namespaceURI == wp14 }
+            if (cellRelativeFrame) {
+                source.current = anchor
+                check(relativeElements.distinctBy { it.name }.size == relativeElements.size,
+                    "Duplicate cell frame sizing controls")
+            }
+            val relativeSizes = relativeElements.mapNotNull { element ->
                 source.current = element
                 WordAnchorMetadata.read(element, ::reject)
             }
+            check(!cellRelativeFrame || relativeSizes.isEmpty(), "Cell text frames require fixed dimensions")
             val relativeSideWidth = firstSquareFrame && relativeSizes.singleOrNull()?.let { it.horizontal && it.reference == "margin" } == true &&
                 autoFit == null && rotation == 0f && one(anchor, wp, "positionH").attribute("", "relativeFrom") == "margin"
             val relativeUnwrappedAutofit = wrapPolicy?.name?.localPart == "wrapNone" && relativeSizes.isNotEmpty() &&
@@ -6443,6 +6497,13 @@ internal class NativeDocxReader(
             val vertical = one(anchor, wp, "positionV")
             source.current = vertical
             val reference = vertical.attribute("", "relativeFrom")
+            if (cellRelativeFrame) {
+                check(reference == "paragraph" && vertical.attributes.size == 1 && vertical.elements().size == 1 &&
+                    rotation == 0f && textAxisRotation == 0f && autoFit == null && leadingTable == null,
+                    "Cell text frames require fixed horizontal text and an explicit paragraph offset")
+                return frame(left, offset(vertical), PdfBoxAnchor.PARAGRAPH).withDrawingOrder(order)
+                    .withVisibleTextOverflow(bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
+            }
             val fixedPageSideWrap = sideWrap && autoFit == null &&
                 (reference == "page" && firstBodyParagraph && (square != null || fixedBodyContour) ||
                     reference == "margin" && fixedBodyContour)
@@ -6561,6 +6622,8 @@ internal class NativeDocxReader(
                     autoFit == null && frame.rotation == 0f && bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
                 .withAnchorParagraph(owner)
         }
+
+        readCellTextFrame = { frame, relations -> requireNotNull(readDrawingBox(frame, relations, cellRelativeFrame = true)) }
 
         fun withoutLegacyFrame(paragraph: XmlElement, properties: XmlElement, frame: XmlElement): XmlElement {
             val projected = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces)

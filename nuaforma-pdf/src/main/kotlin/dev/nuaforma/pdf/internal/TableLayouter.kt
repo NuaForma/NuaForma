@@ -363,7 +363,8 @@ internal object TableLayouter {
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell text frames require an ordinary body table")
                             val bleed = (box.border?.width ?: 0f) / 2f
                             val measured = BoxLayouter.layout(box.positionedInline(bleed, bleed), bodyPage, 0f, measurer)
-                            frames += measured.copy(x = box.left, top = paragraphTop + box.top)
+                            // A cell anchor starts above any space before the owning text.
+                            frames += measured.copy(x = box.left, top = paragraphTop - before + box.top)
                         }
                         block.cellRectangle?.let { shape ->
                             val row = table.rows[placement.row]

@@ -117,9 +117,9 @@ class PdfTableLayoutOptionsTest {
         val owner = text.copy(format = PdfParagraphFormat(exactLineHeight = 14f))
         val frame = PdfTextBox(10f, 15f, 44f, 24f, listOf(owner.copy(spaceAfter = 0f)), anchor = PdfBoxAnchor.PARAGRAPH,
             padding = PdfMargins(1f, 1f, 1f, 1f), fill = PdfColor(225, 235, 245))
-        fun render(frame: PdfTextBox?) = FlowLayouter.layout(PdfDocument(page, listOf(before,
+        fun render(frame: PdfTextBox?, spacing: Float = 0f) = FlowLayouter.layout(PdfDocument(page, listOf(before,
             PdfTable(listOf(70f, 70f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)),
-                PdfTableCell(listOfNotNull(owner, frame))), minimumHeight = 70f)),
+                PdfTableCell(listOfNotNull(owner.copy(spaceBefore = spacing), frame))), minimumHeight = 70f)),
                 cellMargins = PdfMargins(4f, 5f, 4f, 5f), border = null), after), PdfFlow()), measurer)
         val regular = render(null)
         val anchored = render(frame)
@@ -130,6 +130,8 @@ class PdfTableLayoutOptionsTest {
         assertEquals(105f, box.x, .001f)
         assertEquals(39f, box.top, .001f)
         assertEquals(regular[1].elements.filterIsInstance<PositionedText>(), anchored[1].elements.filterIsInstance<PositionedText>())
+        val spaced = render(frame, spacing = 12f)[1].elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(box.top, spaced.top, .001f)
         rejected("A cell text frame must be fixed and follow its owning paragraph") { PdfTableCell(listOf(frame, owner)) }
     }
 
