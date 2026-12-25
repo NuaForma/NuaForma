@@ -110,7 +110,7 @@ internal object DocumentTransforms {
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
                 .withStartingPageParity(sequence.startingPageParity)
                 .withBodyColumnRegions(regions)
-                .withContinuationMargins(sequence.continuationMargins, continuationStart)
+                .withContinuationLayout(sequence.continuationMargins, pair(sequence.continuationBands, "$key-continuation"), continuationStart)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

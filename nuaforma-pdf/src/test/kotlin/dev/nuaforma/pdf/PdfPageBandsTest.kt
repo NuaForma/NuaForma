@@ -34,6 +34,34 @@ class PdfPageBandsTest {
     private fun sequence(policy: PdfFlow) = PdfPageSequence(page, List(24) { p("Body ${it + 1}") }, policy)
 
     @Test
+    fun `continuation bands start with the next physical page and retain page numbering`() {
+        val footer = PdfPageBand(25f, 60f, listOf(PdfParagraph(
+            listOf(PdfTextRun("Continuation ", style), PdfPageNumber(style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 24f),
+        ))).withContentReservation()
+        val second = p("Opening second page").let { it.copy(format = it.format.copy(pageBreakBefore = true)) }
+        val nextPage = p("Continuation third page").let { it.copy(format = it.format.copy(pageBreakBefore = true)) }
+        val blocks = listOf(p("Opening first page"), second, p("Continuation shares second page"), nextPage)
+        val sequence = PdfPageSequence(page, blocks, PdfFlow(footer = band("Opening footer")))
+            .withContinuationLayout(null, PdfPageBands(footer = footer), 2)
+        val measure = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+
+        val layout = dev.nuaforma.pdf.internal.DocumentLayouter.plain(PdfDocument(listOf(sequence)), measure, PdfRenderControl())
+
+        assertEquals(3, layout.pages.size)
+        assertEquals(listOf(30f, 30f, 49f), layout.pages.map { it.page.margins.bottom })
+        val text = layout.pages.map { page ->
+            page.elements.filterIsInstance<PositionedText>().joinToString("") { it.text }.filterNot(Char::isWhitespace)
+        }
+        assertTrue(text[0].contains("Openingfooter"), text[0])
+        assertTrue(text[1].contains("Openingfooter"), text[1])
+        assertTrue(text[1].contains("Continuationsharessecondpage"), text[1])
+        assertFalse(text[1].contains("Continuation3"), text[1])
+        assertFalse(text[2].contains("Openingfooter"), text[2])
+        assertTrue(text[2].contains("Continuation3"), text[2])
+    }
+
+    @Test
     fun `header side wrapping clears an unprinted leading line without moving body text`() {
         val plain = PdfPageBand(8f, 90f, listOf(p("Header"))).withContentReservation()
         val guarded = plain.withSideWrapBottom(38f)

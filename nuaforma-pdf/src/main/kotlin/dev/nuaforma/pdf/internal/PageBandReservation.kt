@@ -16,7 +16,8 @@ internal object PageBandReservation {
         val base = sequence.continuationMargins?.takeIf { useContinuationMargins }
             ?.let { sequence.page.copy(margins = it) } ?: sequence.page
         val flow = sequence.flow ?: return base
-        if (flow.bands.none { it.reserveContentSpace }) return base
+        if (sequence.pageBands.none { it.reserveContentSpace }) return base
+        val continuationBands = sequence.continuationBands.takeIf { useContinuationMargins }
         val count = estimate?.sequenceCounts?.get("sequence$index") ?: 1
         val total = estimate?.pages?.size ?: 1
         var top = base.margins.top
@@ -24,7 +25,7 @@ internal object PageBandReservation {
         val pages = localPage?.let { it..it } ?: (0 until count)
         for (local in pages) {
             PageLayouter.checkCancellation()
-            val selected = selected(flow, local, start + local)
+            val selected = continuationBands ?: selected(flow, local, start + local)
             selected.header?.takeIf { it.reserveContentSpace }?.let {
                 val content = FlowLayouter.bandContent(it, base, start + local, total, count, measurer, numbering = sequence.numbering)
                 val bodyTop = maxOf(base.margins.top, it.offset + content.second, it.minimumBodyOffset)

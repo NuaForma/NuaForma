@@ -7667,6 +7667,14 @@ internal class NativeDocxReader(
             } else band.withContentReservation(minimumBodyOffset).withSideWrapBottom(sideWrapBottom).withLeadingWrapTop(leadingWrapTop)
         }
 
+        val continuousBandNames = setOf("headerReference", "footerReference")
+        val continuousGeometry = setOf("pgSz", "pgMar", "docGrid", "cols")
+        val changedContinuousBands = continuousTail && !coverForcesPageBoundary && 0 !in balancedColumnStarts &&
+            !evenAndOddHeaders && ranges[1].first.elements().any { it.name.localPart in continuousBandNames } &&
+            ranges.all { it.first.one("titlePg") == null } &&
+            ranges[0].first.one("cols")?.value("num")?.toIntOrNull() !in 2..3 &&
+            continuousGeometry.all { ranges[0].first.one(it)?.attributes == ranges[1].first.one(it)?.attributes } &&
+            ranges[1].first.elements().all { it.name.localPart in continuousGeometry + continuousBandNames + "type" }
         val headerReferences = mutableMapOf<String, XmlElement>()
         val footerReferences = mutableMapOf<String, XmlElement>()
         var precedingSectionMarkAfter = 0f
@@ -7727,7 +7735,7 @@ internal class NativeDocxReader(
                 // The saved overhang of an unpainted final paragraph cannot affect its occupied line height.
                 return blocks.dropLast(1) + mark.copy(format = mark.format.copy(rightIndent = 0f))
             }
-            if (continuousTail && !coverForcesPageBoundary && index == 1) {
+            if (continuousTail && !coverForcesPageBoundary && index == 1 && !changedContinuousBands) {
                 for (reference in section.elements().filter { it.name.localPart in setOf("headerReference", "footerReference") }) {
                     source.current = reference
                     pageBandTarget(reference.name.localPart.removeSuffix("Reference"), reference)
@@ -7826,12 +7834,18 @@ internal class NativeDocxReader(
             val continuation = ranges[1].first
             val first = parsedSequences[0]
             val tail = parsedSequences[1]
-            val layoutProperties = setOf("pgSz", "pgMar", "docGrid", "cols")
-            continuation.elements().all { it.name.localPart in layoutProperties || it.name == QName(word, "type") } &&
-                layoutProperties.all { property -> opening.one(property)?.attributes == continuation.one(property)?.attributes } &&
+            continuation.elements().all {
+                it.name.localPart in continuousGeometry || it.name == QName(word, "type") ||
+                    changedContinuousBands && it.name.localPart in continuousBandNames
+            } && continuousGeometry.all { opening.one(it)?.attributes == continuation.one(it)?.attributes } &&
                 first.page == tail.page && first.pageFrame == null && tail.pageFrame == null &&
                 first.bodyColumns == null && tail.bodyColumns == null && tail.numbering == first.numbering &&
                 first.flow?.firstPageBands == null && tail.flow?.firstPageBands == null
+        }
+        if (changedContinuousBands && !equivalentContinuousTail) {
+            activePart = "word/document.xml"
+            source.current = ranges[1].first
+            reject("A continuous section with new page bands requires identical page geometry")
         }
 
         fun withoutInvisibleSectionMark(blocks: List<PdfBlock>, saved: XmlElement): List<PdfBlock> {
@@ -7862,12 +7876,14 @@ internal class NativeDocxReader(
             val prefix = withoutInvisibleSectionMark(first.blocks, ranges[start].second.last())
             val following = withoutClosingMarkBeforeNextPage(tail.blocks, start + 1)
             val margins = tail.page.margins.takeIf { it != first.page.margins }
-            if (margins != null) check(prefix.isNotEmpty() && following.isNotEmpty(),
-                "A vertical margin change requires body content on both sides of the continuous section")
+            val bands = tail.flow?.let { PdfPageBands(it.header, it.footer) }.takeIf { start == 0 && changedContinuousBands }
+            if (margins != null || bands != null) check(prefix.isNotEmpty() && following.isNotEmpty(),
+                if (bands == null) "A vertical margin change requires body content on both sides of the continuous section"
+                else "A page-band change requires body content on both sides of the continuous section")
             return PdfPageSequence(first.page, prefix + following, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
-                .withContinuationMargins(margins, prefix.size.takeIf { margins != null })
+                .withContinuationLayout(margins, bands, prefix.size.takeIf { margins != null || bands != null })
         }
 
         fun balancedColumnSequence(start: Int): PdfPageSequence {
@@ -8321,7 +8337,7 @@ internal class NativeDocxReader(
                 PdfPageSequence(sequence.page, blocks, sequence.flow, sequence.numbering).withPageFrame(sequence.pageFrame)
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
                     .withBodyColumnRegions(sequence.bodyColumnRegions)
-                    .withContinuationMargins(sequence.continuationMargins, sequence.continuationStartBlock)
+                    .withContinuationLayout(sequence.continuationMargins, sequence.continuationBands, sequence.continuationStartBlock)
             }
         }
         val pageBudget = when {

@@ -137,6 +137,8 @@ internal object LogicalStructureBuilder {
                 band(flow.firstPageBands?.header, "$id-first-header", id, PdfSemanticRole.HEADER); band(flow.firstPageBands?.footer, "$id-first-footer", id, PdfSemanticRole.FOOTER)
                 band(flow.evenPageBands?.header, "$id-even-header", id, PdfSemanticRole.HEADER); band(flow.evenPageBands?.footer, "$id-even-footer", id, PdfSemanticRole.FOOTER)
             }
+            band(sequence.continuationBands?.header, "$id-continuation-header", id, PdfSemanticRole.HEADER)
+            band(sequence.continuationBands?.footer, "$id-continuation-footer", id, PdfSemanticRole.FOOTER)
         }
         for (note in document.notes) {
             add(PdfSemanticNode(note.id, PdfSemanticRole.NOTE, "_document"))

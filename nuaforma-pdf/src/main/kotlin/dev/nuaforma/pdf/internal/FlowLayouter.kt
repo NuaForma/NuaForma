@@ -1314,14 +1314,16 @@ internal object FlowLayouter {
     }
 
     fun decorate(layouts: List<PageLayout>, policy: PdfFlow, firstPageNumber: Int, totalPages: Int, measurer: TextMeasurer,
-        numbering: PdfPageNumbering = PdfPageNumbering()): List<PageLayout> {
+        numbering: PdfPageNumbering = PdfPageNumbering(),
+        bandsAt: (Int, Int) -> PdfPageBands = { index, number -> PageBandReservation.selected(policy, index, number) },
+    ): List<PageLayout> {
         require(totalPages in 1..32 && firstPageNumber >= 0 && firstPageNumber + layouts.size - 1 <= 9_999 && layouts.size <= totalPages)
         return layouts.mapIndexed { index, layout ->
             PageLayouter.checkCancellation()
             val page = layout.page
             val decorated = mutableListOf<PositionedElement>()
             val number = firstPageNumber + index
-            val selected = PageBandReservation.selected(policy, index, number)
+            val selected = bandsAt(index, number)
             selected.header?.let { band(it, false, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             selected.footer?.let { band(it, true, page, number, totalPages, layouts.size, measurer, decorated, numbering) }
             decorated += layout.elements

@@ -15,7 +15,7 @@ internal object DocumentLayouter {
                             val pageSpecificBands: List<Boolean>, val firstContinuationPages: List<Int?>)
 
     fun plain(document: PdfDocument, measurer: TextMeasurer, control: PdfRenderControl): DocumentLayout {
-        if (document.pageSequences.none { sequence -> sequence.flow?.bands.orEmpty().any { it.reserveContentSpace } })
+        if (document.pageSequences.none { sequence -> sequence.pageBands.any { it.reserveContentSpace } })
             return decorate(plainPass(document, measurer, control, null), document, measurer)
         var estimate: DocumentLayout? = null
         repeat(8) {
@@ -150,7 +150,8 @@ internal object DocumentLayouter {
             fun measurePage(local: Int, useContinuation: Boolean): PdfPage = measured.getOrPut(local to useContinuation) {
                 PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer, local, useContinuation)
             }
-            val geometry: ((Int) -> PdfPage)? = if (specific || sequence.continuationMargins != null) {
+            val specificGeometry = specific || sequence.continuationMargins != null || sequence.continuationBands != null
+            val geometry: ((Int) -> PdfPage)? = if (specificGeometry) {
                 { local -> measurePage(local, sequence.continuationStartBlock == null && local > 0) }
             } else null
             var firstContinuationPage: Int? = null
@@ -174,7 +175,7 @@ internal object DocumentLayouter {
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
-            pageSpecificBands += specific || sequence.continuationMargins != null
+            pageSpecificBands += specificGeometry
             firstContinuationPages += firstContinuationPage
             layouts += pages
             displayNumbers += pages.indices.map { start + it }
@@ -191,8 +192,12 @@ internal object DocumentLayouter {
         for ((index, sequence) in document.pageSequences.withIndex()) {
             val (offset, count, start) = pass.sequences[index]
             sequence.flow?.let { policy ->
+                val continuationPage = pass.firstContinuationPages[index]
                 val decorated = FlowLayouter.decorate(layouts.subList(offset, offset + count), policy, start, layouts.size, measurer,
-                    sequence.numbering)
+                    sequence.numbering) { local, number ->
+                    val continuation = sequence.continuationBands.takeIf { continuationPage != null && local >= continuationPage }
+                    continuation ?: PageBandReservation.selected(policy, local, number)
+                }
                 for ((local, layout) in decorated.withIndex()) layouts[offset + local] = layout
             }
             sequence.pageFrame?.let { frame ->

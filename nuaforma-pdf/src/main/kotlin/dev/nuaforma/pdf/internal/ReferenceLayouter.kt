@@ -20,7 +20,7 @@ internal object ReferenceLayouter {
             is PdfTable -> value.rows.any { row -> row.cells.any { cell -> cell.blocks.any { block(it) } } }
         }
 
-        return document.pageSequences.any { sequence -> (sequence.blocks + sequence.flow?.bands.orEmpty().flatMap { it.blocks }).any { block(it) } }
+        return document.pageSequences.any { sequence -> (sequence.blocks + sequence.pageBands.flatMap { it.blocks }).any { block(it) } }
     }
 
     fun layout(document: PdfDocument, measurer: TextMeasurer, control: PdfRenderControl): DocumentLayout {

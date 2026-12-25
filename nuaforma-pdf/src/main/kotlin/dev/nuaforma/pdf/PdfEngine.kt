@@ -41,7 +41,7 @@ class PdfEngine @JvmOverloads constructor(private val validator: PdfConformanceV
                 paragraph.anchoredImages.map { it.image } + listOfNotNull(paragraph.listLabel?.markerPicture)
         } +
             document.pageSequences.flatMap { sequence ->
-                sequence.blocks + sequence.flow?.bands.orEmpty().flatMap { it.blocks }
+                sequence.blocks + sequence.pageBands.flatMap { it.blocks }
             }.filterIsInstance<PdfImage>()
         require(images.sumOf { it.byteSize.toLong() } <= 16_777_216) { "Images exceed the foundation limit" }
         val bytes = PdfBoxWriter.render(document, snapshot, options, control, watermark)
