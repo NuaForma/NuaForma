@@ -593,11 +593,11 @@ class OwnEngineAnchoredImagesTest {
         }
     }
 
-    @Test fun `saved through contours retain small negative offsets as wrap clearance`() {
-        fun input(left: Int, top: Int, edited: Int = 0, offset: Int = 168_883) = rewrite("left") { xml ->
+    @Test fun `saved through contours handle rounded coordinates beyond the picture edges`() {
+        fun input(left: Int, top: Int, edited: Int = 0, offset: Int = 168_883, right: Int = 21597, bottom: Int = 21578) = rewrite("left") { xml ->
             val contour = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="$edited">
-                <wp:start x="$left" y="$top"/><wp:lineTo x="$left" y="21578"/><wp:lineTo x="21597" y="21578"/>
-                <wp:lineTo x="21597" y="$top"/><wp:lineTo x="$left" y="$top"/></wp:wrapPolygon></wp:wrapThrough>"""
+                <wp:start x="$left" y="$top"/><wp:lineTo x="$left" y="$bottom"/><wp:lineTo x="$right" y="$bottom"/>
+                <wp:lineTo x="$right" y="$top"/><wp:lineTo x="$left" y="$top"/></wp:wrapPolygon></wp:wrapThrough>"""
             xml.replace(Regex("<wp:wrapSquare[^>]*/>"), contour).replace(
                 Regex("(<wp:positionV[^>]*><wp:posOffset>)[^<]+"),
             ) { match -> "${match.groupValues[1]}$offset" }
@@ -618,6 +618,13 @@ class OwnEngineAnchoredImagesTest {
         assertThrows(IllegalArgumentException::class.java) { anchor(input(-79, -60, edited = 1)) }
         assertThrows(IllegalArgumentException::class.java) { anchor(input(-217, 0)) }
         assertThrows(IllegalArgumentException::class.java) { anchor(input(0, -217)) }
+
+        val full = anchor(input(0, 0, right = 21600, bottom = 21600))
+        val extended = anchor(input(0, 0, right = 21629, bottom = 21630))
+        assertEquals(full.wrapInsets, extended.wrapInsets)
+        assertEquals(full.distances, extended.distances)
+        assertThrows(IllegalArgumentException::class.java) { anchor(input(0, 0, edited = 1, right = 21601)) }
+        assertThrows(IllegalArgumentException::class.java) { anchor(input(0, 0, bottom = 21817)) }
     }
 
     @Test fun `a nonwrapping background group and through picture share a printed paragraph anchor`() {

@@ -32,13 +32,15 @@ internal object WordImageWrapContour {
 
     fun throughRectangle(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): ThroughRectangle {
         val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
-        val minimum = if (saved) -scale / 100 else 0
-        val points = vertices(wrap, reject, leftLimit = minimum, topLimit = minimum)
+        val tolerance = if (saved) scale / 100 else 0
+        val points = vertices(wrap, reject, limit = scale + tolerance, leftLimit = -tolerance, topLimit = -tolerance)
         val (left, top, right, bottom) = rectangleBounds(wrap, points, reject)
-        if (right <= 0 || bottom <= 0) reject(wrap, "A saved through contour must overlap the picture")
+        if (right <= 0 || bottom <= 0 || left >= scale || top >= scale)
+            reject(wrap, "A saved through contour must overlap the picture")
+        // Word clips the saved right and bottom wrap edges to the picture's extent.
         return ThroughRectangle(
-            PdfMargins(height * top.coerceAtLeast(0) / scale, width * (scale - right) / scale,
-                height * (scale - bottom) / scale, width * left.coerceAtLeast(0) / scale),
+            PdfMargins(height * top.coerceAtLeast(0) / scale, width * (scale - right).coerceAtLeast(0) / scale,
+                height * (scale - bottom).coerceAtLeast(0) / scale, width * left.coerceAtLeast(0) / scale),
             width * (-left).coerceAtLeast(0) / scale,
             height * (-top).coerceAtLeast(0) / scale,
         )
