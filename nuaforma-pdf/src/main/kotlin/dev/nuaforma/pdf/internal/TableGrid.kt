@@ -30,13 +30,23 @@ internal fun PdfTable.placements(): List<TablePlacement> {
         }
     }
     if (rows.any { it.allowSplit }) {
+        val unsafeNesting = result.any { placement ->
+            placement.cell.blocks.any { block ->
+                block is PdfTable && (rows[placement.row].allowSplit || !block.isPositionedCellTable())
+            }
+        }
         require(result.none { it.cell.rowSpan > 1 } &&
-            (result.none { it.cell.blocks.any { block -> block is PdfTable } } || requiresWholeNestedRow())) {
+            (!unsafeNesting || requiresWholeNestedRow())) {
             "Combined split/merged/nested rows are outside the trial profile"
         }
     }
     return result
 }
+
+internal fun PdfTable.isPositionedCellTable(): Boolean =
+    fullWidthAnchorWrap && textRelativeTopOffset?.let { it in 0f..48f } == true && widthPolicy == PdfTableWidthPolicy.FIXED &&
+        alignment == PdfTableAlignment.LEFT &&
+        rows.singleOrNull()?.cells?.singleOrNull()?.let { inner -> inner.blocks.all { it is PdfParagraph } } == true
 
 internal fun PdfTable.requiresWholeNestedRow(): Boolean {
     if (rows.singleOrNull()?.allowSplit != true || widthPolicy != PdfTableWidthPolicy.FIXED ||

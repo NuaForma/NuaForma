@@ -3310,7 +3310,8 @@ internal class NativeDocxReader(
             return false
         }
 
-        fun readTable(table: XmlElement, partRelations: Map<String, String>, fields: Boolean, depth: Int = 0): PdfTable {
+        fun readTable(table: XmlElement, partRelations: Map<String, String>, fields: Boolean, depth: Int = 0,
+            nestedCellAvailable: Float? = null): PdfTable {
             source.current = table
             check(depth <= 1, "Only one nested table level is supported")
             children(table, setOf("tblPr", "tblGrid", "tr", "bookmarkEnd"))
@@ -3322,10 +3323,33 @@ internal class NativeDocxReader(
                 "tblStyleRowBandSize", "tblStyleColBandSize", "shd", "tblpPr", "tblOverlap", "bidiVisual"))
             val visualDirection = properties.one("bidiVisual")
             val reverseBandGrid = visualDirection?.let(::pageToggle) == true
-            val position = properties.one("tblpPr")
+            val savedPosition = properties.one("tblpPr")
+            val savedOverlap = properties.one("tblOverlap")
+            val nestedOffset = nestedCellAvailable?.let { available ->
+                val anchor = requireNotNull(savedPosition)
+                source.current = anchor
+                attributes(anchor, setOf("leftFromText", "rightFromText", "vertAnchor", "horzAnchor", "tblpY"))
+                children(anchor, emptySet())
+                check(anchor.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                    anchor.value("leftFromText") == "180" && anchor.value("rightFromText") == "180" &&
+                    anchor.value("vertAnchor") == "text" && anchor.value("horzAnchor") == "margin",
+                    "A positioned nested table requires a left cell-relative anchor")
+                val offset = anchor.value("tblpY")?.toIntOrNull()?.takeIf { it in 0..960 }
+                    ?: reject("Unsupported positioned nested table offset")
+                savedOverlap?.let { rule ->
+                    source.current = rule
+                    attributes(rule, setOf("val")); children(rule, emptySet())
+                    check(rule.value("val") == "never" && rule.children.filterIsInstance<XmlText>().all { it.text.isBlank() },
+                        "Positioned nested tables require nonoverlap")
+                }
+                val points = table.one("tblGrid")?.elements()?.singleOrNull()?.value("w")?.toIntOrNull()?.div(20f)
+                check(points != null && available - points in -.01f..9f, "A positioned nested table must fill its cell")
+                offset / 20f
+            }
+            val position = savedPosition.takeUnless { nestedOffset != null }
             val characterGrid = sectionGrid?.takeIf { !fields && it.value("type") == "linesAndChars" &&
                 it.value("charSpace")?.toIntOrNull() != 0 }
-            val overlap = properties.one("tblOverlap")
+            val overlap = savedOverlap.takeUnless { nestedOffset != null }
             if (position == null && overlap != null) {
                 source.current = overlap
                 reject("A table overlap rule requires a qualified position")
@@ -3832,7 +3856,17 @@ internal class NativeDocxReader(
                 check(depth == 0 && !fields && position == null && alignment == PdfTableAlignment.LEFT && !naturalWidths &&
                     borderValues.size == 1, "Compound cell borders require an ordinary uniform body grid")
             }
-            val sparseBorders = borderValues.size > 1 && !overriddenOutline
+            val nestedOutline = if (nestedOffset != null) {
+                val outside = tableBorders["top"]
+                check(!regions.active && alignment == PdfTableAlignment.LEFT && headerCount == 0 &&
+                    rowNodes.size == 1 && widths.size == 1 && tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0" &&
+                    outside != null && marginSides.all { side -> tableBorders[side] == outside } &&
+                    tableBorders["insideH"] == null && tableBorders["insideV"] == null &&
+                    WordTableWidths.matchesExactPhysicalGrid(rowNodes, widths),
+                    "A positioned nested table requires one cell with an even outline")
+                outside
+            } else null
+            val sparseBorders = nestedOutline == null && borderValues.size > 1 && !overriddenOutline
             val centeredDirectSpans = sparseBorders && centeredAutomaticBody && !regions.active && headerCount == 0 &&
                 cellMargins?.elements()?.map { it.name.localPart }?.toSet() == marginSides &&
                 properties.one("tblBorders")?.let { it === borderLayers.singleOrNull() } == true &&
@@ -4032,7 +4066,7 @@ internal class NativeDocxReader(
             val suppressBandGrid = suppressedBandRows.isNotEmpty() && rowNodes.all { row ->
                 row in suppressedBandRows || WordTableBorders.allCellsSuppressGrid(listOf(row), context, onlyNil = true)
             }
-            val border = if (sparseBorders || suppressGrid || suppressBandGrid || overriddenOutline) null else borderValues.single()
+            val border = nestedOutline ?: if (sparseBorders || suppressGrid || suppressBandGrid || overriddenOutline) null else borderValues.single()
             val padding = if (cellMargins == null) {
                 source.current = properties
                 check(modernTableAlignment && depth == 0 && !fields || singleBandRule || multiBandRule ||
@@ -4611,7 +4645,20 @@ internal class NativeDocxReader(
                                             keepWithNext = resolved.format.keepWithNext && !neutralKeep))
                                     } else resolved
                                 }
-                                "tbl" -> readTable(child, partRelations, fields, depth + 1)
+                                "tbl" -> {
+                                    val nestedPosition = child.one("tblPr")?.one("tblpPr")
+                                    val blankHost = nestedPosition != null && !fields && depth == 0 && modernTableAlignment &&
+                                        position == null && cp.one("vMerge") == null && cp.one("textDirection") == null &&
+                                        hideMark == null && alignment == PdfVerticalAlignment.TOP &&
+                                        sourceBlocks.count { it.name == QName(word, "tbl") } == 1 &&
+                                        sourceBlocks.filterNot { it === child }.all { paragraph ->
+                                            paragraph.name == QName(word, "p") &&
+                                                paragraph.elements().all { it.name == QName(word, "pPr") }
+                                        }
+                                    val available = (widths.subList(column, column + span).sum() -
+                                        effectiveMargins.left - effectiveMargins.right).takeIf { blankHost }
+                                    readTable(child, partRelations, fields, depth + 1, available)
+                                }
                                 else -> reject("Unsupported cell block")
                             }
                         }.let { content ->
@@ -4868,8 +4915,11 @@ internal class NativeDocxReader(
                 } else resolved
                 val rotatedCells = printable.any { it.textDirection == PdfCellTextDirection.BOTTOM_TO_TOP }
                 val floatingRectangles = printable.any { cell -> cell.blocks.any { it is PdfParagraph && it.cellRectangle != null } }
-                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells && !floatingRectangles,
-                    splitOversized = !exact && !rotatedCells && !floatingRectangles, minimumHeight = minimum)
+                val positionedNested = printable.any { cell -> cell.blocks.any {
+                    it is PdfTable && it.fullWidthAnchorWrap && it.textRelativeTopOffset != null
+                } }
+                val row = PdfTableRow(printable, allow && !exact && !hasVerticalMerges && !rotatedCells && !floatingRectangles && !positionedNested,
+                    splitOversized = !exact && !rotatedCells && !floatingRectangles && !positionedNested, minimumHeight = minimum)
                     .withOmittedColumns(leading, trailing)
                     .withExactHeight(minimum.takeIf { exact })
                 continuations[rowIndex]?.let { (line, clearance) -> row.withMergedCellContinuation(line, clearance) } ?: row
@@ -4877,7 +4927,7 @@ internal class NativeDocxReader(
             val firstSplittableRow = rows.indexOfFirst { it.allowSplit }
             if (firstSplittableRow >= 0) {
                 val nested = rows.asSequence().flatMap { it.cells.asSequence() }.flatMap { it.blocks.asSequence() }
-                    .filterIsInstance<PdfTable>().take(2).toList()
+                    .filterIsInstance<PdfTable>().filterNot { it.fullWidthAnchorWrap && it.textRelativeTopOffset != null }.take(2).toList()
                 if (nested.isNotEmpty()) {
                     source.current = rowNodes[firstSplittableRow]
                     check(!fields && depth == 0 && position == null && !automaticLayout && rows.size == 1 &&
@@ -5327,6 +5377,7 @@ internal class NativeDocxReader(
                 val renderedWidth = if (legacyPercentageOverhang == null) finalTableWidth else PdfPreferredWidth.points(renderedWidths.sum())
                 return PdfTable(renderedWidths, layoutRows, padding, defaultBorder, count, renderedIndent,
                     when {
+                        nestedOffset != null -> PdfTableWidthPolicy.FIXED
                         naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                         automaticLayout && overwidePercent == null && !singleBandRule && !savedAnchoredWidth &&
                             !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline &&
@@ -5340,7 +5391,8 @@ internal class NativeDocxReader(
                         .withAlignment(alignment)
                         // Until the anchor starts, Word can retain body content above the wide centered table.
                         .let { result ->
-                            if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
+                            if (nestedOffset != null) result.withFullWidthAnchorWrap(nestedOffset)
+                            else if (pageAnchored) result.withPageRelativeTopOffset(floatingOffset)
                             else if (upwardWrappingTable) result.withFullWidthAnchorWrap(requireNotNull(floatingOffset), reflowEarlierText = true)
                             else result.withTextRelativeTopOffset(floatingOffset,
                                 centeredFloating && centeredOverhang == 0f && !centeredBesideBlankFlow)

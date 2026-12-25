@@ -50,7 +50,8 @@ internal object DocumentTransforms {
                     .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withAnchorParagraph(block.anchorParagraphId))
                 }
                 is PdfTable -> {
-                    if (block.anchoredTopOffset != null && (scope != Scope.BODY || document.flow == null))
+                    val flowScope = scope == Scope.BODY || scope == Scope.CELL && block.isPositionedCellTable()
+                    if (block.anchoredTopOffset != null && (!flowScope || document.flow == null))
                         unsupported("Floating tables require the main body flow")
                     val rows = block.rows.mapIndexed { rowIndex, row ->
                         PdfTableRow(row.cells.mapIndexed { cellIndex, cell ->

@@ -422,6 +422,53 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a positioned nested outline preserves its offset and blank parent lines`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(template(support, floating = false, full = true))
+        val document = entries.getValue(part).decodeToString()
+        val originalTable = Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL)
+        val empty = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="300"/></w:pPr></w:p>"""
+        val title = empty.replace("</w:p>", "<w:r><w:t>Nested label</w:t></w:r></w:p>")
+        val margins = """<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"""
+        val boundaries = listOf("top", "left", "bottom", "right").joinToString("") {
+            """<w:$it w:val="single" w:sz="4" w:space="0" w:color="36978B"/>"""
+        } + listOf("insideH", "insideV").joinToString("") {
+            """<w:$it w:val="none" w:sz="0" w:space="0" w:color="auto"/>"""
+        }
+
+        fun table(width: Int, properties: String, contents: String) = """
+            <w:tbl><w:tblPr>$properties<w:tblW w:type="auto" w:w="0"/>$margins</w:tblPr>
+              <w:tblGrid><w:gridCol w:w="$width"/></w:tblGrid>
+              <w:tr><w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/></w:tcPr>$contents</w:tc></w:tr>
+            </w:tbl>
+            """.trimIndent()
+
+        fun input(top: Int, first: String = empty, innerWidth: Int = 6660): ByteArray {
+            val position = """<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="$top"/>
+                <w:tblOverlap w:val="never"/><w:tblBorders>$boundaries</w:tblBorders>"""
+            val inner = table(innerWidth, position, title)
+            val outer = table(6886, "", first + inner + empty + empty)
+            return PdfFixture.zip(entries + (part to document.replaceFirst(originalTable, outer).toByteArray()))
+        }
+
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(324))
+        val outer = model.blocks.filterIsInstance<PdfTable>().single()
+        val nested = outer.rows.single().cells.single().blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(16.2f, requireNotNull(nested.textRelativeTopOffset), .001f)
+        assertEquals(PdfTableWidthPolicy.FIXED, nested.widthPolicy)
+        assertEquals(PdfColor(54, 151, 139), nested.border?.color)
+        Loader.loadPDF(support.generate(input(324), "standard")).use { output -> assertEquals(1, output.numberOfPages) }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(324, first = title))
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(324, innerWidth = 6400))
+        }
+    }
+
+    @Test
     fun `a fixed left page table keeps the saved grid through the right text margin`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

@@ -244,6 +244,7 @@ internal object TableLayouter {
             val verticalKeeps = mutableListOf<ClosedFloatingPointRange<Float>>()
             var top = 0f
             var after = 0f
+            var positionedNested: Piece? = null
             var keepStart: Float? = null
             var rectangle: PositionedRectangle? = null
             val pictures = mutableListOf<CellPicture>()
@@ -312,7 +313,16 @@ internal object TableLayouter {
                             pageBandCell = band && depth == 0)
                         if (p.lines.size > 1 && block.format.keepLines && !canKeepParagraphs)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
-                        val before = ParagraphSpacing.before(block, after, blockIndex == 0)
+                        var before = ParagraphSpacing.before(block, after, blockIndex == 0)
+                        positionedNested?.let { occupied ->
+                            val paragraphEnd = top + before + p.height() + ParagraphSpacing.after(block, blockIndex == blocks.lastIndex)
+                            if (paragraphEnd > occupied.top + .001f) {
+                                pieces += occupied
+                                top = occupied.top + occupied.height
+                                positionedNested = null
+                                before = ParagraphSpacing.before(block, 0f, atStart = false)
+                            }
+                        }
                         top += before
                         val paragraphTop = top
                         if (!band) pictures += block.anchoredImages.map { image ->
@@ -378,17 +388,34 @@ internal object TableLayouter {
                         if (block.widthPolicy == PdfTableWidthPolicy.FIT_CONTENTS) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Natural widths in nested tables are not qualified")
                         // A nested table's explicit indentation can consume the parent's right
                         // padding, but its border must remain inside the parent cell.
-                        val child = measure(block, measurer, width, depth + 1)
+                        val offset = block.textRelativeTopOffset
+                        val floating = block.isPositionedCellTable() && depth == 0 && !band && placement.cell.rowSpan == 1 &&
+                            placement.cell.verticalAlignment == PdfVerticalAlignment.TOP && !placement.cell.omitTrailingEmptyParagraph &&
+                            blocks.count { it is PdfTable } == 1 && blocks.filterIsInstance<PdfParagraph>().all {
+                                isPlainEmptyParagraph(it) && it.cellPaths.isEmpty() && it.cellRectangle == null
+                            }
+                        if (offset != null && !floating)
+                            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Positioned nested tables require a blank parent cell")
+                        val child = measure(if (floating) block.withTextRelativeTopOffset(null) else block, measurer, width, depth + 1)
                         checkWidth(child.table, width + margins.right, 0f)
                         val elements = mutableListOf<PositionedElement>()
                         slice(child, 0f, child.contentEnd, child.table.leftIndent, 0f, elements)
-                        pieces += Piece(top, child.height, elements)
-                        top += child.height
+                        val childTop = top + (offset ?: 0f)
+                        val piece = Piece(childTop, child.height, elements)
+                        // Complete blank lines can fit above the positioned child inside its cell.
+                        if (floating) positionedNested = piece else {
+                            pieces += piece
+                            top += child.height
+                        }
                         after = 0f
                     }
                     is PdfImage -> error("Cell images belong inside paragraphs")
                     is PdfTextBox -> error("Frames cannot be table cell blocks")
                 }
+            }
+            positionedNested?.let {
+                pieces += it
+                top = maxOf(top, it.top + it.height)
             }
             if (placement.cell.omitTrailingEmptyParagraph) {
                 // Word hides the last paragraph mark but retains drawings attached to that location.
