@@ -55,6 +55,7 @@ internal object FlowLayouter {
         val floating = mutableMapOf<Int, MutableList<ImageFlow.Exclusion>>()
         val floatingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val pageAnchoredTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+        val blankPageTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val pageAnchoredTablePaint = mutableMapOf<Int, MutableList<IntRange>>()
         val wrappingTables = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
         val sideTables = mutableMapOf<Int, MutableList<ImageFlow.SideTable>>()
@@ -395,7 +396,7 @@ internal object FlowLayouter {
                                     frame.paragraphs.singleOrNull()?.runs?.singleOrNull().let { run ->
                                         when (run) {
                                             is PdfTextRun -> run.text.isBlank() && run.navigation == null && frame.backgroundPath != null
-                                            is PdfImageRun -> run.clipToLine && run.image.semantics == null &&
+                                            is PdfImageRun -> run.clipToLine &&
                                                 run.image.width <= frame.width && run.image.height <= frame.height
                                             else -> false
                                         }
@@ -546,10 +547,15 @@ internal object FlowLayouter {
                     if (movedPastFloatingTail) nextPage()
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPictures.isEmpty() ||
                         floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
-                        if (sideTables[pages.lastIndex].orEmpty().size != floatingTables[pages.lastIndex].orEmpty().size ||
+                        val anchorPage = pages.lastIndex
+                        val blankTables = blankPageTables[anchorPage].orEmpty()
+                        val terminalPicture = blockIndex == document.blocks.lastIndex && unprintedBandAnchor(block)
+                        val coveredBlankTables = if (blankTables.isEmpty() || sideFrames.isNotEmpty() || inColumns || !terminalPicture) emptyList()
+                            else coveredBlankPageTables(block, page, top, after, blankTables)
+                        if (sideTables[anchorPage].orEmpty().size != floatingTables[anchorPage].orEmpty().size - coveredBlankTables.size ||
                             pages.lastIndex in sideTables && block.anchoredImages.isNotEmpty())
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Images beside floating tables are not qualified")
-                        val earlierWrap = exclusions[pages.lastIndex].orEmpty()
+                        val earlierWrap = exclusions[anchorPage].orEmpty().filterNot { it in coveredBlankTables }
                         if (earlierWrap.any { top < it.second - .001f })
                             fail(PdfFailureCode.UNSUPPORTED_TEXT, "Combining image and text-frame wrapping is not qualified")
                         val imageOwner = if (earlierWrap.isEmpty() || block.anchoredImages.isEmpty()) block else {
@@ -568,6 +574,7 @@ internal object FlowLayouter {
                         val result = ImageFlow.paragraph(imageOwner, page, pages, top, after, floating, measurer,
                             minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables, pictureLabel ?: pageArtwork,
                             backdropOrnaments + wrappedPictureBackdrops + contourOrnaments)
+                        if (coveredBlankTables.isNotEmpty()) pageAnchoredTables[anchorPage]?.removeAll(coveredBlankTables)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom
@@ -990,6 +997,8 @@ internal object FlowLayouter {
                             floatingTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                             if (block.pageRelativeTopOffset != null) {
                                 pageAnchoredTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
+                                if (isUnpaintedPageTable(block))
+                                    blankPageTables.getOrPut(pages.lastIndex) { mutableListOf() } += exclusion
                                 if (block.fullWidthAnchorWrap)
                                     pageAnchoredTablePaint.getOrPut(pages.lastIndex) { mutableListOf() } += firstPaint until pageElements.size
                             }
@@ -1165,6 +1174,34 @@ internal object FlowLayouter {
                 fail(PdfFailureCode.UNSUPPORTED_TEXT, "Overlapping floating body objects are not qualified")
             PageLayout(pageGeometry?.invoke(index) ?: page, ParagraphLines.connect(elements))
         }
+    }
+
+    private fun isUnpaintedPageTable(table: PdfTable): Boolean {
+        if (!table.fullWidthAnchorWrap || table.border != null || table.repeatedHeaderRows != 0) return false
+        val row = table.rows.singleOrNull() ?: return false
+        val cell = row.cells.singleOrNull() ?: return false
+        val paragraph = cell.printableBlocks.singleOrNull() as? PdfParagraph ?: return false
+        return row.continuationParagraph == null && cell.borders == null && cell.background == null &&
+            cell.rowSpan == 1 && cell.columnSpan == 1 && paragraph.anchoredImages.isEmpty() &&
+            paragraph.cellPaths.isEmpty() && paragraph.cellRectangle == null && unprintedBandAnchor(paragraph)
+    }
+
+    private fun coveredBlankPageTables(paragraph: PdfParagraph, page: PdfPage, top: Float, after: Float,
+                                       blankTables: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+        val picture = paragraph.anchoredImages.singleOrNull() ?: return emptyList()
+        if (picture.anchor != PdfBoxAnchor.PARAGRAPH || picture.wrap != PdfImageWrap.BOTH || picture.top < 0f ||
+            picture.wrapContour != null || picture.link != null) return emptyList()
+        val insets = picture.wrapInsets
+        val left = picture.left + (insets?.left ?: 0f) - picture.distances.left
+        val right = picture.left + picture.image.width - (insets?.right ?: 0f) + picture.distances.right
+        if (left > page.margins.left + .001f || right < page.width - page.margins.right - .001f) return emptyList()
+        val before = if (picture.anchorBeforeParagraphSpacing) 0f else
+            ParagraphSpacing.before(paragraph, after, top <= page.margins.top + .001f, paragraph.format.pageBreakBefore)
+        val origin = top + before + picture.top
+        val wrapTop = origin + (insets?.top ?: 0f) - picture.distances.top
+        val wrapBottom = origin + picture.image.height - (insets?.bottom ?: 0f) + picture.distances.bottom
+        // The picture already excludes every line that the unpainted table could displace.
+        return blankTables.filter { (start, end) -> wrapTop <= start + .001f && wrapBottom >= end - .001f }
     }
 
     private fun overlapsPageAnchoredTable(item: PositionedElement, anchors: List<Pair<Float, Float>>): Boolean {

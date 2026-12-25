@@ -113,6 +113,47 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `a wrapped picture keeps its background raster when layout assigns an image identity`() {
+        val picture = PdfAnchoredImage(image(), 56f, 35f, wrap = PdfImageWrap.BOTH)
+            .withWrapInsets(PdfMargins(0f, 0f, 0f, 0f)).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 2))
+        val owner = paragraph("Owner", listOf(picture)).copy(semantics = PdfBlockSemantics("owner"))
+        val paint = PdfImageRun(image()).withLineClipping(true).withBaselineShift(-8f)
+        val fill = PdfParagraph(listOf(paint), 0f, 0f, PdfParagraphFormat(exactLineHeight = 40f))
+        val frame = PdfTextBox(20f, 0f, 50f, 40f, listOf(fill), padding = PdfMargins(0f, 0f, 0f, 0f))
+            .withAnchorParagraph("owner").withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 1))
+        val document = PdfDocument(page, listOf(frame, owner), PdfFlow())
+        val elements = ReferenceLayouter.layout(document, measurer, PdfRenderControl()).pages.single().elements
+        assertEquals(55f, elements.filterIsInstance<PositionedImage>().single().top, .001f)
+        val background = elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(PdfDrawingLayer.BACKGROUND, background.box.drawingOrder?.layer)
+        assertEquals(PdfSemanticRole.FIGURE, background.elements.filterIsInstance<PositionedImage>().single().image.semantics?.role)
+        assertEquals("Owner", elements.filterIsInstance<PositionedText>().single().text)
+    }
+
+    @Test
+    fun `a full-width picture can cover an unpainted page-anchored table at the end of a section`() {
+        fun table(background: PdfColor? = null) = PdfTable(listOf(160f), listOf(PdfTableRow(listOf(
+            PdfTableCell(listOf(paragraph(" ")), background = background)))), border = null).withPageRelativeTopOffset(60f)
+        val source = image()
+        val picture = PdfAnchoredImage(source.withPlacement(160f, 70f, source.crop), 20f, 15f, wrap = PdfImageWrap.BOTH)
+        val opening = paragraph("Opening")
+        val owner = paragraph(" ", listOf(picture))
+        val plain = layout(listOf(opening, owner)).single().elements
+        val withBlankTable = layout(listOf(opening, table(), owner)).single().elements
+        assertEquals(plain.filterIsInstance<PositionedImage>(), withBlankTable.filterIsInstance<PositionedImage>())
+        assertEquals(plain.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() },
+            withBlankTable.filterIsInstance<PositionedText>().filter { it.text.isNotBlank() })
+
+        val paintedTable = table(PdfColor(230, 230, 230))
+        val narrowOwner = paragraph(" ", listOf(picture.copy(image = source)))
+        for ((original, content) in listOf(paintedTable to owner, table() to narrowOwner)) {
+            val failure = assertThrows(PdfRenderException::class.java) { layout(listOf(opening, original, content)) }
+            assertEquals("Images beside floating tables are not qualified", failure.message)
+        }
+        assertThrows(PdfRenderException::class.java) { layout(listOf(opening, table(), owner, paragraph("After picture"))) }
+    }
+
+    @Test
     fun `fixed pictures can overlap in explicit drawing order across paragraph owners`() {
         val back = PdfAnchoredImage(image(), 30f, 20f, wrap = PdfImageWrap.NONE)
             .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 3))
