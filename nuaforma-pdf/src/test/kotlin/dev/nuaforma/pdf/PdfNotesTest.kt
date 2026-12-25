@@ -321,6 +321,18 @@ class PdfNotesTest {
         assertEquals((1..5).map { "LINE$it" }, pages.flatten().filter { it.startsWith("LINE") })
     }
 
+    @Test fun `a kept heading moves with an indivisible first line without moving the preceding footnote`() {
+        val note = note("kept-single-row", PdfNoteKind.FOOTNOTE)
+        val firstCell = p(listOf(PdfTextRun("ROW", style)), 52f, 0f)
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(firstCell), columnSpan = 2)), allowSplit = true)
+        val table = PdfTable(listOf(80f, 80f), listOf(row))
+        val pages = keptTablePages(table, note)
+        assertEquals(2, pages.size)
+        assertTrue(pages[0].containsAll(listOf("OWNER", "kept-single-row")))
+        assertFalse("HEAD" in pages[0])
+        assertEquals(listOf("HEAD", "ROW"), pages[1])
+    }
+
     private fun keptTablePages(table: PdfTable, note: PdfNote): List<List<String>> {
         val owner = p(listOf(PdfTextRun("OWNER", style), PdfNoteCall("owner", note.id, marker)), after = 0f)
         val filler = p(listOf(PdfTextRun("FILLER", style)), 28f, 0f)

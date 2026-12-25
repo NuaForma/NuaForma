@@ -66,9 +66,16 @@ internal object ParagraphKeeps {
                                 if (full + whole <= availableOnCurrentPage + .001f) return Group(full + whole, index)
                                 val rowElements = mutableListOf<PositionedElement>()
                                 TableLayouter.slice(measured, 0f, measured.offsets[1], 0f, 0f, rowElements)
-                                if (measured.consistentBorders && TableLayouter.canFragmentRow(measured, first) &&
-                                    NoteResolver.callIds(rowElements).isEmpty()) {
-                                    TableLayouter.firstFragmentHeight(measured, first)?.let { return Group(full + it, index) }
+                                if (NoteResolver.callIds(rowElements).isEmpty()) {
+                                    val singleLineRow = measured.rowCells(first).all { cell ->
+                                        cell.pieces.size == 1 && cell.rotated == null && cell.rectangle == null &&
+                                            cell.pictures.isEmpty() && cell.paths.isEmpty()
+                                    }
+                                    // A one-line row cannot start with a smaller content fragment. Move it with its heading.
+                                    if (singleLineRow) return Group(full + whole, index)
+                                    if (measured.consistentBorders && TableLayouter.canFragmentRow(measured, first)) {
+                                        TableLayouter.firstFragmentHeight(measured, first)?.let { return Group(full + it, index) }
+                                    }
                                 }
                             }
                             unsupported("Keep-with-next at splitting table rows with notes is not qualified")
