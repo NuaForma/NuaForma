@@ -711,6 +711,23 @@ class NativeEastAsianTextProfileTest {
         assertEquals(PdfEastAsianNumberSpacing(2.5f, 2f), cell.eastAsianNumberSpacing)
     }
 
+    @Test
+    fun `an inherited Mincho cell keeps its circle glyph and its bookmark in the same centered line`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+        val cell = read("Times New Roman", "center", "○日本語資料", settings = compatibility,
+            runProperties = """<w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr>""",
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""",
+            defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", inCell = true, bookmark = "JapaneseCell")
+
+        assertTrue(cell.eastAsianCharacterWrapping)
+        assertEquals(PdfAlignment.CENTER, cell.format.alignment)
+        val run = cell.runs.filterIsInstance<PdfTextRun>().single()
+        assertEquals("○日本語資料", run.text)
+        assertEquals("MS-Mincho", run.style.fontId)
+        assertEquals(listOf("JapaneseCell"), run.navigation?.destinations?.map { it.name })
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
