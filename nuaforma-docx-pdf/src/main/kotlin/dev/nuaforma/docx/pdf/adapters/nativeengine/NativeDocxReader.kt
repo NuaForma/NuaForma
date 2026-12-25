@@ -2982,9 +2982,15 @@ internal class NativeDocxReader(
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
-                // Word stores this bounded outline padding separately from the active wrap rectangle.
-                val outlinePadding = outline != null && listOf(padding.left, padding.top, padding.right, padding.bottom)
-                    .all { it <= outline.width * 2f + .05f }
+                // Word saves the rounded right and bottom contour excess again in the outline padding.
+                val outlinePadding = outline?.let { stroke ->
+                    val nominal = stroke.width * 2f
+                    fun isSaved(value: Float, excess: Float = 0f): Boolean = value <= nominal + .05f ||
+                        excess > 0f && kotlin.math.abs(value - nominal - excess) <= .05f
+                    isSaved(padding.left) && isSaved(padding.top) &&
+                        isSaved(padding.right, savedThrough?.savedExtraRight ?: 0f) &&
+                        isSaved(padding.bottom, savedThrough?.savedExtraBottom ?: 0f)
+                } == true
                 if (policy != PdfImageWrap.NONE && !outlinePadding && !tinyBottom && !footerBottom && !cellSquareBottom && !contourRounding &&
                     !repeatedContourInset &&
                     !passiveTopBottomRight && !squarePictureEffects && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&

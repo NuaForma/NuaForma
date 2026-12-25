@@ -28,7 +28,8 @@ internal object WordImageWrapContour {
             height * (scale - bottom) / scale, width * left / scale)
     }
 
-    data class ThroughRectangle(val insets: PdfMargins, val extraLeft: Float, val extraTop: Float)
+    data class ThroughRectangle(val insets: PdfMargins, val extraLeft: Float, val extraTop: Float,
+        val savedExtraRight: Float, val savedExtraBottom: Float)
 
     fun throughRectangle(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): ThroughRectangle {
         val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
@@ -43,6 +44,8 @@ internal object WordImageWrapContour {
                 height * (scale - bottom).coerceAtLeast(0) / scale, width * left.coerceAtLeast(0) / scale),
             width * (-left).coerceAtLeast(0) / scale,
             height * (-top).coerceAtLeast(0) / scale,
+            width * (right - scale).coerceAtLeast(0) / scale,
+            height * (bottom - scale).coerceAtLeast(0) / scale,
         )
     }
 

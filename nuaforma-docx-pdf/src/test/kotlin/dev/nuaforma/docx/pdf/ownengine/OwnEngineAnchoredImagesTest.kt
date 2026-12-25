@@ -666,12 +666,13 @@ class OwnEngineAnchoredImagesTest {
         val through = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
             <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
             <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
-        fun source(line: String, qualified: Boolean = true, leftEffect: Int = 19_050) = rewrite("left") { xml ->
+        fun source(line: String, qualified: Boolean = true, leftEffect: Int = 19_050,
+            bottomEffect: Int = 0, bottom: Int = 21600) = rewrite("left") { xml ->
             val drawing = Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml)!!
             val squared = drawing.value.replace(Regex("<wp:effectExtent[^>]*/>"), "")
             val replacement = squared.replace("</pic:spPr>", "$line</pic:spPr>")
-                .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:effectExtent l="$leftEffect" t="0" r="0" b="0"/>""" +
-                    if (qualified) through else """<wp:wrapSquare wrapText="bothSides"/>""")
+                .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:effectExtent l="$leftEffect" t="0" r="0" b="$bottomEffect"/>""" +
+                    if (qualified) through.replace("""y="21600"""", """y="$bottom"""") else """<wp:wrapSquare wrapText="bothSides"/>""")
             xml.replaceRange(drawing.range, replacement)
         }
         val outline = """<a:ln><a:solidFill><a:srgbClr val="AA4422"/></a:solidFill></a:ln>"""
@@ -685,6 +686,15 @@ class OwnEngineAnchoredImagesTest {
         assertEquals(plain.distances, actual.distances)
         assertEquals(plain.wrapInsets, actual.wrapInsets)
         assertArrayEquals(plain.image.bytes(), actual.image.bytes())
+        val bottomRounding = (19_050 + plain.image.height * 12700 * 199 / 21600).toInt()
+        val withSavedPadding = OwnEngineDocxReader().read(source(outline, bottomEffect = bottomRounding, bottom = 21799))
+        val padded = anchor(withSavedPadding)
+        assertArrayEquals(actual.image.bytes(), padded.image.bytes())
+        assertEquals(actual.image.crop, padded.image.crop)
+        assertEquals(actual, padded.copy(image = actual.image))
+        assertThrows(IllegalArgumentException::class.java) {
+            OwnEngineDocxReader().read(source(outline, bottomEffect = bottomRounding + 1270, bottom = 21799))
+        }
         Loader.loadPDF(PdfEngine().render(withOutline, fonts())).use { pdf ->
             val rendered = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
             assertTrue((0 until rendered.height).any { row ->
