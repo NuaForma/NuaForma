@@ -516,8 +516,15 @@ internal object TableLayouter {
         val blank = blocks.lastOrNull() as? PdfParagraph ?: return false
         if (blocks.size < 2 || pieces.size < 2 || !isPlainEmptyParagraph(blank) ||
             blank.format.keepWithNext || blank.format.keepLines || blank.contents != null) return false
-        if (pieces.last().elements.any { it !is PositionedText || it.text.isNotBlank() ||
-                it.navigation != null || it.background != null || it.runBorderBox != null }) return false
+        fun unpainted(piece: Piece): Boolean = piece.elements.all { element ->
+            element is PositionedText && element.text.isBlank() && element.navigation == null &&
+                element.background == null && element.runBorderBox == null
+        }
+        if (!unpainted(pieces.last())) return false
+        if (blocks.all { it is PdfParagraph && isPlainEmptyParagraph(it) } && pieces.all(::unpainted)) {
+            pieces.clear()
+            return true
+        }
         val last = pieces[pieces.lastIndex - 1]
         val remaining = available - last.top
         if (remaining <= .001f || remaining < last.height - .5f) return false

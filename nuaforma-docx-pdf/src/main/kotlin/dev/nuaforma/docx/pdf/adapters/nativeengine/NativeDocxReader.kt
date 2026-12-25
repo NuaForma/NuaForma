@@ -1641,11 +1641,12 @@ internal class NativeDocxReader(
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
                         val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew && directHebrewText &&
-                            (text.all { it in " -–.," } || text.trim(' ').let {
+                            (text.all { it in " -–.," } ||
+                                text.length <= 64 && text.all { it in " -–.,_:\"'()" } || text.trim(' ').let {
                                 dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
                             })
                         check(face.rtl != true || hebrew || hebrewNeutral,
-                            "Only Hebrew text, ordinary separators, dotted dates and single digits with an optional spaced en dash may force complex-script reading order")
+                            "Only Hebrew text, qualified punctuation and form fillers, dotted dates and single digits with an optional spaced en dash may force complex-script reading order")
                         if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew || hebrewNeutral) {

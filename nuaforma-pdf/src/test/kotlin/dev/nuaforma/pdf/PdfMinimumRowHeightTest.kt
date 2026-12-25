@@ -123,6 +123,14 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `a fixed empty cell with two paragraph marks keeps its saved row height`() {
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(paragraph(" "), paragraph(" ")))))
+        val fitted = TableLayouter.measure(table(listOf(row.withExactHeight(20f))), measure, 100f)
+        assertEquals(listOf(20f), fitted.heights)
+        assertTrue(fitted.rowCells(0).single().pieces.isEmpty())
+    }
+
+    @Test
     fun `natural content above a small floor retains all fragmented lines`() {
         val row = PdfTableRow(listOf(PdfTableCell((0 until 40).map { paragraph("L${it.toString().padStart(2, '0')}") })),
             allowSplit = true, minimumHeight = 30f)

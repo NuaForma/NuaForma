@@ -81,6 +81,18 @@ class OwnEngineHebrewTest {
         assertTrue(invalid.message.orEmpty().contains("Separate East Asian run language"))
     }
 
+    @Test fun `Hebrew form fillers and paired punctuation retain complex-script styling`() {
+        val added = """<w:r><w:rPr><w:rtl/><w:b/><w:bCs/><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans"
+            w:cs="Liberation Sans"/><w:sz w:val="36"/><w:szCs w:val="36"/><w:lang w:bidi="he-IL"/></w:rPr>
+            <w:t xml:space="preserve"> _____________________: &quot;) .</w:t></w:r>"""
+        val modified = mutate("word/document.xml") { it.replaceFirst("</w:p>", "$added</w:p>") }
+        val model = read(modified)
+        val heading = model.blocks.filterIsInstance<PdfParagraph>().first()
+        assertTrue(text(heading).contains("_____________________:"))
+        assertTrue(heading.runs.filterIsInstance<PdfTextRun>().any { '_' in it.text && it.style.languageTag == "he-IL" })
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf -> assertEquals(2, pdf.numberOfPages) }
+    }
+
     @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
         val parts = PdfFixture.unzip(fixture()).toMutableMap()
         fun insert(part: String, closing: String, entry: String) {
