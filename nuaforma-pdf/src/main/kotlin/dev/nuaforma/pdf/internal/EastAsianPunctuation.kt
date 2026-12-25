@@ -20,7 +20,7 @@ internal enum class EastAsianPunctuation(private val before: Float, private val 
         fun of(character: Char): EastAsianPunctuation? = when (character) {
             in "（［｛〈《「『【〔〖〘〚" -> OPENING
             in "、。，．）］｝〉》」』】〕〗〙〛" -> CLOSING
-            '・' -> MIDDLE
+            '・', '：', '；' -> MIDDLE
             else -> null
         }
     }

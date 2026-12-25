@@ -175,19 +175,19 @@ class PdfLineBreakTest {
                 return when (text) {
                     "。" -> metrics.copy(inkRight = 5f)
                     "（" -> metrics.copy(inkLeft = 5f)
-                    "・" -> metrics.copy(inkLeft = 2.5f, inkRight = 7.5f)
+                    "・", "：", "；" -> metrics.copy(inkLeft = 2.5f, inkRight = 7.5f)
                     else -> metrics
                 }
             }
         }
         fun source(punctuation: Char, enabled: Boolean = true) = paragraph(PdfTextRun("東${punctuation}京", style))
             .withEastAsianCharacterWrapping(true)
-            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。・", cannotEndLine = "（"))
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。：；・", cannotEndLine = "（"))
             .withEastAsianPunctuationCompression(enabled)
         fun lines(p: PdfParagraph, width: Float) = FlowLayouter.paragraph(p, width, withInk).lines
             .map { line -> line.filterIsInstance<PositionedText>() }
 
-        for ((punctuation, position) in listOf('。' to 10f, '（' to 7f, '・' to 8.5f)) {
+        for ((punctuation, position) in listOf('。' to 10f, '（' to 7f, '・' to 8.5f, '：' to 8.5f, '；' to 8.5f)) {
             val enabled = source(punctuation)
             val fitted = lines(enabled, 27f).single()
             assertEquals("東${punctuation}京", fitted.joinToString("") { it.text })

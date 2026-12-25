@@ -110,7 +110,12 @@ class WordThemeScriptFontsTest {
         assertTrue(compressed.eastAsianLineBreakRules?.cannotStartLine?.contains('。') == true)
         assertFalse(japanese("日本語資料", "compressPunctuation").eastAsianPunctuationCompression)
         assertThrows(NativeDocxReadException::class.java) { japanese("日本語。資料", "compressPunctuationAndJapaneseKana") }
-        assertThrows(NativeDocxReadException::class.java) { japanese("日本語：資料", "compressPunctuation") }
+        for (punctuation in "：；") {
+            val paragraph = japanese("日本語${punctuation}資料", "compressPunctuation")
+            assertTrue(paragraph.eastAsianPunctuationCompression)
+            assertTrue(paragraph.eastAsianLineBreakRules?.cannotStartLine?.contains(punctuation) == true)
+        }
+        assertThrows(NativeDocxReadException::class.java) { japanese("日本語？！", "compressPunctuation") }
 
         for (faceName in listOf("MS Gothic", "ＭＳ ゴシック")) {
             val inherited = readParagraphs("ja-JP", "majorEastAsia", null, "日本語資料", inheritedJapaneseFace = faceName).single()

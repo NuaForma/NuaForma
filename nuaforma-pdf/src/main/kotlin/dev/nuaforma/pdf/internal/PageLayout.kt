@@ -1762,9 +1762,8 @@ internal object PageLayouter {
             }
             sourceOffset += run.text.length
         }
-        for (group in groups) {
-            if (group.size > 1 && group.any { it.style?.eastAsianPunctuationKerning == true }) kernEastAsianPunctuation(group)
-        }
+        if (horizontalEastAsian && shaped.any { it is PdfTextRun && it.style.eastAsianPunctuationKerning })
+            groups.forEach(::kernEastAsianPunctuation)
         for (index in 1 until groups.lastIndex) {
             val gap = groups[index].singleOrNull() ?: continue
             val style = gap.style ?: continue

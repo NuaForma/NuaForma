@@ -2629,18 +2629,18 @@ internal class NativeDocxReader(
             val chineseCellSoftBreak = ordinaryEastAsianCell && eastAsian && content.any { it is PdfLineBreak } &&
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun && run.style.languageTag == "zh-CN" &&
                     run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
-            val japanesePunctuation = "、。，．・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
+            val japanesePunctuation = "、。，．：；・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
             val compressJapanesePunctuation = automaticTextSpacing.japanesePunctuationCompression?.let {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val punctuation = runs.any { run -> run.text.any { character ->
-                    character in japanesePunctuation || character in "：；？！"
+                    character in japanesePunctuation || character in "？！"
                 } }
                 if (!punctuation) false else {
                     source.current = paragraph
                     check(eastAsian && label == null && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                         content.all { it is PdfTextRun || it is PdfLineBreak },
                         "Japanese punctuation compression requires an ordinary left-aligned or justified paragraph")
-                    val unsupported = runs.firstNotNullOfOrNull { run -> run.text.firstOrNull { it in "：；？！" } }
+                    val unsupported = runs.firstNotNullOfOrNull { run -> run.text.firstOrNull { it in "？！" } }
                     check(unsupported == null, "Japanese punctuation compression is not qualified for U+${unsupported?.code?.toString(16)?.uppercase().orEmpty()}")
                     check(runs.all { run ->
                         val printable = run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
@@ -2660,7 +2660,7 @@ internal class NativeDocxReader(
                 if ((japaneseCalloutFrame || compressJapanesePunctuation || ordinaryJapaneseParagraph) && asianRuns.isNotEmpty() && asianRuns.all {
                     it.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(it.text)
                 }) {
-                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．・）］｝」』】", cannotEndLine = "（［｛「『【")
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．：；・）］｝」』】", cannotEndLine = "（［｛「『【")
                 } else if (asianRuns.any { it.style.languageTag in wordLocales }) {
                     source.current = paragraph
                     check(asianRuns.all { run -> run.style.languageTag in wordLocales && run.text.codePoints().allMatch { point ->
