@@ -47,8 +47,9 @@ class WordThemeScriptFontsTest {
             <a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>
             <a:font script="Hans" typeface="MS Gothic"/></a:minorFont></a:fontScheme>"""
         val scheme = Regex("""<a:fontScheme\b[^>]*>.*?</a:fontScheme>""", RegexOption.DOT_MATCHES_ALL)
-        fun read(locale: String, role: String = "majorEastAsia"): List<Pair<String, String>> {
-            val font = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
+        fun read(locale: String, role: String = "majorEastAsia", regularRole: String? = null): List<Pair<String, String>> {
+            val aliases = regularRole?.let { """ w:asciiTheme="$it" w:hAnsiTheme="$it"""" }.orEmpty()
+            val font = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial"$aliases w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
             val run = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>
                 <w:r><w:rPr>$font<w:sz w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
                 <w:t>abc中文</w:t></w:r></w:p>"""
@@ -66,6 +67,10 @@ class WordThemeScriptFontsTest {
             assertEquals(listOf("abc" to "arial", "中文" to selected), read(locale))
         }
         assertEquals(listOf("abc" to "arial", "中文" to "ms-gothic"), read("zh-CN", "minorEastAsia"))
+        assertEquals(listOf("abc" to "ms-gothic", "中文" to "ms-gothic"),
+            read("ja-JP", regularRole = "majorEastAsia"))
+        assertThrows(NativeDocxReadException::class.java) { read("ja-JP", regularRole = "majorBidi") }
+        assertThrows(NativeDocxReadException::class.java) { read("zh-CN", regularRole = "majorEastAsia") }
         assertEquals("Unresolved East Asian theme font", assertThrows(NativeDocxReadException::class.java) {
             read("ja-JP", "minorEastAsia")
         }.message)

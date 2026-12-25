@@ -254,11 +254,13 @@ internal class NativeDocxReader(
             throw source.failure(message, provenance[node] ?: "word/settings.xml")
         }
         val languageSetting = settings?.one("themeFontLang")
+        val japaneseThemeAliases = languageSetting?.value("eastAsia")?.equals("ja-JP", ignoreCase = true) == true &&
+            languageSetting.value("bidi") == null
         val activeEastAsianTheme = hasEastAsianScript &&
             languageSetting?.value("val")?.lowercase() in setOf("en-us", "en-gb") &&
             languageSetting?.value("eastAsia")?.lowercase() in setOf("zh-cn", "zh-tw", "ja-jp") &&
             parsed.values.any { WordThemeScriptFonts.usesEastAsianRole(it, context) } &&
-            parsed.values.none { WordThemeScriptFonts.usesScriptRole(it, context) }
+            parsed.values.none { WordThemeScriptFonts.usesScriptRole(it, context, includeEastAsian = !japaneseThemeAliases) }
         val activeHebrewTheme = hasHebrew && !hasEastAsianScript &&
             languageSetting?.value("bidi")?.equals("he-IL", ignoreCase = true) == true &&
             languageSetting.value("eastAsia") == null &&

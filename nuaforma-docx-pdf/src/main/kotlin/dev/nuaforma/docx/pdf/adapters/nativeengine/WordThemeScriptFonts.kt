@@ -11,7 +11,9 @@ internal object WordThemeScriptFonts {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private val localeTag = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
-    private val scriptRoles = setOf("majorBidi", "minorBidi", "majorEastAsia", "minorEastAsia")
+    private val bidiRoles = setOf("majorBidi", "minorBidi")
+    private val eastAsianRoles = setOf("majorEastAsia", "minorEastAsia")
+    private val scriptRoles = bidiRoles + eastAsianRoles
     val latinAliases = setOf("majorHAnsi", "minorHAnsi", "majorAscii", "minorAscii")
     private val themeSlots = setOf("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme")
     private val complexSlots = setOf(QName(word, "eastAsiaTheme"), QName(word, "cstheme"))
@@ -27,22 +29,25 @@ internal object WordThemeScriptFonts {
         }
     }
 
-    fun usesScriptRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
-        context.checkActive()
-        node.name == QName(word, "rFonts") &&
-            (node.attribute(word, "asciiTheme") in scriptRoles || node.attribute(word, "hAnsiTheme") in scriptRoles)
+    fun usesScriptRole(root: XmlElement, context: GenerationContext, includeEastAsian: Boolean = true): Boolean {
+        val roles = if (includeEastAsian) scriptRoles else bidiRoles
+        return root.descendants().any { node ->
+            context.checkActive()
+            node.name == QName(word, "rFonts") &&
+                (node.attribute(word, "asciiTheme") in roles || node.attribute(word, "hAnsiTheme") in roles)
+        }
     }
 
     fun usesBidiRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
         context.checkActive()
         node.name == QName(word, "rFonts") && listOf("cstheme", "asciiTheme", "hAnsiTheme").any {
-            node.attribute(word, it) in setOf("majorBidi", "minorBidi")
+            node.attribute(word, it) in bidiRoles
         }
     }
 
     fun usesEastAsianRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
         context.checkActive()
-        node.name == QName(word, "rFonts") && node.attribute(word, "eastAsiaTheme") in setOf("majorEastAsia", "minorEastAsia")
+        node.name == QName(word, "rFonts") && node.attribute(word, "eastAsiaTheme") in eastAsianRoles
     }
 
     fun dormantComplexDefaults(parts: Map<String, XmlElement>, context: GenerationContext): List<XmlElement> {
