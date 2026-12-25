@@ -144,6 +144,22 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `a single inline body picture can use the space of a right text indent`() {
+        val resource = image()
+        fun picture(width: Float) = PdfImageRun(resource.withPlacement(width, 40f, resource.crop)).withLineClipping(true)
+        val format = PdfParagraphFormat(rightIndent = 6f, automaticLineSpacing = PdfAutomaticLineSpacing())
+        val isolated = PdfParagraph(listOf(picture(160f)), format = format)
+        val ordinary = layout(listOf(isolated.copy(format = format.copy(rightIndent = 0f))))
+        assertEquals(ordinary, layout(listOf(isolated)))
+        assertThrows(PdfRenderException::class.java) {
+            layout(listOf(isolated.copy(runs = listOf(picture(161f)))))
+        }
+        assertThrows(PdfRenderException::class.java) {
+            layout(listOf(isolated.copy(runs = listOf(PdfTextRun("Caption", style), picture(160f)))))
+        }
+    }
+
+    @Test
     fun `a wrapped picture keeps its background raster when layout assigns an image identity`() {
         val picture = PdfAnchoredImage(image(), 56f, 35f, wrap = PdfImageWrap.BOTH)
             .withWrapInsets(PdfMargins(0f, 0f, 0f, 0f)).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 2))

@@ -128,6 +128,8 @@ internal object FlowLayouter {
                     unanchored.copy(runs = block.runs.drop(1))
                 block.isFixedPictureKeepTarget() -> unanchored.copy(anchoredImages = emptyList())
                 block.lines.any { it.paragraphWrap != null } -> block.copy(lines = emptyList())
+                textPage == null && inlinePictureFitsBodyEdge(block, fullWidth) ->
+                    unanchored.copy(format = unanchored.format.copy(rightIndent = 0f))
                 else -> unanchored
             }
             val previous = document.blocks.getOrNull(index - 1).takeUnless {
@@ -1188,6 +1190,18 @@ internal object FlowLayouter {
         return row.continuationParagraph == null && cell.borders == null && cell.background == null &&
             cell.rowSpan == 1 && cell.columnSpan == 1 && paragraph.anchoredImages.isEmpty() &&
             paragraph.cellPaths.isEmpty() && paragraph.cellRectangle == null && unprintedBandAnchor(paragraph)
+    }
+
+    private fun inlinePictureFitsBodyEdge(paragraph: PdfParagraph, bodyWidth: Float): Boolean {
+        val picture = paragraph.runs.singleOrNull() as? PdfImageRun ?: return false
+        val format = paragraph.format
+        if (!picture.clipToLine || format.alignment != PdfAlignment.LEFT || format.rightIndent <= 0f ||
+            format.leftIndent != 0f || format.firstLineIndent != 0f || format.textDirection != null ||
+            paragraph.listLabel != null || paragraph.anchoredImages.isNotEmpty() || paragraph.lines.isNotEmpty() ||
+            paragraph.borders != null || paragraph.background != null || paragraph.endDestinations.isNotEmpty()) return false
+        val width = picture.image.width + picture.padding.left + picture.padding.right
+        // Word keeps an isolated inline picture inside the body even when the text indent is narrower.
+        return width > bodyWidth - format.rightIndent + .001f && width <= bodyWidth + .001f
     }
 
     private fun inlinePictureBlockedByFloatingImage(

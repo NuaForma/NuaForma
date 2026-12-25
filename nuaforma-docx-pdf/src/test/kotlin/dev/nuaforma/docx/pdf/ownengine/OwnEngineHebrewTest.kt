@@ -1,6 +1,7 @@
 package dev.nuaforma.docx.pdf.ownengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.*
 import org.apache.pdfbox.Loader
@@ -63,6 +64,43 @@ class OwnEngineHebrewTest {
         assertTrue(runs.any { it.text.any { character -> character in '\u05d0'..'\u05ea' } && it.style.fontId == "hebrew" })
         assertTrue(runs.filter { it.text.startsWith("L") }.all { it.style.fontId == "latin" })
         assertTrue(runs.none { it.style.fontId == "hebrew" && it.text.any { c -> c in 'A'..'Z' || c in 'a'..'z' } })
+    }
+
+    @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
+        val parts = PdfFixture.unzip(fixture()).toMutableMap()
+        fun insert(part: String, closing: String, entry: String) {
+            parts[part] = parts.getValue(part).decodeToString().replace(closing, entry + closing).toByteArray()
+        }
+        insert("word/settings.xml", "</w:settings>", """<w:themeFontLang w:val="en-US" w:bidi="he-IL"/>""")
+        insert("[Content_Types].xml", "</Types>",
+            """<Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>""")
+        insert("word/_rels/document.xml.rels", "</Relationships>",
+            """<Relationship Id="theme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>""")
+        parts["word/theme/theme1.xml"] = """<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test">
+            <a:themeElements><a:fontScheme name="Test">
+              <a:majorFont><a:latin typeface="Liberation Sans"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
+              <a:minorFont><a:latin typeface="Liberation Sans"/><a:ea typeface=""/><a:cs typeface=""/>
+                <a:font script="Hebr" typeface="Hebrew Reference"/>
+              </a:minorFont>
+            </a:fontScheme></a:themeElements>
+            </a:theme>""".toByteArray()
+        val document = "word/document.xml"
+        parts[document] = parts.getValue(document).decodeToString().replace(
+            """w:cs="Liberation Sans"""", """w:cs="Ignored Fallback" w:cstheme="minorBidi"""").toByteArray()
+
+        val model = NativeDocxReader(GenerationContext()) { family, _, _ ->
+            when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+        }.read(PdfFixture.zip(parts))
+        val runs = model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+        assertTrue(runs.any { it.text.any { character -> character in '\u05d0'..'\u05ea' } && it.style.fontId == "hebrew" })
+        assertTrue(runs.filter { it.text.startsWith("L") }.all { it.style.fontId == "latin" })
+
+        val invalidTheme = parts.getValue("word/theme/theme1.xml").decodeToString().replace("Hebr", "Arab")
+        parts["word/theme/theme1.xml"] = invalidTheme.toByteArray()
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            NativeDocxReader(GenerationContext()) { _, _, _ -> "latin" }.read(PdfFixture.zip(parts))
+        }
+        assertTrue(error.message.orEmpty().contains("Unresolved complex-script theme font"))
     }
 
     @Test fun `explicit Hebrew separators and qualified numeric marks retain the complex-script family and size`() {

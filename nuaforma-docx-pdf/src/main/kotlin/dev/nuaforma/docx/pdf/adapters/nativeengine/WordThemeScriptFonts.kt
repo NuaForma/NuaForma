@@ -33,6 +33,13 @@ internal object WordThemeScriptFonts {
             (node.attribute(word, "asciiTheme") in scriptRoles || node.attribute(word, "hAnsiTheme") in scriptRoles)
     }
 
+    fun usesBidiRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
+        context.checkActive()
+        node.name == QName(word, "rFonts") && listOf("cstheme", "asciiTheme", "hAnsiTheme").any {
+            node.attribute(word, it) in setOf("majorBidi", "minorBidi")
+        }
+    }
+
     fun usesEastAsianRole(root: XmlElement, context: GenerationContext): Boolean = root.descendants().any { node ->
         context.checkActive()
         node.name == QName(word, "rFonts") && node.attribute(word, "eastAsiaTheme") in setOf("majorEastAsia", "minorEastAsia")
