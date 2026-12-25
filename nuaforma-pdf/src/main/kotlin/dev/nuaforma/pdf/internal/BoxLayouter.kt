@@ -41,6 +41,20 @@ internal object BoxLayouter {
             val required = width + padding.left + padding.right
             if (required > page.width + .001f) overflow("Auto-fitted text frame exceeds page width", required, page.width)
         }
+        val pictureClearance = if (box.pictureRightOverflow > 0f && !pageBand && fixedPosition != null &&
+            box.anchor == PdfBoxAnchor.PAGE && box.pageAlignment == null && box.wrap == PdfBoxWrap.NONE &&
+            box.rotation == 0f && box.leadingTable == null) {
+            val first = box.paragraphs.first()
+            val picture = first.runs.singleOrNull() as? PdfImageRun
+            if (picture?.clipToLine == true && first.format.alignment == PdfAlignment.LEFT &&
+                first.format.textDirection == null && first.format.leftIndent == 0f && first.format.rightIndent == 0f &&
+                first.format.firstLineIndent == 0f && !first.hasVisualDecorations() && first.listLabel == null &&
+                first.endDestinations.isEmpty() && box.paragraphs.drop(1).all(::unpaintedFrameTail)) {
+                val required = picture.image.width + picture.padding.left + picture.padding.right - width
+                val available = minOf(box.pictureRightOverflow, page.width - fixedPosition.first - box.width + padding.right)
+                required.takeIf { it > .001f && it <= available + .001f } ?: 0f
+            } else 0f
+        } else 0f
         val leadingTable = box.leadingTable?.let { table ->
             if (pageBand || box.autoFit != null || box.rotation != 0f || box.wrap != PdfBoxWrap.NONE ||
                 table.widthPolicy != PdfTableWidthPolicy.FIXED || table.anchoredTopOffset != null ||
@@ -88,7 +102,7 @@ internal object BoxLayouter {
             if (p.runs.any { it is PdfPageBreak }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Inline page breaks inside frames are not qualified")
             if (p.format.pageBreakBefore) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page breaks inside frames are unsupported")
             if (p.runs.any { it is PdfPageField }) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Frame page fields are unsupported")
-            val measured = FlowLayouter.paragraph(p, width, measurer, previous = paragraphs.getOrNull(index - 1),
+            val measured = FlowLayouter.paragraph(p, width + pictureClearance, measurer, previous = paragraphs.getOrNull(index - 1),
                 next = paragraphs.getOrNull(index + 1))
             val last = index == paragraphs.lastIndex
             val trailing = if (last && fixedSideText) 0f else p.spaceAfter
@@ -134,7 +148,7 @@ internal object BoxLayouter {
             PdfVerticalAlignment.BOTTOM -> available - used
         }
         val measurementHeight = if (checkFinalInk) maxOf(layoutHeight, contentBottom) else layoutHeight
-        val localPage = PdfPage(resolved.width, measurementHeight, padding.copy(top = padding.top + extra + tableHeight, bottom = 0f))
+        val localPage = PdfPage(resolved.width + pictureClearance, measurementHeight, padding.copy(top = padding.top + extra + tableHeight, bottom = 0f))
         val exactLabel = resolved.isQuarterTurnParagraphLabel && resolved.paragraphs.singleOrNull()?.let { label ->
             label.format.exactLineHeight != null && label.runs.all { it is PdfTextRun }
         } == true
@@ -167,7 +181,8 @@ internal object BoxLayouter {
                 padding.top + extra, tableElements)
         }
         val elements = listOf(outline) + tableElements + local.elements
-        return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight, textClipTop = textClipTop)
+        return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight, textClipTop = textClipTop,
+            pictureRightClearance = pictureClearance)
     }
 
     fun placeAtParagraph(frame: PositionedBox, page: PdfPage, paragraphTop: Float): PositionedBox {

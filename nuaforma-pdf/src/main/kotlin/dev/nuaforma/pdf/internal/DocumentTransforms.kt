@@ -49,7 +49,7 @@ internal object DocumentTransforms {
                     .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
                     .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets)
                     .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withAnchorParagraph(block.anchorParagraphId)
-                    .withLeadingTable(frameContent.firstOrNull() as? PdfTable))
+                    .withLeadingTable(frameContent.firstOrNull() as? PdfTable).withPictureRightOverflow(block.pictureRightOverflow))
                 }
                 is PdfTable -> {
                     val flowScope = scope == Scope.BODY || scope == Scope.CELL && block.isPositionedCellTable()

@@ -48,6 +48,23 @@ class PdfTextBoxTest {
         assertEquals("Label", firstLine("https://a.test/abcdefghijklmnopqrstuvwxyz0123456789"))
     }
 
+    @Test fun `a fixed frame respects its image clearance and the physical page edge`() {
+        val image = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB)
+        val png = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+        val contents = p("Image").copy(runs = listOf(PdfImageRun(PdfImage(png, 115.5f, 10f)).withLineClipping(true)))
+        fun render(left: Float, clearance: Float): ByteArray {
+            val frame = PdfTextBox(left, 60f, 115f, 35f, listOf(contents), PdfBoxAnchor.PAGE,
+                padding = PdfMargins(0f, 0f, 0f, 0f)).withPictureRightOverflow(clearance)
+            return PdfEngine().render(PdfDocument(page, listOf(frame), PdfFlow()), FoundationLetter.fonts())
+        }
+
+        Loader.loadPDF(render(50f, .5f)).use { pdf -> assertEquals(1, pdf.getPage(0).resources.xObjectNames.count()) }
+        for ((left, clearance) in listOf(50f to 0f, 50f to .25f, 285f to .5f)) {
+            val failure = assertThrows(PdfRenderException::class.java) { render(left, clearance) }
+            assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+        }
+    }
+
     @Test fun `same engine and immutable resources support concurrent rotated frame renders without cross request content`() {
         val engine = PdfEngine()
         val fonts = FoundationLetter.fonts()

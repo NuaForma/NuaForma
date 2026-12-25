@@ -337,7 +337,7 @@ internal object PdfBoxWriter {
                                     val boxOriginX = originX + element.x
                                     val boxOriginTop = originTop + element.top
                                     if (clipTop == null) {
-                                        paint(element.elements, element.contentHeight, element.box.width, boxOriginX, boxOriginTop)
+                                        paint(element.elements, element.contentHeight, element.box.width + element.pictureRightClearance, boxOriginX, boxOriginTop)
                                     } else {
                                         // Paint the frame outline before clipping at the fixed text inset.
                                         paint(element.elements.take(1), element.contentHeight, element.box.width, boxOriginX, boxOriginTop)

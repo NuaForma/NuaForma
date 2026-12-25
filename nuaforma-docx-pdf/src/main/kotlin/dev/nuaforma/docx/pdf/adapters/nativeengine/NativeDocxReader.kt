@@ -6338,7 +6338,11 @@ internal class NativeDocxReader(
                     left in -72f..0f && left + width in (page.width - .001f)..(page.width + 72f) && top < 0f,
                     "Header backdrop requires a fixed solid rectangle spanning the page")
             }
-            return frame.withVisibleTextOverflow((!fields || isolatedFooterFrames && placement == PdfBoxAnchor.PAGE) &&
+            val pictureClearance = if (!fields && reference == "page" && autoFit == null && frame.rotation == 0f &&
+                pageAlignment == null && exterior.left == 0f && exterior.top == 0f && exterior.right in .001f..1f &&
+                frame.paragraphs.first().runs.singleOrNull() is PdfImageRun) exterior.right else 0f
+            return frame.withPictureRightOverflow(pictureClearance)
+                .withVisibleTextOverflow((!fields || isolatedFooterFrames && placement == PdfBoxAnchor.PAGE) &&
                     autoFit == null && frame.rotation == 0f && bodyProps.attribute("", "anchorCtr") in setOf(null, "0", "false"))
                 .withAnchorParagraph(owner)
         }
