@@ -115,8 +115,13 @@ internal object ParagraphKeeps {
                     return Group(full + height, index)
                 }
                 is PdfTextBox -> {
+                    // Unwrapped floating frames do not reserve body lines, including on pages with notes.
+                    if (block.wrap == PdfBoxWrap.NONE && block.inlineParagraph == null) {
+                        index++
+                        continue
+                    }
                     if (bodyPage == null) unsupported()
-                    // The paragraph owns these drawings. They do not start a separate flow block.
+                    // Other drawings owned by a paragraph do not start a separate flow block.
                     if (block.anchorParagraphId != null) {
                         index++
                         continue

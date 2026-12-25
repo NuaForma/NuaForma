@@ -202,6 +202,28 @@ class InlineTextFrameLayoutTest {
     }
 
     @Test
+    fun `page artwork leaves keep-with-next in body text flow`() {
+        val filler = PdfParagraph(listOf(PdfTextRun("Filler", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 178f))
+        val heading = PdfParagraph(listOf(PdfTextRun("Heading", style)), 0f, 0f,
+            PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val artwork = PdfTextBox(30f, 90f, frame.width, frame.height, frame.paragraphs,
+            anchor = PdfBoxAnchor.PAGE, padding = noPadding)
+        for (forced in listOf(false, true)) {
+            val after = PdfParagraph(listOf(PdfTextRun("After", style)), 0f, 0f,
+                PdfParagraphFormat(exactLineHeight = 14f, pageBreakBefore = forced))
+            val pages = FlowLayouter.layout(PdfDocument(page, listOf(filler, heading, artwork, after), PdfFlow()), metrics)
+            assertEquals(2, pages.size)
+            assertEquals(if (forced) listOf("Filler", "Heading") else listOf("Filler"),
+                pages.first().elements.filterIsInstance<PositionedText>().map { it.text })
+            assertEquals(if (forced) listOf("After") else listOf("Heading", "After"),
+                pages.last().elements.filterIsInstance<PositionedText>().map { it.text })
+            val box = pages[if (forced) 0 else 1].elements.filterIsInstance<PositionedBox>().single()
+            assertEquals(30f, box.x)
+            assertEquals(90f, box.top)
+        }
+    }
+
+    @Test
     fun `body flow rejects an inline frame larger than a fresh page and incompatible wrapping`() {
         val host = paragraph()
         val tall = PdfTextBox(0f, 0f, 60f, 220f, frame.paragraphs).withInlineParagraph(host)

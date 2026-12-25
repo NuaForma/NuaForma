@@ -45,6 +45,23 @@ class PdfFrameWithFootnoteTest {
     }
 
     @Test
+    fun `a fixed frame between kept text blocks leaves room for the footnote`() {
+        val source = document(100f)
+        val filler = paragraph(PdfTextRun("First page", style)).copy(format = PdfParagraphFormat(exactLineHeight = 298f))
+        val heading = paragraph(PdfTextRun("Heading", style)).copy(format = PdfParagraphFormat(exactLineHeight = 14f, keepWithNext = true))
+        val layout = ReferenceLayouter.layout(PdfDocument(page, listOf(filler, heading) + source.blocks,
+            PdfFlow(), notes = source.notes), measure, PdfRenderControl())
+        assertEquals(2, layout.pages.size)
+        assertEquals("First page", DocumentLayouter.texts(layout.pages.first().elements).joinToString("") { it.text })
+        val second = layout.pages.last()
+        assertEquals(100f, second.elements.filterIsInstance<PositionedBox>().single().top)
+        val texts = DocumentLayouter.texts(second.elements)
+        assertTrue(texts.any { it.text == "Heading" })
+        val call = texts.single { it.span?.id == "call" }
+        assertTrue(texts.filter { it.baseline > call.baseline }.joinToString("") { it.text }.contains("note value"))
+    }
+
+    @Test
     fun `one or two fixed full width leading frames leave room for their following note call`() {
         val source = document(100f)
         val owning = source.blocks.last()
