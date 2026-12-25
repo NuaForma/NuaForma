@@ -21,13 +21,15 @@ internal object WordEastAsianFontSelection {
     // Keep the requested resource name. Only the line metrics are shared by these saved names.
     private fun chineseMetricsFamily(family: String): String = officeChineseNames[family] ?: family
 
-    fun isQualifiedFace(family: String?): Boolean = family == "MS Gothic" || family == "SimSun" ||
+    fun isQualifiedFace(family: String?): Boolean = isGothic(family) || family == "SimSun" ||
         isQualifiedOfficeChineseFace(family)
 
     fun usesEastAsianSlot(point: Int): Boolean = Character.UnicodeScript.of(point) in scripts ||
         point in 0x3000..0x303F || point in 0xFF01..0xFF60 || point == 0x30FC
 
     fun isMincho(family: String?) = family in setOf("MS Mincho", "ＭＳ 明朝")
+
+    fun isGothic(family: String?) = family.equals("MS Gothic", ignoreCase = true) || family == "ＭＳ ゴシック"
 
     fun usesJapaneseFrameSlot(point: Int) = usesEastAsianSlot(point) || point == 0x203B || point == 0x30FB
 

@@ -48,11 +48,14 @@ class WordThemeScriptFontsTest {
             <a:font script="Hans" typeface="MS Gothic"/></a:minorFont></a:fontScheme>"""
         val scheme = Regex("""<a:fontScheme\b[^>]*>.*?</a:fontScheme>""", RegexOption.DOT_MATCHES_ALL)
         fun readParagraphs(locale: String, role: String, regularRole: String?, text: String = "abc中文",
-                           compression: String? = null): List<PdfParagraph> {
+                           compression: String? = null, inheritedJapaneseFace: String? = null): List<PdfParagraph> {
             val aliases = regularRole?.let { """ w:asciiTheme="$it" w:hAnsiTheme="$it"""" }.orEmpty()
-            val font = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial"$aliases w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
-            val runLocale = if (compression == null) "zh-CN" else locale
-            val run = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>
+            val font = if (inheritedJapaneseFace == null)
+                """<w:rFonts w:ascii="Arial" w:hAnsi="Arial"$aliases w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
+            else """<w:rFonts w:hint="eastAsia"/>"""
+            val runLocale = if (compression == null && inheritedJapaneseFace == null) "zh-CN" else locale
+            val center = if (inheritedJapaneseFace == null) "" else """<w:jc w:val="center"/>"""
+            val run = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/>$center</w:pPr>
                 <w:r><w:rPr>$font<w:sz w:val="22"/><w:lang w:val="en-US" w:eastAsia="$runLocale"/></w:rPr>
                 <w:t>$text</w:t></w:r></w:p>"""
             val body = original.substringBefore("<w:body>") + "<w:body>$run<w:sectPr" + original.substringAfter("<w:sectPr")
@@ -62,11 +65,26 @@ class WordThemeScriptFontsTest {
             }.orEmpty()
             val language = """<w:settings xmlns:w="$word">$compressionXml<w:themeFontLang w:val="en-US" w:eastAsia="$locale"/>
                 $compatibility</w:settings>"""
-            val configuredTheme = originalTheme.replaceFirst(scheme, family)
+            val japaneseTheme = inheritedJapaneseFace?.let { family.replace("""script="Jpan" typeface="MS Gothic"""", """script="Jpan" typeface="$it"""") }
+                ?: family
+            val configuredTheme = originalTheme.replaceFirst(scheme, japaneseTheme)
             assertNotEquals(originalTheme, configuredTheme)
-            val model = NativeDocxReader(GenerationContext()) { name, _, _ -> name.lowercase().replace(' ', '-') }.read(PdfFixture.zip(parts + mapOf(
+            val configured = parts + mapOf(
                 document to body.toByteArray(), settings to language.toByteArray(), theme to configuredTheme.toByteArray(),
-            )))
+            )
+            val finalParts = if (inheritedJapaneseFace == null) configured else {
+                val styles = "word/styles.xml"
+                val originalStyles = configured.getValue(styles).decodeToString()
+                val defaults = """<w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsiaTheme="$role"/>
+                    <w:lang w:val="en-US" w:eastAsia="$locale"/></w:rPr></w:rPrDefault>"""
+                val saved = originalStyles.replaceFirst(Regex("""<w:rPrDefault>.*?</w:rPrDefault>""", RegexOption.DOT_MATCHES_ALL), defaults)
+                assertNotEquals(originalStyles, saved)
+                configured + (styles to saved.toByteArray())
+            }
+            val model = NativeDocxReader(GenerationContext()) { name, _, _ ->
+                if (name == "ＭＳ ゴシック") "ms-gothic" else name.lowercase().replace(' ', '-')
+            }
+                .read(PdfFixture.zip(finalParts))
             return model.blocks.filterIsInstance<PdfParagraph>()
         }
         fun read(locale: String, role: String = "majorEastAsia", regularRole: String? = null): List<Pair<String, String>> =
@@ -93,6 +111,15 @@ class WordThemeScriptFontsTest {
         assertFalse(japanese("日本語資料", "compressPunctuation").eastAsianPunctuationCompression)
         assertThrows(NativeDocxReadException::class.java) { japanese("日本語。資料", "compressPunctuationAndJapaneseKana") }
         assertThrows(NativeDocxReadException::class.java) { japanese("日本語：資料", "compressPunctuation") }
+
+        for (faceName in listOf("MS Gothic", "ＭＳ ゴシック")) {
+            val inherited = readParagraphs("ja-JP", "majorEastAsia", null, "日本語資料", inheritedJapaneseFace = faceName).single()
+            assertTrue(inherited.eastAsianCharacterWrapping)
+            assertEquals("ms-gothic", inherited.runs.filterIsInstance<PdfTextRun>().single().style.fontId)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            readParagraphs("ja-JP", "majorEastAsia", null, "日本語資料", inheritedJapaneseFace = "MS PGothic")
+        }
     }
 
     @Test
