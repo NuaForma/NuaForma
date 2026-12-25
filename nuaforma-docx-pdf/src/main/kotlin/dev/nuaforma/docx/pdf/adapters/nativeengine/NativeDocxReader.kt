@@ -3903,6 +3903,13 @@ internal class NativeDocxReader(
             // Legacy Word can keep percentage-based column proportions from a wider original page.
             val legacyStyledPercentageGrid = legacyGridWidth != null && savedGridWidth >= legacyGridWidth - .051f &&
                 WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
+            val modernStyledPercentageGrid = modernTableAlignment && automaticLayout && !fields && depth == 0 &&
+                position == null && !naturalWidths && alignment == PdfTableAlignment.LEFT &&
+                regions.borderLayers().isNotEmpty() && properties.one("tblBorders") == null &&
+                regions.supportsHorizontalSpans() && headerCount == 0 &&
+                tableWidth?.value("type") == "pct" && tableWidth.value("w") == "5000" &&
+                kotlin.math.abs(savedGridWidth - sectionWidth) <= .051f &&
+                WordTableWidths.matchesSavedPercentageGrid(rowNodes, savedWidths)
             val fittedLegacyWidths = legacyGridWidth?.takeIf { legacyStyledPercentageGrid }?.let { target ->
                 savedWidths.map { it * target / savedGridWidth }
             }
@@ -4329,7 +4336,7 @@ internal class NativeDocxReader(
                 } == true && declarations.values.all { it.value("val") == "single" } &&
                 rowNodes.none { it.one("trPr")?.one("tblHeader") != null } &&
                 WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
-            val legacyStyledHorizontalRules = legacyStyledPercentageGrid && tableBorders["top"]?.let { top ->
+            val styledHorizontalRules = (legacyStyledPercentageGrid || modernStyledPercentageGrid) && tableBorders["top"]?.let { top ->
                 tableBorders["bottom"] == top && tableBorders.all { (edge, stroke) -> edge in setOf("top", "bottom") || stroke == null }
             } == true
             if (sparseBorders) {
@@ -4342,7 +4349,7 @@ internal class NativeDocxReader(
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
                 check(ordinaryBodyEdges || centeredMergedEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
                     legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid ||
-                    floatingHorizontalRules || legacyStyledHorizontalRules || savedSpanningOutline,
+                    floatingHorizontalRules || styledHorizontalRules || savedSpanningOutline,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -4510,8 +4517,8 @@ internal class NativeDocxReader(
                 rowNodes.none { row -> row.elements().filter { it.name == javax.xml.namespace.QName(word, "tc") }
                     .any { cell -> cell.one("tcPr")?.one("vMerge") != null } }
             }
-            val passiveLegacyInnerRules by lazy {
-                legacyStyledHorizontalRules && unmergedBandRows &&
+            val passiveStyledInnerRules by lazy {
+                styledHorizontalRules && unmergedBandRows &&
                     (directEdges + tableStyles.flatMap { style ->
                         style.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tcBorders" }
                             .flatMap { it.elements().asSequence() }.toList()
@@ -4523,7 +4530,7 @@ internal class NativeDocxReader(
             fun readCellBorders(node: XmlElement, inherited: PdfCellBorders = fallbackBorders): PdfCellBorders {
                 val perimeter = setOf("top", "right", "bottom", "left")
                 val inactiveInside = depth == 0 && regions.hasInactiveInsideHorizontalBorder(node) && unmergedBandRows
-                val passiveInnerEdges = if (passiveLegacyInnerRules) regions.passiveSingleRowInnerEdges(node) else emptySet()
+                val passiveInnerEdges = if (passiveStyledInnerRules) regions.passiveSingleRowInnerEdges(node) else emptySet()
                 val bandEdges = if (inactiveInside && !fields && position == null) regions.redundantHorizontalBandEdges(node) else emptySet()
                 attributes(node, emptySet())
                 children(node, perimeter + passiveInnerEdges + bandEdges + if (inactiveInside) setOf("insideH") else emptySet())
@@ -4768,11 +4775,11 @@ internal class NativeDocxReader(
                                             it.border.color == tableBorders["top"]?.color && it.border.width in .5f..1.5f
                                         }
                                     } == true
-                                val legacyHorizontalCell = passiveLegacyInnerRules && declaredCellBorders?.let { edges ->
+                                val styledHorizontalCell = passiveStyledInnerRules && declaredCellBorders?.let { edges ->
                                     edges.left == null && edges.right == null &&
                                         listOfNotNull(edges.top, edges.bottom).all { it.lineStyle == PdfLineStyle.SOLID }
                                 } != false
-                                check(savedSpanningOutline || uniformMergedCell || centeredCellEdges || legacyHorizontalCell ||
+                                check(savedSpanningOutline || uniformMergedCell || centeredCellEdges || styledHorizontalCell ||
                                     legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
                                     cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
                                     (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || floatingCellEdges || redundantOutline ||
@@ -4790,7 +4797,7 @@ internal class NativeDocxReader(
                                     else -> null
                                 }
                                 when {
-                                    centeredCellEdges || legacyHorizontalCell ->
+                                    centeredCellEdges || styledHorizontalCell ->
                                         edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
                                     independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ||
                                         savedSpanningOutline && direct != null ->
@@ -5151,7 +5158,8 @@ internal class NativeDocxReader(
                 }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
                 !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !legacyMixedFixedGrid &&
-                !directCellEdgeGrid && !uniformSparseGrid && !legacyOmittedAnchorBorders && !savedSpanningOutline) {
+                !directCellEdgeGrid && !uniformSparseGrid && !legacyOmittedAnchorBorders && !savedSpanningOutline &&
+                !(modernStyledPercentageGrid && passiveStyledInnerRules)) {
                 source.current = properties
                 val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
                 val completeBodyMargins = bodyMargins && completeDirectMargins
@@ -5381,7 +5389,7 @@ internal class NativeDocxReader(
                             row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } } }
                     val rankedCellBorders = hasRaisedCellBorders && flatBodyEdges && (!automaticLayout || overriddenOutline) &&
                         modernTableAlignment && position == null && !regions.active && alignment == PdfTableAlignment.LEFT
-                    val legacyMixedHorizontalRules = passiveLegacyInnerRules &&
+                    val mixedStyledHorizontalRules = passiveStyledInnerRules &&
                         cellEdges.all { it.lineStyle == PdfLineStyle.SOLID && it.border.width in .5f..1.5f }
                     val legacyAutomaticPercentageGrid = automaticLayout && !naturalWidths && wordCompatibilityMode == "14" &&
                         depth == 0 && !fields && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
@@ -5424,7 +5432,7 @@ internal class NativeDocxReader(
                     check(independentPhysicalEdges || styles.size <= 1 || uniformWidths || flatUniformWidth || flatUniformColor ||
                         floatingColorEdges || floatingCompleteColorGrid ||
                         mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
-                        legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
+                        legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || mixedStyledHorizontalRules ||
                         percentageCellRules || legacyFineCellGrid ||
                         fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable || savedSpanningOutline ||
                         completeBodyCellOutlines && !sparseBorders && border == null ||
@@ -5662,7 +5670,7 @@ internal class NativeDocxReader(
                         }
                 }
                 val finalTableWidth = if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
-                    centeredMergedEdges && automaticLayout && mergedMonoEdges ||
+                    modernStyledPercentageGrid && passiveStyledInnerRules || centeredMergedEdges && automaticLayout && mergedMonoEdges ||
                     centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
                 else tableWidthFloor?.let { minimum ->
                     PdfPreferredWidth.points(maxOf(minimum, requireNotNull(resolvedTableWidth?.points)))

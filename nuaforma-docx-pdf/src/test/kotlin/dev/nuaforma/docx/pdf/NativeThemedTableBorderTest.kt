@@ -95,6 +95,49 @@ class NativeThemedTableBorderTest {
     }
 
     @Test
+    fun `a full-width percentage style keeps horizontal outer rules and merged cell rules`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("""<w:compatSetting[^>]*w:name="compatibilityMode"[^>]*/>"""), "")
+            .replace("</w:compat>", "$mode</w:compat>").toByteArray()
+        val styles = "word/styles.xml"
+        parts[styles] = parts.getValue(styles).decodeToString().replace("</w:styles>", """
+            <w:style w:type="table" w:styleId="HorizontalRules"><w:name w:val="Horizontal Rules"/>
+              <w:tblPr><w:tblBorders><w:top w:val="single" w:sz="8" w:color="31B6FD"/>
+                <w:bottom w:val="single" w:sz="8" w:color="31B6FD"/></w:tblBorders></w:tblPr>
+            </w:style></w:styles>
+        """.trimIndent()).toByteArray()
+        fun cell(width: Int, label: String, extra: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="pct"/>$extra</w:tcPr>
+              <w:p><w:r><w:t>$label</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+        val span = """<w:gridSpan w:val="2"/><w:tcBorders><w:top w:val="single" w:sz="4" w:color="000000"/></w:tcBorders>"""
+        parts[part] = """
+            <w:document xmlns:w="${PdfFixture.W}"><w:body><w:tbl><w:tblPr>
+              <w:tblStyle w:val="HorizontalRules"/><w:tblW w:w="5000" w:type="pct"/>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>
+              <w:tr>${cell(2500, "Left")}${cell(2500, "Right")}</w:tr>
+              <w:tr>${cell(5000, "Merged", span)}</w:tr>
+            </w:tbl><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440"
+              w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>
+        """.trimIndent().toByteArray()
+
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            .blocks.filterIsInstance<PdfTable>().single()
+
+        assertEquals(listOf(234f, 234f), table.columnWidths)
+        val merged = table.rows.last().cells.single()
+        assertEquals(2, merged.columnSpan)
+        assertEquals(PdfColor(0, 0, 0), merged.borders?.top?.border?.color)
+        assertEquals(PdfColor(49, 182, 253), merged.borders?.bottom?.border?.color)
+        assertNull(merged.borders?.left)
+        assertNull(merged.borders?.right)
+    }
+
+    @Test
     fun `a saved automatic grid combines horizontal and vertical spans with a thicker outline`() {
         val support = NativeWordFeatureSupport(temporary)
         val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
