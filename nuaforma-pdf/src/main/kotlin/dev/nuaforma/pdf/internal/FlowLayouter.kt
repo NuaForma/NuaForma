@@ -383,6 +383,25 @@ internal object FlowLayouter {
                                     }
                             }
                     }.orEmpty()
+                    val wrappedPictureBackdrops = frames.takeIf { group ->
+                        val picture = block.anchoredImages.singleOrNull()
+                        !inColumns && picture?.drawingOrder?.layer == PdfDrawingLayer.FOREGROUND &&
+                            picture.anchor == PdfBoxAnchor.PARAGRAPH && picture.wrap == PdfImageWrap.BOTH &&
+                            picture.wrapInsets != null && picture.link == null && group.size in 1..16 &&
+                            group.map(PdfTextBox::drawingOrder).distinct().size == group.size &&
+                            group.all { frame ->
+                                frame.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND && frame.anchor == PdfBoxAnchor.PARAGRAPH &&
+                                    frame.wrap == PdfBoxWrap.NONE && frame.autoFit == null && frame.inlineParagraph == null &&
+                                    frame.paragraphs.singleOrNull()?.runs?.singleOrNull().let { run ->
+                                        when (run) {
+                                            is PdfTextRun -> run.text.isBlank() && run.navigation == null && frame.backgroundPath != null
+                                            is PdfImageRun -> run.clipToLine && run.image.semantics == null &&
+                                                run.image.width <= frame.width && run.image.height <= frame.height
+                                            else -> false
+                                        }
+                                    }
+                            }
+                    }.orEmpty()
                     val contourOrnaments = if (!inColumns && sideFrames.size == 1 && block.anchoredImages.isEmpty()) {
                         val companions = frames.filterNot { it.wrap == PdfBoxWrap.BOTH }
                         companions.takeIf { group ->
@@ -408,7 +427,7 @@ internal object FlowLayouter {
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Side-wrapped text frames require one ordinary body paragraph")
                     if (frames.isNotEmpty() && (block.runs.any { it is PdfPageBreak } ||
                             block.anchoredImages.isNotEmpty() && !marginPictureWithFrame && !coverTitle && pictureLabel == null &&
-                                pageArtwork == null && backdropOrnaments.isEmpty() ||
+                                pageArtwork == null && backdropOrnaments.isEmpty() && wrappedPictureBackdrops.isEmpty() ||
                             exclusions[pages.lastIndex].orEmpty().any { top < it.second - .001f } ||
                             sideFrames.isEmpty() && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }))
                         fail(PdfFailureCode.UNSUPPORTED_TEXT, "Owned text frames require ordinary paragraph flow")
@@ -548,7 +567,7 @@ internal object FlowLayouter {
                         }
                         val result = ImageFlow.paragraph(imageOwner, page, pages, top, after, floating, measurer,
                             minOf(policy.maxPages, pageBudget), sideFrames, pageGeometry, sideTables, pictureLabel ?: pageArtwork,
-                            backdropOrnaments + contourOrnaments)
+                            backdropOrnaments + wrappedPictureBackdrops + contourOrnaments)
                         if (pageGeometry != null) {
                             page = pageGeometry(pages.lastIndex)
                             bottom = page.height - page.margins.bottom

@@ -620,6 +620,41 @@ class OwnEngineAnchoredImagesTest {
         assertThrows(IllegalArgumentException::class.java) { anchor(input(0, -217)) }
     }
 
+    @Test fun `a nonwrapping background group and through picture share a printed paragraph anchor`() {
+        val background = """
+            <w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">
+              <v:group coordorigin="0,0" coordsize="1000,1000"
+                style="position:absolute;margin-left:72pt;margin-top:0;width:180pt;height:14pt;z-index:-1;mso-position-horizontal-relative:page;mso-position-vertical-relative:text">
+                <v:rect style="position:absolute;left:0;top:0;width:800;height:1000" fillcolor="#5cAAB2" stroked="f"/>
+                <v:rect style="position:absolute;left:800;top:0;width:200;height:1000" fillcolor="#305b60" stroked="f"/>
+                <w10:wrap type="none" anchorx="page"/>
+              </v:group>
+            </w:pict></w:r>
+        """.trimIndent()
+        val through = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
+            <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
+        val document = rewrite("left") { xml ->
+            val drawing = Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml)!!
+            val picture = drawing.value.replace(Regex("<wp:wrapSquare[^>]*/>"), through).replace(
+                Regex("(<wp:positionV[^>]*><wp:posOffset>)[^<]+"),
+            ) { match -> "${match.groupValues[1]}457200" }
+            xml.replaceRange(drawing.range, background + picture)
+        }
+        val model = OwnEngineDocxReader().read(document)
+        val owner = model.blocks.filterIsInstance<PdfParagraph>().single { it.anchoredImages.isNotEmpty() }
+        val artworks = model.blocks.filterIsInstance<PdfTextBox>()
+        assertEquals(2, artworks.size)
+        val artwork = artworks.first()
+        assertTrue(owner.runs.filterIsInstance<PdfTextRun>().any { it.text.isNotBlank() })
+        assertEquals(owner.semantics?.id, artwork.anchorParagraphId)
+        assertEquals(PdfDrawingLayer.BACKGROUND, artwork.drawingOrder?.layer)
+        assertEquals(PdfBoxWrap.NONE, artwork.wrap)
+        assertEquals(PdfColor(92, 170, 178), artwork.fill)
+        assertEquals(PdfImageWrap.BOTH, owner.anchoredImages.single().wrap)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { assertEquals(1, it.numberOfPages) }
+    }
+
     @Test fun `two trailing tight pictures retain their saved geometry without wrapping empty paragraphs`() {
         val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
             <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>

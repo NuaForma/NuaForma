@@ -6744,6 +6744,13 @@ internal class NativeDocxReader(
                             images.isEmpty() && paragraph.runs.all { run -> run is PdfTextRun } && paragraph.contents == null &&
                             paragraph.lines.isEmpty() && !paragraph.format.pageBreakBefore }
                         val vmlBodyGroup = boxes.singleOrNull()?.takeIf { !fields && WordInlineVmlPolygons.matchesBodyRectangles(it) }
+                        val pairedBodyArtwork = vmlBodyGroup != null && frames.size == 2 && !sectionHasBodyColumns &&
+                            paragraph.contents == null && paragraph.listLabel == null && paragraph.background == null &&
+                            paragraph.format.textDirection == null && images.singleOrNull()?.let { image ->
+                                anchorWithWrap(image, "wrapThrough")?.let { anchor ->
+                                    verticalReference(anchor) == "paragraph" && anchor.attribute("", "behindDoc") in setOf("0", "false")
+                                }
+                            } == true
                         val placedBoxes = boxes.filterNot { it === vmlBodyGroup }.mapNotNull { drawing ->
                             if (drawing in bodyArrows) {
                                 source.current = drawing
@@ -6822,7 +6829,7 @@ internal class NativeDocxReader(
                             val terminalNote = (paragraph.runs.lastOrNull() as? PdfNoteCall)?.takeIf {
                                 sourceNotes.isDecimalFootnote(it) && paragraph.runs.dropLast(1).all { run -> run is PdfTextRun }
                             }
-                            check(owner != null && font != null && frames.size == 1 && paragraph.spaceBefore == 0f &&
+                            check(owner != null && font != null && (frames.size == 1 || pairedBodyArtwork) && paragraph.spaceBefore == 0f &&
                                 paragraph.lines.isEmpty() && (bodyText || terminalNote != null) && !paragraph.format.pageBreakBefore,
                                 "A VML background group requires one ordinary body anchor")
                             inlineVmlPolygons.readBodyRectangles(drawing, page, requireNotNull(owner), requireNotNull(font)) { node, message ->
@@ -6886,7 +6893,7 @@ internal class NativeDocxReader(
                                         ?.elements()?.singleOrNull()?.name == QName(wp, "posOffset")
                             }
                         val anchoredImages = images.mapNotNull {
-                            val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame) && images.size == 1 &&
+                            val singleBodyPicture = !fields && (frames.size == 1 || isolatedCoverFrame || pairedBodyArtwork) && images.size == 1 &&
                                 paragraph.background == null && paragraph.lines.isEmpty() && (borders == null || borders == PdfParagraphBorders())
                             readAnchoredImage(it, partRelations, fields, isolatedHeaderPicture, singleBodyPicture = singleBodyPicture,
                                 footer = fields && root.name.localPart == "ftr", trailingPicturePair = trailingPicturePair,
