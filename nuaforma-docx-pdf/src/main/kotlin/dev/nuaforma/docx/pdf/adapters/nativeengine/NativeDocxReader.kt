@@ -3553,8 +3553,10 @@ internal class NativeDocxReader(
                     ?: return@mapNotNull null
                 val graphics = anchor.elements().singleOrNull { it.name == QName(drawing, "graphic") }
                 val data = graphics?.elements()?.singleOrNull { it.name == QName(drawing, "graphicData") }
-                if (data?.attribute("", "uri") != "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")
-                    return@mapNotNull null
+                val wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                if (data?.attribute("", "uri") != wps) return@mapNotNull null
+                val shape = data.elements().singleOrNull { it.name == QName(wps, "wsp") } ?: return@mapNotNull null
+                if (shape.elements().none { it.name == QName(wps, "txbx") }) return@mapNotNull null
                 val properties = run.elements().filter { it.name == QName(word, "rPr") }
                 if (properties.size > 1 || properties.singleOrNull()?.elements()?.all {
                     it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs", "lang")
