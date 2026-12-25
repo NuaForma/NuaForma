@@ -70,7 +70,7 @@ internal object PageLayouter {
     fun layout(document: PdfDocument, measurer: TextMeasurer, lineArea: ((Int) -> ParagraphLineArea)? = null, measurement: Boolean = false,
         permitMarginOverflow: Boolean = false, rightMarginAllowance: Float = 0f, leftMarkerAllowance: Float = 0f,
         fixedBodyCell: Boolean = false, ordinaryBody: Boolean = false, columnBody: Boolean = false,
-        pageBandCell: Boolean = false): PageLayout {
+        pageBandCell: Boolean = false, fixedFrameCell: Boolean = false): PageLayout {
         val page = document.page
         val width = page.width - page.margins.left - page.margins.right
         val bottom = page.height - page.margins.bottom
@@ -1059,6 +1059,12 @@ internal object PageLayouter {
                             LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, columnAddress = true)
                         else null
                         if (addressBreaks != null && placeSplitWord(word, addressBreaks, preferCurrentLine = true)) continue
+                        if (movesToNextLine && fixedFrameCell && block.breakLongWords && availableWidth() < wordWidth &&
+                            ordinaryWebAddress(word) && WebAddressBreaks.isExplicitAddress(word.map { it.text })) {
+                            // Word keeps a URL's prefix beside preceding cell text when a path break fits.
+                            val breaks = LongWordBreaks(word.map { it.text to requireNotNull(it.style) }, measurer, columnAddress = true)
+                            if (placeSplitWord(word, breaks, preferCurrentLine = true)) continue
+                        }
                         if (movesToNextLine && columnBody && lineArea == null && label == null && format.textDirection == null &&
                             wordWidth <= width - format.leftIndent - format.rightIndent + .001f &&
                             word.any { '-' in it.text } &&

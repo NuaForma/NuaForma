@@ -52,7 +52,7 @@ internal object BoxLayouter {
                         it is PdfNoteCall || it is PdfReferenceField || it is PdfSequenceField }
             } } }
             if (!plainCells) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A frame table requires cells with ordinary paragraphs")
-            TableLayouter.measure(table, measurer, width, depth = 1)
+            TableLayouter.measure(table, measurer, width, depth = 1, frameTable = true)
         }
         val tableHeight = leadingTable?.height ?: 0f
         val fixedSideText = box.wrap == PdfBoxWrap.BOTH && box.anchorParagraphId != null && box.autoFit == null &&

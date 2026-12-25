@@ -34,6 +34,20 @@ class PdfTextBoxTest {
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
     }
 
+    @Test fun `a fixed frame cell uses a URL path break beside preceding text`() {
+        fun firstLine(url: String): String {
+            val row = PdfTableRow(listOf(PdfTableCell(listOf(p("Label $url").withLongWordBreaking(true)))))
+                .withExactHeight(80f)
+            val table = PdfTable(listOf(130f), listOf(row))
+            val frame = PdfTextBox(50f, 60f, 160f, 110f, listOf(p("After")), PdfBoxAnchor.PAGE).withLeadingTable(table)
+            val result = PdfEngine().render(PdfDocument(page, listOf(frame), PdfFlow()), FoundationLetter.fonts())
+            return Loader.loadPDF(result).use { PDFTextStripper().getText(it).lineSequence().first().trimEnd() }
+        }
+
+        assertTrue(firstLine("https://a.test/abc-def-ghijklmnopqrstuvwxyz0123456789").startsWith("Label https://a.test/abc-"))
+        assertEquals("Label", firstLine("https://a.test/abcdefghijklmnopqrstuvwxyz0123456789"))
+    }
+
     @Test fun `same engine and immutable resources support concurrent rotated frame renders without cross request content`() {
         val engine = PdfEngine()
         val fonts = FoundationLetter.fonts()

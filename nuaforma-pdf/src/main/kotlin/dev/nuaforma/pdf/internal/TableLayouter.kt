@@ -37,7 +37,7 @@ internal object TableLayouter {
     }
 
     fun measure(source: PdfTable, measurer: TextMeasurer, availableWidth: Float, depth: Int = 0, band: Boolean = false,
-                bodyPage: PdfPage? = null, allowRowPageBreaks: Boolean = bodyPage != null): Measured {
+                bodyPage: PdfPage? = null, allowRowPageBreaks: Boolean = bodyPage != null, frameTable: Boolean = false): Measured {
         require(depth <= 1) { "Only one nested table level is supported" }
         if ((depth > 0 || band) && source.columnWidths.size > 16)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Wide fixed tables require the main body flow")
@@ -330,7 +330,7 @@ internal object TableLayouter {
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
                             leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = !band && depth == 0 &&
                                 source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1,
-                            pageBandCell = band && depth == 0)
+                            pageBandCell = band && depth == 0, fixedFrameCell = frameTable)
                         if (p.lines.size > 1 && block.format.keepLines && !canKeepParagraphs)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Paragraph pagination rules inside table cells are not qualified")
                         var before = ParagraphSpacing.before(block, after, blockIndex == 0)
