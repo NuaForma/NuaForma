@@ -75,6 +75,11 @@ class NativeTextFramePlacementTest {
                 <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>""")
         val merged = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$mergedRows"))
         assertEquals(2, merged.leadingTable?.rows?.first()?.cells?.single()?.rowSpan)
+
+        val withTab = table.replaceFirst("<w:t>Fixed row text</w:t>", "<w:t>Fixed</w:t><w:tab/><w:t>row text</w:t>")
+        val tabbedFrame = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$withTab"))
+        val tabbedCell = requireNotNull(tabbedFrame.leadingTable).rows.single().cells.single()
+        assertEquals(1, (tabbedCell.blocks.first() as PdfParagraph).runs.count { it is PdfTab })
     }
 
     @Test

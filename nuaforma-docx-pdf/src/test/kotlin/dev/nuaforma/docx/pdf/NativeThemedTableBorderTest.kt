@@ -7,6 +7,7 @@ import dev.nuaforma.image.comparison.kotlin.assertImagesMatch
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -167,8 +168,10 @@ class NativeThemedTableBorderTest {
         }
 
         fun tallRow(cells: String) = """<w:tr><w:trPr><w:trHeight w:hRule="atLeast" w:val="3000"/></w:trPr>$cells</w:tr>"""
-        val firstMerged = tallRow(cell(2000, "MERGELABEL FIRST PAGE", """<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>""") +
-            cell(4000, "ROW_START", """<w:gridSpan w:val="2"/>"""))
+        val mergedLabel = cell(2000, "MERGELABEL FIRST PAGE", """<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>""")
+            .replace("<w:p>", """<w:p><w:bookmarkStart w:id="68" w:name="MergedLabelDestination"/>""")
+            .replace("</w:p>", """<w:bookmarkEnd w:id="68"/></w:p>""")
+        val firstMerged = tallRow(mergedLabel + cell(4000, "ROW_START", """<w:gridSpan w:val="2"/>"""))
         val continuationRows = (2..7).joinToString("") { row ->
             tallRow(cell(2000, "", "<w:vMerge/>") + cell(2000, "ROW_$row", direct) + cell(2000, "Tail"))
         }
@@ -177,6 +180,8 @@ class NativeThemedTableBorderTest {
         val multiPageInput = PdfFixture.zip(parts + (part to acrossPages.toByteArray()))
         Loader.loadPDF(support.generate(multiPageInput, "standard")).use { pdf ->
             assertEquals(2, pdf.numberOfPages)
+            val target = pdf.documentCatalog.findNamedDestinationPage(PDNamedDestination("MergedLabelDestination"))
+            assertEquals(0, target.retrievePageNumber())
             for (page in 1..pdf.numberOfPages) {
                 val text = PDFTextStripper().also { it.startPage = page; it.endPage = page }.getText(pdf)
                 assertEquals(1, Regex("REPEATGRID").findAll(text).count())

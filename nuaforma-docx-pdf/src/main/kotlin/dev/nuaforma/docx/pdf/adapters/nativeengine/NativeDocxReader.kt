@@ -4940,15 +4940,23 @@ internal class NativeDocxReader(
                     resolved.map { cell ->
                         val paragraphs = cell.blocks.filterIsInstance<PdfParagraph>()
                         val ordinary = paragraphs.isNotEmpty() && paragraphs.size == cell.blocks.size && paragraphs.all { paragraph ->
-                            paragraph.runs.all { it is PdfTextRun && it.navigation == null } &&
-                                paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
+                            paragraph.runs.all { run ->
+                                when (run) {
+                                    is PdfTextRun -> run.navigation?.let { navigation ->
+                                        frameTable && navigation.link is PdfLink.External && navigation.destinations.isEmpty()
+                                    } ?: true
+                                    is PdfTab -> frameTable && run.navigation == null
+                                    is PdfLineBreak -> frameTable
+                                    else -> false
+                                }
+                            } && paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
                                 paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null
                         }
                         check(cell.columnSpan == 1 && ordinary && (frameTable || paragraphs.size == 1),
                             if (frameTable) "Exact row heights require ordinary text in frame cells"
                             else "Exact row heights require one ordinary text paragraph per cell")
                         val ink = paragraphs.any { paragraph ->
-                            paragraph.runs.any { (it as PdfTextRun).text.any { character -> character != ' ' } }
+                            paragraph.runs.any { run -> run !is PdfTextRun || run.text.any { character -> character != ' ' } }
                         }
                         if (ink || paragraphs.size > 1) cell
                         else try {

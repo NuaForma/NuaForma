@@ -494,7 +494,7 @@ internal object TableLayouter {
             paragraph.endDestinations.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.cellPaths.isEmpty() &&
             paragraph.cellRectangle == null && paragraph.borders == null && paragraph.background == null &&
             paragraph.lines.isEmpty() && paragraph.runs.all { run ->
-                run is PdfTextRun && run.navigation == null && run.semantics == null
+                run is PdfTextRun && run.navigation?.link == null && run.semantics == null
             }
     }
 
