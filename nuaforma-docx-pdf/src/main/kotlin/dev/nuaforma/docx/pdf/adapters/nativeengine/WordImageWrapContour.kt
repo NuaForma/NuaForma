@@ -28,6 +28,22 @@ internal object WordImageWrapContour {
             height * (scale - bottom) / scale, width * left / scale)
     }
 
+    data class ThroughRectangle(val insets: PdfMargins, val extraLeft: Float, val extraTop: Float)
+
+    fun throughRectangle(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): ThroughRectangle {
+        val saved = wrap.elements().singleOrNull()?.attribute("", "edited") in setOf(null, "0", "false")
+        val minimum = if (saved) -scale / 100 else 0
+        val points = vertices(wrap, reject, leftLimit = minimum, topLimit = minimum)
+        val (left, top, right, bottom) = rectangleBounds(wrap, points, reject)
+        if (right <= 0 || bottom <= 0) reject(wrap, "A saved through contour must overlap the picture")
+        return ThroughRectangle(
+            PdfMargins(height * top.coerceAtLeast(0) / scale, width * (scale - right) / scale,
+                height * (scale - bottom) / scale, width * left.coerceAtLeast(0) / scale),
+            width * (-left).coerceAtLeast(0) / scale,
+            height * (-top).coerceAtLeast(0) / scale,
+        )
+    }
+
     data class PictureEnvelope(val insets: PdfMargins, val rectangular: Boolean)
 
     fun firstPictureEnvelope(wrap: XmlElement, width: Float, height: Float, reject: (XmlElement, String) -> Nothing): PictureEnvelope {
@@ -89,7 +105,7 @@ internal object WordImageWrapContour {
     }
 
     private fun vertices(wrap: XmlElement, reject: (XmlElement, String) -> Nothing, limit: Int = scale,
-        leftLimit: Int = 0): List<Pair<Int, Int>> {
+        leftLimit: Int = 0, topLimit: Int = 0): List<Pair<Int, Int>> {
         if (wrap.attributes.size != 1 || wrap.attribute("", "wrapText") != "bothSides" || hasText(wrap))
             reject(wrap, "Unsupported image contour wrapping properties")
         val contour = wrap.elements().singleOrNull()
@@ -103,10 +119,10 @@ internal object WordImageWrapContour {
             if (node.name.namespaceURI != wp || node.name.localPart != (if (index == 0) "start" else "lineTo") ||
                 node.attributes.size != 2 || node.elements().isNotEmpty() || hasText(node))
                 reject(node, "Invalid image wrapping contour vertex")
-            fun coordinate(axis: String): Int =
-                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in (if (axis == "x") leftLimit else 0)..limit }
+            fun coordinate(axis: String, minimum: Int): Int =
+                node.attribute("", axis)?.toIntOrNull()?.takeIf { it in minimum..limit }
                     ?: reject(node, "Image wrapping contour vertex exceeds the image extent")
-            coordinate("x") to coordinate("y")
+            coordinate("x", leftLimit) to coordinate("y", topLimit)
         }
         if (vertices.first() != vertices.last() || vertices.distinct().size < 3)
             reject(contour, "Image wrapping contour must be a closed polygon")

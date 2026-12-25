@@ -2847,7 +2847,14 @@ internal class NativeDocxReader(
                 leftMarginPicture && sourceOrder.layer == PdfDrawingLayer.FOREGROUND) {
                 WordImageWrapContour.convexBodyPicture(wrap) { origin, message -> source.current = origin; reject(message) }
             } else null
-            val wrapInsets = marginEnvelope?.insets ?: if ((bodyContour || unprintedTailContour) && curvedBodyContour == null) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+            val savedThrough = if (throughContour && bodyContour && !marginContour && !bottomContour &&
+                sourceOrder.layer == PdfDrawingLayer.FOREGROUND) {
+                WordImageWrapContour.throughRectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
+                    source.current = origin
+                    reject(message)
+                }
+            } else null
+            val wrapInsets = marginEnvelope?.insets ?: savedThrough?.insets ?: if ((bodyContour || unprintedTailContour) && curvedBodyContour == null) WordImageWrapContour.rectangle(wrap, declaredWidth, declaredHeight) { origin, message ->
                 source.current = origin; reject(message)
             } else null
             check(tightContour || throughContour || wrap.elements().isEmpty(), "Unsupported image wrapping geometry")
@@ -3121,11 +3128,14 @@ internal class NativeDocxReader(
                     "A bottom-aligned picture requires a rectangular wrap across the text width")
                 insets.copy(left = left, bottom = clippedBottom)
             } else wrapInsets.takeUnless { unprintedTailContour }
+            val topDistance = number(anchor.attribute("", "distT") ?: "0") / 12700
+            // A saved through outline can extend past its image, up to the paragraph that owns it.
+            val extraTop = savedThrough?.extraTop?.coerceAtMost((vertical.first - topDistance).coerceAtLeast(0f)) ?: 0f
             return PdfAnchoredImage(bounds.first, bounds.second, bounds.third, vertical.second, policy,
-                PdfMargins(number(anchor.attribute("", "distT") ?: "0") / 12700,
+                PdfMargins(topDistance + extraTop,
                     number(anchor.attribute("", "distR") ?: "0") / 12700 + savedRight,
                     number(anchor.attribute("", "distB") ?: "0") / 12700 + savedBottom,
-                    number(anchor.attribute("", "distL") ?: "0") / 12700)).withDrawingOrder(order).withLink(link)
+                    number(anchor.attribute("", "distL") ?: "0") / 12700 + (savedThrough?.extraLeft ?: 0f))).withDrawingOrder(order).withLink(link)
                 .withWrapInsets(bodyInsets).withWrapContour(curvedBodyContour)
                 .withWrapLimitedToEmptyHost(marginEnvelope?.rectangular == false)
                 .withAnchorBeforeParagraphSpacing(centeredTopBottomBody)

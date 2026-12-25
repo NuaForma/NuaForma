@@ -593,6 +593,33 @@ class OwnEngineAnchoredImagesTest {
         }
     }
 
+    @Test fun `saved through contours retain small negative offsets as wrap clearance`() {
+        fun input(left: Int, top: Int, edited: Int = 0, offset: Int = 168_883) = rewrite("left") { xml ->
+            val contour = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="$edited">
+                <wp:start x="$left" y="$top"/><wp:lineTo x="$left" y="21578"/><wp:lineTo x="21597" y="21578"/>
+                <wp:lineTo x="21597" y="$top"/><wp:lineTo x="$left" y="$top"/></wp:wrapPolygon></wp:wrapThrough>"""
+            xml.replace(Regex("<wp:wrapSquare[^>]*/>"), contour).replace(
+                Regex("(<wp:positionV[^>]*><wp:posOffset>)[^<]+"),
+            ) { match -> "${match.groupValues[1]}$offset" }
+        }
+
+        fun anchor(bytes: ByteArray) = OwnEngineDocxReader().read(bytes).blocks.filterIsInstance<PdfParagraph>()
+            .flatMap { it.anchoredImages }.single()
+
+        val baseline = anchor(input(0, 0))
+        val saved = anchor(input(-79, -60))
+        assertEquals(PdfImageWrap.BOTH, saved.wrap)
+        assertEquals(baseline.wrapInsets, saved.wrapInsets)
+        assertEquals(baseline.image.width, saved.image.width)
+        assertEquals(baseline.image.height, saved.image.height)
+        assertEquals(saved.image.width * 79 / 21600, saved.distances.left - baseline.distances.left, .0001f)
+        assertEquals(saved.image.height * 60 / 21600, saved.distances.top - baseline.distances.top, .0001f)
+        assertEquals(anchor(input(0, 0, offset = 0)).distances.top, anchor(input(-79, -60, offset = 0)).distances.top)
+        assertThrows(IllegalArgumentException::class.java) { anchor(input(-79, -60, edited = 1)) }
+        assertThrows(IllegalArgumentException::class.java) { anchor(input(-217, 0)) }
+        assertThrows(IllegalArgumentException::class.java) { anchor(input(0, -217)) }
+    }
+
     @Test fun `two trailing tight pictures retain their saved geometry without wrapping empty paragraphs`() {
         val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
             <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>
