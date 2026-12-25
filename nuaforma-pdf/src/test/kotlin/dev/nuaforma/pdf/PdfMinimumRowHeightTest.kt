@@ -131,6 +131,26 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `a bottom blank paragraph does not grow either exact row of a merged cell`() {
+        val points = PdfMargins(0f, 0f, 0f, 0f)
+        fun source(lastHeight: Float): PdfTable {
+            val label = listOf(paragraph("First"), paragraph("Second"), paragraph("Third"), paragraph(" "))
+            val first = PdfTableRow(listOf(PdfTableCell(label, rowSpan = 2), PdfTableCell(listOf(paragraph("A")))))
+            val second = PdfTableRow(listOf(PdfTableCell(listOf(paragraph("B")))))
+            return PdfTable(listOf(70f, 30f), listOf(first.withExactHeight(20f), second.withExactHeight(lastHeight)),
+                cellMargins = points, border = null)
+        }
+        val fitted = TableLayouter.measure(source(22f), measure, 100f)
+        assertEquals(listOf(20f, 22f), fitted.heights)
+        val merged = fitted.cells.single { it.placement.cell.rowSpan == 2 }
+        assertEquals(listOf("First", "Second", "Third"), merged.pieces.flatMap { it.elements }.filterIsInstance<PositionedText>().map { it.text })
+        val failure = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(source(20f), measure, 100f)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+    }
+
+    @Test
     fun `natural content above a small floor retains all fragmented lines`() {
         val row = PdfTableRow(listOf(PdfTableCell((0 until 40).map { paragraph("L${it.toString().padStart(2, '0')}") })),
             allowSplit = true, minimumHeight = 30f)

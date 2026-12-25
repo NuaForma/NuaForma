@@ -459,7 +459,7 @@ internal object TableLayouter {
             }
             Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle, pictures = pictures, paths = paths,
                 verticalKeeps = verticalKeeps)
-        }
+        }.toMutableList()
         val pictures = cells.flatMap(Cell::pictures)
         if (pictures.size > 16)
             throw PdfRenderException(PdfFailureCode.RESOURCE_LIMIT, "Floating cell picture count exceeds the table limit")
@@ -468,14 +468,15 @@ internal object TableLayouter {
         for (row in heights.indices) if (heights[row] == 0f) {
             grow(row, if (customBorders) table.cellMargins.top + table.cellMargins.bottom + topInsets[row] else frame)
         }
-        for (cell in cells.filter { it.placement.cell.rowSpan > 1 }) {
-            val end = cell.placement.row + cell.placement.cell.rowSpan
+        for ((cellIndex, cell) in cells.withIndex()) {
+            if (cell.placement.cell.rowSpan <= 1) continue
+            val start = cell.placement.row
+            val end = start + cell.placement.cell.rowSpan
             val cellFrame = cell.margins.top + cell.margins.bottom + if (customBorders) topInsets[cell.placement.row] else (table.border?.width ?: 0f)
             val continuationRow = table.rows[end - 1]
             val continuation = continuationRow.continuationParagraph
             if (cell.placement.cell.rowSpan == 2 && continuation != null) {
                 PageLayouter.checkCancellation()
-                val start = cell.placement.row
                 grow(start, cell.contentHeight + cellFrame)
                 val horizontalMargins = cell.margins.left + cell.margins.right
                 val verticalMargins = cell.margins.top + cell.margins.bottom
@@ -484,7 +485,17 @@ internal object TableLayouter {
                 grow(end - 1, markSpace + continuationRow.continuationTopBorder)
                 continue
             }
-            val deficit = cell.contentHeight + cellFrame - heights.subList(cell.placement.row, end).sum()
+            val rowsHeight = heights.subList(start, end).sum()
+            val deficit = cell.contentHeight + cellFrame - rowsHeight
+            if (deficit > .001f && ordinaryParagraphRows && table.rows.subList(start, end).all { it.exactHeight != null } &&
+                cell.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
+                cell.pictures.isEmpty() && cell.rectangle == null && cell.paths.isEmpty()) {
+                val pieces = cell.pieces.toMutableList()
+                if (fitExactRowBlankTail(cell.placement.cell.printableBlocks, pieces, rowsHeight - cellFrame, measurer)) {
+                    cells[cellIndex] = cell.copy(pieces = pieces, contentHeight = rowsHeight - cellFrame)
+                    continue
+                }
+            }
             if (deficit > 0f) grow(end - 1, heights[end - 1] + deficit)
         }
         val offsets = mutableListOf(0f)

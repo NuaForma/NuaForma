@@ -1063,6 +1063,17 @@ internal class NativeDocxReader(
                             } }
                         } }
             }
+            val directRtlDots by lazy {
+                topLevelBody && hasHebrew && geometry.direction == PdfTextDirection.RIGHT_TO_LEFT &&
+                    paragraph.elements().filter { it.name != QName(word, "pPr") }.let { runs ->
+                        runs.isNotEmpty() && runs.all { run ->
+                            run.name == QName(word, "r") && run.elements().all { it.name in setOf(QName(word, "t"), QName(word, "rPr")) } &&
+                                run.one("t")?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.let { text ->
+                                    text.length in 1..512 && text.all { it == '.' }
+                                } == true
+                        }
+                    }
+            }
             val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
             var markerBaseHighlight = base.highlight
             val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
@@ -1640,11 +1651,11 @@ internal class NativeDocxReader(
                         }
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
-                        val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew && directHebrewText &&
-                            (text.all { it in " -–.," } ||
+                        val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew &&
+                            (directRtlDots || directHebrewText && (text.all { it in " -–.," } ||
                                 text.length <= 64 && text.all { it in " -–.,_:\"'()" } || text.trim(' ').let {
                                 dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
-                            })
+                            }))
                         check(face.rtl != true || hebrew || hebrewNeutral,
                             "Only Hebrew text, qualified punctuation and form fillers, dotted dates and single digits with an optional spaced en dash may force complex-script reading order")
                         if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&

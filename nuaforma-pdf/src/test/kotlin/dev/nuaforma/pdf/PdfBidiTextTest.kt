@@ -48,6 +48,18 @@ class PdfBidiTextTest {
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
     }
 
+    @Test fun `an RTL dotted form line wraps without losing or reordering marks`() {
+        val dots = ".".repeat(404)
+        val plain = paragraph(dots)
+        val justified = plain.copy(format = plain.format.copy(alignment = PdfAlignment.JUSTIFY))
+        val bytes = PdfEngine().render(document(justified, 180f), FoundationLetter.fonts())
+        Loader.loadPDF(bytes).use { pdf ->
+            val lines = PDFTextStripper().getText(pdf).lineSequence().filter { it.isNotBlank() }.toList()
+            assertTrue(lines.size > 1)
+            assertEquals(dots, lines.joinToString(""))
+        }
+    }
+
     @Test fun `paragraph bidi context survives wrapping and mixed face boundaries`() {
         val text = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה"
         val p = paragraph(text)

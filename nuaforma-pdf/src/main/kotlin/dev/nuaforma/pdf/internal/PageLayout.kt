@@ -122,6 +122,9 @@ internal object PageLayouter {
                     val rtlBodyIndent = label == null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT &&
                         permitMarginOverflow && lineArea == null
                     val rtlBodyDestinations = ordinaryBody && rtlBodyIndent
+                    val rtlDotFiller = ordinaryBody && rtlBodyIndent && block.runs.isNotEmpty() &&
+                        block.runs.all { run -> run is PdfTextRun && run.navigation == null && run.semantics == null &&
+                            run.text.all { it == '.' } && !run.style.fontFeatures.active && run.style.runBorder == null }
                     if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { run ->
                             run.semantics != null || run.navigation?.let { it.link != null || !rtlBodyDestinations } == true
                         })
@@ -139,7 +142,7 @@ internal object PageLayouter {
                                 "Bidi justification with this inline formatting is not qualified"
                             textRuns.any { run -> run.text.any { it != ' ' } &&
                                 (run.text != "\u00A0" || run.style.underline || run.style.strikethrough) } &&
-                                textRuns.none { run -> run.text.any { it in '\u05D0'..'\u05EA' } } ->
+                                !rtlDotFiller && textRuns.none { run -> run.text.any { it in '\u05D0'..'\u05EA' } } ->
                                 "Bidi justification for this script is not qualified"
                             else -> null
                         }
@@ -1114,7 +1117,9 @@ internal object PageLayouter {
                         val simpleWebPath = oversizedWord && !block.breakLongWords && line.isEmpty() && spaces.isEmpty() &&
                             ordinaryWebAddress(word) && (!movesToNextLine || displaysWebLink(word)) &&
                             WebAddressBreaks.isSimplePath(word.map { it.text })
-                        val filler = if (oversizedWord) fillerRange(word, format.textDirection) else null
+                        val filler = if (oversizedWord) {
+                            if (rtlDotFiller) word.joinToString("") { it.text }.indices else fillerRange(word, format.textDirection)
+                        } else null
                         // A narrow line beside a drawing can break an otherwise ordinary word that fits the full line.
                         val wrappedLatinWord = oversizedWord && lineArea != null && line.isEmpty() && spaces.isEmpty() &&
                             label == null && format.textDirection == null && !area().continuesLine &&
@@ -1129,7 +1134,7 @@ internal object PageLayouter {
                             }
                         if (oversizedWord && inlineImage == null &&
                             (block.breakLongWords || wrappedLatinWord || simpleWebPath || addressTooWideForColumn || filler != null)) {
-                            if (format.textDirection != null || word.any { it.style == null || it.text.isEmpty() })
+                            if (format.textDirection != null && !rtlDotFiller || word.any { it.style == null || it.text.isEmpty() })
                                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Long-word breaking with bidi or inline objects is not qualified")
                             val leadingWidth = spaces.sumOf { it.metrics.width.toDouble() }.toFloat()
                             if (leadingWidth >= availableWidth())
