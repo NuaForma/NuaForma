@@ -57,10 +57,12 @@ internal class WordThemeColors(
         return fill(if (isPaintedPattern(node)) node else normalizedRunFill(node), allowBuiltInPalette = false)
     }
 
-    fun drawingColor(node: XmlElement, slot: String, modulation: Int, offset: Int): PdfColor {
-        val original = resolved.getOrPut(slot) { palette(node, slot) }
-        if (modulation == 100_000 && offset == 0) return original
-        return adjustLuminance(original, { ((it * modulation + offset) / 100_000).coerceAtMost(1.0) }, Double::roundToInt)
+    fun drawingColor(node: XmlElement, slot: String, modulation: Int, offset: Int): PdfColor =
+        drawingLuminance(resolved.getOrPut(slot) { palette(node, slot) }, modulation, offset)
+
+    fun drawingLuminance(color: PdfColor, modulation: Int, offset: Int): PdfColor {
+        if (modulation == 100_000 && offset == 0) return color
+        return adjustLuminance(color, { ((it * modulation + offset) / 100_000).coerceAtMost(1.0) }, Double::roundToInt)
     }
 
     fun pictureEffectColor(color: PdfColor, tint: Int, saturationModulation: Int): PdfColor {

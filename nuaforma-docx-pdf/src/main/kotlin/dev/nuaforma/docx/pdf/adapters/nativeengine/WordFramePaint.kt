@@ -386,6 +386,12 @@ internal object WordFramePaint {
             "srgbClr" -> {
                 if (!value.matches(Regex("[0-9A-Fa-f]{6}"))) reject(color, "Unsupported original frame RGB color")
                 val transforms = color.elements()
+                if (transforms.firstOrNull()?.name == QName(drawing, "lumMod")) {
+                    if (transforms.size > 2) reject(transforms[2], "Extra RGB frame luminance transform is not qualified")
+                    validateLuminance(transforms.first(), "lumMod", reject)
+                    transforms.getOrNull(1)?.let { validateLuminance(it, "lumOff", reject) }
+                    return color
+                }
                 for (transform in transforms) {
                     val opaque = transform.name == QName(drawing, "alpha") && transform.attributes.size == 1 &&
                         transform.attribute("", "val") == "100000" && transform.elements().isEmpty()
@@ -412,7 +418,7 @@ internal object WordFramePaint {
         if (node.name.namespaceURI != drawing || node.name.localPart != name ||
             node.attributes.size != 1 || !raw.matches(Regex("[0-9]{1,6}")) || raw.toInt() !in 0..100_000 ||
             node.elements().isNotEmpty() || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
-            reject(node, "Unsupported frame theme luminance adjustment")
+            reject(node, "Unsupported frame luminance adjustment")
     }
 
     private fun resolve(color: XmlElement, theme: WordThemeColors): PdfColor {
@@ -427,7 +433,12 @@ internal object WordFramePaint {
             }
             else -> {
                 val rgb = PdfColor(value.take(2).toInt(16), value.substring(2, 4).toInt(16), value.takeLast(2).toInt(16))
-                color.elements().singleOrNull()?.let(::shadeAmount)?.let { shade(rgb, it) } ?: rgb
+                val transforms = color.elements()
+                if (transforms.firstOrNull()?.name == QName(drawing, "lumMod")) {
+                    val modulation = requireNotNull(transforms.first().attribute("", "val")).toInt()
+                    val offset = transforms.getOrNull(1)?.attribute("", "val")?.toInt() ?: 0
+                    theme.drawingLuminance(rgb, modulation, offset)
+                } else transforms.singleOrNull()?.let(::shadeAmount)?.let { shade(rgb, it) } ?: rgb
             }
         }
     }

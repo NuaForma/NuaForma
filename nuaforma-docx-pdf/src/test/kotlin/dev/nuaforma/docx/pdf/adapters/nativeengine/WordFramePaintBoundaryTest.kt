@@ -125,6 +125,26 @@ class WordFramePaintBoundaryTest {
     }
 
     @Test
+    fun `direct RGB frame fills and outlines resolve Word luminance transforms`() {
+        val colors = WordThemeColors(null, ::reject)
+        fun paint(transforms: String) = """<a:solidFill><a:srgbClr val="4F81BD">$transforms</a:srgbClr></a:solidFill>"""
+        val modulation = """<a:lumMod val="20000"/>"""
+        val offset = """<a:lumOff val="80000"/>"""
+        val tint = element("<wps:spPr>${paint(modulation + offset)}</wps:spPr>")
+        val darkened = element("""<a:ln w="12700">${paint("<a:lumMod val='60000'/>")}</a:ln>""")
+
+        assertEquals(PdfColor(220, 230, 242), WordFramePaint.fill(tint, colors, ::reject))
+        assertEquals(PdfBorder(1f, PdfColor(44, 77, 117)), WordFramePaint.stroke(darkened, colors, ::reject))
+
+        for (invalid in listOf(offset + modulation, modulation.repeat(2), modulation + offset + offset,
+            modulation + """<a:alpha val="60000"/>""", """<a:lumMod val="100001"/>""")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WordFramePaint.fill(element("<wps:spPr>${paint(invalid)}</wps:spPr>"), colors, ::reject)
+            }
+        }
+    }
+
+    @Test
     fun `table-cell lines can keep a theme width and override its color`() {
         val embedded = xml.read(theme.toByteArray())
         val colors = WordThemeColors(null, ::reject)
