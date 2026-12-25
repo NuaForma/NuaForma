@@ -40,7 +40,9 @@ internal object ParagraphKeeps {
                 }
                 is PdfImage -> return Group(full + block.height, index)
                 is PdfTable -> {
-                    val measured = TableLayouter.measure(block, measurer, width, allowRowPageBreaks = ordinaryBody)
+                    val containsCellFrames = block.rows.any { row -> row.cells.any { cell -> cell.blocks.any { it is PdfTextBox } } }
+                    val measured = TableLayouter.measure(block, measurer, width,
+                        bodyPage = bodyPage.takeIf { ordinaryBody && containsCellFrames }, allowRowPageBreaks = ordinaryBody)
                     if (block.reserveAnchoredTableSpace)
                         return Group(full + requireNotNull(block.textRelativeTopOffset) + measured.height, index)
                     if (block.requiresWholeNestedRow()) return Group(full + measured.height, index)
@@ -53,6 +55,8 @@ internal object ParagraphKeeps {
                         return Group(full + measured.offsets[first] + measured.closing, index, repeatHeaderBeforeBody = true)
                     val groupEnd = measured.keepGroupEnds[first]
                     if (groupEnd > first) return Group(full + measured.rowsHeight(first, groupEnd) + measured.closing, index)
+                    if (measured.rowCells(first).any { it.frames.isNotEmpty() })
+                        return Group(full + measured.offsets[first + 1] + measured.closing, index)
                     if (row.cells.any { it.rowSpan > 1 }) {
                         val atomicStart = first == 0 && allowSplitTableStart && !row.allowSplit && measured.consistentBorders &&
                             row.cells.all { cell -> cell.rowSpan <= 4 && cell.blocks.all { it is PdfParagraph } }

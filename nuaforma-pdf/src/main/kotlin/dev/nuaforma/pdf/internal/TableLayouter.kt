@@ -9,7 +9,7 @@ internal object TableLayouter {
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
         val widowRanges: List<ClosedFloatingPointRange<Float>>, val rotated: BottomToTopCellText? = null,
         val rectangle: PositionedRectangle? = null, val pictures: List<CellPicture> = emptyList(),
-        val paths: List<PositionedRectangle> = emptyList(),
+        val paths: List<PositionedRectangle> = emptyList(), val frames: List<PositionedBox> = emptyList(),
         val verticalKeeps: List<ClosedFloatingPointRange<Float>> = emptyList())
     data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>,
         val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float,
@@ -269,7 +269,14 @@ internal object TableLayouter {
             var rectangle: PositionedRectangle? = null
             val pictures = mutableListOf<CellPicture>()
             val paths = mutableListOf<PositionedRectangle>()
-            val blocks = placement.cell.printableBlocks
+            val frames = mutableListOf<PositionedBox>()
+            val contents = placement.cell.printableBlocks
+            val anchoredFrames = mutableMapOf<Int, PdfTextBox>()
+            val blocks = if (contents.none { it is PdfTextBox }) contents else buildList {
+                for (block in contents) {
+                    if (block is PdfTextBox) anchoredFrames[lastIndex] = block else add(block)
+                }
+            }
             val checksWrappingText = !band && blocks.any { block ->
                 block is PdfParagraph && block.anchoredImages.any { it.anchorAtCellContentTop && it.wrap == PdfImageWrap.BOTH }
             }
@@ -350,6 +357,14 @@ internal object TableLayouter {
                             CellPicture(image, if (image.anchorBeforeParagraphSpacing) paragraphTop - before else paragraphTop)
                         }
                         addPaths(block, paragraphTop)
+                        anchoredFrames[blockIndex]?.let { box ->
+                            if (depth != 0 || band || bodyPage == null || placement.cell.rowSpan != 1 ||
+                                source.repeatedHeaderRows != 0 || source.anchoredTopOffset != null)
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell text frames require an ordinary body table")
+                            val bleed = (box.border?.width ?: 0f) / 2f
+                            val measured = BoxLayouter.layout(box.positionedInline(bleed, bleed), bodyPage, 0f, measurer)
+                            frames += measured.copy(x = box.left, top = paragraphTop + box.top)
+                        }
                         block.cellRectangle?.let { shape ->
                             val row = table.rows[placement.row]
                             val ordinaryRuns = shapeFree.runs.all {
@@ -431,7 +446,7 @@ internal object TableLayouter {
                         after = 0f
                     }
                     is PdfImage -> error("Cell images belong inside paragraphs")
-                    is PdfTextBox -> error("Frames cannot be table cell blocks")
+                    is PdfTextBox -> error("Cell frames are measured with their owning paragraph")
                 }
             }
             positionedNested?.let {
@@ -447,7 +462,7 @@ internal object TableLayouter {
             if (placement.cell.rowSpan == 1) {
                 val exact = table.rows[placement.row].exactHeight
                 if (exact != null && ordinaryParagraphRows && placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
-                    pictures.isEmpty() && rectangle == null && paths.isEmpty() && top + cellFrame > exact + .001f) {
+                    pictures.isEmpty() && rectangle == null && paths.isEmpty() && frames.isEmpty() && top + cellFrame > exact + .001f) {
                     val available = exact - cellFrame
                     if (top - after <= available + .001f) {
                         // Word suppresses the part of the unpainted final paragraph spacing that cannot fit.
@@ -458,7 +473,7 @@ internal object TableLayouter {
                 }
                 grow(placement.row, top + cellFrame)
             }
-            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle, pictures = pictures, paths = paths,
+            Cell(placement, pieces, top, margins, widowRanges.sortedBy { it.start }, rectangle = rectangle, pictures = pictures, paths = paths, frames = frames,
                 verticalKeeps = verticalKeeps)
         }.toMutableList()
         val pictures = cells.flatMap(Cell::pictures)
@@ -711,6 +726,21 @@ internal object TableLayouter {
                 target += if (b >= end - .001f) placePaths(cell, page, left, origin)
                     else placePaths(cell, page, left, origin, top + a - from, top + b - from)
             }
+            if (cell.frames.isNotEmpty()) {
+                if (start < a - .001f || b < end - .001f)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A floating cell text frame requires an intact row")
+                val origin = top + start - from + inset + cell.margins.top + shift
+                val page = requireNotNull(layout.bodyPage)
+                target += cell.frames.map { frame ->
+                    val x = left + cell.margins.left + frame.x
+                    val y = origin + frame.top
+                    val bleed = (frame.box.border?.width ?: 0f) / 2f
+                    if (x - bleed < -.001f || x + frame.box.width + bleed > page.width + .001f ||
+                        y - bleed < -.001f || y + maxOf(frame.box.height, frame.contentHeight) + bleed > page.height + .001f)
+                        throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Floating cell text frame crosses a physical page edge")
+                    frame.copy(x = x, top = y)
+                }
+            }
             cell.rectangle?.let { rectangle ->
                 val rectTop = start + inset + cell.margins.top + rectangle.top
                 val bleed = (rectangle.border?.width ?: 0f) / 2f
@@ -784,7 +814,7 @@ internal object TableLayouter {
     }
 
     fun canFragmentRow(layout: Measured, row: Int): Boolean =
-        layout.rowCells(row).none { it.rotated != null } &&
+        layout.rowCells(row).none { it.rotated != null || it.frames.isNotEmpty() } &&
             (!layout.customBorders || layout.consistentBorders || layout.singleCellBorderFlow ||
                 layout.fittedMixedHorizontalRules || canFragmentFittedOutlineRow(layout, row) || canFragmentUniformRow(layout, row))
 
@@ -829,6 +859,8 @@ internal object TableLayouter {
     }
 
     fun cut(layout: Measured, row: Int, from: Float, limit: Float): Float {
+        if (layout.rowCells(row).any { it.frames.isNotEmpty() })
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A floating cell text frame requires an intact row")
         if (!canFragmentRow(layout, row)) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT,
                 "Conflicting borders in fragmented rows are not qualified; " +
@@ -900,6 +932,8 @@ internal object TableLayouter {
     }
 
     fun fragment(layout: Measured, row: Int, from: Float, until: Float, x: Float, top: Float, target: MutableList<PositionedElement>): Float {
+        if (layout.rowCells(row).any { it.frames.isNotEmpty() })
+            throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A floating cell text frame requires an intact row")
         val table = layout.table
         val height = until - from + layout.frameAt(row)
         for (cell in layout.rowCells(row)) {

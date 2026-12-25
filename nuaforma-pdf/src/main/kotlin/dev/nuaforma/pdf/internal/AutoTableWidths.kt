@@ -176,7 +176,8 @@ internal object AutoTableWidths {
                             low.sum() to maxOf(low.sum(), high.sum())
                         }
                     }
-                    else -> unsupported("Unsupported automatic table cell block")
+                    is PdfTextBox -> 0f to 0f
+                    is PdfImage -> unsupported("Unsupported automatic table cell block")
                 }
                 minimum = maxOf(minimum, if (placement.cell.keepContentUnbroken) widths.second else widths.first)
                 maximum = maxOf(maximum, widths.second)

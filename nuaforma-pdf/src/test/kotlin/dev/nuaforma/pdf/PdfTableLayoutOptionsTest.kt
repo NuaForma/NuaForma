@@ -1,6 +1,7 @@
 package dev.nuaforma.pdf
 
 import dev.nuaforma.pdf.internal.FlowLayouter
+import dev.nuaforma.pdf.internal.PositionedBox
 import dev.nuaforma.pdf.internal.PositionedRectangle
 import dev.nuaforma.pdf.internal.PositionedElement
 import dev.nuaforma.pdf.internal.PositionedImage
@@ -105,6 +106,31 @@ class PdfTableLayoutOptionsTest {
         }
         assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
         assertEquals("A square-wrapped cell picture intersects printable cell lines", failure.message)
+    }
+
+    @Test
+    fun `an unwrapped cell text frame follows its paragraph to the next page without resizing the row`() {
+        val page = PdfPage(200f, 190f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val before = text.copy(format = PdfParagraphFormat(exactLineHeight = 105f))
+        val after = text.copy(runs = listOf(PdfTextRun("After", style)), format = PdfParagraphFormat(exactLineHeight = 14f))
+        val owner = text.copy(format = PdfParagraphFormat(exactLineHeight = 14f))
+        val frame = PdfTextBox(10f, 15f, 44f, 24f, listOf(owner.copy(spaceAfter = 0f)), anchor = PdfBoxAnchor.PARAGRAPH,
+            padding = PdfMargins(1f, 1f, 1f, 1f), fill = PdfColor(225, 235, 245))
+        fun render(frame: PdfTextBox?) = FlowLayouter.layout(PdfDocument(page, listOf(before,
+            PdfTable(listOf(70f, 70f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(owner)),
+                PdfTableCell(listOfNotNull(owner, frame))), minimumHeight = 70f)),
+                cellMargins = PdfMargins(4f, 5f, 4f, 5f), border = null), after), PdfFlow()), measurer)
+        val regular = render(null)
+        val anchored = render(frame)
+        assertEquals(2, regular.size)
+        assertEquals(2, anchored.size)
+        assertTrue(anchored[0].elements.none { it is PositionedBox })
+        val box = anchored[1].elements.filterIsInstance<PositionedBox>().single()
+        assertEquals(105f, box.x, .001f)
+        assertEquals(39f, box.top, .001f)
+        assertEquals(regular[1].elements.filterIsInstance<PositionedText>(), anchored[1].elements.filterIsInstance<PositionedText>())
+        rejected("A cell text frame must be fixed and follow its owning paragraph") { PdfTableCell(listOf(frame, owner)) }
     }
 
     @Test

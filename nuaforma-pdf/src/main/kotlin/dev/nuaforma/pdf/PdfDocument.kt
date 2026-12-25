@@ -425,7 +425,14 @@ class PdfTableCell private constructor(
     internal val printableBlocks: List<PdfBlock> = if (omitTrailingEmptyParagraph && this.blocks.isNotEmpty())
         this.blocks.subList(0, this.blocks.lastIndex) else this.blocks
     init {
-        require(this.blocks.size in 1..128 && this.blocks.all { it is PdfParagraph || it is PdfTable }) { "Invalid cell blocks" }
+        require(this.blocks.size in 1..128 && this.blocks.none { it is PdfImage }) { "Invalid cell blocks" }
+        require(this.blocks.withIndex().all { (index, block) ->
+            block !is PdfTextBox || index > 0 && this.blocks[index - 1] is PdfParagraph &&
+                textDirection == PdfCellTextDirection.HORIZONTAL && block.anchor == PdfBoxAnchor.PARAGRAPH &&
+                block.anchorParagraphId == null && block.wrap == PdfBoxWrap.NONE && block.rotation == 0f &&
+                block.autoFit == null && block.inlineParagraph == null && block.pageAlignment == null &&
+                block.leadingTable == null && block.drawingOrder?.layer != PdfDrawingLayer.BACKGROUND
+        }) { "A cell text frame must be fixed and follow its owning paragraph" }
         require(columnSpan in 1..PdfTable.MAX_FIXED_COLUMNS && rowSpan in 1..500) { "Invalid cell span" }
         require(!protectPreferredWidth || rowSpan == 1 && (preferredWidth?.points ?: 0f) > 0f) {
             "Protected cell width requires a positive physical preference within one row"
