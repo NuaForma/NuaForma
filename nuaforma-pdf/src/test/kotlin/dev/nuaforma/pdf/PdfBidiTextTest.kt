@@ -218,6 +218,23 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `opted-in Hebrew justification can compress spaces to keep a nearly fitting line intact`() {
+        val text = "שלום עולם מסמך בעברית"
+        val plain = paragraph(text)
+        val justified = plain.copy(format = plain.format.copy(alignment = PdfAlignment.JUSTIFY))
+        val available = org.apache.pdfbox.pdmodel.PDDocument().use { pdf ->
+            val ttf = FoundationLetter.resource("/fonts/LiberationSans-Regular.ttf")
+            val face = org.apache.pdfbox.pdmodel.font.PDType0Font.load(pdf, ttf.inputStream())
+            face.getStringWidth(text) * style.size / 1000f - .4f
+        }
+        fun lines(paragraph: PdfParagraph) = Loader.loadPDF(PdfEngine().render(
+            document(paragraph, available + 40f), FoundationLetter.fonts())).use { pdf ->
+            PDFTextStripper().getText(pdf).lineSequence().filter { it.isNotBlank() }.toList()
+        }
+        assertEquals(2, lines(justified).size)
+        assertEquals(listOf(text), lines(justified.withJustifiedSpaceCompression(.10f)))
+    }
+
     @Test fun `a justified Hebrew list keeps its marker and right-aligns the final line`() {
         val content = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה ".repeat(2).trim()
         val p = paragraph(content)

@@ -143,6 +143,22 @@ class OwnEngineHebrewTest {
         }
     }
 
+    @Test fun `explicit Hebrew direction on all signature runs preserves their physical paragraph alignment`() {
+        val source = mutate("word/document.xml") { xml ->
+            val first = requireNotNull(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL).find(xml))
+            val signature = """<w:p><w:pPr><w:bidi w:val="0"/><w:jc w:val="right"/></w:pPr>
+                <w:r><w:rPr><w:rFonts w:cs="Liberation Sans"/><w:sz w:val="24"/><w:szCs w:val="24"/>
+                <w:b w:val="0"/><w:bCs w:val="0"/><w:rtl/></w:rPr>
+                <w:t xml:space="preserve"> שלום ____ עולם ___________</w:t></w:r></w:p>"""
+            xml.replaceRange(first.range, signature)
+        }
+        val model = read(source)
+        val paragraph = model.blocks.filterIsInstance<PdfParagraph>().first()
+        assertEquals(PdfTextDirection.RIGHT_TO_LEFT, paragraph.format.textDirection)
+        assertEquals(PdfAlignment.RIGHT, paragraph.format.alignment)
+        Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf -> assertEquals(2, pdf.numberOfPages) }
+    }
+
     @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
         val parts = PdfFixture.unzip(fixture()).toMutableMap()
         fun insert(part: String, closing: String, entry: String) {

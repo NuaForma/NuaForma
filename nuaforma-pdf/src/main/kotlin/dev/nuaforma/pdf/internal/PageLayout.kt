@@ -418,8 +418,10 @@ internal object PageLayouter {
                         }
 
                     val canCompressJustifiedSpaces = block.justifiedSpaceCompression > 0f &&
-                        format.alignment == PdfAlignment.JUSTIFY && lineArea == null && format.textDirection == null &&
-                        (label == null || label.useParagraphTabStops) && !block.explicitLineBreaksOnly && block.runs.all { run ->
+                        format.alignment == PdfAlignment.JUSTIFY && lineArea == null &&
+                        (format.textDirection == null || rtlJustification) &&
+                        (label == null || label.useParagraphTabStops || rtlList) &&
+                        !block.explicitLineBreaksOnly && block.runs.all { run ->
                             run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                                 !run.style.underline && !run.style.strikethrough && run.style.background == null
                         }

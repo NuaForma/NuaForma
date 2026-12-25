@@ -2710,7 +2710,15 @@ internal class NativeDocxReader(
                 run is PdfTextRun && run.style.horizontalScale == 1f &&
                     (run.style.characterSpacing == 0f || justifiedDecimalRuler && run.text.all { it == ' ' })
             }
+            val rtlFormCompression = modernTableAlignment && rtlList && numberFormat == "decimal" &&
+                alignment == PdfAlignment.JUSTIFY && gridPitch == null && !activeHyphenation &&
+                printableRuns.any { it is PdfTextRun && '_' in it.text } &&
+                printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.semantics == null &&
+                    run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
+                    run.style.runBorder == null && !run.style.underline && !run.style.strikethrough && run.style.background == null &&
+                    run.style.fontFeatures == PdfFontFeatures() }
             val wordSpaceCompression = when {
+                rtlFormCompression -> .10f
                 expandedArialCompression -> .235f
                 !unscaledCompression -> 0f
                 onlyRegularVerdana -> .245f
@@ -2736,10 +2744,13 @@ internal class NativeDocxReader(
             } == true
             val pictureSpacingUsesTextLeading = (direct?.one("spacing")?.value("line") != null &&
                 (singlePicture != null || centeredTrailingPicture && ordinaryInlinePictureWithText)) || inheritedFullHeightPicture
+            // The marked signature run is RTL; the paragraph still keeps its original physical alignment.
+            val textDirection = if (isolatedHebrewSignature && geometry.alignment != PdfAlignment.JUSTIFY)
+                PdfTextDirection.RIGHT_TO_LEFT else geometry.direction
             return PdfParagraph(finalRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
-                tabs, automaticLineSpacing, geometry.direction), label,
+                tabs, automaticLineSpacing, textDirection), label,
                 semantics = PdfBlockSemantics(logicalId, when {
                     contents != null -> PdfSemanticRole.CONTENTS
                     geometry.outline != null -> PdfSemanticRole.HEADING
