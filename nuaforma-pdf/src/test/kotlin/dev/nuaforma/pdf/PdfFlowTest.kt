@@ -340,6 +340,36 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `fixed artwork keeps its anchors around successive unequal columns`() {
+        fun nextColumn(text: String) = paragraph(text).let { it.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + it.runs) }
+        val owner = paragraph("First").copy(semantics = PdfBlockSemantics("column-art-owner"))
+        val before = PdfTextBox(145f, 4f, 75f, 20f, listOf(paragraph("Before art")), anchor = PdfBoxAnchor.PAGE,
+            padding = PdfMargins(0f, 0f, 0f, 0f)).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 1))
+        fun inside(wrap: PdfBoxWrap, anchor: PdfBoxAnchor) = PdfTextBox(145f,
+            if (anchor == PdfBoxAnchor.PAGE) 68f else 4f, 75f, 20f, listOf(paragraph("Column art")),
+            anchor = anchor, padding = PdfMargins(0f, 0f, 0f, 0f), wrap = wrap)
+            .withAnchorParagraph("column-art-owner".takeIf { anchor == PdfBoxAnchor.PARAGRAPH }).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 2))
+        val regions = listOf(PdfBodyColumns(2, 20f, 2, 60f, 5), PdfBodyColumns(2, 20f, 5, 95f, 7))
+        fun render(wrap: PdfBoxWrap, anchor: PdfBoxAnchor): ByteArray {
+            val blocks = listOf(before, paragraph("Opening"), inside(wrap, anchor), owner, nextColumn("Right one"),
+                paragraph("Second"), nextColumn("Right two"), paragraph("Full width"))
+            val sequence = PdfPageSequence(page, blocks, PdfFlow()).withBodyColumnRegions(regions)
+            return PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())
+        }
+        for (anchor in listOf(PdfBoxAnchor.PAGE, PdfBoxAnchor.PARAGRAPH)) {
+            Loader.loadPDF(render(PdfBoxWrap.NONE, anchor)).use { pdf ->
+                assertEquals(1, pdf.numberOfPages)
+                val text = PDFTextStripper().getText(pdf)
+                for (marker in listOf("Before art", "Column art", "First", "Right one", "Second", "Right two", "Full width")) {
+                    assertEquals(1, Regex(marker).findAll(text).count())
+                }
+            }
+        }
+        val failure = assertThrows(PdfRenderException::class.java) { render(PdfBoxWrap.TOP_BOTTOM, PdfBoxAnchor.PARAGRAPH) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+    }
+
+    @Test
     fun `full width resumes below the tallest column of a bounded region`() {
         val columnBreak = PdfPageBreak(style).withColumnAdvance()
         for ((leftCount, rightCount) in listOf(3 to 1, 1 to 3)) {

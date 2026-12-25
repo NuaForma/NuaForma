@@ -60,17 +60,40 @@ internal object DocumentLayouter {
             if (remaining <= 0) limit("Document page budget exceeded")
             val notes = NoteResolver.forPageSequence(document, sequence)
             val columnRegions = sequence.bodyColumnRegions
-            if ((columnRegions.size > 1 || columnRegions.any { it.leftMargin != null }) &&
-                (notes.isNotEmpty() || sequence.blocks.withIndex().any { (index, block) ->
+            if (columnRegions.size > 1 || columnRegions.any { it.leftMargin != null }) {
+                val boundedUnequalColumns = columnRegions.all { it.firstWidth != null && it.endBlockIndex != null }
+                val owners = sequence.blocks.withIndex().mapNotNull { (index, block) ->
+                    (block as? PdfParagraph)?.semantics?.id?.let { it to index }
+                }.toMap()
+                fun regionAt(index: Int) = columnRegions.firstOrNull { region ->
+                    index in region.firstBlockIndex until (region.endBlockIndex ?: sequence.blocks.size)
+                }
+                val unsupported = sequence.blocks.withIndex().any { (index, block) ->
+                    val region = regionAt(index)
                     when (block) {
-                        is PdfParagraph -> block.pageOffset != null || block.lines.isNotEmpty() || block.anchoredImages.isNotEmpty() ||
-                            block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT || block.runs.any { it is PdfImageRun }
-                        is PdfTable -> block.anchoredTopOffset != null || columnRegions.any { region ->
-                            index in region.firstBlockIndex until (region.endBlockIndex ?: sequence.blocks.size)
+                        is PdfParagraph -> {
+                            val fullWidth = boundedUnequalColumns && region == null
+                            val fixedImages = if (fullWidth) block.anchoredImages.all { it.wrap == PdfImageWrap.NONE }
+                                else boundedUnequalColumns && region != null && ImageFlow.fixedColumnPictures(block, region).isNotEmpty()
+                            block.pageOffset != null || block.lines.any { !fullWidth || it.paragraphWrap != null } ||
+                                block.anchoredImages.isNotEmpty() && !fixedImages ||
+                                block.format.textDirection == PdfTextDirection.RIGHT_TO_LEFT ||
+                                !fullWidth && block.runs.any { it is PdfImageRun }
                         }
-                        else -> true
+                        is PdfTable -> block.anchoredTopOffset != null || region != null
+                        is PdfTextBox -> {
+                            val pageFixed = block.anchorParagraphId == null && block.anchor == PdfBoxAnchor.PAGE && block.rotation == 0f
+                            val owned = block.anchorParagraphId?.let(owners::get)?.let(::regionAt) == region &&
+                                (block.anchor == PdfBoxAnchor.PARAGRAPH || block.backgroundPath != null)
+                            !boundedUnequalColumns || block.wrap != PdfBoxWrap.NONE || block.autoFit != null ||
+                                block.inlineParagraph != null || block.drawingOrder == null || region != null && !pageFixed && !owned
+                        }
+                        is PdfImage -> !boundedUnequalColumns || region != null
                     }
-                })) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Successive column regions require ordinary body text")
+                }
+                if (notes.isNotEmpty() || unsupported)
+                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Successive column regions require ordinary body text")
+            }
             val columns = sequence.bodyColumns
             if (columns != null) {
                 val end = columns.endBlockIndex ?: sequence.blocks.size
