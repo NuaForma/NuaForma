@@ -66,6 +66,7 @@ internal object NativePdfFailureDiagnostics {
     // Only owned reasons plus numeric measurements cross the diagnostic boundary; no arbitrary text.
     private val overflowReasons = setOf(
         "Floating table exceeds its anchor page",
+        "Merged cell paragraphs exceed the next fragment",
         "Inline image exceeds physical left boundary",
         "Inline text frame exceeds the line width",
         "Inline text frame exceeds the page width",

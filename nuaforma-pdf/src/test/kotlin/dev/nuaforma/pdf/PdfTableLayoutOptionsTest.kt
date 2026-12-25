@@ -176,6 +176,29 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a following paragraph in a merged cell starts on the next page when needed`() {
+        val page = PdfPage(200f, 190f, PdfMargins(20f, 20f, 20f, 20f))
+        val before = PdfParagraph(listOf(PdfTextRun("Before", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 140f))
+        val first = PdfParagraph(listOf(PdfTextRun("Note", style.copy(size = 4f))), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 4f))
+        val second = PdfParagraph(listOf(PdfTextRun("Merged", style)), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 14f))
+        val tail = PdfParagraph(listOf(PdfTextRun("Tail", style.copy(size = 5f))), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 7f))
+        val table = PdfTable(listOf(70f, 70f), listOf(
+            PdfTableRow(listOf(PdfTableCell(listOf(first, second, tail), rowSpan = 2), PdfTableCell(listOf(first))), minimumHeight = 8f),
+            PdfTableRow(listOf(PdfTableCell(listOf(first))), minimumHeight = 24f),
+        ), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val measurer = TextMeasurer { value, textStyle -> TextMetrics(value.length * textStyle.size / 2f, textStyle.size * .8f, textStyle.size * .2f) }
+        val pages = FlowLayouter.layout(PdfDocument(page, listOf(before, table), PdfFlow()), measurer)
+        assertEquals(2, pages.size)
+        assertTrue(pages[0].elements.filterIsInstance<PositionedText>().none { it.text in setOf("Merged", "Tail") })
+        val continuation = pages[1].elements.filterIsInstance<PositionedText>().filter { it.text in setOf("Merged", "Tail") }
+        assertEquals(listOf("Merged", "Tail"), continuation.map { it.text })
+        assertTrue(continuation.all { it.clip == null })
+    }
+
+    @Test
     fun `a square picture follows its cell content top and leaves text to its left intact`() {
         val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
         val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)

@@ -3,7 +3,13 @@ package dev.nuaforma.pdf.internal
 import dev.nuaforma.pdf.*
 
 internal object TableLayouter {
-    data class Piece(val top: Float, val height: Float, val elements: List<PositionedElement>, val leftAlignedTextRight: Float? = null)
+    data class Piece(
+        val top: Float,
+        val height: Float,
+        val elements: List<PositionedElement>,
+        val leftAlignedTextRight: Float? = null,
+        val beginsLaterParagraph: Boolean = false,
+    )
     data class CellPicture(val anchor: PdfAnchoredImage, val paragraphTop: Float)
     private data class SideSegment(val top: Float, val bottom: Float, val borders: PdfCellBorders)
     data class Cell(val placement: TablePlacement, val pieces: List<Piece>, val contentHeight: Float, val margins: PdfMargins,
@@ -399,7 +405,8 @@ internal object TableLayouter {
                                     text.x + maxOf(ink.width, ink.inkRight)
                                 }
                             } else null
-                            pieces += Piece(top, p.heights[index], line, textRight)
+                            pieces += Piece(top, p.heights[index], line, textRight,
+                                beginsLaterParagraph = blockIndex > 0 && index == 0)
                             top += p.heights[index]
                         }
                         if (block.format.keepLines && p.lines.size > 1) {
@@ -536,13 +543,16 @@ internal object TableLayouter {
     private fun canPlaceMergedLabelInFirstFragment(cell: PdfTableCell): Boolean {
         val paragraph = cell.printableBlocks.singleOrNull() as? PdfParagraph ?: return false
         return cell.verticalAlignment in setOf(PdfVerticalAlignment.CENTER, PdfVerticalAlignment.TOP) &&
-            paragraph.format.textDirection == null && paragraph.listLabel == null && paragraph.contents == null &&
+            ordinaryMergedParagraph(paragraph)
+    }
+
+    private fun ordinaryMergedParagraph(paragraph: PdfParagraph): Boolean =
+        paragraph.format.textDirection == null && paragraph.listLabel == null && paragraph.contents == null &&
             paragraph.endDestinations.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.cellPaths.isEmpty() &&
             paragraph.cellRectangle == null && paragraph.borders == null && paragraph.background == null &&
             paragraph.lines.isEmpty() && paragraph.runs.all { run ->
                 run is PdfTextRun && run.navigation?.link == null && run.semantics == null
             }
-    }
 
     private fun fitExactRowBlankTail(blocks: List<PdfBlock>, pieces: MutableList<Piece>, available: Float,
         measurer: TextMeasurer): Boolean {
@@ -715,12 +725,29 @@ internal object TableLayouter {
                 target += rotated.place(left + cell.margins.left, top + end - from - cell.margins.bottom,
                     end - start - layout.frameFor(cell))
             }
-            val clipMergedText = !splitMerge && alignment == PdfVerticalAlignment.TOP && cell.placement.cell.rowSpan > 1 &&
-                layout.bodyPage != null && table.repeatedHeaderRows == 0 && canPlaceMergedLabelInFirstFragment(cell.placement.cell)
-            val fragmentBounds = RectangleClip(left, top + a - from, left + width, top + b - from)
-            for (piece in cell.pieces) {
-                if (splitMerge && a > start + .001f) break
+            val flowingMerge = !splitMerge && alignment == PdfVerticalAlignment.TOP && cell.placement.cell.rowSpan > 1 &&
+                layout.bodyPage != null && table.repeatedHeaderRows == 0
+            val clipMergedText = flowingMerge && canPlaceMergedLabelInFirstFragment(cell.placement.cell)
+            val deferParagraph = flowingMerge && cell.placement.cell.printableBlocks.size > 1 &&
+                cell.placement.cell.printableBlocks.all { it is PdfParagraph && ordinaryMergedParagraph(it) &&
+                    !it.format.keepLines && !it.format.keepWithNext }
+            val continuation = if (deferParagraph && from > start + .001f) cell.pieces.indexOfFirst { piece ->
                 val y = contentStart + piece.top
+                piece.beginsLaterParagraph && y < from - .001f && y + piece.height > from + .001f
+            } else -1
+            val continuationShift = if (continuation >= 0) {
+                val first = cell.pieces[continuation]
+                val last = cell.pieces.last()
+                val required = last.top + last.height - first.top
+                val available = b - from
+                if (required > available + .001f)
+                    overflow("Merged cell paragraphs exceed the next fragment; required=$required pt; available=$available pt")
+                from - contentStart - first.top
+            } else 0f
+            val fragmentBounds = RectangleClip(left, top + a - from, left + width, top + b - from)
+            for ((pieceIndex, piece) in cell.pieces.withIndex()) {
+                if (splitMerge && a > start + .001f) break
+                val y = contentStart + piece.top + if (continuation >= 0 && pieceIndex >= continuation) continuationShift else 0f
                 if (y + piece.height <= from + .001f || y >= until - .001f) continue
                 val startsBeforePage = y < from - .001f
                 val endsAfterPage = y + piece.height > until + .001f
@@ -730,9 +757,11 @@ internal object TableLayouter {
                             element.background == null && element.runBorderBox == null &&
                             !element.style.underline && !element.style.strikethrough
                     }
+                    // Word starts a following paragraph in the next fragment when its first line does not fit.
+                    if (deferParagraph && piece.beginsLaterParagraph && plainText && until < layout.contentEnd - .001f) continue
                     if (!clipMergedText || !plainText || endsAfterPage && until >= layout.contentEnd - .001f)
                         overflow("Merged cell content crosses an unsupported row boundary")
-                    // Word draws the clipped line on the fragment where it starts, without duplicating it on the next page.
+                    // The clipped line belongs to the fragment where it starts.
                     if (startsBeforePage) continue
                 }
                 target += piece.elements.map { element ->
