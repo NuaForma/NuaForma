@@ -8,6 +8,7 @@ import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfTable
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
+import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -133,6 +134,29 @@ class NativeThemedTableBorderTest {
         assertEquals(2, spanning.columnSpan)
         assertEquals(.5f, spanning.borders?.bottom?.border?.width)
         assertEquals(1f, spanning.borders?.right?.border?.width)
+
+        val header = """<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(6000, "REPEATGRID", """<w:gridSpan w:val="3"/>""")}</w:tr>"""
+        val rowMarkup = document.substringAfter("</w:tblGrid>").substringBefore("</w:tbl>")
+        val mergedMargins = """<w:tcMar><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>"""
+        val inheritedMargins = rowMarkup.replace("""<w:vMerge w:val="restart"/>""",
+            """<w:vMerge w:val="restart"/>$mergedMargins""")
+        val qualified = document.replace("</w:tblGrid>$rowMarkup</w:tbl>",
+            "</w:tblGrid>$header${inheritedMargins.repeat(28)}</w:tbl>")
+        val repeatedInput = PdfFixture.zip(parts + (part to qualified.toByteArray()))
+        val repeated = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(repeatedInput)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(1, repeated.repeatedHeaderRows)
+        assertEquals(.5f, repeated.rows.first().cells.single().borders?.bottom?.border?.width)
+        assertEquals(2, repeated.rows[1].cells.first().rowSpan)
+        assertEquals(6f, repeated.rows[1].cells.first().margins?.left)
+        assertEquals(6f, repeated.rows[1].cells.first().margins?.right)
+        Loader.loadPDF(support.generate(repeatedInput, "standard")).use { pdf ->
+            org.junit.jupiter.api.Assertions.assertTrue(pdf.numberOfPages > 1)
+            for (page in 1..pdf.numberOfPages) {
+                val text = PDFTextStripper().also { it.startPage = page; it.endPage = page }.getText(pdf)
+                assertEquals(1, Regex("REPEATGRID").findAll(text).count())
+            }
+        }
     }
 
     @Test

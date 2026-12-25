@@ -72,12 +72,18 @@ internal object TableLayouter {
             source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
                 row.continuationParagraph == null && row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } }
             }
+        val independentOutlineHeader = source.repeatedHeaderRows == 1 && source.rows.first().cells.all { cell ->
+            cell.rowSpan == 1 && cell.borders?.let { edges ->
+                edges.top?.lineStyle == PdfLineStyle.SOLID && edges.bottom?.lineStyle == PdfLineStyle.SOLID
+            } == true
+        } && styles.all { it.width == .5f || it.width == 1f }
         val mergedMonoEdges = customBorders && complex && !consistentBorders && depth == 0 && !band && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS &&
             source.border == null && source.alignment != PdfTableAlignment.RIGHT && styles.map { it.color }.distinct().size == 1 &&
             source.rows.all { row -> row.omittedLeadingColumns == 0 &&
                 (row.omittedTrailingColumns == 0 || narrowTrailingSlot && row.omittedTrailingColumns == 1) &&
                 row.continuationParagraph == null && row.cells.all { cell ->
-                    cell.rowSpan <= 4 && (cell.rowSpan == 1 || source.repeatedHeaderRows == 0) && cell.blocks.all { it is PdfParagraph }
+                    cell.rowSpan <= 4 && (cell.rowSpan == 1 || source.repeatedHeaderRows == 0 || independentOutlineHeader) &&
+                        cell.blocks.all { it is PdfParagraph }
                 } }
         val savedOmittedGrid = source.hasSavedAutomaticOmittedGrid()
         if (savedOmittedGrid && (depth != 0 || band)) {
@@ -197,7 +203,7 @@ internal object TableLayouter {
             if (table.repeatedHeaderRows == 0) !hasVerticalSpans || source.anchoredTopOffset == null
             else canBreakBetweenRows && !hasVerticalSpans
         val hasMergedRowGroups = mergedMonoEdges && table.widthPolicy == PdfTableWidthPolicy.FIXED &&
-            table.repeatedHeaderRows == 0 && hasVerticalSpans
+            (table.repeatedHeaderRows == 0 || independentOutlineHeader) && hasVerticalSpans
         if (hasMergedRowGroups) {
             for (placement in placements) {
                 val last = placement.row + placement.cell.rowSpan - 1
@@ -685,7 +691,9 @@ internal object TableLayouter {
         }
         val bottom = continuous(above, PdfCellBorders::bottom) ?: return false
         val top = continuous(below, PdfCellBorders::top) ?: return false
-        return bottom.color == top.color && bottom.width / 2f <= layout.closing + .001f
+        val headerJoinsBody = layout.table.repeatedHeaderRows == 0 ||
+            continuous(layout.rowCells(0), PdfCellBorders::bottom) == top
+        return headerJoinsBody && bottom.color == top.color && bottom.width / 2f <= layout.closing + .001f
     }
 
     fun canFragmentRow(layout: Measured, row: Int): Boolean =

@@ -3965,9 +3965,11 @@ internal class NativeDocxReader(
             val exactSpanningMergeGrid by lazy {
                 WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
             }
+            val independentGridHeader = headerCount == 0 || headerCount == 1 &&
+                rowNodes.first().elements().filter { it.name == QName(word, "tc") }.none { it.one("tcPr")?.one("vMerge") != null }
             val savedSpanningOutline = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
                 !naturalWidths && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
-                headerCount == 0 && borderLayers.singleOrNull() === properties.one("tblBorders") &&
+                independentGridHeader && borderLayers.singleOrNull() === properties.one("tblBorders") &&
                 tableStyles.none { layer ->
                     layer.descendants().any { it.name == QName(word, "tcBorders") }
                 } && tableWidth?.value("type") == "dxa" &&
@@ -4789,9 +4791,15 @@ internal class NativeDocxReader(
                                                 cellBorders?.bottom?.border == border)
                                     } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
                                     (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
+                                // An empty continuation with no margin declaration retains the merged origin's text inset.
+                                val inheritsOriginMargins = savedSpanningOutline && ownMargins == null && origin.declaredMargins != null &&
+                                    origin.sourceMargins.top == effectiveMargins.top && origin.sourceMargins.bottom == effectiveMargins.bottom &&
+                                    marker != null && marker.runs.all { it is PdfTextRun && it.text.isBlank() } &&
+                                    marker.endDestinations.isEmpty() && marker.listLabel == null && marker.contents == null &&
+                                    marker.background == null && marker.borders == null && marker.lines.isEmpty() && marker.anchoredImages.isEmpty()
                                 val sparseExterior = (uniformSparseGrid || legacyMixedFixedGrid || savedSpanningOutline) &&
                                     initialBorders != null && cellBorders != null &&
-                                    origin.sourceMargins == effectiveMargins && (legacyMixedFixedGrid ||
+                                    (origin.sourceMargins == effectiveMargins || inheritsOriginMargins) && (legacyMixedFixedGrid ||
                                         initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right)
                                 val emptyMergeExterior = depth == 0 && !fields && modernTableAlignment && position == null &&
                                     origin.hiddenEmptyOrigin && hideMark != null &&
@@ -4808,7 +4816,8 @@ internal class NativeDocxReader(
                                     origin.borders = (initialBorders ?: fallbackBorders).copy(bottom = last.bottom)
                                     last
                                 } else initialBorders
-                                check(origin.declaredMargins == ownMargins || directExterior || uniformContinuationEdges || sparseExterior,
+                                check(origin.declaredMargins == ownMargins || directExterior || uniformContinuationEdges ||
+                                    sparseExterior || inheritsOriginMargins,
                                     "Inconsistent vertical continuation margins")
                                 origin.continuationSideBorders += PdfCellBorders(left = exterior?.left, right = exterior?.right)
                                 check(blocks.all { it is PdfParagraph && it.runs.all { run -> run is PdfTextRun && run.text.isBlank() } }, "Continuation cells must not contain additional content")
