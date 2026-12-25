@@ -6,6 +6,7 @@ import dev.nuaforma.contracts.*
 import dev.nuaforma.pdf.PdfConformanceValidator
 import dev.nuaforma.pdf.PdfFont
 import dev.nuaforma.pdf.PdfFontEmbedding
+import dev.nuaforma.pdf.PdfKerning
 import dev.nuaforma.pdf.PdfProcessValidator
 import java.nio.file.Files
 import java.nio.file.Path
@@ -23,18 +24,25 @@ class NativePdfFont @JvmOverloads constructor(
     internal val familyNames: Set<String>
     internal val postScriptNames: Set<String>
     internal val fullNames: Set<String>
+    private val hasLegacyKerning: Boolean
+    private val hasOpenTypePositioningBeyondMarks: Boolean
     init {
         require(content.size in 1..8_388_608) { "Invalid native PDF font size" }
         val metadata = PdfFontMetadata.read(content)
         familyNames = metadata.families
         postScriptNames = metadata.postScriptNames
         fullNames = metadata.fullNames
+        hasLegacyKerning = metadata.hasLegacyKerning
+        hasOpenTypePositioningBeyondMarks = metadata.hasOpenTypePositioningBeyondMarks
         require(family in metadata.families && face == metadata.face) { "Native PDF font family or face does not match its metadata" }
         require(resourceId == null || resourceId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))) { "Invalid native font resource identifier" }
     }
     internal val byteSize: Int get() = content.size
     internal fun resource(id: String) = PdfFont(id, content, embedding)
     internal fun source() = ResourceSource { content.inputStream() }
+
+    internal fun hasJapanesePairPositioning(mode: PdfKerning): Boolean =
+        hasLegacyKerning || mode == PdfKerning.OPENTYPE && hasOpenTypePositioningBeyondMarks
 }
 
 /** Instance-scoped native backend. Admission is bounded and immediate, without an unbounded queue. */

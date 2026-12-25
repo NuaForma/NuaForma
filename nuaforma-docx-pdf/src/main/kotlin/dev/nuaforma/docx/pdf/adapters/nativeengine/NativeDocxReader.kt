@@ -23,6 +23,7 @@ internal class NativeDocxReader(
     private val roundedSquareFallback: (String) -> String?,
     private val registerAlternates: ((Map<String, String>) -> Unit)?,
     private val verdanaMissingSymbol: () -> Boolean = { false },
+    private val hasJapanesePairPositioning: (String, Boolean, Boolean, PdfKerning) -> Boolean = { _, _, _, _ -> true },
 ) {
     constructor(context: GenerationContext, fontId: (String, Boolean, Boolean) -> String,
                 syntheticBold: (String, Boolean, Boolean) -> Boolean,
@@ -1148,6 +1149,7 @@ internal class NativeDocxReader(
             var unqualifiedBodyQuotes = false
             var officeChineseFontSelection = false
             var extendedSimSunLineSpacing = false
+            var omittedJapaneseKerning = false
             val hasJapaneseInheritedFace = base.eastAsianLanguageTag == "ja-JP" &&
                 WordEastAsianFontSelection.isJapaneseFace(base.eastAsianFamily ?: base.family)
 
@@ -1254,10 +1256,15 @@ internal class NativeDocxReader(
                     val gothicBody = japaneseGothic && !face.bold && !face.italic && geometry.minimum == null &&
                         geometry.textAlignment == null && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER, PdfAlignment.JUSTIFY) &&
                         run.style.size in 8f..20f && (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
+                    val features = run.style.fontFeatures
+                    val omitJapaneseKerning = wordCompatibilityMode == "14" && (minchoBody || gothicBody) &&
+                        features.kerning != PdfKerning.NONE && !features.standardLigatures &&
+                        WordEastAsianFontSelection.supportsUnpositionedJapaneseText(text) &&
+                        !hasJapanesePairPositioning(eastAsianFamily, face.bold, face.italic, features.kerning)
                     check(((topLevelBody || ordinaryEastAsianCell || frameFont || minchoBody) && currentNoteKind == null || noteFace) &&
                         !fields && (geometry.line != null || singleLineSpacing || officeChineseSpacing || minchoBody || gothicBody) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
-                        preservesEastAsianDestinations(run.navigation) && run.style.fontFeatures == PdfFontFeatures() &&
+                        preservesEastAsianDestinations(run.navigation) && (features == PdfFontFeatures() || omitJapaneseKerning) &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
@@ -1267,14 +1274,16 @@ internal class NativeDocxReader(
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
+                        val printedStyle = if (omitJapaneseKerning) style.withFontFeatures(PdfFontFeatures()) else style
                         if (officeChineseSpacing) {
-                            style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
+                            printedStyle.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
                         } else if (minchoBody && geometry.line == null) {
-                            style.withAdditionalLineLeading(style.size * .3f)
+                            printedStyle.withAdditionalLineLeading(style.size * .3f)
                         } else if (geometry.line == null && eastAsianFamily == "SimSun") {
-                            simSunAutomaticLineStyle(style)
-                        } else style
+                            simSunAutomaticLineStyle(printedStyle)
+                        } else printedStyle
                     }
+                    omittedJapaneseKerning = omittedJapaneseKerning || omitJapaneseKerning
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
                         simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinQuotes = latinBodyQuotes || hasFrameQuotes && !quotesUseSimSun,
                         latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman", japaneseFrame = japaneseMincho || japaneseGothic)
@@ -2103,6 +2112,12 @@ internal class NativeDocxReader(
                         it.style.runBorder == null && it.style.baselineShift == 0f
                 } && geometry.tabStops.all { it.alignment != PdfTabAlignment.DECIMAL && it.leader == PdfTabLeader.NONE }
             val content = if (footerPictureCount > 0) printedRuns.take(footerPictureCount) else printedRuns
+            if (omittedJapaneseKerning) {
+                source.current = paragraph
+                val joined = content.joinToString("") { inline -> (inline as? PdfTextRun)?.text ?: "\n" }
+                check(!WordEastAsianFontSelection.requiresContextualPunctuationKerning(joined),
+                    "Kerning of adjacent Japanese punctuation requires a qualified layout")
+            }
             check(!fields || content.none { it is PdfHorizontalRuleRun } ||
                 content.size == 2 && content.first() is PdfHorizontalRuleRun && content.last() is PdfPageNumber &&
                 geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT) && geometry.direction == null &&

@@ -728,13 +728,31 @@ class NativeEastAsianTextProfileTest {
         assertEquals(listOf("JapaneseCell"), run.navigation?.destinations?.map { it.name })
     }
 
+    @Test
+    fun `ordinary Mincho text can omit ineffective font kerning while preserving the Japanese layout guard`() {
+        val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode" w:val="14"
+            w:uri="http://schemas.microsoft.com/office/word"/><w:compatSetting w:name="enableOpenTypeFeatures" w:val="1"
+            w:uri="http://schemas.microsoft.com/office/word"/></w:compat>"""
+        fun mincho(text: String, hasPairPositioning: Boolean) = read("Times New Roman", "left", text, settings = compatibility,
+            runProperties = """<w:rPr><w:rFonts w:hint="eastAsia"/><w:kern w:val="2"/></w:rPr>""",
+            paragraphProperties = """<w:spacing w:line="240" w:lineRule="auto"/>""",
+            defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", inCell = true,
+            japaneseFontHasPairPositioning = hasPairPositioning)
+
+        assertTrue(mincho("日本語資料", false).eastAsianCharacterWrapping)
+        assertThrows(NativeDocxReadException::class.java) { mincho("日本語資料", true) }
+        val failure = assertThrows(NativeDocxReadException::class.java) { mincho("日本語。）資料", false) }
+        assertEquals("Kerning of adjacent Japanese punctuation requires a qualified layout", failure.message)
+    }
+
     private fun read(family: String, alignment: String, sample: String, balance: Boolean = false,
         settings: String = "", runProperties: String = "", paragraphProperties: String = "",
         defaultEastAsian: String? = null, sectionProperties: String = "", inCell: Boolean = false,
         defaultEastAsianLanguage: String? = null, bookmark: String? = null,
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
-        noteParagraph: String? = null, footnoteWebAddress: String? = null): PdfParagraph {
+        noteParagraph: String? = null, footnoteWebAddress: String? = null,
+        japaneseFontHasPairPositioning: Boolean = true): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -803,7 +821,9 @@ class NativeEastAsianTextProfileTest {
                     </Relationships>""".trimIndent().toByteArray()
             }
         }
-        val documentModel = NativeDocxReader(GenerationContext()) { familyName, _, _ -> familyName.replace(' ', '-') }
+        val documentModel = NativeDocxReader(GenerationContext(), { familyName, _, _ -> familyName.replace(' ', '-') },
+            syntheticBold = { _, _, _ -> false }, roundedSquareFallback = { null }, registerAlternates = null,
+            hasJapanesePairPositioning = { _, _, _, _ -> japaneseFontHasPairPositioning })
             .read(PdfFixture.zip(parts))
         if (noteParagraph != null) return documentModel.notes.single().paragraphs.single()
         val result = documentModel.blocks.single()

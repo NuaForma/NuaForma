@@ -289,7 +289,10 @@ class NativeDocxPdfProvider @JvmOverloads constructor(
                     if (alternate != null && coversRoundedSquare(resolvedFont(family, false, false)) == false &&
                         coversRoundedSquare(alternate) == true) fontReference(alternate.family, false, false) else null
                 }, registerAlternates = if (options.wordFontAlternates) { alternates -> fontAlternates = alternates } else null,
-                verdanaMissingSymbol = { verdanaMissingSymbol })
+                verdanaMissingSymbol = { verdanaMissingSymbol },
+                hasJapanesePairPositioning = { family, bold, italic, kerning ->
+                    resolvedFont(family, bold, italic).hasJapanesePairPositioning(kerning)
+                })
             val imageFonts = mutableMapOf<Triple<String, Boolean, Boolean>, java.awt.Font>()
             val document = reader.read(filled.toByteArray(), { family, bold, italic ->
                 imageFonts.getOrPut(Triple(family.lowercase(Locale.ROOT), bold, italic)) {

@@ -9,7 +9,8 @@ import java.nio.charset.StandardCharsets
 
 /** Bounded SFNT metadata only; native outline parsing belongs to the shared PDF engine. */
 internal class PdfFontMetadata(val families: Set<String>, val face: String, val permissions: Int, val version: Int,
-    val postScriptNames: Set<String>, val fullNames: Set<String>) {
+    val postScriptNames: Set<String>, val fullNames: Set<String>, val hasLegacyKerning: Boolean,
+    val hasOpenTypePositioningBeyondMarks: Boolean) {
 
     fun requirePrintEmbedding() {
         val usage = permissions and 15
@@ -56,9 +57,25 @@ internal class PdfFontMetadata(val families: Set<String>, val face: String, val 
             val face = when { selection and 33 == 33 -> "boldItalic"; selection and 32 != 0 -> "bold"; selection and 1 != 0 -> "italic"; else -> "regular" }
             val (name, size) = tables["name"] ?: invalid(RejectionReason.FONT_NEEDS_A_NAME_TABLE)
             val names = bytes.copyOfRange(name, name + size)
+            val hasLegacyKerning = "kern" in tables || "kerx" in tables
+            val hasPositioning = tables["GPOS"]?.let { (start, length) ->
+                // Only known mark-only positioning is safe to omit for text without combining marks.
+                if (length < 10 || short(start) != 1 || short(start + 2) !in 0..1) true else {
+                    val headerLength = if (short(start + 2) == 1) 14 else 10
+                    val featureOffset = short(start + 6)
+                    if (featureOffset !in headerLength..length - 2) true else {
+                        val featureList = start + featureOffset
+                        val featureCount = short(featureList)
+                        featureCount > (length - featureOffset - 2) / 6 || (0 until featureCount).any { index ->
+                            val tag = String(bytes, featureList + 2 + index * 6, 4, StandardCharsets.US_ASCII)
+                            tag != "mark" && tag != "mkmk"
+                        }
+                    }
+                }
+            } ?: false
             return PdfFontMetadata(OpenTypeFontNames.families(names), face, permissions, version,
                 if (face == "regular") OpenTypeFontNames.postScriptNames(names) else emptySet(),
-                OpenTypeFontNames.fullNames(names))
+                OpenTypeFontNames.fullNames(names), hasLegacyKerning, hasPositioning)
         }
 
         private fun invalid(reason: RejectionReason): Nothing = PdfFailure.fail(DiagnosticCodes.INVALID_REQUEST, reason)

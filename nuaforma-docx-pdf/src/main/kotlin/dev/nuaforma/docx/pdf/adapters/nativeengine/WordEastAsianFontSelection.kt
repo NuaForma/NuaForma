@@ -8,6 +8,8 @@ internal object WordEastAsianFontSelection {
 
     private val scripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
         Character.UnicodeScript.KATAKANA)
+    private val combiningMarks = setOf(Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(),
+        Character.ENCLOSING_MARK.toInt())
 
     private val officeChineseLineHeights = mapOf("STXihei" to 1079f / 1000, "STKaiti" to 1120f / 1000, "KaiTi" to 1f)
     private val officeChineseNames = mapOf("华文细黑" to "STXihei", "华文楷体" to "STKaiti", "楷体" to "KaiTi")
@@ -37,6 +39,18 @@ internal object WordEastAsianFontSelection {
 
     fun supportsJapaneseFrameText(text: String): Boolean =
         text.isNotEmpty() && text.codePoints().allMatch { it in 0x20..0x7E || usesJapaneseFrameSlot(it) }
+
+    fun supportsUnpositionedJapaneseText(text: String): Boolean = text.all { character ->
+        usesJapaneseFrameSlot(character.code) && Character.getType(character) !in combiningMarks
+    }
+
+    fun requiresContextualPunctuationKerning(text: String): Boolean = (1 until text.length).any { index ->
+        val opening = "（［｛〈《「『【〔〖〘〚"
+        val closing = "、。，．）］｝〉》」』】〕〗〙〛"
+        val left = text[index - 1]
+        val right = text[index]
+        left in closing && (right in opening || right in closing) || left in opening && right in opening
+    }
 
     fun isFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D
 
