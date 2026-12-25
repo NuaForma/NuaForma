@@ -56,6 +56,21 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `an exact frame row keeps multiple paragraphs in the same cell`() {
+        val paragraph = """<w:p><w:pPr><w:spacing w:after="0" w:line="220" w:lineRule="exact"/></w:pPr>
+            <w:r><w:t>Fixed row text</w:t></w:r></w:p>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="40" w:type="dxa"/>
+            <w:bottom w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:hRule="exact" w:val="600"/></w:trPr>
+            <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>$paragraph$paragraph</w:tc></w:tr></w:tbl>"""
+        val frame = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$table"))
+        val row = requireNotNull(frame.leadingTable).rows.single()
+        assertEquals(32f, requireNotNull(row.exactHeight))
+        assertEquals(2, row.cells.single().blocks.size)
+    }
+
+    @Test
     fun `unrotated fixed and autofit frames inherit omitted wrapping and internal margins`() {
         val body = Regex("<wps:bodyPr\\b[^>]*>")
         val explicit = """<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720">"""

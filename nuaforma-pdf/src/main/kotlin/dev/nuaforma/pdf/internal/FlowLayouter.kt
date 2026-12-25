@@ -349,7 +349,8 @@ internal object FlowLayouter {
                     if (block.runs.any { it is PdfPageField }) fail(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields are supported only in page bands")
                     val format = block.format
                     val leadingPageBreak = block.hasHandledLeadingPageBreak(
-                        ordinaryBody = true, unequalColumns = columns?.firstWidth != null)
+                        ordinaryBody = true, unequalColumns = columns?.firstWidth != null,
+                        withinImageWrap = !inColumns && floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f })
                     val frames = attachedFrames[block.semantics?.id].orEmpty()
                     val sideFrames = frames.filter { it.wrap == PdfBoxWrap.BOTH }
                     val columnPictures = if (columns != null) ImageFlow.fixedColumnPictures(block, columns) else emptyList()

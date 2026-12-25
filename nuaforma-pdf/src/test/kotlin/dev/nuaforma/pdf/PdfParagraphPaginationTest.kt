@@ -226,10 +226,11 @@ class PdfParagraphPaginationTest {
         assertTrue(failure.message.orEmpty().endsWith("available=14.0 pt"))
     }
 
-    @Test fun `keeps reject first rows that span more than four rows and frames`() {
+    @Test fun `keeps reject first rows that span more than four rows and unsupported wrapped frames`() {
         val merged = PdfTable(listOf(90f),
             listOf(PdfTableRow(listOf(PdfTableCell(listOf(p("Merged")), rowSpan = 5)))) + List(4) { PdfTableRow(emptyList()) })
-        val frame = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")), anchor = PdfBoxAnchor.PAGE)
+        val frame = PdfTextBox(20f, 20f, 80f, 40f, listOf(p("Frame")),
+            anchor = PdfBoxAnchor.PAGE, wrap = PdfBoxWrap.TOP_BOTTOM)
         for (target in listOf(merged, frame)) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(PdfDocument(page, listOf(p("Heading", next = true), target), PdfFlow()), fonts)

@@ -71,6 +71,22 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `a standalone page break leaves the floating image with its original paragraph`() {
+        val picture = PdfAnchoredImage(image(), 110f, 0f, wrap = PdfImageWrap.BOTH)
+        val cover = paragraph("Cover", listOf(picture))
+        val pageBreak = PdfParagraph(listOf(PdfPageBreak(style.copy(size = 36f))))
+        val body = paragraph("Destination")
+        val result = layout(listOf(cover, pageBreak, body))
+
+        assertEquals(2, result.size)
+        assertEquals(layout(listOf(cover)).single().elements, result.first().elements)
+        assertEquals(layout(listOf(body)).single().elements, result.last().elements)
+        assertEquals(layout(listOf(cover)).single().elements, layout(listOf(cover, pageBreak)).single().elements)
+        val merged = pageBreak.copy(runs = listOf(PdfTextRun("Intervening text", style)) + pageBreak.runs)
+        assertThrows(PdfRenderException::class.java) { layout(listOf(cover, merged, body)) }
+    }
+
+    @Test
     fun `a fixed picture and vertical label share their paragraph without reserving text space`() {
         val foreground = PdfDrawingLayer.FOREGROUND
         val picture = PdfAnchoredImage(image(), 30f, 20f, wrap = PdfImageWrap.NONE)

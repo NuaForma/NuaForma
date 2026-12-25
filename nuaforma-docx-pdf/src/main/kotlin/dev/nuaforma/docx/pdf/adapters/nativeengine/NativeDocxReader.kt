@@ -4932,15 +4932,22 @@ internal class NativeDocxReader(
                     physical
                 }
                 val printable = if (exact) {
-                    check(!fields && depth == 0 && position == null && !hasVerticalMerges && leading == 0 && trailing == 0,
-                        "Exact row heights require a flat body table")
+                    check(!fields && (depth == 0 || frameTable && !automaticLayout) && position == null &&
+                        !hasVerticalMerges && leading == 0 && trailing == 0, "Exact row heights require a flat body table")
                     resolved.map { cell ->
-                        val paragraph = cell.blocks.singleOrNull() as? PdfParagraph
-                        check(cell.columnSpan == 1 && paragraph != null && paragraph.runs.all { it is PdfTextRun && it.navigation == null } &&
-                            paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
-                            paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null,
-                            "Exact row heights require one ordinary text paragraph per cell")
-                        if (requireNotNull(paragraph).runs.any { (it as PdfTextRun).text.any { character -> character != ' ' } }) cell
+                        val paragraphs = cell.blocks.filterIsInstance<PdfParagraph>()
+                        val ordinary = paragraphs.isNotEmpty() && paragraphs.size == cell.blocks.size && paragraphs.all { paragraph ->
+                            paragraph.runs.all { it is PdfTextRun && it.navigation == null } &&
+                                paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
+                                paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null
+                        }
+                        check(cell.columnSpan == 1 && ordinary && (frameTable || paragraphs.size == 1),
+                            if (frameTable) "Exact row heights require ordinary text in frame cells"
+                            else "Exact row heights require one ordinary text paragraph per cell")
+                        val ink = paragraphs.any { paragraph ->
+                            paragraph.runs.any { (it as PdfTextRun).text.any { character -> character != ' ' } }
+                        }
+                        if (ink || paragraphs.size > 1) cell
                         else try {
                             cell.withOmittedTrailingEmptyParagraph(true)
                         } catch (_: IllegalArgumentException) {

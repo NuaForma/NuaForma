@@ -160,7 +160,8 @@ internal object ParagraphKeeps {
 
 
 /** A hard break at the very start can put the whole paragraph on the next page. */
-internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = false, unequalColumns: Boolean = false): Boolean =
+internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = false, unequalColumns: Boolean = false,
+    withinImageWrap: Boolean = false): Boolean =
     (runs.firstOrNull() as? PdfPageBreak)?.let { first ->
         val following = runs.drop(1)
         // Word places the label and text together in the destination column when the break comes first.
@@ -170,12 +171,13 @@ internal fun PdfParagraph.hasHandledLeadingPageBreak(ordinaryBody: Boolean = fal
             (format.automaticLineSpacing != null || format.exactLineHeight != null || minimumLineHeight != null) &&
             background == null && borders == null &&
             following.all { it is PdfTextRun } && following.any { it is PdfTextRun && it.text.isNotBlank() }
-        // Word uses a compressed break-only paragraph as a page boundary without an empty line.
-        val compressedBreakOnly = ordinaryBody && following.isEmpty() && first.followingParagraphMark == null &&
-            format.automaticLineSpacing?.multiple?.let { it <= .05f } == true && minimumLineHeight == null &&
+        // A standalone break can leave an image-wrapped page without measuring an empty line.
+        val breakOnly = ordinaryBody && following.isEmpty() && first.followingParagraphMark == null &&
+            (withinImageWrap && !first.advancesColumn ||
+                format.automaticLineSpacing?.multiple?.let { it <= .05f } == true && minimumLineHeight == null) &&
             !format.pageBreakBefore && !format.keepWithNext && !format.keepLines && listLabel == null &&
             background == null && borders == null && endDestinations.isEmpty()
-        (compressedBreakOnly || first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
+        (breakOnly || first.destinations.isNotEmpty() || runs.size > 1 && (format.keepWithNext || format.keepLines || ordinaryText)) &&
             format.textDirection == null && pageOffset == null && anchoredImages.isEmpty() && lines.isEmpty() &&
             (listLabel == null || first.destinations.isEmpty()) && contents == null &&
             following.all { it is PdfTextRun || it is PdfTab || it is PdfLineBreak }
