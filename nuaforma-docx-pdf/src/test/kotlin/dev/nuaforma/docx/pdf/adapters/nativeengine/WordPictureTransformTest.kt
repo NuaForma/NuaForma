@@ -63,6 +63,36 @@ class WordPictureTransformTest {
     }
 
     @Test
+    fun `an inherited spacing multiple keeps the same separate font metrics as direct image spacing`() {
+        val source = requireNotNull(javaClass.getResourceAsStream("/picture-transform/a4-inline.docx")).use { it.readBytes() }
+        val parts = PdfFixture.unzip(source)
+        val document = "word/document.xml"
+        val styles = "word/styles.xml"
+        val original = parts.getValue(document).decodeToString()
+        val options = RegexOption.DOT_MATCHES_ALL
+        val drawing = requireNotNull(Regex("""<w:drawing>.*?</w:drawing>""", options).find(original)).value
+            .replace(Regex("""cy="[0-9]+"""") , """cy="8623300"""")
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", options).find(original)).value
+        val spacing = """<w:spacing w:line="276" w:lineRule="auto"/>"""
+        val inherited = """<w:style w:type="paragraph" w:styleId="ImageLeading">
+            <w:name w:val="Image Leading"/><w:pPr>$spacing</w:pPr></w:style>"""
+        val declared = parts.getValue(styles).decodeToString().replace("</w:styles>", "$inherited</w:styles>")
+        assertTrue(declared.contains("ImageLeading"))
+        fun read(properties: String): PdfParagraph {
+            val paragraph = "<w:p><w:pPr>$properties</w:pPr><w:r>$drawing</w:r></w:p>"
+            val xml = original.substringBefore("<w:body>") + "<w:body>$paragraph$section</w:body></w:document>"
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+                .read(PdfFixture.zip(parts + (document to xml.toByteArray()) + (styles to declared.toByteArray())))
+                .blocks.filterIsInstance<PdfParagraph>().single()
+        }
+        val immediate = read(spacing)
+        val throughStyle = read("""<w:pStyle w:val="ImageLeading"/>""")
+        assertEquals(1.15f, throughStyle.format.automaticLineSpacing?.multiple)
+        assertNotNull(throughStyle.pictureSpacingStyle)
+        assertEquals(immediate.pictureSpacingStyle, throughStyle.pictureSpacingStyle)
+    }
+
+    @Test
     fun `a uniformly resized logo fills its outer inline allocation`() {
         val transform = requireNotNull(WordPictureTransform.fit("1219200", "609600", "1524000", "762000"))
         assertEquals(96f, transform.width, .001f)

@@ -2291,12 +2291,18 @@ internal class NativeDocxReader(
             } else geometry.alignment
             val rtlList = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null &&
                 !fields && !bodyCell && currentNoteKind == null && !geometry.mirror && contents == null
+            val leadingRtlTabs = content.takeWhile { it is PdfTab }
+            val rtlTabPrefix = leadingRtlTabs.isNotEmpty() &&
+                leadingRtlTabs.all { it is PdfTab && it.navigation == null && !it.style.underline &&
+                    !it.style.strikethrough && it.style.background == null && it.style.runBorder == null } &&
+                content.drop(leadingRtlTabs.size).all { it is PdfTextRun && it.navigation == null }
             val rtlBodyIndent = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && topLevelBody && currentNoteKind == null &&
                 label == null && !geometry.mirror && contents == null && geometry.background == null &&
                 geometry.borders == null && lineDrawings.isEmpty() && content.all {
                     when (it) {
                         is PdfTextRun -> it.navigation == null
                         is PdfLineBreak -> geometry.alignment == PdfAlignment.JUSTIFY
+                        is PdfTab -> rtlTabPrefix
                         else -> false
                     }
                 }
@@ -2640,6 +2646,15 @@ internal class NativeDocxReader(
                 label.style.baselineShift == 0f && emittedTextRuns > 0 && printableRuns.all { run ->
                     run is PdfTextRun && run.style.size == label.style.size && run.style.baselineShift == 0f && run.style.runBorder == null
                 }
+            val singlePicture = content.singleOrNull() as? PdfImageRun
+            val automaticFactor = geometry.automatic?.multiple ?: 1f
+            val nominalBodyHeight = page.height - page.margins.top - page.margins.bottom
+            val inheritedFullHeightPicture = singlePicture?.let { picture ->
+                val height = picture.image.height + picture.padding.top + picture.padding.bottom
+                picture.clipToLine && height <= nominalBodyHeight + .001f && height * automaticFactor > nominalBodyHeight + .001f
+            } == true
+            val pictureSpacingUsesTextLeading = (direct?.one("spacing")?.value("line") != null &&
+                (singlePicture != null || centeredTrailingPicture && ordinaryInlinePictureWithText)) || inheritedFullHeightPicture
             return PdfParagraph(finalRuns, geometry.before, geometry.after, PdfParagraphFormat(alignment, leftIndent, rightIndent,
                 geometry.first, geometry.line, !formatting.additiveParagraphSpacing,
                 keepWithNext, keepLines, geometry.widowControl, geometry.pageBreakBefore, geometry.outline,
@@ -2659,8 +2674,7 @@ internal class NativeDocxReader(
                 .withMinimumLineStyle(if (splitTerminalMark || content.any { it is PdfLineBreak }) null else pictureLineStyle ?: minimumMarkStyle ?: if (geometry.automatic != null &&
                     (content.singleOrNull() is PdfImageRun || content.singleOrNull() is PdfInlineVector)) textStyle(base) else null)
                 .withPictureSpacingStyle(base.takeIf { topLevelBody && !fields && lineGrid == null &&
-                    direct?.one("spacing")?.value("line") != null && (geometry.automatic?.multiple ?: 1f) > 1f &&
-                    (content.singleOrNull() is PdfImageRun || centeredTrailingPicture && ordinaryInlinePictureWithText) }?.let(::textStyle))
+                    automaticFactor > 1f && pictureSpacingUsesTextLeading }?.let(::textStyle))
                 .withParagraphMarkStyle(if ((geometry.automatic != null || geometry.minimum != null) && content.any { it is PdfLineBreak })
                     markStyle ?: textStyle(base) else null)
                 .withBackground(geometry.background)

@@ -138,7 +138,8 @@ internal object FlowLayouter {
             val next = document.blocks.getOrNull(index + 1).takeUnless {
                 index + 1 in regionBoundaries
             } as? PdfParagraph
-            val measured = paragraph(content, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
+            val inline = if (textPage == null) paragraphWithRtlTabPrefix(content, fullWidth, measurer) else content
+            val measured = paragraph(inline, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
                 rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
             return if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
@@ -1190,6 +1191,41 @@ internal object FlowLayouter {
         return row.continuationParagraph == null && cell.borders == null && cell.background == null &&
             cell.rowSpan == 1 && cell.columnSpan == 1 && paragraph.anchoredImages.isEmpty() &&
             paragraph.cellPaths.isEmpty() && paragraph.cellRectangle == null && unprintedBandAnchor(paragraph)
+    }
+
+    private fun paragraphWithRtlTabPrefix(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
+        val format = paragraph.format
+        if (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT || paragraph.runs.firstOrNull() !is PdfTab ||
+            paragraph.listLabel != null || paragraph.anchoredImages.isNotEmpty() || paragraph.lines.isNotEmpty() ||
+            paragraph.background != null || paragraph.borders != null || paragraph.endDestinations.isNotEmpty()) return paragraph
+        val tabs = paragraph.runs.takeWhile { it is PdfTab }.filterIsInstance<PdfTab>()
+        if (tabs.any { it.navigation != null || it.style.underline || it.style.strikethrough ||
+                it.style.background != null || it.style.runBorder != null }) return paragraph
+        val tail = paragraph.runs.drop(tabs.size)
+        if (tail.any { it !is PdfTextRun || it.navigation != null || it.semantics != null }) return paragraph
+        val ruler = format.tabs ?: PdfTabSettings()
+        if (ruler.stops.any { it.leader != PdfTabLeader.NONE || it.alignment == PdfTabAlignment.DECIMAL }) return paragraph
+        var distance = format.rightIndent + format.firstLineIndent
+        var alignment = PdfTabAlignment.LEFT
+        for (tab in tabs) {
+            val stop = ruler.stops.firstOrNull { it.position > distance + .001f }
+            distance = stop?.position ?: (kotlin.math.floor((distance + .001f) / ruler.defaultInterval) + 1) * ruler.defaultInterval
+            alignment = stop?.alignment ?: PdfTabAlignment.LEFT
+        }
+        // Word measures the ruler from the right margin for these ordinary RTL prefixes.
+        val printedWidth = tail.filterIsInstance<PdfTextRun>().sumOf { measurer.measure(it.text, it.style).width.toDouble() }.toFloat()
+        val right = distance - when (alignment) {
+            PdfTabAlignment.CENTER -> printedWidth / 2f
+            PdfTabAlignment.RIGHT -> printedWidth
+            else -> 0f
+        }
+        if (right < 0f || width - right - printedWidth < -.001f)
+            fail(PdfFailureCode.CONTENT_OVERFLOW, "RTL tab field exceeds the available body width; " +
+                "required=${maxOf(distance, right + printedWidth)} pt; available=$width pt")
+        val minimumStyle = paragraph.minimumLineStyle ?: tabs.map(PdfTab::style).maxBy(PdfTextStyle::size)
+        return paragraph.copy(runs = tail.ifEmpty { listOf(PdfTextRun("", minimumStyle)) },
+            format = format.copy(alignment = PdfAlignment.RIGHT, leftIndent = 0f, rightIndent = right,
+                firstLineIndent = 0f, tabs = null)).withMinimumLineStyle(minimumStyle).withExplicitLineBreaksOnly(true)
     }
 
     private fun inlinePictureFitsBodyEdge(paragraph: PdfParagraph, bodyWidth: Float): Boolean {

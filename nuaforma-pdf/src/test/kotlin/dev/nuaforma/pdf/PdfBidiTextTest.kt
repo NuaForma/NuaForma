@@ -85,6 +85,33 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `ordinary leading tabs resolve Hebrew text from the right margin with Word alignment`() {
+        val text = "שלום עולם"
+        val body = paragraph(text)
+        val starts = mutableListOf<Float>()
+        val ends = mutableListOf<Float>()
+        for (alignment in listOf(PdfTabAlignment.LEFT, PdfTabAlignment.CENTER, PdfTabAlignment.RIGHT)) {
+            val p = body.copy(runs = listOf(PdfTab(style), PdfTab(style)) + body.runs,
+                format = body.format.copy(rightIndent = 130f, firstLineIndent = -130f,
+                    tabs = PdfTabSettings(listOf(PdfTabStop(40f), PdfTabStop(130f, alignment)))))
+            val glyphs = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+            Loader.loadPDF(PdfEngine().render(document(p), FoundationLetter.fonts())).use { pdf ->
+                val extracted = object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode.any { it != ' ' }) glyphs += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf).trim()
+                assertEquals(text, extracted)
+            }
+            starts += glyphs.minOf { it.xDirAdj }
+            ends += glyphs.maxOf { it.xDirAdj + it.widthDirAdj }
+        }
+        assertEquals(250f, ends[0], .05f)
+        assertEquals(250f, (starts[1] + ends[1]) / 2f, .05f)
+        assertEquals(250f, starts[2], .05f)
+    }
+
     @Test fun `a right-leading label and its mirrored punctuation retain the Word hanging tab`() {
         val p = paragraph("שלום עולם")
         val label = PdfListLabel(PdfListValue("rtl", 0, 15, "טו)"), style)
