@@ -1936,9 +1936,16 @@ internal class NativeDocxReader(
                     inline is PdfTab && inline.navigation == null &&
                         !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
                 }
-            val emptyRtlMark = hasHebrew && topLevelBody && !fields && currentNoteKind == null && listEntry == null &&
+            val emptyRtlBand = fields && !tableCell && markFace?.rtl == true && geometry.automatic?.multiple == 1f &&
+                !direct?.one("rPr")?.one("rFonts")?.value("cs").isNullOrBlank() &&
+                geometry.background == null && geometry.borders == null && contents == null && lineDrawings.isEmpty() &&
+                geometry.tabStops.all { it.leader == PdfTabLeader.NONE } && runs.all { run ->
+                    run is PdfTab && run.navigation == null && run.style.background == null && run.style.runBorder == null &&
+                        !run.style.underline && !run.style.strikethrough
+                }
+            val emptyRtlMark = hasHebrew && currentNoteKind == null && listEntry == null &&
                 geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && geometry.automatic != null && geometry.minimum == null &&
-                runs.isEmpty()
+                (topLevelBody && !fields && runs.isEmpty() || emptyRtlBand)
             val lineMarkFace = markFace ?: base.takeIf { emptyRtlMark && it.hebrewFace.size != null }
             val markStyle = lineMarkFace?.takeIf { measureMark && (geometry.automatic != null || geometry.minimum != null ||
                 runs.isEmpty() || alignedTabSpacer) }?.let { face ->

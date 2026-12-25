@@ -93,6 +93,27 @@ class OwnEngineHebrewTest {
         Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf -> assertEquals(2, pdf.numberOfPages) }
     }
 
+    @Test fun `blank and tab-only RTL header lines use the saved complex-script paragraph mark`() {
+        val mark = """<w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Hebrew Reference"/>
+            <w:sz w:val="20"/><w:szCs w:val="24"/><w:rtl/></w:rPr>"""
+        for (body in listOf("", "<w:r>$mark<w:tab/><w:tab/></w:r>")) {
+            val spacer = """<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs><w:bidi/>
+                <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>$mark</w:pPr>$body</w:p>"""
+            val modified = mutate("word/header1.xml") { xml ->
+                val root = requireNotNull(Regex("""<w:hdr\b[^>]*>""").find(xml))
+                val offset = root.range.last + 1
+                xml.substring(0, offset) + spacer + xml.substring(offset)
+            }
+            val model = NativeDocxReader(GenerationContext()) { family, _, _ ->
+                when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+            }.read(modified)
+            val band = requireNotNull(model.pageSequences.first().flow?.header)
+            val paragraph = band.blocks.first() as PdfParagraph
+            assertEquals("hebrew", paragraph.minimumLineStyle?.fontId)
+            assertEquals(12f, paragraph.minimumLineStyle?.size)
+        }
+    }
+
     @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
         val parts = PdfFixture.unzip(fixture()).toMutableMap()
         fun insert(part: String, closing: String, entry: String) {
