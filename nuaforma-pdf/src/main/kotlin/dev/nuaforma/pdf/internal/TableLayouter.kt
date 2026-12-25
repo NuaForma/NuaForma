@@ -446,10 +446,14 @@ internal object TableLayouter {
             if (placement.cell.rowSpan == 1) {
                 val exact = table.rows[placement.row].exactHeight
                 if (exact != null && ordinaryParagraphRows && placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
-                    pictures.isEmpty() && rectangle == null && paths.isEmpty() && top + cellFrame > exact + .001f &&
-                    top - after + cellFrame <= exact + .001f) {
-                    // Word suppresses the part of the unpainted final paragraph spacing that cannot fit.
-                    top = maxOf(top - after, exact - cellFrame)
+                    pictures.isEmpty() && rectangle == null && paths.isEmpty() && top + cellFrame > exact + .001f) {
+                    val available = exact - cellFrame
+                    if (top - after <= available + .001f) {
+                        // Word suppresses the part of the unpainted final paragraph spacing that cannot fit.
+                        top = maxOf(top - after, available)
+                    } else if (fitExactRowBlankTail(blocks, pieces, available, measurer)) {
+                        top = available
+                    }
                 }
                 grow(placement.row, top + cellFrame)
             }
@@ -505,6 +509,24 @@ internal object TableLayouter {
             paragraph.lines.isEmpty() && paragraph.runs.all { run ->
                 run is PdfTextRun && run.navigation?.link == null && run.semantics == null
             }
+    }
+
+    private fun fitExactRowBlankTail(blocks: List<PdfBlock>, pieces: MutableList<Piece>, available: Float,
+        measurer: TextMeasurer): Boolean {
+        val blank = blocks.lastOrNull() as? PdfParagraph ?: return false
+        if (blocks.size < 2 || pieces.size < 2 || !isPlainEmptyParagraph(blank) ||
+            blank.format.keepWithNext || blank.format.keepLines || blank.contents != null) return false
+        if (pieces.last().elements.any { it !is PositionedText || it.text.isNotBlank() ||
+                it.navigation != null || it.background != null || it.runBorderBox != null }) return false
+        val last = pieces[pieces.lastIndex - 1]
+        val remaining = available - last.top
+        if (remaining <= .001f || remaining < last.height - .5f) return false
+        val inkBottom = FlowLayouter.textInkBottom(last.elements, measurer) ?: return false
+        if (inkBottom > remaining + .001f || last.elements.any { it !is PositionedText || it.runBorderBox != null }) return false
+        // At an exact bottom edge Word omits the blank paragraph and can use the unused descent of the last line.
+        pieces.removeAt(pieces.lastIndex)
+        if (remaining < last.height) pieces[pieces.lastIndex] = last.copy(height = remaining)
+        return true
     }
 
     private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&

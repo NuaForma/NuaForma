@@ -2300,7 +2300,7 @@ internal class NativeDocxReader(
                 label == null && !geometry.mirror && contents == null && geometry.background == null &&
                 geometry.borders == null && lineDrawings.isEmpty() && content.all {
                     when (it) {
-                        is PdfTextRun -> it.navigation == null
+                        is PdfTextRun -> it.navigation?.link == null
                         is PdfLineBreak -> geometry.alignment == PdfAlignment.JUSTIFY
                         is PdfTab -> rtlTabPrefix
                         else -> false
@@ -4958,7 +4958,16 @@ internal class NativeDocxReader(
                             } && paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
                                 paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null
                         }
-                        check((cell.columnSpan == 1 || savedExactBodyGrid) && ordinary && (flexibleExactCells || paragraphs.size == 1),
+                        val plainTail = depth == 0 && cell.verticalAlignment == PdfVerticalAlignment.TOP &&
+                            paragraphs.size == 2 && paragraphs.last().let { mark ->
+                                mark.borders == null && mark.background == null && mark.cellRectangle == null &&
+                                    mark.cellPaths.isEmpty() && !mark.format.keepLines && mark.format.textDirection == null &&
+                                    mark.runs.all { run -> run is PdfTextRun && run.text.all { it == ' ' } &&
+                                        run.navigation == null && run.semantics == null && !run.style.underline &&
+                                        !run.style.strikethrough && run.style.background == null && run.style.runBorder == null }
+                            }
+                        check((cell.columnSpan == 1 || savedExactBodyGrid) && ordinary &&
+                            (flexibleExactCells || paragraphs.size == 1 || plainTail),
                             when {
                                 frameTable -> "Exact row heights require ordinary text in frame cells"
                                 savedExactBodyGrid -> "Exact merged body rows require ordinary text"

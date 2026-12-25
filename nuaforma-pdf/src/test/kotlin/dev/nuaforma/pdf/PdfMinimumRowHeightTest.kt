@@ -107,6 +107,22 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `an unpainted blank tail does not displace a fitted last line in a fixed row`() {
+        val content = paragraph("Fixed")
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(content, paragraph(" ")))))
+        val fitted = TableLayouter.measure(table(listOf(row.withExactHeight(13.8f))), measure, 100f)
+        assertEquals(listOf(13.8f), fitted.heights)
+        val piece = fitted.rowCells(0).single().pieces.single()
+        assertEquals(13.8f, piece.height)
+        assertEquals("Fixed", piece.elements.filterIsInstance<PositionedText>().single().text)
+
+        val failure = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(listOf(row.withExactHeight(12f))), measure, 100f)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, failure.code)
+    }
+
+    @Test
     fun `natural content above a small floor retains all fragmented lines`() {
         val row = PdfTableRow(listOf(PdfTableCell((0 until 40).map { paragraph("L${it.toString().padStart(2, '0')}") })),
             allowSplit = true, minimumHeight = 30f)

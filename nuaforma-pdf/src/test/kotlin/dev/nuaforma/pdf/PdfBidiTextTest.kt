@@ -30,6 +30,24 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `an RTL body bookmark retains its destination and logical text order`() {
+        val plain = paragraph("שלום עולם")
+        val bookmark = PdfTextNavigation(destinations = listOf(PdfDestination("RtlHeading", "RTL heading")))
+        val marked = plain.copy(runs = listOf(PdfTextRun("שלום עולם", style, bookmark)))
+        assertEquals(extract(plain), extract(marked))
+        val bytes = PdfEngine().render(document(marked), FoundationLetter.fonts())
+        Loader.loadPDF(bytes).use { pdf ->
+            assertEquals(setOf("RtlHeading"), pdf.documentCatalog.names.dests.names.keys)
+            assertEquals("RTL heading", pdf.documentCatalog.documentOutline.firstChild.title)
+            assertTrue(pdf.getPage(0).annotations.isEmpty())
+        }
+        val link = PdfTextNavigation(PdfLink.External("https://example.test"))
+        val failure = assertThrows(PdfRenderException::class.java) {
+            extract(plain.copy(runs = listOf(PdfTextRun("שלום עולם", style, link))))
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+    }
+
     @Test fun `paragraph bidi context survives wrapping and mixed face boundaries`() {
         val text = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה"
         val p = paragraph(text)

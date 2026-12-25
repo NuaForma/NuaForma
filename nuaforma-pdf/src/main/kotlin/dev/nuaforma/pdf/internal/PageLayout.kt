@@ -121,7 +121,10 @@ internal object PageLayouter {
                     val rtlList = label != null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
                     val rtlBodyIndent = label == null && format.textDirection == PdfTextDirection.RIGHT_TO_LEFT &&
                         permitMarginOverflow && lineArea == null
-                    if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { it.navigation != null || it.semantics != null })
+                    val rtlBodyDestinations = ordinaryBody && rtlBodyIndent
+                    if (format.textDirection != null && block.runs.filterIsInstance<PdfTextRun>().any { run ->
+                            run.semantics != null || run.navigation?.let { it.link != null || !rtlBodyDestinations } == true
+                        })
                         throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Bidi navigation is not qualified")
                     val rtlJustification = format.alignment == PdfAlignment.JUSTIFY && format.textDirection != null
                     if (rtlJustification) {
@@ -577,10 +580,16 @@ internal object PageLayouter {
                             val gapWidths = if (rtlJustification && spaceCount > 0) line.indices
                                 .filter { stretch[it] > 0 }.associate { line[it].sourceStart to stretch[it] * extraPerSpace }
                             else emptyMap()
+                            val destinations = if (rtlBodyDestinations) line.asSequence()
+                                .filter { it.navigation != null && it.text.isNotBlank() }.distinctBy { it.navigation }
+                                .associate { it.sourceStart to it.navigation }
+                            else emptyMap()
                             for (run in BidiLine.visualRuns(paragraphBidi, slices, measurer)) {
                                 val expansion = gapWidths[run.sourceStart]
                                 val width = measurer.measure(run.text, run.style).width + (expansion ?: 0f)
-                                elements += PositionedText(run.text, run.style, x, baseline, logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix }, requiresPhysicalBounds = deferInkBounds,
+                                elements += PositionedText(run.text, run.style, x, baseline, navigation = destinations[run.sourceStart],
+                                    logicalOwner = block.semantics?.id, logicalOffset = block.semantics?.let { run.sourceStart + prefix },
+                                    requiresPhysicalBounds = deferInkBounds,
                                     trailingDecorationWidth = expansion?.let { width }, background = background(run.style, width),
                                     checkHorizontalInk = rtlListUsesMargins)
                                 x += width
