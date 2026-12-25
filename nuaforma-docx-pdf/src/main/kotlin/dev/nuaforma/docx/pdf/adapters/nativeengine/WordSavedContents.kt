@@ -5,7 +5,7 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import javax.xml.namespace.QName
 
-/** A saved built-in contents listing can supply the entries when the document has no visible outline. */
+/** Keep a saved built-in contents listing when there is no outline or the listing has its own sections. */
 internal class WordSavedContents(private val context: GenerationContext) {
     private val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val contentsInstruction = Regex("""\s*TOC\s+\\o\s+"([1-9])-([1-9])"\s+\\h\s+\\z\s+\\u\s*""", RegexOption.IGNORE_CASE)
@@ -49,9 +49,15 @@ internal class WordSavedContents(private val context: GenerationContext) {
     }
 
     /** Strip only the outer control. Inner page references still run through the regular field normalizer. */
-    fun useEntries(content: XmlElement, bookmarks: Set<String>) {
+    fun useEntries(content: XmlElement, bookmarks: Set<String>, useOrdinaryListing: Boolean = true) {
         val paragraphs = content.elements()
         if (content.text().isNotBlank() || paragraphs.size !in 3..128 || paragraphs.any { !it.isWord("p") }) return
+        val sectionMarks = paragraphs.filter { it.child("pPr")?.child("sectPr") != null }
+        if (!useOrdinaryListing && sectionMarks.isEmpty()) return
+        // Word keeps blank section marks among the saved entries, for example when part of the list uses columns.
+        if (!useOrdinaryListing && sectionMarks.any { mark ->
+                mark.text().isNotBlank() || mark.elements().any { !it.isWord("pPr") }
+            }) return
         val inlines = paragraphs.flatMap { paragraph -> paragraph.elements().filterNot { it.isWord("pPr") } }
         val boundaries = inlines.filter { it.isWord("r") && it.child("fldChar") != null }
         if (boundaries.map { it.child("fldChar")?.value("fldCharType") } != listOf("begin", "separate", "end")) return
@@ -88,7 +94,8 @@ internal class WordSavedContents(private val context: GenerationContext) {
 
         val controls = (boundaries + code).toSet()
         for (paragraph in paragraphs) paragraph.children.removeAll(controls)
-        content.children.remove(closing)
+        // In a sectioned listing the closing mark contributes its ordinary paragraph spacing.
+        if (sectionMarks.isEmpty()) content.children.remove(closing)
     }
 
     private fun XmlElement?.hasOutline(): Boolean = this?.child("outlineLvl")?.let { it.value("val") != "9" } == true

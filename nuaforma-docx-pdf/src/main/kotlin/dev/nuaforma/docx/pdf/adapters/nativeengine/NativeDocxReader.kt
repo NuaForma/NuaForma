@@ -343,7 +343,8 @@ internal class NativeDocxReader(
             }, formatting = { field, properties -> fieldCodeStyles[field] = properties }, conditionalPages = conditionalPages,
                 omitSetResultBookmark = { discardedSetBookmarks += it.lowercase(java.util.Locale.ROOT) },
                 useStoredContents = { content ->
-                    if (name == "word/document.xml" && !hasVisibleOutline) savedContents.useEntries(content, originalBookmarks)
+                    if (name == "word/document.xml") savedContents.useEntries(content, originalBookmarks,
+                        useOrdinaryListing = !hasVisibleOutline)
                 }) { source.current = it }
         }
         if (discardedSetBookmarks.isNotEmpty() || unlinkedCheckboxes.isNotEmpty()) for ((name, root) in parsed) {

@@ -39,6 +39,30 @@ class WordSavedContentsTest {
     }
 
     @Test
+    fun `saved entries preserve section boundaries even when the outline is available`() {
+        val nextSection = """<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>"""
+        val listing = contents.replace("<w:p>$entry</w:p>", "<w:p>$entry</w:p>$nextSection<w:p>$entry</w:p>")
+        val ordinary = root("sdtContent", contents)
+        val ordinaryBefore = ordinary.descendants().map { it.children.toList() }.toList()
+
+        reader.useEntries(ordinary, targets, useOrdinaryListing = false)
+
+        assertEquals(ordinaryBefore, ordinary.descendants().map { it.children.toList() }.toList())
+
+        val sectioned = root("sdtContent", listing)
+        val originalParagraphs = sectioned.elements().toList()
+        val section = originalParagraphs[2].elements().single().elements().single()
+
+        reader.useEntries(sectioned, targets, useOrdinaryListing = false)
+
+        assertEquals(originalParagraphs, sectioned.elements())
+        assertEquals(section, sectioned.elements()[2].elements().single().elements().single())
+        assertTrue(sectioned.elements().last().elements().isEmpty())
+        assertEquals(2, sectioned.descendants().count { it.name.localPart == "hyperlink" })
+        assertTrue(sectioned.descendants().none { it.name.localPart in setOf("fldChar", "instrText") })
+    }
+
+    @Test
     fun `unsupported or incomplete saved fields leave every paragraph and control untouched`() {
         val invalidContents = mapOf(
             "text outside paragraphs" to "unexpected$contents",
