@@ -174,6 +174,27 @@ class PdfBidiTextTest {
         assertTrue(marker.all { it.yDirAdj == positions.last().yDirAdj })
     }
 
+    @Test fun `RTL decimal outline markers retain group order and mirror only the trailing punctuation`() {
+        val paragraph = paragraph("שלום עולם")
+        for ((logical, visual) in listOf("4.10" to "4.10", "4.10)" to "(4.10", "4.10." to ".4.10")) {
+            val label = PdfListLabel(PdfListValue("rtl", 1, 10, logical), style)
+            val listed = paragraph.copy(format = paragraph.format.copy(rightIndent = 72f, firstLineIndent = -36f), listLabel = label)
+            val positions = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+            Loader.loadPDF(PdfEngine().render(document(listed), FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        positions += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+            }
+            val marker = positions.filter { it.xDirAdj > 308f }.sortedBy { it.xDirAdj }
+            assertEquals(visual, marker.joinToString("") { it.unicode })
+            assertEquals(344f, marker.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+            assertEquals(308f, positions.filterNot { it in marker }.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+        }
+    }
+
     @Test fun `a justified Hebrew list keeps its marker and right-aligns the final line`() {
         val content = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה ".repeat(2).trim()
         val p = paragraph(content)

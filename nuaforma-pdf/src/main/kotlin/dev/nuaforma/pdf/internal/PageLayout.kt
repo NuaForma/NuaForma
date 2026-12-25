@@ -1227,7 +1227,8 @@ internal object PageLayouter {
         val suffix = text.lastOrNull()?.takeIf { it == ')' || it == '.' }
         val token = if (suffix == null) text else text.dropLast(1)
         val hebrew = token.isNotEmpty() && token.all { it in 'א'..'ת' }
-        val decimal = token.isNotEmpty() && token.all { it in '0'..'9' }
+        // Separators between decimal groups stay in the left-to-right number, unlike a trailing suffix.
+        val decimal = token.split('.').all { group -> group.isNotEmpty() && group.all { it in '0'..'9' } }
         if ((!hebrew && !decimal) || token.length > 8 || label.alignment != PdfAlignment.LEFT ||
             label.suffix != PdfListSuffix.TAB || label.highlightSuffix || label.style.background != null)
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list marker is outside the qualified profile")
