@@ -2523,7 +2523,8 @@ internal class NativeDocxReader(
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val hasEastAsianText = runs.any { it.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) }
                 val hasLatinText = runs.any { run -> run.text.codePoints().anyMatch { point ->
-                    Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39
+                    !WordEastAsianFontSelection.usesEastAsianSlot(point) &&
+                        (Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39)
                 } }
                 val ordinarySpacedFontSlots = defaultEastAsianSpacing.value("eastAsia") == "STKaiti" && qualifiedEastAsianFontSelection &&
                     topLevelBody && alignment == PdfAlignment.LEFT && runs.size == content.size &&
@@ -2537,9 +2538,9 @@ internal class NativeDocxReader(
                 val needsSpacingDecision = hasEastAsianText && hasLatinText && !spacedFontSlots
                 val disabled = ordinarySpacedFontSlots && automaticTextSpacing.explicitlyDisabled(paragraphChain)
                 if (needsSpacingDecision && !disabled) {
-                    source.current = defaultEastAsianSpacing
-                    throw source.failure("Automatic spacing from the default East Asian font is not qualified for mixed text",
-                        "word/styles.xml")
+                    source.current = paragraph
+                    activePart = provenance[paragraph] ?: activePart
+                    reject("Automatic spacing between East Asian and Latin text is not qualified for this paragraph")
                 }
                 needsSpacingDecision && disabled
             } else false

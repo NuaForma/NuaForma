@@ -52,12 +52,21 @@ class NativeCellTextFrameTest {
         }
     }
 
-    private fun read(layoutInCell: Boolean = true, relativeWidth: Int? = null, japaneseAlignment: String? = null): PdfTable {
+    @Test
+    fun `narrow Latin text still identifies the paragraph needing mixed-script spacing`() {
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            read(japaneseAlignment = "both", frameText = "日本ABC語")
+        }
+        assertEquals("Automatic spacing between East Asian and Latin text is not qualified for this paragraph", error.message)
+        assertEquals("word/document.xml", error.part)
+    }
+
+    private fun read(layoutInCell: Boolean = true, relativeWidth: Int? = null, japaneseAlignment: String? = null,
+        frameText: String = if (japaneseAlignment == null) "Callout text" else "日本語Ａ１資料"): PdfTable {
         val relativeSize = relativeWidth?.let {
             """<wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>$it</wp14:pctWidth></wp14:sizeRelH>"""
         }.orEmpty()
         val parts = PdfFixture.parts()
-        val frameText = if (japaneseAlignment == null) "Callout text" else "日本語資料"
         if (japaneseAlignment != null) {
             val styles = "word/styles.xml"
             parts[styles] = parts.getValue(styles).decodeToString()
