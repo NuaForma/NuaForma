@@ -384,6 +384,44 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `an unpainted full-width table retains its page origin with the default horizontal margin`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val source = template(support, floating = false, full = true)
+        val entries = PdfFixture.unzip(source)
+        val page = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(source).page
+        val width = kotlin.math.round((page.width - page.margins.left - page.margins.right) * 20).toInt()
+        val document = entries.getValue(part).decodeToString()
+        val originalTable = Regex("""<w:tbl>.*?</w:tbl>""", RegexOption.DOT_MATCHES_ALL)
+        val borders = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+            """<w:$it w:val="none" w:sz="0" w:space="0" w:color="auto"/>"""
+        }
+
+        fun input(horizontal: String): ByteArray {
+            val table = """
+                <w:tbl><w:tblPr>
+                  <w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="page" w:tblpY="2534"$horizontal/>
+                  <w:tblW w:type="auto" w:w="0"/><w:tblBorders>$borders</w:tblBorders>
+                </w:tblPr><w:tblGrid><w:gridCol w:w="$width"/></w:tblGrid>
+                <w:tr><w:trPr><w:trHeight w:val="387"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/></w:tcPr>
+                  <w:p><w:pPr><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr></w:p>
+                </w:tc></w:tr></w:tbl>
+            """.trimIndent()
+            val content = document.replaceFirst(originalTable, table)
+            return PdfFixture.zip(entries + (part to content.toByteArray()))
+        }
+
+        for (horizontal in listOf("", """ w:horzAnchor="margin"""")) {
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(horizontal))
+            val table = model.blocks.filterIsInstance<PdfTable>().single()
+            assertEquals(126.7f, requireNotNull(table.pageRelativeTopOffset), .001f)
+            assertEquals(listOf(width / 20f), table.columnWidths)
+            assertEquals(PdfTableWidthPolicy.FIXED, table.widthPolicy)
+            assertNull(table.border)
+        }
+    }
+
+    @Test
     fun `a fixed left page table keeps the saved grid through the right text margin`() {
         val support = NativeWordFeatureSupport(temporary)
         val part = "word/document.xml"

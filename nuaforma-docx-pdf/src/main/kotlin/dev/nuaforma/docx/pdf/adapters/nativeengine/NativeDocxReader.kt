@@ -419,9 +419,10 @@ internal class NativeDocxReader(
         val bodyTableAnchors by lazy {
             body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
         }
-        fun pageMarginTableAnchor(anchor: XmlElement): Boolean {
+        fun pageMarginTableAnchor(anchor: XmlElement, implicitMargin: Boolean = false): Boolean {
             val clearance = anchor.value("leftFromText")?.toIntOrNull()
-            return anchor.value("vertAnchor") == "page" && anchor.value("horzAnchor") == "margin" &&
+            val horizontal = anchor.value("horzAnchor")
+            return anchor.value("vertAnchor") == "page" && (horizontal == "margin" || implicitMargin && horizontal == null) &&
                 anchor.value("tblpX") == null && anchor.value("tblpXSpec") in setOf(null, "left", "center") &&
                 clearance in 20..180 && anchor.value("rightFromText")?.toIntOrNull() == clearance &&
                 anchor.value("tblpY")?.toIntOrNull() in 0..32767
@@ -436,7 +437,7 @@ internal class NativeDocxReader(
                 anchor.value("rightFromText") == "180"
         }
         val sequentialMarginTables by lazy {
-            (bodyTableAnchors.all(::marginTableAnchor) || bodyTableAnchors.all(::pageMarginTableAnchor)) &&
+            (bodyTableAnchors.all(::marginTableAnchor) || bodyTableAnchors.all { pageMarginTableAnchor(it) }) &&
                 bodyTableAnchors.size in 2..16 &&
                 body.descendants().none {
                     it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
@@ -3297,7 +3298,24 @@ internal class NativeDocxReader(
                     previous.name == javax.xml.namespace.QName(word, "p") && previous.elements().all { it.name == javax.xml.namespace.QName(word, "pPr") }
                 } == true && blankFlowToPageBreak(table)
             val cellContentPictureAnchors = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<XmlElement, Boolean>())
-            val pageAnchored = position?.let(::pageMarginTableAnchor) == true
+            val blankPageTable = position != null && !fields && depth == 0 && modernTableAlignment &&
+                pageMarginTableAnchor(position, implicitMargin = true) && position.value("tblpXSpec") in setOf(null, "left") &&
+                overlap == null && properties.one("shd") == null && properties.one("tblBorders")?.let { borders ->
+                    borders.elements().map { it.name }.toSet() ==
+                        setOf("top", "left", "bottom", "right", "insideH", "insideV").map { QName(word, it) }.toSet() &&
+                        borders.elements().size == 6 && borders.elements().all { it.value("val") in setOf("none", "nil") }
+                } == true && table.elements().filter { it.name == QName(word, "tr") }.singleOrNull()?.let { row ->
+                    row.elements().filter { it.name == QName(word, "tc") }.singleOrNull()?.let { cell ->
+                        val paragraph = cell.elements().filter { it.name != QName(word, "tcPr") }.singleOrNull()
+                        paragraph?.name == QName(word, "p") && paragraph.elements().all { it.name == QName(word, "pPr") } &&
+                            row.one("tblPrEx") == null
+                    } == true
+                } == true && ranges.singleOrNull { (_, blocks) -> table in blocks }?.second?.none { block ->
+                    block !== table && block.descendants().any {
+                        it.name.namespaceURI == word && it.name.localPart in setOf("tblpPr", "footnoteReference", "endnoteReference")
+                    }
+                } == true
+            val pageAnchored = position?.let { pageMarginTableAnchor(it, implicitMargin = blankPageTable) } == true
             val upwardWrappingTable = position != null && !fields && depth == 0 && modernTableAlignment && ranges.size == 1 &&
                 position.value("tblpY")?.toIntOrNull() in -1439..-1 &&
                 position.value("vertAnchor") == "text" && horizontalAnchor == "margin" &&
@@ -5089,7 +5107,7 @@ internal class NativeDocxReader(
                 if (position != null) {
                     source.current = position
                     val floating = bodyTableAnchors
-                    val ownsPageSequence = ranges.size == 1 || centeredFloating && floatingOffset != null && floating.size == 1 &&
+                    val ownsPageSequence = ranges.size == 1 || blankPageTable || centeredFloating && floatingOffset != null && floating.size == 1 &&
                         ranges.any { (_, blocks) -> table in blocks }
                     val ordinaryBody = depth == 0 && !fields && ownsPageSequence && table in body.elements() &&
                         (modernTableAlignment || legacyRightAnchor) && alignment == PdfTableAlignment.LEFT && indent == 0f
@@ -5142,6 +5160,13 @@ internal class NativeDocxReader(
                         else -> "Text-relative tables require a fixed left-aligned table inside ordinary body flow"
                     }
                     check(ordinaryBody && (fixedWidth || exactPercentage), anchorFailure)
+                    if (blankPageTable) {
+                        val cell = rows.singleOrNull()?.cells?.singleOrNull()
+                        check(spareWidth in -.001f..1f && !regions.active && headerCount == 0 && border == null &&
+                            cell != null && cell.borders == null && cell.background == null && cell.rowSpan == 1 &&
+                            cell.blocks.all { it is PdfParagraph && it.background == null && unprintedBand(listOf(it)) },
+                            "A page-relative blank table requires one unpainted cell across its body column")
+                    }
                     // The flow renderer checks the painted bounds of text-relative tables and drawings
                     // on their actual page. Preserve the source restriction for the other anchor profiles.
                     val otherObjects = !fixedBlankMarginTable && floatingOffset == null && body.descendants().any {
@@ -5150,7 +5175,7 @@ internal class NativeDocxReader(
                     val separateOffsets = floating.size > 1 && body.descendants().none {
                         it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")
                     } && floating.all { anchor -> anchor.value("tblpX") != null || anchor.value("tblpXSpec") == "center" }
-                    check((floating.size == 1 || separateOffsets || sequentialMarginTables) && !otherObjects,
+                    check((floating.size == 1 || separateOffsets || sequentialMarginTables || blankPageTable) && !otherObjects,
                         "Overlapping body objects with text-relative tables are not qualified")
                 }
                 val fixedOffset = when (alignment) {
