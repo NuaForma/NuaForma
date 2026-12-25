@@ -1250,8 +1250,8 @@ internal class NativeDocxReader(
                     val noteFace = ordinaryChineseFootnote && simSunAndTimes && run.style.size == 9f &&
                         face.eastAsianLanguageTag == "zh-CN" && !face.bold && !face.italic && !hasFrameQuotes
                     val minchoBody = japaneseMincho && !face.bold && !face.italic && geometry.minimum == null &&
-                        geometry.textAlignment == null && (geometry.alignment == PdfAlignment.LEFT || !japaneseCalloutFrame &&
-                            geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
+                        geometry.textAlignment == null &&
+                        geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER, PdfAlignment.JUSTIFY) &&
                         run.style.size in 8f..16f && (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val gothicBody = japaneseGothic && !face.bold && !face.italic && geometry.minimum == null &&
                         geometry.textAlignment == null && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER, PdfAlignment.JUSTIFY) &&
@@ -2573,7 +2573,8 @@ internal class NativeDocxReader(
             val chineseCellNumberSize = if (ordinaryChineseCell && (centeredChineseCell || content.any { run ->
                     run is PdfTextRun && run.text.any { it in "，：" }
                 })) content.filterIsInstance<PdfTextRun>().map { it.style.size }.distinct().singleOrNull() else null
-            val ordinaryJapaneseParagraph = (topLevelBody || ordinaryEastAsianCell) && hasJapaneseInheritedFace &&
+            val ordinaryJapaneseParagraph = ((topLevelBody || ordinaryEastAsianCell) && hasJapaneseInheritedFace ||
+                japaneseCalloutFrame && qualifiedEastAsianFontSelection) &&
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun &&
                     (run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                         WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)) }
@@ -3530,9 +3531,10 @@ internal class NativeDocxReader(
                 val data = graphics?.elements()?.singleOrNull { it.name == QName(drawing, "graphicData") }
                 if (data?.attribute("", "uri") != "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")
                     return@mapNotNull null
-                if (run.one("rPr")?.elements()?.all {
+                val properties = run.elements().filter { it.name == QName(word, "rPr") }
+                if (properties.size > 1 || properties.singleOrNull()?.elements()?.all {
                     it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "noProof", "sz", "szCs", "lang")
-                } == false) return@mapNotNull null
+                } == false || run.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() }) return@mapNotNull null
                 run to frame
             }.singleOrNull()
 
@@ -4840,12 +4842,14 @@ internal class NativeDocxReader(
                             when (child.name.localPart) {
                                 "p" -> {
                                     val frame = if (!fields && !frameTable && depth == 0 && position == null &&
-                                        headerFlags.lastOrNull() != true && span == 1 && cp.one("vMerge") == null &&
+                                        headerCount == 0 && span == 1 && cp.one("vMerge") == null &&
                                         cp.one("textDirection") == null && hideMark == null && alignment == PdfVerticalAlignment.TOP &&
                                         characterGrid == null) cellFrameRun(child) else null
                                     val host = frame?.let { (run, _) ->
                                         XmlElement(child.name, child.attributes, child.namespaces).also { plain ->
                                             plain.children.addAll(child.children.filterNot { it === run })
+                                            provenance[plain] = provenance[child] ?: activePart
+                                            source.alias(plain, child)
                                             numbering.alias(child, plain)
                                             neighbors[plain] = neighbors[child] ?: (null to null)
                                         }

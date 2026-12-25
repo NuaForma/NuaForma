@@ -2,6 +2,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.PdfFixture
+import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfBoxAnchor
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
@@ -10,6 +11,7 @@ import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NativeCellTextFrameTest {
@@ -39,11 +41,31 @@ class NativeCellTextFrameTest {
         assertEquals("Cell text frames require fixed dimensions", error.message)
     }
 
-    private fun read(layoutInCell: Boolean = true, relativeWidth: Int? = null): PdfTable {
+    @Test
+    fun `Japanese text preserves inherited justification and centering inside the frame`() {
+        for ((word, expected) in listOf("both" to PdfAlignment.JUSTIFY, "center" to PdfAlignment.CENTER)) {
+            val frame = read(japaneseAlignment = word).rows.single().cells.single().blocks[1] as PdfTextBox
+            val paragraph = frame.paragraphs.single()
+            assertEquals(expected, paragraph.format.alignment)
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            assertEquals("ja-JP", paragraph.runs.filterIsInstance<PdfTextRun>().single().style.languageTag)
+        }
+    }
+
+    private fun read(layoutInCell: Boolean = true, relativeWidth: Int? = null, japaneseAlignment: String? = null): PdfTable {
         val relativeSize = relativeWidth?.let {
             """<wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>$it</wp14:pctWidth></wp14:sizeRelH>"""
         }.orEmpty()
         val parts = PdfFixture.parts()
+        val frameText = if (japaneseAlignment == null) "Callout text" else "日本語資料"
+        if (japaneseAlignment != null) {
+            val styles = "word/styles.xml"
+            parts[styles] = parts.getValue(styles).decodeToString()
+                .replace("""w:hAnsi="DejaVu Sans"/>""", """w:hAnsi="DejaVu Sans" w:eastAsia="MS Mincho"/>""")
+                .replace("<w:sz", """<w:lang w:val="en-US" w:eastAsia="ja-JP"/><w:sz""")
+                .replace("</w:style>", """<w:pPr><w:jc w:val="$japaneseAlignment"/></w:pPr></w:style>""")
+                .toByteArray()
+        }
         parts["word/document.xml"] = """
             <w:document xmlns:w="${PdfFixture.W}"
                 xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -80,7 +102,7 @@ class NativeCellTextFrameTest {
                                   <a:solidFill><a:srgbClr val="AABBCC"/></a:solidFill>
                                   <a:ln><a:noFill/></a:ln>
                                 </wps:spPr>
-                                <wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout text</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+                                <wps:txbx><w:txbxContent><w:p><w:r><w:t>$frameText</w:t></w:r></w:p></w:txbxContent></wps:txbx>
                                 <wps:bodyPr><a:noAutofit/></wps:bodyPr>
                               </wps:wsp>
                             </a:graphicData></a:graphic>
