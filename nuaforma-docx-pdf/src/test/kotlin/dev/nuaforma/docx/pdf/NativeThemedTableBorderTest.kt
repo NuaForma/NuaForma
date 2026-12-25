@@ -189,6 +189,13 @@ class NativeThemedTableBorderTest {
                 if (page == 2) org.junit.jupiter.api.Assertions.assertTrue("ROW_7" in text)
             }
         }
+
+        val overhanging = acrossPages.replaceFirst("w:right=\"1440\"", "w:right=\"5100\"")
+        val overhangingInput = PdfFixture.zip(parts + (part to overhanging.toByteArray()))
+        val overhangingTable = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(overhangingInput)
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(15.5f, overhangingTable.rightOverflow)
+        Loader.loadPDF(support.generate(overhangingInput, "standard")).use { pdf -> assertEquals(2, pdf.numberOfPages) }
     }
 
     @Test

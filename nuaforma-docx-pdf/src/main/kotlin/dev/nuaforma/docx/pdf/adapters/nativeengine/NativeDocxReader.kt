@@ -4899,6 +4899,11 @@ internal class NativeDocxReader(
             val hasVerticalMerges = specs.any { (cells, _) -> cells.any { it.rows > 1 } }
             val fixedMergedFrame = frameTable && rowHeights.all { it?.exact == true } &&
                 specs.all { (cells, _) -> cells.all { it.rows <= 4 && it.span == 1 } }
+            val savedExactBodyGrid = hasVerticalMerges && !customBorders && border != null && bodyCellEdgeGrid &&
+                exactSpanningMergeGrid && headerCount == 0 && rowHeights.all { it != null } && rowHeights.any { it?.exact == true } &&
+                preferredTableWidth?.points?.let { kotlin.math.abs(it - widths.sum()) <= .01f } == true &&
+                specs.all { (cells, _) -> cells.all { it.rows <= 8 && it.alignment == PdfVerticalAlignment.TOP } }
+            val flexibleExactCells = frameTable || savedExactBodyGrid
             val rows = specs.mapIndexed { rowIndex, (cells, allow) ->
                 val resolved = cells.map { cell ->
                     val resolvedCell = PdfTableCell(cell.blocks, cell.background, cell.span, cell.rows, cell.alignment,
@@ -4935,7 +4940,7 @@ internal class NativeDocxReader(
                 }
                 val printable = if (exact) {
                     check(!fields && (depth == 0 || frameTable && !automaticLayout) && position == null &&
-                        (!hasVerticalMerges || fixedMergedFrame) && leading == 0 && trailing == 0,
+                        (!hasVerticalMerges || fixedMergedFrame || savedExactBodyGrid) && leading == 0 && trailing == 0,
                         "Exact row heights require a flat body table")
                     resolved.map { cell ->
                         val paragraphs = cell.blocks.filterIsInstance<PdfParagraph>()
@@ -4943,18 +4948,21 @@ internal class NativeDocxReader(
                             paragraph.runs.all { run ->
                                 when (run) {
                                     is PdfTextRun -> run.navigation?.let { navigation ->
-                                        frameTable && navigation.link is PdfLink.External && navigation.destinations.isEmpty()
+                                        flexibleExactCells && navigation.link is PdfLink.External && navigation.destinations.isEmpty()
                                     } ?: true
-                                    is PdfTab -> frameTable && run.navigation == null
-                                    is PdfLineBreak -> frameTable
+                                    is PdfTab -> flexibleExactCells && run.navigation == null
+                                    is PdfLineBreak -> flexibleExactCells
                                     else -> false
                                 }
                             } && paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
                                 paragraph.lines.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.contents == null
                         }
-                        check(cell.columnSpan == 1 && ordinary && (frameTable || paragraphs.size == 1),
-                            if (frameTable) "Exact row heights require ordinary text in frame cells"
-                            else "Exact row heights require one ordinary text paragraph per cell")
+                        check((cell.columnSpan == 1 || savedExactBodyGrid) && ordinary && (flexibleExactCells || paragraphs.size == 1),
+                            when {
+                                frameTable -> "Exact row heights require ordinary text in frame cells"
+                                savedExactBodyGrid -> "Exact merged body rows require ordinary text"
+                                else -> "Exact row heights require one ordinary text paragraph per cell"
+                            })
                         val ink = paragraphs.any { paragraph ->
                             paragraph.runs.any { run -> run !is PdfTextRun || run.text.any { character -> character != ' ' } }
                         }
@@ -5375,7 +5383,9 @@ internal class NativeDocxReader(
                 // An explicitly bordered complete column retains its saved width when Word places it
                 // inside the physical page but beyond the text margin.
                 val savedOverhangingOutline = completeBodyCellOutlines && widths.size == 1
-                val savedGridOverflow = if (fixedIndentedGrid || savedOverhangingGrid &&
+                val savedOutlineOverhang = savedSpanningOutline && savedGridOverhang > .001f &&
+                    savedGridOverhang + (tableBorders["right"]?.width ?: 0f) / 2f <= page.margins.right + .001f
+                val savedGridOverflow = if (savedOutlineOverhang || fixedIndentedGrid || savedOverhangingGrid &&
                     (hasProtectedSpan || fixedOverhangingGrid || savedOverhangingOutline)) savedGridOverhang else 0f
                 val pageBandOverflow = if ((fixedBandBorderGrid || singleBandRule && savedSingleBandWidth) &&
                     savedGridOverhang in 0f..padding.right) savedGridOverhang else 0f
@@ -5430,7 +5440,7 @@ internal class NativeDocxReader(
                 val renderedWidth = if (legacyPercentageOverhang == null) finalTableWidth else PdfPreferredWidth.points(renderedWidths.sum())
                 return PdfTable(renderedWidths, layoutRows, padding, defaultBorder, count, renderedIndent,
                     when {
-                        nestedOffset != null -> PdfTableWidthPolicy.FIXED
+                        nestedOffset != null || savedExactBodyGrid -> PdfTableWidthPolicy.FIXED
                         naturalWidths -> PdfTableWidthPolicy.FIT_CONTENTS
                         automaticLayout && overwidePercent == null && !singleBandRule && !savedAnchoredWidth &&
                             !fixedOverhangingGrid && !fixedIndentedGrid && !savedFullWidthBorderGrid && !legacyAutomaticOutline &&

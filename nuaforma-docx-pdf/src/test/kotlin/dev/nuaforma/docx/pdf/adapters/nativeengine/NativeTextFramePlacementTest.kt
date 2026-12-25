@@ -80,6 +80,23 @@ class NativeTextFramePlacementTest {
         val tabbedFrame = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$withTab"))
         val tabbedCell = requireNotNull(tabbedFrame.leadingTable).rows.single().cells.single()
         assertEquals(1, (tabbedCell.blocks.first() as PdfParagraph).runs.count { it is PdfTab })
+
+        val edges = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
+            """<w:$it w:val="single" w:sz="4" w:color="000000"/>"""
+        }
+        val ordinaryBodyTable = mergedRows.replace("""<w:tblLayout w:type="fixed"/>""", "<w:tblBorders>$edges</w:tblBorders>")
+        val bodyXml = document.substringBefore("<w:body>") + "<w:body>$ordinaryBodyTable<w:sectPr>" +
+            document.substringAfter("<w:sectPr>")
+        val settings = "word/settings.xml"
+        val modernMode = """<w:compat><w:compatSetting w:name="compatibilityMode"
+            w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val patchedSettings = source.getValue(settings).decodeToString().replace("</w:settings>", "$modernMode</w:settings>")
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "fixture" }
+            .read(PdfFixture.zip(source + mapOf(part to bodyXml.toByteArray(), settings to patchedSettings.toByteArray())))
+        val bodyTable = model.blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(PdfTableWidthPolicy.FIXED, bodyTable.widthPolicy)
+        assertEquals(2, bodyTable.rows.first().cells.single().rowSpan)
+        assertEquals(listOf(32f, 32f), bodyTable.rows.map { it.exactHeight })
     }
 
     @Test
