@@ -114,6 +114,35 @@ class OwnEngineHebrewTest {
         }
     }
 
+    @Test fun `RTL header sizing preserves a stored script character style and visible script text`() {
+        val style = """<w:style w:type="character" w:styleId="NfHebrewMark"><w:name w:val="Nf Hebrew mark"/>
+            <w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Hebrew Reference"/>
+            <w:sz w:val="20"/><w:szCs w:val="24"/></w:rPr></w:style>"""
+        val withStyle = mutate("word/styles.xml") { it.replace("</w:styles>", "$style</w:styles>") }
+        val printedFace = """<w:rPr><w:rFonts w:ascii="Liberation Sans" w:hAnsi="Liberation Sans" w:cs="Hebrew Reference"/>
+            <w:b w:val="0"/><w:bCs w:val="0"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:rtl/></w:rPr>"""
+        val cases = listOf(
+            """<w:rPr><w:rStyle w:val="NfHebrewMark"/><w:rtl/></w:rPr>""" to "",
+            printedFace to "<w:r>$printedFace<w:tab/><w:t>שלום עולם</w:t></w:r>",
+        )
+        for ((mark, body) in cases) {
+            val addition = """<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs><w:bidi/>
+                <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>$mark</w:pPr>$body</w:p>"""
+            val modified = mutate("word/header1.xml", withStyle) { xml ->
+                val root = requireNotNull(Regex("""<w:hdr\b[^>]*>""").find(xml))
+                val offset = root.range.last + 1
+                xml.substring(0, offset) + addition + xml.substring(offset)
+            }
+            val model = NativeDocxReader(GenerationContext()) { family, _, _ ->
+                when (family) { "Liberation Sans" -> "latin"; "Hebrew Reference" -> "hebrew"; else -> error("Unexpected family") }
+            }.read(modified)
+            val band = requireNotNull(model.pageSequences.first().flow?.header)
+            val paragraph = band.blocks.first() as PdfParagraph
+            assertEquals("hebrew", paragraph.minimumLineStyle?.fontId)
+            assertEquals(12f, paragraph.minimumLineStyle?.size)
+        }
+    }
+
     @Test fun `Hebrew theme slots use the saved Hebrew face independently of the Western slots`() {
         val parts = PdfFixture.unzip(fixture()).toMutableMap()
         fun insert(part: String, closing: String, entry: String) {

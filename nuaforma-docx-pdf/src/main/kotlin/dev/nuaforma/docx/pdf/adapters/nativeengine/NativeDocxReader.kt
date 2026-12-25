@@ -1936,10 +1936,15 @@ internal class NativeDocxReader(
                     inline is PdfTab && inline.navigation == null &&
                         !inline.style.underline && !inline.style.strikethrough && inline.style.background == null
                 }
-            val emptyRtlBand = fields && !tableCell && markFace?.rtl == true && geometry.automatic?.multiple == 1f &&
-                !direct?.one("rPr")?.one("rFonts")?.value("cs").isNullOrBlank() &&
-                geometry.background == null && geometry.borders == null && contents == null && lineDrawings.isEmpty() &&
-                geometry.tabStops.all { it.leader == PdfTabLeader.NONE } && runs.all { run ->
+            val directBandMark = direct?.one("rPr")
+            val bandMarkCharacterStyle = directBandMark?.one("rStyle")?.value("val")?.let(styles::get)
+            val bandMarkScriptFont = directBandMark?.one("rFonts")?.value("cs")
+                ?: bandMarkCharacterStyle?.one("rPr")?.one("rFonts")?.value("cs")
+            val rtlBandMetrics = fields && !tableCell && hasHebrew && geometry.direction == PdfTextDirection.RIGHT_TO_LEFT &&
+                currentNoteKind == null && listEntry == null && geometry.automatic?.multiple == 1f && geometry.minimum == null &&
+                !bandMarkScriptFont.isNullOrBlank() && geometry.background == null && geometry.borders == null &&
+                contents == null && lineDrawings.isEmpty() && geometry.tabStops.all { it.leader == PdfTabLeader.NONE }
+            val emptyRtlBand = rtlBandMetrics && markFace?.rtl == true && runs.all { run ->
                     run is PdfTab && run.navigation == null && run.style.background == null && run.style.runBorder == null &&
                         !run.style.underline && !run.style.strikethrough
                 }
@@ -2009,7 +2014,19 @@ internal class NativeDocxReader(
             // Ordinary Hebrew lists use the printed line and the marker, rather than a Latin paragraph mark on every line.
             val usesHebrewPrintedMetrics = ordinaryHebrewMetrics &&
                 (listEntry == null && markFace?.rtl == true || hebrewListMark != null)
-            val minimumMarkStyle = markStyle.takeUnless {
+            val printedBandStyle = if (rtlBandMetrics && directHebrewText) {
+                val bandText = runs.dropWhile { run ->
+                    run is PdfTab && run.navigation == null && run.style.background == null && run.style.runBorder == null &&
+                        !run.style.underline && !run.style.strikethrough
+                }
+                (bandText.firstOrNull() as? PdfTextRun)?.style?.takeIf { style ->
+                    style.baselineShift == 0f && style.additionalLineLeading == 0f &&
+                        bandText.all { run -> run is PdfTextRun && run.navigation == null && run.semantics == null &&
+                            run.style.fontId == style.fontId && run.style.size == style.size && run.style.baselineShift == 0f &&
+                            run.style.additionalLineLeading == 0f && run.style.runBorder == null }
+                }
+            } else null
+            val minimumMarkStyle = printedBandStyle ?: markStyle.takeUnless {
                 usesModernPrintedMetrics || usesOfficeChinesePrintedMetrics || usesSameSizePrintedMetrics || usesHebrewPrintedMetrics
             }
             val printedRuns = if (runs.isEmpty() || alignedTabSpacer) {
