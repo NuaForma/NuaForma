@@ -11,14 +11,14 @@ internal object GlyphInkBounds {
     data class Bounds(val ascent: Float, val descent: Float, val left: Float, val right: Float)
 
     fun measure(font: PDType0Font, shape: FontShaper.Shape, style: PdfTextStyle,
-                lineMetrics: FloatArray?, control: PdfRenderControl): Bounds {
+                lineMetrics: FloatArray?, control: PdfRenderControl, includeOrigin: Boolean = true): Bounds {
         val face = (font.descendantFont as PDCIDFontType2).trueTypeFont
         val outlines = face.glyph ?: throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Cannot read supplied font layout data")
         val scale = style.size.toDouble() / face.unitsPerEm
         val transform = AffineTransform.getScaleInstance(scale, scale)
         var ascent = 0f
         var descent = 0f
-        var left = 0f
+        var left = if (includeOrigin) 0f else Float.POSITIVE_INFINITY
         var right = 0f
         for (glyph in shape.glyphs) {
             control.checkActive()
@@ -47,7 +47,7 @@ internal object GlyphInkBounds {
 
         if (style.underline) decoration(3, 4)
         if (style.strikethrough) decoration(5, 6)
-        return Bounds(ascent, descent, left, right)
+        return Bounds(ascent, descent, if (left.isFinite()) left else 0f, right)
     }
 }
 

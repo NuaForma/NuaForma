@@ -95,9 +95,13 @@ internal object PdfBoxWriter {
                     lineMetrics[style.fontId]?.get(2)?.times(metricSize) ?: Float.NaN)
               }
 
-              override fun ink(text: String, style: PdfTextStyle): TextMetrics {
+              override fun ink(text: String, style: PdfTextStyle): TextMetrics = glyphInk(text, style, includeOrigin = true)
+
+              override fun punctuationInk(text: String, style: PdfTextStyle): TextMetrics = glyphInk(text, style, includeOrigin = false)
+
+              private fun glyphInk(text: String, style: PdfTextStyle, includeOrigin: Boolean): TextMetrics {
                 val font = fonts[style.fontId] ?: fail(PdfFailureCode.FONT_UNAVAILABLE, "Referenced font is not supplied")
-                val bounds = GlyphInkBounds.measure(font, shaper.inkShape(text, style), style, lineMetrics[style.fontId], control)
+                val bounds = GlyphInkBounds.measure(font, shaper.inkShape(text, style), style, lineMetrics[style.fontId], control, includeOrigin)
                 return measure(text, style).copy(ascent = bounds.ascent, descent = bounds.descent, inkLeft = bounds.left, inkRight = bounds.right)
               }
 

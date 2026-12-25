@@ -12,11 +12,14 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private val parenthesizedLatinWord = Regex("（[A-Za-z0-9]+）")
     private val footnoteWebAddress = Regex("https?://[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._/-]*)?")
     private val spacing = IdentityHashMap<XmlElement, MutableMap<String, Boolean>>()
+    var japanesePunctuationCompression: XmlElement? = null
+        private set
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
     fun normalize(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String? = { null },
-        eastAsianLanguage: Boolean = false, failure: (String, XmlElement, String) -> NativeDocxReadException) {
-        normalizePunctuationCompression(parts, fieldText, eastAsianLanguage, failure)
+        eastAsianLanguage: Boolean = false, allowJapanesePunctuation: Boolean = false,
+        failure: (String, XmlElement, String) -> NativeDocxReadException) {
+        normalizePunctuationCompression(parts, fieldText, eastAsianLanguage, allowJapanesePunctuation, failure)
         val switches = mutableListOf<Switch>()
         for ((part, root) in parts) for (parent in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "pPr" }) {
             val seen = mutableSetOf<String>()
@@ -90,7 +93,8 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private fun asciiLetterOrDigit(char: Char): Boolean = char in 'A'..'Z' || char in 'a'..'z' || char in '0'..'9'
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
-        eastAsianLanguage: Boolean, failure: (String, XmlElement, String) -> NativeDocxReadException) {
+        eastAsianLanguage: Boolean, allowJapanesePunctuation: Boolean,
+        failure: (String, XmlElement, String) -> NativeDocxReadException) {
         val part = "word/settings.xml"
         val settings = parts[part] ?: return
         val preferences = settings.elements().filter { it.name.namespaceURI == word && it.name.localPart == "characterSpacingControl" }
@@ -109,7 +113,9 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
                 node.name.namespaceURI == word && node.name.localPart == "lvlText" &&
                     node.attribute(word, "val")?.let(::couldBeCompressed) == true
             } == true
-            if (value != "compressPunctuation" || eastAsianLanguage || eastAsianList ||
+            if (value == "compressPunctuation" && allowJapanesePunctuation && !eastAsianList) {
+                japanesePunctuationCompression = setting
+            } else if (value != "compressPunctuation" || eastAsianLanguage || eastAsianList ||
                 WordAuthoringMetadata.containsComplexText(parts.values) || containsText(parts.values, fieldText, ::couldBeCompressed))
                 throw failure(part, setting, "Active East Asian punctuation compression is not qualified")
         }

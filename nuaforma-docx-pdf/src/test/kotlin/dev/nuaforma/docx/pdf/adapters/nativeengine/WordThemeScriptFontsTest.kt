@@ -47,22 +47,31 @@ class WordThemeScriptFontsTest {
             <a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>
             <a:font script="Hans" typeface="MS Gothic"/></a:minorFont></a:fontScheme>"""
         val scheme = Regex("""<a:fontScheme\b[^>]*>.*?</a:fontScheme>""", RegexOption.DOT_MATCHES_ALL)
-        fun read(locale: String, role: String = "majorEastAsia", regularRole: String? = null): List<Pair<String, String>> {
+        fun readParagraphs(locale: String, role: String, regularRole: String?, text: String = "abc中文",
+                           compression: String? = null): List<PdfParagraph> {
             val aliases = regularRole?.let { """ w:asciiTheme="$it" w:hAnsiTheme="$it"""" }.orEmpty()
             val font = """<w:rFonts w:ascii="Arial" w:hAnsi="Arial"$aliases w:eastAsia="Direct" w:eastAsiaTheme="$role"/>"""
+            val runLocale = if (compression == null) "zh-CN" else locale
             val run = """<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>
-                <w:r><w:rPr>$font<w:sz w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
-                <w:t>abc中文</w:t></w:r></w:p>"""
+                <w:r><w:rPr>$font<w:sz w:val="22"/><w:lang w:val="en-US" w:eastAsia="$runLocale"/></w:rPr>
+                <w:t>$text</w:t></w:r></w:p>"""
             val body = original.substringBefore("<w:body>") + "<w:body>$run<w:sectPr" + original.substringAfter("<w:sectPr")
-            val language = """<w:settings xmlns:w="$word"><w:themeFontLang w:val="en-US" w:eastAsia="$locale"/></w:settings>"""
+            val compressionXml = compression?.let { """<w:characterSpacingControl w:val="$it"/>""" }.orEmpty()
+            val compatibility = compression?.let {
+                """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"""
+            }.orEmpty()
+            val language = """<w:settings xmlns:w="$word">$compressionXml<w:themeFontLang w:val="en-US" w:eastAsia="$locale"/>
+                $compatibility</w:settings>"""
             val configuredTheme = originalTheme.replaceFirst(scheme, family)
             assertNotEquals(originalTheme, configuredTheme)
             val model = NativeDocxReader(GenerationContext()) { name, _, _ -> name.lowercase().replace(' ', '-') }.read(PdfFixture.zip(parts + mapOf(
                 document to body.toByteArray(), settings to language.toByteArray(), theme to configuredTheme.toByteArray(),
             )))
-            return model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.runs.filterIsInstance<PdfTextRun>() }
-                .map { it.text to it.style.fontId }
+            return model.blocks.filterIsInstance<PdfParagraph>()
         }
+        fun read(locale: String, role: String = "majorEastAsia", regularRole: String? = null): List<Pair<String, String>> =
+            readParagraphs(locale, role, regularRole).flatMap { it.runs.filterIsInstance<PdfTextRun>() }
+                .map { it.text to it.style.fontId }
         for ((locale, selected) in listOf("zh-CN" to "simsun", "zh-TW" to "ms-gothic", "ja-JP" to "ms-gothic")) {
             assertEquals(listOf("abc" to "arial", "中文" to selected), read(locale))
         }
@@ -75,6 +84,15 @@ class WordThemeScriptFontsTest {
             read("ja-JP", "minorEastAsia")
         }.message)
         assertThrows(NativeDocxReadException::class.java) { read("ja-JP", "majorHAnsi") }
+
+        fun japanese(text: String, control: String) = readParagraphs("ja-JP", "majorEastAsia", null, text, control).single()
+        val compressed = japanese("日本語。資料", "compressPunctuation")
+        assertTrue(compressed.eastAsianCharacterWrapping)
+        assertTrue(compressed.eastAsianPunctuationCompression)
+        assertTrue(compressed.eastAsianLineBreakRules?.cannotStartLine?.contains('。') == true)
+        assertFalse(japanese("日本語資料", "compressPunctuation").eastAsianPunctuationCompression)
+        assertThrows(NativeDocxReadException::class.java) { japanese("日本語。資料", "compressPunctuationAndJapaneseKana") }
+        assertThrows(NativeDocxReadException::class.java) { japanese("日本語：資料", "compressPunctuation") }
     }
 
     @Test

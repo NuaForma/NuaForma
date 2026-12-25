@@ -385,7 +385,8 @@ internal class NativeDocxReader(
                 "SET" -> instruction.literal
                 else -> null
             }
-        }, hasEastAsianPunctuationLanguage) { part, node, message ->
+        }, hasEastAsianPunctuationLanguage,
+            allowJapanesePunctuation = wordCompatibilityMode == "14" && japaneseThemeAliases && hasEastAsianScript) { part, node, message ->
             source.current = node
             source.failure(message, part)
         }
@@ -2582,12 +2583,34 @@ internal class NativeDocxReader(
             val chineseCellSoftBreak = ordinaryEastAsianCell && eastAsian && content.any { it is PdfLineBreak } &&
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun && run.style.languageTag == "zh-CN" &&
                     run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
+            val japanesePunctuation = "、。，．・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
+            val compressJapanesePunctuation = automaticTextSpacing.japanesePunctuationCompression?.let { setting ->
+                val runs = content.filterIsInstance<PdfTextRun>()
+                val punctuation = runs.any { run -> run.text.any { character ->
+                    character in japanesePunctuation || character in "：；？！"
+                } }
+                if (!punctuation) false else {
+                    if (!eastAsian || label != null || alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) ||
+                        content.any { it !is PdfTextRun && it !is PdfLineBreak } ||
+                        runs.any { run ->
+                            val printable = run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
+                                WordEastAsianFontSelection.supportsJapaneseFrameText(run.text) && run.text.none { it in "：；？！" }
+                            !printable || run.navigation != null || run.style.characterSpacing != 0f ||
+                                run.style.runBorder != null || run.style.baselineShift != 0f || run.style.background != null ||
+                                run.style.underline || run.style.strikethrough || run.style.horizontalScale != 1f
+                        }) {
+                        source.current = setting
+                        throw source.failure("Japanese punctuation compression requires ordinary horizontal text", "word/settings.xml")
+                    }
+                    true
+                }
+            } ?: false
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                 }
                 val wordLocales = setOf("ja-JP", "zh-TW")
-                if (japaneseCalloutFrame && asianRuns.isNotEmpty() && asianRuns.all {
+                if ((japaneseCalloutFrame || compressJapanesePunctuation) && asianRuns.isNotEmpty() && asianRuns.all {
                     it.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(it.text)
                 }) {
                     PdfEastAsianLineBreakRules(cannotStartLine = "、。，．・）］｝」』】", cannotEndLine = "（［｛「『【")
@@ -2796,6 +2819,7 @@ internal class NativeDocxReader(
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
+                .withEastAsianPunctuationCompression(compressJapanesePunctuation)
                 .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
                     geometry.overflowPunctuation != false)
                 .withEastAsianNumberSpacing(if (eastAsian && (justifiedChineseCell || eastAsianNumericFrame || chineseCellNumberSize != null)) {

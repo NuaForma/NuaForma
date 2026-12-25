@@ -13,6 +13,8 @@ internal fun interface TextMeasurer {
 
     fun ink(text: String, style: PdfTextStyle): TextMetrics = measure(text, style)
 
+    fun punctuationInk(text: String, style: PdfTextStyle): TextMetrics = ink(text, style)
+
     fun gap(before: String, spaces: String, after: String, style: PdfTextStyle): TextMetrics = measure(spaces, style)
 
 }
@@ -1749,7 +1751,7 @@ internal object PageLayouter {
                     if (discretionary) sawSoftHyphen = true
                     val metrics = if (discretionary) TextMetrics(0f, 0f, 0f) else measurer.measure(text, run.style)
                     val allowance = punctuation?.let { kind -> punctuationCache.getOrPut(text to run.style) {
-                        kind.allowance(metrics.width, measurer.ink(text, run.style))
+                        kind.allowance(metrics.width, measurer.punctuationInk(text, run.style))
                     } }
                     groups.last() += Fragment(text, run.style, metrics, sourceStart = sourceOffset + start,
                         navigation = run.navigation, semantics = run.semantics, punctuationAllowance = allowance)
