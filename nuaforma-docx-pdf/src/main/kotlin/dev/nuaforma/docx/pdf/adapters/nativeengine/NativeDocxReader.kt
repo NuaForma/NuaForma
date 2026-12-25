@@ -7440,7 +7440,25 @@ internal class NativeDocxReader(
             val unpaintedMark = terminal?.takeIf { suppressFinalMark &&
                 isUnpaintedTableTerminator(it, allowAutomaticSpacing = inheritedPageNumber,
                     ignoreSpacing = portraitToLandscape || finalLandscapeTableMark) }
-            val blocks = if (unpaintedMark == null) bodyBlocks else bodyBlocks.dropLast(1)
+            val prior = bodyBlocks.getOrNull(bodyBlocks.lastIndex - 1) as? PdfParagraph
+            val priorBreak = prior?.runs?.singleOrNull() as? PdfPageBreak
+            val nextPageTransition = nextWidth != null && nextHeight != null &&
+                (page.width < page.height && nextWidth > nextHeight || page.width > page.height && nextWidth < nextHeight) &&
+                sectionStart(ranges[index + 1].first) in setOf(null, "nextPage")
+            // A standalone page break immediately before an invisible orientation-changing section mark is one boundary in Word.
+            val duplicateBoundary = nextPageTransition && columns == null && bodyBlocks.size > 2 &&
+                lastSource in sectionEnds && lastSource?.elements()?.singleOrNull()?.name == QName(word, "pPr") &&
+                terminal != null && unprintedBand(listOf(terminal), allowOutlineMetadata = true) &&
+                terminal.background == null && terminal.endDestinations.isEmpty() && !terminal.format.pageBreakBefore &&
+                prior != null && priorBreak != null && !priorBreak.advancesColumn && priorBreak.followingParagraphMark == null &&
+                priorBreak.destinations.isEmpty() && prior.endDestinations.isEmpty() && prior.background == null &&
+                prior.borders == null && prior.lines.isEmpty() && prior.anchoredImages.isEmpty() && prior.pageOffset == null &&
+                prior.listLabel == null && prior.contents == null && !prior.format.pageBreakBefore
+            val blocks = when {
+                duplicateBoundary -> bodyBlocks.dropLast(2)
+                unpaintedMark != null -> bodyBlocks.dropLast(1)
+                else -> bodyBlocks
+            }
             // Word collapses the incoming paragraph's spacing against the discarded section mark's after-space.
             precedingSectionMarkAfter = if (portraitToLandscape) unpaintedMark?.spaceAfter ?: 0f else 0f
             val first = if (section.one("titlePg")?.let(::pageToggle) == true)
@@ -7719,6 +7737,13 @@ internal class NativeDocxReader(
             val opening = ranges[indices.first].first
             val tail = parsedSequences[indices.last]
             val balancedTail = indices.first in balancedColumnTails
+            val tailSection = ranges[indices.last].first
+            val deferredFullWidthMargins = !balancedTail && tail.bodyColumns == null &&
+                parsedSequences[indices.last - 1].bodyColumns != null && tail.page.margins != first.page.margins &&
+                kotlin.math.abs(tail.page.margins.left - first.page.margins.left) <= .051f &&
+                kotlin.math.abs(tail.page.margins.right - first.page.margins.right) <= .051f &&
+                (indices.first until indices.last).all { parsedSequences[it].page.margins == first.page.margins } &&
+                listOf("header", "footer").all { name -> opening.one("pgMar")?.value(name) == tailSection.one("pgMar")?.value(name) }
             val references = setOf("headerReference", "footerReference")
             val settings = setOf("type", "pgSz", "pgMar", "docGrid", "cols", "pgBorders", "pgNumType") + references
             val blocks = mutableListOf<PdfBlock>()
@@ -7740,10 +7765,11 @@ internal class NativeDocxReader(
                     section.elements().filter { it.name.localPart in references }.all { ref ->
                         opening.elements().any { it.name == ref.name && it.attributes == ref.attributes }
                     } && paper.width == first.page.width && paper.height == first.page.height &&
-                    (!changesHorizontalMargins || terminalMargins) && sequence.pageFrame == first.pageFrame &&
+                    (!changesHorizontalMargins || terminalMargins || deferredFullWidthMargins && index == indices.last) &&
+                    sequence.pageFrame == first.pageFrame &&
                     (!balancedTail || paper.margins == first.page.margins || terminalMargins) &&
                     flow.firstPageBands == null && flow.evenPageBands == null &&
-                    (index == indices.first || (balancedTail || paper.margins == tail.page.margins) &&
+                    (index == indices.first || (balancedTail || deferredFullWidthMargins || paper.margins == tail.page.margins) &&
                         sequence.numbering == PdfPageNumbering() &&
                         sequence.startingPageParity == null),
                     "Successive continuous columns require compatible page geometry and inherited page bands")
@@ -7780,7 +7806,11 @@ internal class NativeDocxReader(
             // follow that section only once a new physical page begins.
             val continuationMargins = tail.page.margins.copy(left = first.page.margins.left, right = first.page.margins.right)
                 .takeIf { it != first.page.margins }
-            val continuationStart = columns.lastOrNull()?.firstBlockIndex?.takeIf { balancedTail && continuationMargins != null }
+            val continuationStart = if (continuationMargins == null) null else when {
+                deferredFullWidthMargins -> columns.lastOrNull()?.endBlockIndex
+                balancedTail -> columns.lastOrNull()?.firstBlockIndex
+                else -> null
+            }
             return PdfPageSequence(first.page, blocks, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity).withBodyColumnRegions(columns)

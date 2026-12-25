@@ -294,6 +294,41 @@ class WordSectionMetadataTest {
     }
 
     @Test
+    fun `a standalone break and an unpainted rotation boundary start one new page`() {
+        val parts = PdfFixture.parts()
+        val part = "word/document.xml"
+        val document = parts.getValue(part).decodeToString()
+        val body = Regex("<w:body>.*?</w:body>", RegexOption.DOT_MATCHES_ALL)
+        val section = requireNotNull(Regex("<w:sectPr>.*?</w:sectPr>", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        fun geometry(wide: Boolean): String {
+            val size = if (wide) """w:w="15840" w:h="12240" w:orient="landscape""""
+                else """w:w="12240" w:h="15840""""
+            return section.replace(Regex("<w:pgSz\\b[^>]*/>"), "<w:pgSz $size/>")
+        }
+        val pageBreak = """<w:p><w:r><w:br w:type="page"/></w:r></w:p>"""
+        val portrait = "<w:p><w:r><w:t>Opening</w:t></w:r></w:p>$pageBreak" +
+            "<w:p><w:r><w:t>Second portrait page</w:t></w:r></w:p>"
+        val closing = "<w:p><w:pPr>${geometry(false)}</w:pPr></w:p>"
+        val landscape = "<w:p><w:r><w:t>Landscape page</w:t></w:r></w:p>${geometry(true)}"
+        val xml = document.replace(body) { "<w:body>$portrait$pageBreak$closing$landscape</w:body>" }
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts + (part to xml.toByteArray())))
+        assertEquals(2, model.pageSequences.size)
+        val (first, second) = model.pageSequences
+        assertTrue(first.page.width < first.page.height)
+        assertTrue(second.page.width > second.page.height)
+        assertEquals(3, first.blocks.size)
+        assertEquals(1, first.blocks.filterIsInstance<PdfParagraph>().sumOf { p -> p.runs.count { it is PdfPageBreak } })
+
+        val square = landscape.replace("""w:h="12240" w:orient="landscape"""", """w:h="15840"""")
+        val squareXml = document.replace(body) { "<w:body>$portrait$pageBreak$closing$square</w:body>" }
+        val squareModel = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts + (part to squareXml.toByteArray())))
+        assertEquals(2, squareModel.pageSequences.first().blocks.filterIsInstance<PdfParagraph>()
+            .sumOf { p -> p.runs.count { it is PdfPageBreak } })
+    }
+
+    @Test
     fun `successive continuous column sections retain each explicit width and boundary`() {
         val parts = PdfFixture.parts()
         val name = "word/document.xml"
@@ -317,6 +352,15 @@ class WordSectionMetadataTest {
             assertEquals(secondStart + 3, sequence.blocks.size)
             assertEquals(listOf(PdfBodyColumns(2, 20f, 1, 150f, 3), PdfBodyColumns(2, 20f, secondStart, 250f, secondStart + 2)),
                 sequence.bodyColumnRegions)
+
+            val changedTail = continuous.replace(Regex("w:top=\"[0-9]+\""), "w:top=\"1800\"")
+                .replace(Regex("w:left=\"[0-9]+\""), "w:left=\"1439\"")
+            val changedBody = content.removeSuffix("$continuous</w:body>") + "$changedTail</w:body>"
+            parts[name] = source.replace(body) { changedBody }.toByteArray()
+            val changed = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts)).pageSequences.single()
+            assertEquals(sequence.bodyColumnRegions, changed.bodyColumnRegions)
+            assertEquals(sequence.page.margins.copy(top = 90f), changed.continuationMargins)
+            assertEquals(secondStart + 2, changed.continuationStartBlock)
         }
     }
 

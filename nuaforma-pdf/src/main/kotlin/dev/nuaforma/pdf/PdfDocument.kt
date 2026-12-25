@@ -116,9 +116,10 @@ class PdfPageSequence private constructor(
         require(continuationStartBlock == null || continuationMargins != null && flow != null &&
             continuationStartBlock in 1 until this.blocks.size &&
             (this.bodyColumnRegions.isEmpty() || this.bodyColumnRegions.last().let {
-                it.firstBlockIndex == continuationStartBlock && it.endBlockIndex == null
+                it.firstBlockIndex == continuationStartBlock && it.endBlockIndex == null ||
+                    it.endBlockIndex == continuationStartBlock
             })) {
-            "A continuation block requires a full-width section or the final column region"
+            "A continuation block requires a full-width section or a boundary of the final column region"
         }
         pageFrame?.let { frame ->
             val (top, right, bottom, left) = frame.offsets

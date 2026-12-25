@@ -104,6 +104,7 @@ internal object DocumentTransforms {
                 transformed += blocks(sequence.blocks.subList(columns.firstBlockIndex, start), key, Scope.BODY, columns.firstBlockIndex)
                 columns.copy(firstBlockIndex = mappedStart, endBlockIndex = columns.endBlockIndex?.let { transformed.size })
             }
+            if (start == savedContinuationStart) continuationStart = transformed.size
             transformed += blocks(sequence.blocks.subList(start, sequence.blocks.size), key, Scope.BODY, start)
             PdfPageSequence(sequence.page, transformed, flow, sequence.numbering)
                 .withPageFrame(sequence.pageFrame).withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading)
