@@ -93,6 +93,49 @@ class NativeThemedTableBorderTest {
     }
 
     @Test
+    fun `a saved automatic grid combines horizontal and vertical spans with a thicker outline`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val parts = PdfFixture.unzip(support.bytes(source)).toMutableMap()
+        val settings = "word/settings.xml"
+        val mode = """<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>"""
+        parts[settings] = parts.getValue(settings).decodeToString()
+            .replace(Regex("""<w:compatSetting[^>]*w:name="compatibilityMode"[^>]*/>"""), "")
+            .replace("</w:compat>", "$mode</w:compat>").toByteArray()
+
+        fun stroke(side: String, size: Int) = """<w:$side w:val="single" w:sz="$size" w:space="0" w:color="auto"/>"""
+
+        fun cell(width: Int, text: String, extra: String = "") = """
+            <w:tc><w:tcPr><w:tcW w:w="$width" w:type="dxa"/>$extra</w:tcPr><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:tc>
+        """.trimIndent()
+
+        val outline = listOf("top", "left", "bottom", "right").joinToString("") { stroke(it, 8) }
+        val rules = stroke("insideH", 4) + stroke("insideV", 4)
+        val direct = "<w:tcBorders>${stroke("top", 4)}</w:tcBorders>"
+        val document = """
+            <w:document xmlns:w="${PdfFixture.W}"><w:body><w:tbl><w:tblPr>
+              <w:tblW w:w="6000" w:type="dxa"/><w:tblBorders>$outline$rules</w:tblBorders>
+              <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+            </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+              <w:tr>${cell(2000, "Left", """<w:vMerge w:val="restart"/>""")}${cell(4000, "Top", """<w:gridSpan w:val="2"/>""")}</w:tr>
+              <w:tr>${cell(2000, "", "<w:vMerge/>")}${cell(2000, "Middle", direct)}${cell(2000, "Right")}</w:tr>
+            </w:tbl><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440"
+              w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>
+        """.trimIndent()
+        parts[part] = document.toByteArray()
+        val table = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            .blocks.filterIsInstance<PdfTable>().single()
+        val merged = table.rows.first().cells.first()
+        assertEquals(2, merged.rowSpan)
+        assertEquals(1f, merged.borders?.left?.border?.width)
+        assertEquals(1f, merged.borders?.bottom?.border?.width)
+        val spanning = table.rows.first().cells.last()
+        assertEquals(2, spanning.columnSpan)
+        assertEquals(.5f, spanning.borders?.bottom?.border?.width)
+        assertEquals(1f, spanning.borders?.right?.border?.width)
+    }
+
+    @Test
     fun `solid table border with an invalid theme role retains a source diagnostic`() {
         val support = NativeWordFeatureSupport(temporary)
         for (invalid in listOf("""w:themeColor="unknownRole"""", """w:themeTint="99"""",

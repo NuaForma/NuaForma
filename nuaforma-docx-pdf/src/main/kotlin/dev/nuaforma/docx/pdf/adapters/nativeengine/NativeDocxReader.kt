@@ -3839,6 +3839,28 @@ internal class NativeDocxReader(
             val exactSpanningMergeGrid by lazy {
                 WordTableWidths.matchesExactSpanningGrid(rowNodes, widths, allowCellBorders = true, allowVerticalContinuations = true)
             }
+            val savedSpanningOutline = sparseBorders && modernTableAlignment && depth == 0 && !fields &&
+                !naturalWidths && position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                headerCount == 0 && borderLayers.singleOrNull() === properties.one("tblBorders") &&
+                tableStyles.none { layer ->
+                    layer.descendants().any { it.name == QName(word, "tcBorders") }
+                } && tableWidth?.value("type") == "dxa" &&
+                kotlin.math.abs(dimension(tableWidth) - widths.sum()) < .01f &&
+                declarations.keys == borderNames.toSet() && declarations.values.all { it.value("val") == "single" } &&
+                tableBorders["top"]?.let { outer ->
+                    val inner = tableBorders["insideH"]
+                    outer.width == 1f && inner?.width == .5f && inner.color == outer.color &&
+                        marginSides.all { tableBorders[it] == outer } && tableBorders["insideV"] == inner
+                } == true && exactSpanningMergeGrid &&
+                rowNodes.any { row -> row.elements().any { cell -> cell.one("tcPr")?.one("gridSpan") != null } } &&
+                rowNodes.any { row -> row.elements().any { cell -> cell.one("tcPr")?.one("vMerge") != null } } &&
+                rowNodes.none { it.one("tblPrEx") != null } && directEdges.all { edge ->
+                    edge.name.namespaceURI == word && edge.name.localPart in setOf("top", "bottom") &&
+                        edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
+                            source.current = origin
+                            reject(message)
+                        } == tableBorders["insideH"]
+                }
             val fixedBandBorderGrid = fields && modernTableAlignment && depth == 0 && !automaticLayout &&
                 position == null && alignment == PdfTableAlignment.LEFT && widths.size in 2..8 && bandCells.size == widths.size &&
                 tableWidth?.value("type") == "dxa" && cellMargins != null && exactPhysicalGrid &&
@@ -3930,7 +3952,7 @@ internal class NativeDocxReader(
                     tableBorders.all { (side, stroke) -> (side in setOf("top", "bottom", "insideH")) == (stroke != null) }
                 check(ordinaryBodyEdges || centeredMergedEdges || singleBandRule || multiBandRule || fixedBandBorderGrid || independentPhysicalEdges ||
                     legacyHorizontalRules || legacyOutlineGrid || legacyMixedFixedGrid || directCellEdgeGrid || dashedTable || uniformSparseGrid ||
-                    floatingHorizontalRules || legacyStyledHorizontalRules,
+                    floatingHorizontalRules || legacyStyledHorizontalRules || savedSpanningOutline,
                     "Table edges with independent visibility require a flat modern body table or a single qualified page-band rule")
             }
             // Direct absent edges on every ordinary cell suppress the entire inherited grid.
@@ -4360,7 +4382,7 @@ internal class NativeDocxReader(
                                     edges.left == null && edges.right == null &&
                                         listOfNotNull(edges.top, edges.bottom).all { it.lineStyle == PdfLineStyle.SOLID }
                                 } != false
-                                check(uniformMergedCell || centeredCellEdges || legacyHorizontalCell ||
+                                check(savedSpanningOutline || uniformMergedCell || centeredCellEdges || legacyHorizontalCell ||
                                     legacyMixedFixedGrid && (edgePolicies.isEmpty() || legacyDirectEdges) ||
                                     cp.one("vMerge") == null && cell.elements().none { it.name.localPart == "tbl" } &&
                                     (horizontalEdges || matchingStyleOutline || bandBottom || bandRepeatedTop || independentStroke || floatingCellEdges || redundantOutline ||
@@ -4380,7 +4402,8 @@ internal class NativeDocxReader(
                                 when {
                                     centeredCellEdges || legacyHorizontalCell ->
                                         edgePolicies.fold(inherited) { edges, policy -> readCellBorders(policy, edges) }
-                                    independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ->
+                                    independentStroke || uniformDirectHorizontal || legacyDirectEdges || floatingCellEdges ||
+                                        savedSpanningOutline && direct != null ->
                                         readCellBorders(requireNotNull(direct), inherited)
                                     overridingEdges != null -> inherited.copy(
                                         top = overridingEdges.top ?: inherited.top, bottom = overridingEdges.bottom ?: inherited.bottom)
@@ -4627,7 +4650,8 @@ internal class NativeDocxReader(
                                                 cellBorders?.bottom?.border == border)
                                     } && cellBorders?.left?.border == border && cellBorders.right?.border == border &&
                                     (initialBorders == null || initialBorders.copy(bottom = fallbackStroke) == fallbackBorders)
-                                val sparseExterior = (uniformSparseGrid || legacyMixedFixedGrid) && initialBorders != null && cellBorders != null &&
+                                val sparseExterior = (uniformSparseGrid || legacyMixedFixedGrid || savedSpanningOutline) &&
+                                    initialBorders != null && cellBorders != null &&
                                     origin.sourceMargins == effectiveMargins && (legacyMixedFixedGrid ||
                                         initialBorders.left == cellBorders.left && initialBorders.right == cellBorders.right)
                                 val emptyMergeExterior = depth == 0 && !fields && modernTableAlignment && position == null &&
@@ -4700,7 +4724,7 @@ internal class NativeDocxReader(
                 }
             if (cellMargins == null && customBorders && !independentPhysicalEdges && !multiBandRule &&
                 !compoundTable && doubleTableBorder == null && !rowExceptionBorders && !legacyFixedOutline && !legacyMixedFixedGrid &&
-                !directCellEdgeGrid && !uniformSparseGrid && !legacyOmittedAnchorBorders) {
+                !directCellEdgeGrid && !uniformSparseGrid && !legacyOmittedAnchorBorders && !savedSpanningOutline) {
                 source.current = properties
                 val bodyMargins = modernTableAlignment && !fields && depth == 0 && position == null
                 val completeBodyMargins = bodyMargins && completeDirectMargins
@@ -4937,7 +4961,7 @@ internal class NativeDocxReader(
                         mergedMonoEdges || horizontalMergedColorEdges || savedFullWidthBorderGrid || rankedCellBorders || compoundTable || rowExceptionBorders ||
                         legacyOutlineGrid || legacyMixedFixedGrid || legacySavedMergedBorderGrid || legacyMixedHorizontalRules ||
                         percentageCellRules || legacyFineCellGrid ||
-                        fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable ||
+                        fixedMixedSpanningEdges || directCellEdgeGrid || dashedTable || savedSpanningOutline ||
                         completeBodyCellOutlines && !sparseBorders && border == null ||
                         automaticShortSpanGrid && styles.map { it.color }.distinct().singleOrNull() == border.color,
                         if (uniformEdgeWidth) "Independent cell-border colors require a qualified table grid"
