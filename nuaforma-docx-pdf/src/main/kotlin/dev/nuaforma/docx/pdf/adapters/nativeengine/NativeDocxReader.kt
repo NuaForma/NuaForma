@@ -4383,6 +4383,11 @@ internal class NativeDocxReader(
                 }
                 PdfMargins(0f, clearance, 0f, clearance)
             } else PdfMargins(edge("top"), edge("right"), edge("bottom"), edge("left"))
+            val automaticPercentageOutline = if (modernTableAlignment && automaticLayout && !fields && depth == 0 &&
+                position == null && !regions.active && alignment == PdfTableAlignment.LEFT &&
+                preferredTableWidth?.percent == 100f && tableBorders.isEmpty() && regions.indentation() == null) {
+                WordTableWidths.automaticPercentageOutline(rowNodes, widths, sectionWidth)
+            } else null
             val resolvedTableWidth = preferredTableWidth?.let { preference ->
                 val percent = preference.percent
                 if (percent != null && depth == 0) {
@@ -5475,7 +5480,8 @@ internal class NativeDocxReader(
                 val effectiveIndent = if (depth > 0) indent.coerceAtLeast(0f) else indent
                 val outerLeftBorder = if (mergedMonoEdges || compoundTable) rows.first().cells.first().borders?.left?.border?.width ?: 0f
                     else (if (sparseBorders) tableBorders["left"] else border)?.width ?: 0f
-                val halfBorder = modernFixedPercentageGrid?.leftInset ?: (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
+                val halfBorder = modernFixedPercentageGrid?.leftInset ?: automaticPercentageOutline?.leftInset
+                    ?: (legacyRightCellStroke?.width ?: outerLeftBorder) / 2
                 val physicalIndent = when (alignment) {
                     PdfTableAlignment.CENTER -> 0f
                     PdfTableAlignment.RIGHT -> if (depth == 0 && !modernTableAlignment) padding.right + halfBorder else 0f
@@ -5676,7 +5682,8 @@ internal class NativeDocxReader(
                             }
                         }
                 }
-                val finalTableWidth = if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
+                val finalTableWidth = if (automaticPercentageOutline != null) PdfPreferredWidth.points(automaticPercentageOutline.width)
+                else if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
                     modernStyledPercentageGrid && passiveStyledInnerRules || centeredMergedEdges && automaticLayout && mergedMonoEdges ||
                     centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)
                 else tableWidthFloor?.let { minimum ->

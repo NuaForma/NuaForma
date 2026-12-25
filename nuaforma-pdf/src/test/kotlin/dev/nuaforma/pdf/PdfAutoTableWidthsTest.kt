@@ -34,6 +34,29 @@ class PdfAutoTableWidthsTest {
     }
 
     @Test
+    fun `outlined percentage cells and a full span can use new column widths`() {
+        val color = PdfColor(255, 255, 255)
+        val thin = PdfEdgeStroke(PdfBorder(1f, color))
+        val thick = PdfEdgeStroke(PdfBorder(3f, color))
+        fun outlined(label: String, percentage: Float, span: Int = 1) = PdfTableCell(
+            listOf(paragraph(label)), columnSpan = span, preferredWidth = PdfPreferredWidth.percent(percentage),
+            borders = PdfCellBorders(top = thin, right = thin, bottom = thick, left = thin),
+        )
+        val source = PdfTable(listOf(90f, 110f), listOf(
+            PdfTableRow(listOf(outlined("First", 30f), outlined("Second", 70f))),
+            PdfTableRow(listOf(outlined("Full row", 100f, 2))),
+        ), border = null, repeatedHeaderRows = 1, widthPolicy = PdfTableWidthPolicy.AUTO_FIT,
+            preferredWidth = PdfPreferredWidth.points(200f))
+
+        val measured = TableLayouter.measure(source, measurer, 200f)
+
+        assertEquals(60f, measured.table.columnWidths.first(), .01f)
+        assertEquals(140f, measured.table.columnWidths.last(), .01f)
+        assertEquals(2, measured.table.rows.last().cells.single().columnSpan)
+        assertEquals(thick, measured.table.rows.last().cells.single().borders?.bottom)
+    }
+
+    @Test
     fun `preferred physical widths wrap breakable content instead of overflowing the page`() {
         val source = table(listOf(cell("alpha beta gamma delta epsilon", PdfPreferredWidth.points(240f)), cell("END", PdfPreferredWidth.points(120f))))
         val measured = TableLayouter.measure(source, measurer, 150f)

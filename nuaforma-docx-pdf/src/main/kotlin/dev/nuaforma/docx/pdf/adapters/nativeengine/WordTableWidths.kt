@@ -123,28 +123,68 @@ internal object WordTableWidths {
     fun fixedPercentageGrid(rows: List<XmlElement>, widths: List<Float>, preferred: Float): FixedPercentageGrid? {
         if (!matchesSavedPercentageGrid(rows, widths)) return null
 
+        val cells = rows.map { row -> row.elements().filter { it.name == QName(word, "tc") } }
+        if (cells.any { line -> line.size != widths.size || line.any { cell ->
+                cell.child("tcPr")?.let { it.child("gridSpan") != null || it.child("vMerge") != null } != false
+            } }) return null
+        val (left, right) = endRuleInsets(cells) ?: return null
+        val available = preferred - left - right
+        val saved = widths.sum()
+        val tolerance = if (left == 0f && right == 0f) 1.051f else .051f
+        if (available < widths.size || saved - available !in -tolerance.. .051f) return null
+        return FixedPercentageGrid(widths.map { it * available / saved }, left)
+    }
+
+    data class AutomaticPercentageOutline(val width: Float, val leftInset: Float)
+
+    /** Prefer content-based widths for complete outlined rows sharing the same percentage preferences. */
+    fun automaticPercentageOutline(rows: List<XmlElement>, widths: List<Float>, preferred: Float): AutomaticPercentageOutline? {
+        val cells = rows.map { row ->
+            if (row.child("tblPrEx") != null ||
+                row.child("trPr")?.let { it.child("gridBefore") != null || it.child("gridAfter") != null } == true) return null
+            row.elements().filter { it.name == QName(word, "tc") }
+        }
+        if (cells.none { it.size == 1 }) return null
+        val ordinary = mutableSetOf<List<Int>>()
+        for (row in cells) {
+            if (row.size != 1 && row.size != widths.size) return null
+            val preferences = row.map { cell ->
+                val properties = cell.child("tcPr") ?: return null
+                val span = properties.child("gridSpan")?.attribute(word, "val")?.toIntOrNull() ?: 1
+                val expectedSpan = if (row.size == 1) widths.size else 1
+                if (properties.child("vMerge") != null || span != expectedSpan) return null
+                if (cell.elements().any { it.name != QName(word, "p") && it.name != QName(word, "tcPr") }) return null
+                val borders = properties.child("tcBorders") ?: return null
+                if (listOf("top", "bottom", "left", "right").any { edge ->
+                        borders.child(edge)?.attribute(word, "val") != "single"
+                    }) return null
+                val cellWidth = properties.child("tcW") ?: return null
+                if (cellWidth.attribute(word, "type") != "pct") return null
+                cellWidth.attribute(word, "w")?.toIntOrNull()?.takeIf { it in 1..5_000 } ?: return null
+            }
+            if (preferences.sum() != 5_000) return null
+            if (row.size > 1) ordinary += preferences
+        }
+        if (ordinary.size != 1) return null
+        val (left, right) = endRuleInsets(cells) ?: return null
+        val available = preferred - left - right
+        if (left <= 0f || right <= 0f || kotlin.math.abs(available - widths.sum()) > .051f) return null
+        return AutomaticPercentageOutline(available, left)
+    }
+
+    private fun endRuleInsets(rows: List<List<XmlElement>>): Pair<Float, Float>? {
         fun inset(cell: XmlElement, side: String): Float? {
             val edge = cell.child("tcPr")?.child("tcBorders")?.child(side) ?: return 0f
             if (edge.attribute(word, "val") in setOf("nil", "none")) return 0f
             if (edge.attribute(word, "val") != "single") return null
             return edge.attribute(word, "sz")?.toIntOrNull()?.takeIf { it in 2..24 }?.div(16f)
         }
-
-        val insets = rows.map { row ->
-            val cells = row.elements().filter { it.name == QName(word, "tc") }
-            if (cells.size != widths.size || cells.any { cell ->
-                    cell.child("tcPr")?.let { it.child("gridSpan") != null || it.child("vMerge") != null } != false
-                }) return null
+        val insets = rows.map { cells ->
             val left = inset(cells.first(), "left") ?: return null
             val right = inset(cells.last(), "right") ?: return null
             left to right
         }
-        val (left, right) = insets.distinct().singleOrNull() ?: return null
-        val available = preferred - left - right
-        val saved = widths.sum()
-        val tolerance = if (left == 0f && right == 0f) 1.051f else .051f
-        if (available < widths.size || saved - available !in -tolerance.. .051f) return null
-        return FixedPercentageGrid(widths.map { it * available / saved }, left)
+        return insets.distinct().singleOrNull()
     }
 
     /** Check that complete fixed rows retain the same grid to within one rounded twip per cell. */

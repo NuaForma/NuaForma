@@ -121,7 +121,17 @@ internal object TableLayouter {
             source.rows.last().cells.singleOrNull()?.let {
                 it.columnSpan == source.columnWidths.size && requireNotNull(it.preferredWidth?.points) < source.columnWidths.sum() - .001f
             } == true
-        val savedGrid = if ((mergedMonoEdges || splitRepeatedOutline || savedOmittedGrid || shorterFullSpanGrid) && source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
+        val proportionalOutline = mergedMonoEdges && source.alignment == PdfTableAlignment.LEFT &&
+            source.anchoredTopOffset == null && source.preferredWidth?.points != null &&
+            source.rows.all { row -> row.cells.all { cell ->
+                cell.rowSpan == 1 && !cell.protectPreferredWidth && !cell.keepContentUnbroken &&
+                    (cell.columnSpan == 1 || cell.columnSpan == source.columnWidths.size) && cell.preferredWidth?.percent != null &&
+                    cell.borders?.let { sides ->
+                        listOf(sides.top, sides.bottom, sides.left, sides.right).all { it?.lineStyle == PdfLineStyle.SOLID }
+                    } == true
+            } }
+        val savedGrid = if ((mergedMonoEdges && !proportionalOutline || splitRepeatedOutline || savedOmittedGrid || shorterFullSpanGrid) &&
+            source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
             AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)
         } else null
         val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
