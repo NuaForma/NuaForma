@@ -1117,7 +1117,9 @@ internal class NativeDocxReader(
                         reject(message)
                     }
                 }
-                faceFor(metrics, face)
+                val japaneseFrameMark = japaneseFixedFrame && property === direct?.one("rPr") &&
+                    geometry.direction == null && face.eastAsianLanguageTag == "ja-JP"
+                faceFor(metrics, face, allowEastAsianHint = japaneseFrameMark)
             }
 
             val pendingDestinations = mutableListOf<PdfDestination>()

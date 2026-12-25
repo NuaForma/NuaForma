@@ -136,6 +136,27 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `an exact merged cell keeps its height when only the unused line descent overflows`() {
+        val paragraph = text.copy(spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 14f))
+        val table = PdfTable(listOf(100f), listOf(
+            PdfTableRow(listOf(PdfTableCell(listOf(paragraph), rowSpan = 2))).withExactHeight(6.5f),
+            PdfTableRow(emptyList()).withExactHeight(6.5f),
+        ), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        fun measure(inkDescent: Float) = TableLayouter.measure(table, object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = TextMetrics(text.length * 5f, 10f, 4f)
+            override fun ink(text: String, style: PdfTextStyle) = TextMetrics(text.length * 5f, 8f, inkDescent)
+        }, 100f)
+
+        val layout = measure(1f)
+        assertEquals(13f, layout.height, .001f)
+        val elements = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 0f, 0f, elements)
+        assertEquals("Cell", elements.filterIsInstance<PositionedText>().single().text)
+        val error = assertThrows(PdfRenderException::class.java) { measure(4f) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, error.code)
+    }
+
+    @Test
     fun `a square picture follows its cell content top and leaves text to its left intact`() {
         val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
         val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)

@@ -507,9 +507,13 @@ internal object TableLayouter {
             if (deficit > .001f && ordinaryParagraphRows && table.rows[end - 1].exactHeight != null &&
                 table.rows.subList(start, end).all { it.exactHeight != null || it.minimumHeight != null } &&
                 cell.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
-                cell.pictures.isEmpty() && cell.rectangle == null && cell.paths.isEmpty()) {
+                cell.pictures.isEmpty() && cell.rectangle == null && cell.paths.isEmpty() && cell.frames.isEmpty()) {
                 val pieces = cell.pieces.toMutableList()
-                if (fitExactRowBlankTail(cell.placement.cell.printableBlocks, pieces, rowsHeight - cellFrame, measurer)) {
+                val available = rowsHeight - cellFrame
+                if (fitExactRowBlankTail(cell.placement.cell.printableBlocks, pieces, available, measurer) ||
+                    table.rows.subList(start, end).all { it.exactHeight != null } &&
+                    canPlaceMergedLabelInFirstFragment(cell.placement.cell) &&
+                    fitExactMergedTextTail(pieces, available, measurer)) {
                     cells[cellIndex] = cell.copy(pieces = pieces, contentHeight = rowsHeight - cellFrame)
                     continue
                 }
@@ -564,6 +568,18 @@ internal object TableLayouter {
         // An exact bottom edge can omit trailing blank paragraphs and the unused descent of the last painted line.
         pieces.subList(lastPaintedIndex + 1, pieces.size).clear()
         if (remaining < last.height) pieces[lastPaintedIndex] = last.copy(height = remaining)
+        return true
+    }
+
+    private fun fitExactMergedTextTail(pieces: MutableList<Piece>, available: Float, measurer: TextMeasurer): Boolean {
+        val last = pieces.lastOrNull() ?: return false
+        val room = available - last.top
+        if (room <= .001f || last.elements.any { it !is PositionedText || it.runBorderBox != null || it.navigation != null })
+            return false
+        val inkBottom = FlowLayouter.textInkBottom(last.elements, measurer) ?: return false
+        if (inkBottom > room + .001f) return false
+        // Word retains the fixed merged height when the visible glyphs fit above its lower border.
+        if (last.height > room) pieces[pieces.lastIndex] = last.copy(height = room)
         return true
     }
 
