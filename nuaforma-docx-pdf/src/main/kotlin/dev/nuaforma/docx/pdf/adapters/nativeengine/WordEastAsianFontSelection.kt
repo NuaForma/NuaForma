@@ -44,12 +44,17 @@ internal object WordEastAsianFontSelection {
         usesJapaneseFrameSlot(character.code) && Character.getType(character) !in combiningMarks
     }
 
-    fun requiresContextualPunctuationKerning(text: String): Boolean = (1 until text.length).any { index ->
-        val opening = "（［｛〈《「『【〔〖〘〚"
-        val closing = "、。，．）］｝〉》」』】〕〗〙〛"
+    private val openingPunctuation = "（［｛〈《「『【〔〖〘〚"
+    private val closingPunctuation = "、。，．）］｝〉》」』】〕〗〙〛"
+
+    fun usesPairPunctuation(text: String): Boolean = text.any { it in openingPunctuation || it in closingPunctuation }
+
+    fun requiresContextualPunctuationKerning(text: String, sameSideSupported: Boolean): Boolean = (1 until text.length).any { index ->
         val left = text[index - 1]
         val right = text[index]
-        left in closing && (right in opening || right in closing) || left in opening && right in opening
+        left in closingPunctuation && right in openingPunctuation ||
+            !sameSideSupported && (left in closingPunctuation && right in closingPunctuation ||
+                left in openingPunctuation && right in openingPunctuation)
     }
 
     fun isFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D

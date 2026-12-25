@@ -1274,7 +1274,8 @@ internal class NativeDocxReader(
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
-                        val printedStyle = if (omitJapaneseKerning) style.withFontFeatures(PdfFontFeatures()) else style
+                        val printedStyle = if (omitJapaneseKerning) style.withFontFeatures(PdfFontFeatures())
+                            .withEastAsianPunctuationKerning(features.kerning == PdfKerning.OPENTYPE && geometry.kinsoku != false) else style
                         if (officeChineseSpacing) {
                             printedStyle.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
                         } else if (minchoBody && geometry.line == null) {
@@ -1588,7 +1589,7 @@ internal class NativeDocxReader(
                         child is XmlText && WordEastAsianFontSelection.supportsJapaneseFrameText(child.text)
                     } }
                 val inheritedJapaneseHint = (topLevelBody || ordinaryEastAsianCell) && unshapedHorizontalRun &&
-                    currentNoteKind == null && fontHint == "eastAsia" && runFonts?.attributes?.size == 1 &&
+                    currentNoteKind == null && fontHint == "eastAsia" && runFonts.attributes.size == 1 &&
                     hasJapaneseInheritedFace && contents.all { node -> node.name == QName(word, "t") && node.children.all { child ->
                         child is XmlText && WordEastAsianFontSelection.supportsJapaneseFrameText(child.text)
                     } }
@@ -2115,7 +2116,13 @@ internal class NativeDocxReader(
             if (omittedJapaneseKerning) {
                 source.current = paragraph
                 val joined = content.joinToString("") { inline -> (inline as? PdfTextRun)?.text ?: "\n" }
-                check(!WordEastAsianFontSelection.requiresContextualPunctuationKerning(joined),
+                val punctuationRuns = content.filterIsInstance<PdfTextRun>().filter { WordEastAsianFontSelection.usesPairPunctuation(it.text) }
+                val sameSideSupported = punctuationRuns.all { run ->
+                    run.style.eastAsianPunctuationKerning && run.navigation == null && run.style.characterSpacing == 0f &&
+                        run.style.runBorder == null && run.style.baselineShift == 0f && run.style.background == null &&
+                        !run.style.underline && !run.style.strikethrough
+                } && punctuationRuns.map { it.style.fontId to it.style.size }.distinct().size <= 1
+                check(!WordEastAsianFontSelection.requiresContextualPunctuationKerning(joined, sameSideSupported),
                     "Kerning of adjacent Japanese punctuation requires a qualified layout")
             }
             check(!fields || content.none { it is PdfHorizontalRuleRun } ||
@@ -2623,24 +2630,25 @@ internal class NativeDocxReader(
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun && run.style.languageTag == "zh-CN" &&
                     run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
             val japanesePunctuation = "、。，．・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
-            val compressJapanesePunctuation = automaticTextSpacing.japanesePunctuationCompression?.let { setting ->
+            val compressJapanesePunctuation = automaticTextSpacing.japanesePunctuationCompression?.let {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val punctuation = runs.any { run -> run.text.any { character ->
                     character in japanesePunctuation || character in "：；？！"
                 } }
                 if (!punctuation) false else {
-                    if (!eastAsian || label != null || alignment !in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) ||
-                        content.any { it !is PdfTextRun && it !is PdfLineBreak } ||
-                        runs.any { run ->
-                            val printable = run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
-                                WordEastAsianFontSelection.supportsJapaneseFrameText(run.text) && run.text.none { it in "：；？！" }
-                            !printable || run.navigation != null || run.style.characterSpacing != 0f ||
-                                run.style.runBorder != null || run.style.baselineShift != 0f || run.style.background != null ||
-                                run.style.underline || run.style.strikethrough || run.style.horizontalScale != 1f
-                        }) {
-                        source.current = setting
-                        throw source.failure("Japanese punctuation compression requires ordinary horizontal text", "word/settings.xml")
-                    }
+                    source.current = paragraph
+                    check(eastAsian && label == null && alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        content.all { it is PdfTextRun || it is PdfLineBreak },
+                        "Japanese punctuation compression requires an ordinary left-aligned or justified paragraph")
+                    val unsupported = runs.firstNotNullOfOrNull { run -> run.text.firstOrNull { it in "：；？！" } }
+                    check(unsupported == null, "Japanese punctuation compression is not qualified for U+${unsupported?.code?.toString(16)?.uppercase().orEmpty()}")
+                    check(runs.all { run ->
+                        val printable = run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
+                            WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
+                        printable && run.navigation == null && run.style.characterSpacing == 0f && run.style.runBorder == null &&
+                            run.style.baselineShift == 0f && run.style.background == null && !run.style.underline &&
+                            !run.style.strikethrough && run.style.horizontalScale == 1f
+                    }, "Japanese punctuation compression requires unadorned horizontal text")
                     true
                 }
             } ?: false

@@ -1701,7 +1701,8 @@ internal object PageLayouter {
                 continue
             }
             run as PdfTextRun
-            val trimPunctuation = compressEastAsianPunctuation && horizontalEastAsian && run.navigation == null &&
+            val trimPunctuation = (compressEastAsianPunctuation || run.style.eastAsianPunctuationKerning) &&
+                horizontalEastAsian && run.navigation == null &&
                 run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.baselineShift == 0f &&
                 !run.style.underline && !run.style.strikethrough && run.style.background == null
             if (enSpace in run.text && (bidi || horizontalEastAsian || run.style.fontFeatures.active ||
@@ -1761,6 +1762,9 @@ internal object PageLayouter {
             }
             sourceOffset += run.text.length
         }
+        for (group in groups) {
+            if (group.size > 1 && group.any { it.style?.eastAsianPunctuationKerning == true }) kernEastAsianPunctuation(group)
+        }
         for (index in 1 until groups.lastIndex) {
             val gap = groups[index].singleOrNull() ?: continue
             val style = gap.style ?: continue
@@ -1786,6 +1790,31 @@ internal object PageLayouter {
         val first = groups.first().first()
         val style = requireNotNull(first.style).copy(underline = false).withStrikethrough(false).withBackground(null)
         return listOf(listOf(Fragment(" ", style, measurer.measure("", style))))
+    }
+
+    private fun kernEastAsianPunctuation(group: MutableList<Fragment>) {
+        for (index in 1 until group.size) {
+            val left = group[index - 1]
+            val right = group[index]
+            val leftStyle = left.style ?: continue
+            val rightStyle = right.style ?: continue
+            val leftAllowance = left.punctuationAllowance ?: continue
+            val rightAllowance = right.punctuationAllowance ?: continue
+            if (!leftStyle.eastAsianPunctuationKerning || !rightStyle.eastAsianPunctuationKerning ||
+                leftStyle.fontId != rightStyle.fontId || leftStyle.size != rightStyle.size ||
+                leftStyle.horizontalScale != rightStyle.horizontalScale) continue
+            val before = EastAsianPunctuation.of(left.text.single())
+            val after = EastAsianPunctuation.of(right.text.single())
+            if (before?.kernsWith(after) != true) continue
+            val reduction = minOf(leftStyle.size * leftStyle.horizontalScale / 2f, leftAllowance.trailing + rightAllowance.leading)
+            val trailing = minOf(reduction, leftAllowance.trailing)
+            val leading = reduction - trailing
+            group[index - 1] = left.copy(metrics = left.metrics.copy(width = left.metrics.width - trailing),
+                punctuationAllowance = leftAllowance.copy(trailing = leftAllowance.trailing - trailing))
+            group[index] = right.copy(metrics = right.metrics.copy(width = right.metrics.width - leading),
+                paintOffset = right.paintOffset - leading,
+                punctuationAllowance = rightAllowance.copy(leading = rightAllowance.leading - leading))
+        }
     }
 
     private fun terminalBorderedSpaces(runs: List<PdfInline>): java.util.BitSet {

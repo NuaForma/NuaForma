@@ -1278,9 +1278,17 @@ class PdfTextStyle private constructor(
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID,
         val runBorder: PdfRunBorder? = null,
         val automaticHyphenation: PdfAutomaticHyphenation? = null,
+        val eastAsianPunctuationKerning: Boolean = false,
     )
     val strikethrough: Boolean get() = decoration.strike
     val fontFeatures: PdfFontFeatures get() = decoration.features
+
+    /** Tighten adjacent fullwidth opening or closing punctuation by their unused ink bearings. */
+    val eastAsianPunctuationKerning: Boolean get() = decoration.eastAsianPunctuationKerning
+
+    fun withEastAsianPunctuationKerning(enabled: Boolean): PdfTextStyle =
+        if (enabled == eastAsianPunctuationKerning) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(eastAsianPunctuationKerning = enabled))
 
     val syntheticBold: Boolean get() = decoration.syntheticBold
 

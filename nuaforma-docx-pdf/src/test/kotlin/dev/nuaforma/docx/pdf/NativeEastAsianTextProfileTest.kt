@@ -729,7 +729,7 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
-    fun `ordinary Mincho text can omit ineffective font kerning while preserving the Japanese layout guard`() {
+    fun `ordinary Mincho text keeps Word punctuation pairs without using nonexistent font kerning`() {
         val compatibility = """<w:compat><w:compatSetting w:name="compatibilityMode" w:val="14"
             w:uri="http://schemas.microsoft.com/office/word"/><w:compatSetting w:name="enableOpenTypeFeatures" w:val="1"
             w:uri="http://schemas.microsoft.com/office/word"/></w:compat>"""
@@ -741,7 +741,10 @@ class NativeEastAsianTextProfileTest {
 
         assertTrue(mincho("日本語資料", false).eastAsianCharacterWrapping)
         assertThrows(NativeDocxReadException::class.java) { mincho("日本語資料", true) }
-        val failure = assertThrows(NativeDocxReadException::class.java) { mincho("日本語。）資料", false) }
+        val supported = mincho("日本語。）資料", false)
+        assertTrue(supported.eastAsianCharacterWrapping)
+        assertTrue(supported.runs.filterIsInstance<PdfTextRun>().single().style.eastAsianPunctuationKerning)
+        val failure = assertThrows(NativeDocxReadException::class.java) { mincho("日本語。（資料）", false) }
         assertEquals("Kerning of adjacent Japanese punctuation requires a qualified layout", failure.message)
     }
 

@@ -10,6 +10,8 @@ internal enum class EastAsianPunctuation(private val before: Float, private val 
         minOf(advance * after, (advance - ink.inkRight).coerceAtLeast(0f)),
     )
 
+    fun kernsWith(right: EastAsianPunctuation?): Boolean = this != MIDDLE && this == right
+
     data class Allowance(val leading: Float, val trailing: Float) {
         fun total(first: Boolean): Float = if (first) trailing else leading + trailing
     }

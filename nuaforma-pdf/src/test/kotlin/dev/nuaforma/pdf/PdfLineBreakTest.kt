@@ -201,6 +201,34 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `adjacent East Asian punctuation shares its whitespace with wrapping and compression`() {
+        val withInk = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = this@PdfLineBreakTest.measure.measure(text, style)
+
+            override fun ink(text: String, style: PdfTextStyle): TextMetrics {
+                val metrics = measure(text, style)
+                return when (text) {
+                    "。", "）" -> metrics.copy(inkRight = 5f)
+                    "「", "（" -> metrics.copy(inkLeft = 5f)
+                    else -> metrics
+                }
+            }
+        }
+        fun source(text: String, kerning: Boolean = true) = paragraph(PdfTextRun(text, style.withEastAsianPunctuationKerning(kerning)))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。）", cannotEndLine = "「（"))
+        fun lines(p: PdfParagraph, width: Float) = FlowLayouter.paragraph(p, width, withInk).lines
+            .map { line -> line.filterIsInstance<PositionedText>() }
+
+        assertEquals(2, lines(source("東。）京", kerning = false), 36f).size)
+        assertEquals(listOf(0f, 10f, 15f, 25f), lines(source("東。）京"), 36f).single().map { it.x })
+        assertEquals(listOf(0f, 10f, 15f, 25f), lines(source("東「（京"), 45f).single().map { it.x })
+        assertEquals(listOf("東。）", "京"), lines(source("東。）京"), 34f).map { line -> line.joinToString("") { it.text } })
+        val combined = source("東。）京").withEastAsianPunctuationCompression(true)
+        assertEquals(listOf(0f, 10f, 15f, 22f), lines(combined, 32f).single().map { it.x })
+    }
+
+    @Test
     fun `automatic East Asian number gaps stay between words on the same line`() {
         val source = paragraph(PdfTextRun("東12京大", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
