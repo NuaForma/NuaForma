@@ -1649,7 +1649,7 @@ internal object FlowLayouter {
         is PositionedVector -> element.copy(x = element.x + x, top = element.top + y)
         is PositionedStroke -> element.copy(x = element.x + if (element.pageX) 0f else x, endX = element.endX + if (element.pageX) 0f else x,
             top = element.top + if (element.pageY) 0f else y, endY = element.endY + if (element.pageY) 0f else y)
-        is PositionedText -> element.copy(x = element.x + x, baseline = element.baseline + y)
+        is PositionedText -> element.copy(x = element.x + x, baseline = element.baseline + y, clip = element.clip?.translated(x, y))
         is PositionedImage -> element.copy(x = element.x + x, top = element.top + if (element.pageY) 0f else y,
             clip = element.clip?.translated(x, if (element.pageY) 0f else y))
         is PositionedRectangle -> element.copy(x = element.x + x, top = element.top + y, clip = element.clip?.translated(x, y))

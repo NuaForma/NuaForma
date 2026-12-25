@@ -157,6 +157,25 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a merged text line is clipped on its first page and is not repeated on the second`() {
+        val page = PdfPage(200f, 190f, PdfMargins(20f, 20f, 20f, 20f))
+        val before = PdfParagraph(listOf(PdfTextRun("Before", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 140f))
+        val merged = PdfParagraph(listOf(PdfTextRun("Merged", style)), spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 14f))
+        val short = PdfParagraph(listOf(PdfTextRun("First row", style.copy(size = 5f))), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 6f))
+        val table = PdfTable(listOf(70f, 70f), listOf(
+            PdfTableRow(listOf(PdfTableCell(listOf(merged), rowSpan = 2), PdfTableCell(listOf(short))), minimumHeight = 8f),
+            PdfTableRow(listOf(PdfTableCell(listOf(merged.copy(runs = listOf(PdfTextRun("Second row", style)))))), minimumHeight = 18f),
+        ), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val measurer = TextMeasurer { value, textStyle -> TextMetrics(value.length * textStyle.size / 2f, textStyle.size * .8f, textStyle.size * .2f) }
+        val pages = FlowLayouter.layout(PdfDocument(page, listOf(before, table), PdfFlow()), measurer)
+        assertEquals(2, pages.size)
+        val first = pages[0].elements.filterIsInstance<PositionedText>()
+        assertEquals(168f, requireNotNull(first.single { it.text == "Merged" }.clip).bottom, .001f)
+        assertTrue(pages[1].elements.filterIsInstance<PositionedText>().none { it.text == "Merged" })
+    }
+
+    @Test
     fun `a square picture follows its cell content top and leaves text to its left intact`() {
         val page = PdfPage(200f, 200f, PdfMargins(20f, 20f, 20f, 20f))
         val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 20f, 12f)

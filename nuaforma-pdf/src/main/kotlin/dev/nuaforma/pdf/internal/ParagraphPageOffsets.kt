@@ -33,7 +33,7 @@ internal object ParagraphPageOffsets {
             return when (element) {
                 is PositionedDestination -> element.copy(x = element.x + shift, pageOffset = null)
                 is PositionedVector -> element.copy(x = element.x + shift, pageOffset = null)
-                is PositionedText -> element.copy(x = element.x + shift, pageOffset = null)
+                is PositionedText -> element.copy(x = element.x + shift, pageOffset = null, clip = element.clip?.translated(shift, 0f))
                 is PositionedRectangle -> element.copy(x = element.x + shift, pageOffset = null)
                 is PositionedImage -> element.copy(x = element.x + shift, pageOffset = null, clip = element.clip?.translated(shift, 0f))
                 is PositionedStroke -> element.copy(x = element.x + shift, endX = element.endX + shift, pageOffset = null)

@@ -432,6 +432,12 @@ internal object PdfBoxWriter {
                                     usedFonts += element.style.fontId
                                     val input = shaper.fontInput(element.text, element.style.fontId)
                                     if (font.willBeSubset()) input.codePoints().forEach { font.addToSubset(it) }
+                                    element.clip?.let { clip ->
+                                        command("q")
+                                        command("re", number(clip.left), number(canvasHeight - clip.bottom),
+                                            number(clip.right - clip.left), number(clip.bottom - clip.top))
+                                        command("W"); command("n")
+                                    }
                                     if (element.style.syntheticBold) command("q")
                                     command("BT")
                                     command("Tf", page.resources.add(font), number(element.style.size))
@@ -476,6 +482,7 @@ internal object PdfBoxWriter {
                                         command("Q")
                                         command("rg", number(color.red / 255f), number(color.green / 255f), number(color.blue / 255f))
                                     }
+                                    if (element.clip != null) command("Q")
                                     val dotted = element.style.underlinePattern == PdfUnderlinePattern.DOTTED
                                     if (!element.style.underline || !dotted) dottedEnd = null
                                     if (element.style.underline) {

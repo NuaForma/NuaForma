@@ -715,14 +715,30 @@ internal object TableLayouter {
                 target += rotated.place(left + cell.margins.left, top + end - from - cell.margins.bottom,
                     end - start - layout.frameFor(cell))
             }
+            val clipMergedText = !splitMerge && alignment == PdfVerticalAlignment.TOP && cell.placement.cell.rowSpan > 1 &&
+                layout.bodyPage != null && table.repeatedHeaderRows == 0 && canPlaceMergedLabelInFirstFragment(cell.placement.cell)
+            val fragmentBounds = RectangleClip(left, top + a - from, left + width, top + b - from)
             for (piece in cell.pieces) {
                 if (splitMerge && a > start + .001f) break
                 val y = contentStart + piece.top
-                if (y + piece.height <= from + 0.001f || y >= until - 0.001f) continue
-                if (y < from - 0.001f || y + piece.height > until + 0.001f) overflow("Merged cell content crosses an unsupported row boundary")
+                if (y + piece.height <= from + .001f || y >= until - .001f) continue
+                val startsBeforePage = y < from - .001f
+                val endsAfterPage = y + piece.height > until + .001f
+                if (startsBeforePage || endsAfterPage) {
+                    val plainText = piece.elements.all { element ->
+                        element is PositionedText && element.navigation == null && !element.decoration &&
+                            element.background == null && element.runBorderBox == null &&
+                            !element.style.underline && !element.style.strikethrough
+                    }
+                    if (!clipMergedText || !plainText || endsAfterPage && until >= layout.contentEnd - .001f)
+                        overflow("Merged cell content crosses an unsupported row boundary")
+                    // Word draws the clipped line on the fragment where it starts, without duplicating it on the next page.
+                    if (startsBeforePage) continue
+                }
                 target += piece.elements.map { element ->
-                    clipParagraph(translate(element, left + cell.margins.left, top + y - from),
-                        RectangleClip(left, top + a - from, left + width, top + b - from))
+                    val positioned = translate(element, left + cell.margins.left, top + y - from)
+                    if (endsAfterPage && positioned is PositionedText) positioned.copy(clip = fragmentBounds)
+                    else clipParagraph(positioned, fragmentBounds)
                 }
             }
             if (cell.pictures.isNotEmpty()) {
@@ -1092,7 +1108,7 @@ internal object TableLayouter {
         is PositionedDestination -> element.copy(x = element.x + x, top = element.top + y)
         is PositionedVector -> element.copy(x = element.x + x, top = element.top + y)
         is PositionedStroke -> FlowLayouter.translate(element, x, y)
-        is PositionedText -> element.copy(x = element.x + x, baseline = element.baseline + y)
+        is PositionedText -> element.copy(x = element.x + x, baseline = element.baseline + y, clip = element.clip?.translated(x, y))
         is PositionedImage -> element.copy(x = element.x + x, top = element.top + y, clip = element.clip?.translated(x, y))
         is PositionedRectangle -> element.copy(x = element.x + x, top = element.top + y, clip = element.clip?.translated(x, y))
         is PositionedTableBorder -> element.copy(x = element.x + x, top = element.top + y)
