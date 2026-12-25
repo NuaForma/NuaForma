@@ -195,6 +195,29 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `RTL decimal list text observes stored hanging indents and explicit ruler stops`() {
+        val paragraph = paragraph("שלום עולם")
+        for ((implicit, explicitStop, rightEdge) in listOf(
+            Triple(false, null, 344f), Triple(true, null, 337.5f), Triple(false, 40f, 340f),
+        )) {
+            val label = PdfListLabel(PdfListValue("rtl", 0, 4, "4."), style,
+                useIndentAsImplicitTab = implicit, useParagraphTabStops = explicitStop != null)
+            val ruler = explicitStop?.let { PdfTabSettings(listOf(PdfTabStop(it))) }
+            val listed = paragraph.copy(format = paragraph.format.copy(rightIndent = 42.5f, firstLineIndent = -21.25f, tabs = ruler),
+                listLabel = label)
+            val letters = mutableListOf<org.apache.pdfbox.text.TextPosition>()
+            Loader.loadPDF(PdfEngine().render(document(listed), FoundationLetter.fonts())).use { pdf ->
+                object : PDFTextStripper() {
+                    override fun processTextPosition(text: org.apache.pdfbox.text.TextPosition) {
+                        if (text.unicode.any { it in 'א'..'ת' }) letters += text
+                        super.processTextPosition(text)
+                    }
+                }.getText(pdf)
+            }
+            assertEquals(rightEdge, letters.maxOf { it.xDirAdj + it.widthDirAdj }, .05f)
+        }
+    }
+
     @Test fun `a justified Hebrew list keeps its marker and right-aligns the final line`() {
         val content = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה ".repeat(2).trim()
         val p = paragraph(content)

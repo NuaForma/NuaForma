@@ -213,7 +213,7 @@ internal object PageLayouter {
                             markerEnd > width + marginAllowance + .001f)
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "RTL list geometry is outside the qualified profile")
                         val markerDistance = width - markerLeft
-                        val rulerStop = if (rtlListUsesMargins && markerEnd > width + .001f)
+                        val rulerStop = if (number.useParagraphTabStops || rtlListUsesMargins && markerEnd > width + .001f)
                             format.tabs?.stops?.firstOrNull {
                                 it.position > markerDistance + .001f && it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE
                             }?.position else null

@@ -2169,7 +2169,16 @@ internal class NativeDocxReader(
                 // Modern Word also uses the saved hanging indent for the default Courier o marker.
                 val ignoreIndentTab = formatting.ignoreNumberingIndentTab && !modernTableAlignment &&
                     !savedBodyBulletIndent && !directChineseBulletIndent
+                val rtlDirectHanging = modernTableAlignment && topLevelBody && !bodyCell && !fields &&
+                    geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && numberFormat == "decimal" &&
+                    entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
+                    geometry.listTab == null && geometry.left > 0f && geometry.first < 0f &&
+                    directLeft?.div(20f) == geometry.left &&
+                    directIndent.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first &&
+                    content.all { it is PdfTextRun && it.navigation == null }
+                val rtlSavedTextIndent = rtlDirectHanging && stops.isEmpty()
                 val implicitIndentTab = entry.value.text.isEmpty() || savedBodyBulletIndent || directChineseBulletIndent ||
+                    rtlSavedTextIndent ||
                     explicitOrdinalHanging && geometry.direction == null && geometry.first < 0f ||
                     bodyCell && modernTableAlignment && defaultTabInterval == 36f &&
                     entry.suffix == PdfListSuffix.TAB &&
@@ -2186,7 +2195,8 @@ internal class NativeDocxReader(
                 val hangingListRuler = geometry.left > 0f && geometry.first < 0f && (qualifiedNumberedTab || matchingIndentTab)
                 val useParagraphTabStops = topLevelBody && !bodyCell && !ignoreIndentTab &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
-                    geometry.direction == null && (hangingListRuler || modernDecimalRuler || explicitOrdinalAnchor || explicitOrdinalHanging) &&
+                    (geometry.direction == null && (hangingListRuler || modernDecimalRuler || explicitOrdinalAnchor || explicitOrdinalHanging) ||
+                        rtlDirectHanging && direct.one("tabs")?.elements()?.any { it.value("val") == "left" } == true) &&
                     stops.size <= PdfTabSettings.MAX_STOPS &&
                     stops.all { it.alignment == PdfTabAlignment.LEFT && it.leader == PdfTabLeader.NONE }
                 val symbolBullet = entry.value.text in setOf("\uF0B7", "\uF0FF") &&
