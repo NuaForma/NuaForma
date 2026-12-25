@@ -47,6 +47,23 @@ class NativeLegacyPageBandTest {
     }
 
     @Test
+    fun `a saved blank page band beyond the margin still reserves its line height`() {
+        val blank = """<w:p><w:pPr><w:spacing w:line="276" w:lineRule="exact"/></w:pPr></w:p>"""
+        for ((band, margin) in listOf("header" to "top", "footer" to "bottom")) {
+            val parts = band(band, blank)
+            val document = "word/document.xml"
+            val xml = parts.getValue(document).decodeToString()
+            parts[document] = xml.replace(Regex("""w:$margin="[0-9]+""""), """w:$margin="280"""").toByteArray()
+            val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+            val flow = requireNotNull(model.pageSequences.single().flow)
+            val saved = requireNotNull(if (band == "header") flow.header else flow.footer)
+            assertEquals(18f, saved.offset)
+            assertEquals(true, saved.reserveContentSpace)
+            assertEquals(13.8f, (saved.blocks.single() as PdfParagraph).format.exactLineHeight)
+        }
+    }
+
+    @Test
     fun `standalone inline band pictures preserve a terminal soft break without admitting adjacent text`() {
         val pictureFixture = requireNotNull(javaClass.getResourceAsStream("/image-compression-states/a4/source.docx")).use { it.readBytes() }
         val original = PdfFixture.unzip(pictureFixture)

@@ -7413,8 +7413,17 @@ internal class NativeDocxReader(
                 }
             source.current = margins
             activePart = provenance[margins] ?: "word/document.xml"
+            val side = if (name == "header") "top" else "bottom"
             val extent = (if (name == "header") page.margins.top else page.margins.bottom) - offset
-            if (extent <= 0 && unprintedBand(blocks)) return null
+            if (extent <= 0 && unprintedBand(blocks)) {
+                val paragraph = blocks.singleOrNull() as? PdfParagraph
+                // Word reserves the line box of a saved blank band that starts beyond the body margin.
+                val reservesBlankLine = paragraph != null && offset > 0f && verticalPageMargin(margins, side) >= 0f &&
+                    paragraph.background == null && paragraph.endDestinations.isEmpty() &&
+                    (paragraph.format.exactLineHeight != null || paragraph.format.automaticLineSpacing != null) &&
+                    paragraph.runs.filterIsInstance<PdfTextRun>().all { it.style.background == null && it.style.runBorder == null }
+                if (!reservesBlankLine) return null
+            }
             val blankFooter = (blocks.singleOrNull() as? PdfParagraph)?.takeIf {
                 name == "footer" && offset >= 0f && extent >= 1f && isShortFooterParagraph(it)
             }
@@ -7425,7 +7434,6 @@ internal class NativeDocxReader(
             check(offset >= 0 && available > 0, "Page-band offset exceeds physical page geometry")
             if (blocks.isEmpty()) return null
             val band = PdfPageBand(offset, available, blocks)
-            val side = if (name == "header") "top" else "bottom"
             return if (verticalPageMargin(margins, side) < 0f) {
                 check(minimumBodyOffset == 0f && sideWrapBottom == 0f, "Wrapped header drawings require a reservable body margin")
                 band.withFixedBodyMargin()
