@@ -14,7 +14,8 @@ internal object TableLayouter {
     data class Measured(val table: PdfTable, val cells: List<Cell>, val heights: List<Float>, val offsets: List<Float>,
         val topInsets: List<Float>, val customBorders: Boolean, val consistentBorders: Boolean, val closing: Float,
         val keepGroupEnds: List<Int>, val pageBreakRows: Set<Int>, val hasMergedRowGroups: Boolean, val singleCellBorderFlow: Boolean,
-        val fittedMixedHorizontalRules: Boolean, val fittedCellOutlineFlow: Boolean, val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
+        val fittedMixedHorizontalRules: Boolean, val fittedCellOutlineFlow: Boolean, val splitRepeatedOutline: Boolean,
+        val bodyPage: PdfPage?, val borderGroup: Any = Any()) {
         val contentEnd: Float get() = offsets.last()
         val height: Float get() = contentEnd + closing
         val frame: Float get() = table.rows.indices.maxOf(::frameAt)
@@ -77,6 +78,19 @@ internal object TableLayouter {
                 edges.top?.lineStyle == PdfLineStyle.SOLID && edges.bottom?.lineStyle == PdfLineStyle.SOLID
             } == true
         } && styles.all { it.width == .5f || it.width == 1f }
+        val splitRepeatedOutline = customBorders && !consistentBorders && depth == 0 && !band && independentOutlineHeader &&
+            source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS && source.border == null && source.alignment == PdfTableAlignment.LEFT &&
+            source.anchoredTopOffset == null && styles.map { it.color }.distinct().size == 1 &&
+            source.rows.any { row -> row.cells.any { it.rowSpan > 4 } } && source.rows.all { row ->
+                !row.allowSplit && row.exactHeight == null && row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
+                    row.continuationParagraph == null && row.cells.isNotEmpty() && row.cells.all { cell ->
+                        cell.blocks.all { it is PdfParagraph } && cell.rowSpan <= 8 &&
+                            (cell.rowSpan == 1 || canPlaceMergedLabelInFirstFragment(cell)) &&
+                            (listOfNotNull(cell.borders) + cell.continuationSideBorders).all { edges ->
+                                listOfNotNull(edges.top, edges.right, edges.bottom, edges.left).all { it.lineStyle == PdfLineStyle.SOLID }
+                            }
+                    }
+            }
         val mergedMonoEdges = customBorders && complex && !consistentBorders && depth == 0 && !band && source.widthPolicy != PdfTableWidthPolicy.FIT_CONTENTS &&
             source.border == null && source.alignment != PdfTableAlignment.RIGHT && styles.map { it.color }.distinct().size == 1 &&
             source.rows.all { row -> row.omittedLeadingColumns == 0 &&
@@ -101,7 +115,7 @@ internal object TableLayouter {
             source.rows.last().cells.singleOrNull()?.let {
                 it.columnSpan == source.columnWidths.size && requireNotNull(it.preferredWidth?.points) < source.columnWidths.sum() - .001f
             } == true
-        val savedGrid = if ((mergedMonoEdges || savedOmittedGrid || shorterFullSpanGrid) && source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
+        val savedGrid = if ((mergedMonoEdges || splitRepeatedOutline || savedOmittedGrid || shorterFullSpanGrid) && source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
             AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)
         } else null
         val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
@@ -174,7 +188,7 @@ internal object TableLayouter {
             supportsSingleCellBorderFlow(table)
         if (customBorders && complex && !consistentBorders && !horizontalBorders && !fittedMixedHorizontalRules &&
             !mergedMonoEdges && !separatedHorizontalRows && !equalWidthHorizontalMerges && !fixedMixedSpanningEdges &&
-            !singleCellBorderFlow) {
+            !singleCellBorderFlow && !splitRepeatedOutline) {
             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Conflicting custom borders with merged or nested cells are not qualified")
         }
         val topInsets = if (separatedHorizontalRows || fittedMixedHorizontalRules) resolvedHorizontalInsets(table) else table.rows.map { row ->
@@ -462,7 +476,7 @@ internal object TableLayouter {
         }
         val offsets = mutableListOf(0f)
         heights.forEach { offsets += offsets.last() + it }
-        val fittedCellOutlineFlow = mergedMonoEdges && narrowTrailingSlot || completeRepeatedOutline
+        val fittedCellOutlineFlow = mergedMonoEdges && narrowTrailingSlot || completeRepeatedOutline || splitRepeatedOutline
         val terminalClosing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
         } ?: 0f) else table.border?.width ?: 0f
@@ -470,7 +484,18 @@ internal object TableLayouter {
         val closing = if (fittedCellOutlineFlow) maxOf(terminalClosing,
             cells.maxOf { (it.placement.cell.borders?.bottom?.border?.width ?: 0f) / 2f }) else terminalClosing
         return Measured(table, cells, heights, offsets, topInsets, customBorders, consistentBorders, closing, keepGroupEnds, pageBreakRows,
-            hasMergedRowGroups, singleCellBorderFlow, fittedMixedHorizontalRules, fittedCellOutlineFlow, bodyPage)
+            hasMergedRowGroups, singleCellBorderFlow, fittedMixedHorizontalRules, fittedCellOutlineFlow, splitRepeatedOutline, bodyPage)
+    }
+
+    private fun canPlaceMergedLabelInFirstFragment(cell: PdfTableCell): Boolean {
+        val paragraph = cell.printableBlocks.singleOrNull() as? PdfParagraph ?: return false
+        return cell.verticalAlignment in setOf(PdfVerticalAlignment.CENTER, PdfVerticalAlignment.TOP) &&
+            paragraph.format.textDirection == null && paragraph.listLabel == null && paragraph.contents == null &&
+            paragraph.endDestinations.isEmpty() && paragraph.anchoredImages.isEmpty() && paragraph.cellPaths.isEmpty() &&
+            paragraph.cellRectangle == null && paragraph.borders == null && paragraph.background == null &&
+            paragraph.lines.isEmpty() && paragraph.runs.all { run ->
+                run is PdfTextRun && run.navigation == null && run.semantics == null
+            }
     }
 
     private fun blankUnadorned(paragraph: PdfParagraph): Boolean = paragraph.listLabel == null &&
@@ -569,10 +594,18 @@ internal object TableLayouter {
             val b = minOf(end, until)
             if (a >= b - 0.001f) continue
             val alignment = cell.placement.cell.verticalAlignment
-            if (alignment != PdfVerticalAlignment.TOP && (start < from - 0.001f || end > until + 0.001f)) {
-                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Vertical alignment across page fragments is not qualified")
+            val splitMerge = layout.splitRepeatedOutline && cell.placement.cell.rowSpan > 1 && (a > start + .001f || b < end - .001f)
+            if (splitMerge && a <= start + .001f) {
+                val required = layout.frameFor(cell) + cell.contentHeight
+                val available = b - a
+                if (available < required - .001f)
+                    overflow("Merged label exceeds its first page fragment; required=$required pt; available=$available pt")
             }
-            val spare = maxOf(0f, end - start - layout.frameFor(cell) - cell.contentHeight)
+            if (!splitMerge && alignment != PdfVerticalAlignment.TOP && (start < from - .001f || end > until + .001f))
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Vertical alignment across page fragments is not qualified")
+            // Word centers a merged label in its first page fragment; subsequent pages carry only the cell edges and fill.
+            val alignedEnd = if (splitMerge) b else end
+            val spare = maxOf(0f, alignedEnd - start - layout.frameFor(cell) - cell.contentHeight)
             val shift = verticalShift(alignment, spare)
             val inset = if (layout.customBorders) layout.topInsets[cell.placement.row] else layout.closing
             val contentStart = start + inset + cell.margins.top + shift
@@ -598,6 +631,7 @@ internal object TableLayouter {
                     end - start - layout.frameFor(cell))
             }
             for (piece in cell.pieces) {
+                if (splitMerge && a > start + .001f) break
                 val y = contentStart + piece.top
                 if (y + piece.height <= from + 0.001f || y >= until - 0.001f) continue
                 if (y < from - 0.001f || y + piece.height > until + 0.001f) overflow("Merged cell content crosses an unsupported row boundary")

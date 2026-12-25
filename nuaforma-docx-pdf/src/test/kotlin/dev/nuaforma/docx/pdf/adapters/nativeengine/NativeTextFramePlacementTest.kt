@@ -68,6 +68,13 @@ class NativeTextFramePlacementTest {
         val row = requireNotNull(frame.leadingTable).rows.single()
         assertEquals(32f, requireNotNull(row.exactHeight))
         assertEquals(2, row.cells.single().blocks.size)
+
+        val mergedRows = table
+            .replaceFirst("</w:tcPr>", """<w:vMerge w:val="restart"/></w:tcPr>""")
+            .replace("</w:tr></w:tbl>", """</w:tr><w:tr><w:trPr><w:trHeight w:hRule="exact" w:val="600"/></w:trPr>
+                <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>""")
+        val merged = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$mergedRows"))
+        assertEquals(2, merged.leadingTable?.rows?.first()?.cells?.single()?.rowSpan)
     }
 
     @Test

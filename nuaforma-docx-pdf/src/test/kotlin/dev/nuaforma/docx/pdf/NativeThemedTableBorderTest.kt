@@ -165,6 +165,25 @@ class NativeThemedTableBorderTest {
                 assertEquals(1, Regex("REPEATGRID").findAll(text).count())
             }
         }
+
+        fun tallRow(cells: String) = """<w:tr><w:trPr><w:trHeight w:hRule="atLeast" w:val="3000"/></w:trPr>$cells</w:tr>"""
+        val firstMerged = tallRow(cell(2000, "MERGELABEL FIRST PAGE", """<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>""") +
+            cell(4000, "ROW_START", """<w:gridSpan w:val="2"/>"""))
+        val continuationRows = (2..7).joinToString("") { row ->
+            tallRow(cell(2000, "", "<w:vMerge/>") + cell(2000, "ROW_$row", direct) + cell(2000, "Tail"))
+        }
+        val acrossPages = document.replace("</w:tblGrid>$rowMarkup</w:tbl>",
+            "</w:tblGrid>$header$firstMerged$continuationRows</w:tbl>")
+        val multiPageInput = PdfFixture.zip(parts + (part to acrossPages.toByteArray()))
+        Loader.loadPDF(support.generate(multiPageInput, "standard")).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            for (page in 1..pdf.numberOfPages) {
+                val text = PDFTextStripper().also { it.startPage = page; it.endPage = page }.getText(pdf)
+                assertEquals(1, Regex("REPEATGRID").findAll(text).count())
+                assertEquals(if (page == 1) 1 else 0, Regex("MERGELABEL").findAll(text).count())
+                if (page == 2) org.junit.jupiter.api.Assertions.assertTrue("ROW_7" in text)
+            }
+        }
     }
 
     @Test

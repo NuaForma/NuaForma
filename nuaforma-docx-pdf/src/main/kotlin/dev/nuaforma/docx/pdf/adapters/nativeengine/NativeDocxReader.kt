@@ -4897,6 +4897,8 @@ internal class NativeDocxReader(
             }
             // Word moves these rows as units. The PDF engine does not fragment vertical merges.
             val hasVerticalMerges = specs.any { (cells, _) -> cells.any { it.rows > 1 } }
+            val fixedMergedFrame = frameTable && rowHeights.all { it?.exact == true } &&
+                specs.all { (cells, _) -> cells.all { it.rows <= 4 && it.span == 1 } }
             val rows = specs.mapIndexed { rowIndex, (cells, allow) ->
                 val resolved = cells.map { cell ->
                     val resolvedCell = PdfTableCell(cell.blocks, cell.background, cell.span, cell.rows, cell.alignment,
@@ -4933,7 +4935,8 @@ internal class NativeDocxReader(
                 }
                 val printable = if (exact) {
                     check(!fields && (depth == 0 || frameTable && !automaticLayout) && position == null &&
-                        !hasVerticalMerges && leading == 0 && trailing == 0, "Exact row heights require a flat body table")
+                        (!hasVerticalMerges || fixedMergedFrame) && leading == 0 && trailing == 0,
+                        "Exact row heights require a flat body table")
                     resolved.map { cell ->
                         val paragraphs = cell.blocks.filterIsInstance<PdfParagraph>()
                         val ordinary = paragraphs.isNotEmpty() && paragraphs.size == cell.blocks.size && paragraphs.all { paragraph ->
