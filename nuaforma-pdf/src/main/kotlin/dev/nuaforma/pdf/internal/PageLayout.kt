@@ -336,8 +336,13 @@ internal object PageLayouter {
                                 containsLatinWord && (EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9') ||
                                 scriptSpacing?.numbers != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
+                    val compressEastAsianPunctuation = block.eastAsianPunctuationCompression &&
+                        block.eastAsianCharacterWrapping && format.textDirection == null && label == null &&
+                        format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        block.runs.all { it is PdfTextRun || it is PdfLineBreak }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
-                        defaultTabHyphenation, block.eastAsianLineBreakRules, keepNoteWithPrevious = label == null)
+                        defaultTabHyphenation, block.eastAsianLineBreakRules, keepNoteWithPrevious = label == null,
+                        compressEastAsianPunctuation = compressEastAsianPunctuation)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
                         if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
@@ -437,6 +442,21 @@ internal object PageLayouter {
                     fun flush(justify: Boolean = false, terminal: Boolean = false, explicitBreak: Boolean = false,
                         compressSpaces: Boolean = false) {
                         if (line.isEmpty()) return
+                        val excess = lineWidth - availableWidth()
+                        if (compressEastAsianPunctuation && excess > .001f) {
+                            val capacity = punctuationCapacity(line, atLineStart = true)
+                            if (excess <= capacity + .001f && capacity > 0f) {
+                                val fraction = minOf(excess / capacity, 1f)
+                                for ((index, fragment) in line.withIndex()) {
+                                    val allowance = fragment.punctuationAllowance ?: continue
+                                    val leading = if (index == 0) 0f else allowance.leading * fraction
+                                    val reduction = leading + allowance.trailing * fraction
+                                    line[index] = fragment.copy(paintOffset = fragment.paintOffset - leading,
+                                        metrics = fragment.metrics.copy(width = fragment.metrics.width - reduction))
+                                    lineWidth -= reduction
+                                }
+                            }
+                        }
                         if (block.explicitLineBreaksOnly && !terminal && !explicitBreak) {
                             val message = if (block.runs.any { it is PdfLineBreak }) "Text requires wrapping between its explicit line breaks"
                                 else "Text that must fit on one line requires wrapping"
@@ -1031,6 +1051,15 @@ internal object PageLayouter {
                             WebAddressBreaks.isExplicitAddress(word.map { it.text })
                         if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
+                        if (compressEastAsianPunctuation && excess > .001f &&
+                            excess <= punctuationCapacity(line, atLineStart = true) +
+                                punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty()) + .001f) {
+                            line += spaces
+                            spaces.clear()
+                            line += if (scriptGap > 0f) listOf(word.first().copy(leadingScriptGap = scriptGap)) + word.drop(1) else word
+                            lineWidth += spaceWidth + wordWidth
+                            continue
+                        }
                         if (block.hangingEastAsianPunctuation && (justifyEastAsian || format.alignment == PdfAlignment.LEFT) &&
                             permitMarginOverflow && lineArea == null &&
                             label == null && line.isNotEmpty() && spaces.isEmpty() && scriptGap == 0f && excess > .001f &&
@@ -1602,7 +1631,7 @@ internal object PageLayouter {
         val navigation: PdfTextNavigation? = null, val semantics: PdfSpanSemantics? = null, val vector: PdfInlineVector? = null,
         val lineBreak: PdfLineBreak? = null, val hardBreak: PdfPageBreak? = null, val imagePadding: PdfMargins? = null,
         val imageClipToLine: Boolean = false, val automaticBreak: Boolean = false, val imageBaselineShift: Float = 0f,
-        val leadingScriptGap: Float = 0f) {
+        val leadingScriptGap: Float = 0f, val punctuationAllowance: EastAsianPunctuation.Allowance? = null) {
         val pageBreak: Boolean get() = hardBreak != null
         val discretionaryHyphen: Boolean get() = text.length == 1 && text[0] == softHyphen
 
@@ -1614,9 +1643,15 @@ internal object PageLayouter {
         )
     }
 
+    private fun punctuationCapacity(line: List<Fragment>, atLineStart: Boolean): Float =
+        line.withIndex().sumOf { (index, fragment) ->
+            fragment.punctuationAllowance?.total(first = index == 0 && atLineStart)?.toDouble() ?: 0.0
+        }.toFloat()
+
     private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean,
                       defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null,
-                      keepNoteWithPrevious: Boolean = true): List<List<Fragment>> {
+                      keepNoteWithPrevious: Boolean = true,
+                      compressEastAsianPunctuation: Boolean = false): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1626,6 +1661,9 @@ internal object PageLayouter {
             it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
         }
         val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped, eastAsianRules, keepNoteWithPrevious) else null
+        val punctuationCache by lazy(LazyThreadSafetyMode.NONE) {
+            mutableMapOf<Pair<String, PdfTextStyle>, EastAsianPunctuation.Allowance>()
+        }
         val terminalBorderSpaces by lazy(LazyThreadSafetyMode.NONE) { terminalBorderedSpaces(shaped) }
         for ((runIndex, run) in shaped.withIndex()) {
             if (run is PdfPageField) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Page fields require page-band resolution")
@@ -1661,6 +1699,9 @@ internal object PageLayouter {
                 continue
             }
             run as PdfTextRun
+            val trimPunctuation = compressEastAsianPunctuation && horizontalEastAsian && run.navigation == null &&
+                run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.baselineShift == 0f &&
+                !run.style.underline && !run.style.strikethrough && run.style.background == null
             if (enSpace in run.text && (bidi || horizontalEastAsian || run.style.fontFeatures.active ||
                     run.style.characterSpacing != 0f || run.style.runBorder != null))
                 throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "An en space with shaping, tracking or run borders is not qualified")
@@ -1695,14 +1736,23 @@ internal object PageLayouter {
                 var start = match.range.first
                 while (start < end) {
                     val boundary = breaks?.nextSetBit(sourceOffset + start + 1) ?: -1
-                    val limit = if (boundary < 0) end else minOf(end, boundary - sourceOffset)
+                    var limit = if (boundary < 0) end else minOf(end, boundary - sourceOffset)
+                    val punctuation = if (trimPunctuation && !space) EastAsianPunctuation.of(run.text[start]) else null
+                    if (punctuation != null) limit = start + 1
+                    else if (trimPunctuation && !space) {
+                        val next = (start + 1 until limit).firstOrNull { EastAsianPunctuation.of(run.text[it]) != null }
+                        if (next != null) limit = next
+                    }
                     val text = run.text.substring(start, limit)
                     if (space != previousSpace || breaks?.get(sourceOffset + start) == true) groups += mutableListOf<Fragment>()
                     val discretionary = text.length == 1 && text[0] == softHyphen
                     if (discretionary) sawSoftHyphen = true
                     val metrics = if (discretionary) TextMetrics(0f, 0f, 0f) else measurer.measure(text, run.style)
+                    val allowance = punctuation?.let { kind -> punctuationCache.getOrPut(text to run.style) {
+                        kind.allowance(metrics.width, measurer.ink(text, run.style))
+                    } }
                     groups.last() += Fragment(text, run.style, metrics, sourceStart = sourceOffset + start,
-                        navigation = run.navigation, semantics = run.semantics)
+                        navigation = run.navigation, semantics = run.semantics, punctuationAllowance = allowance)
                     previousSpace = space
                     start = limit
                 }

@@ -166,6 +166,41 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `only the available punctuation side bearings shrink when an East Asian line needs room`() {
+        val withInk = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = this@PdfLineBreakTest.measure.measure(text, style)
+
+            override fun ink(text: String, style: PdfTextStyle): TextMetrics {
+                val metrics = measure(text, style)
+                return when (text) {
+                    "。" -> metrics.copy(inkRight = 5f)
+                    "（" -> metrics.copy(inkLeft = 5f)
+                    "・" -> metrics.copy(inkLeft = 2.5f, inkRight = 7.5f)
+                    else -> metrics
+                }
+            }
+        }
+        fun source(punctuation: Char, enabled: Boolean = true) = paragraph(PdfTextRun("東${punctuation}京", style))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "。・", cannotEndLine = "（"))
+            .withEastAsianPunctuationCompression(enabled)
+        fun lines(p: PdfParagraph, width: Float) = FlowLayouter.paragraph(p, width, withInk).lines
+            .map { line -> line.filterIsInstance<PositionedText>() }
+
+        for ((punctuation, position) in listOf('。' to 10f, '（' to 7f, '・' to 8.5f)) {
+            val enabled = source(punctuation)
+            val fitted = lines(enabled, 27f).single()
+            assertEquals("東${punctuation}京", fitted.joinToString("") { it.text })
+            assertEquals(position, fitted[1].x - fitted[0].x, .01f)
+            assertEquals(17f, fitted[2].x - fitted[0].x, .01f)
+            assertEquals(20f, lines(enabled, 32f).single().last().x, .01f)
+            assertEquals(2, lines(enabled, 24f).size)
+            assertEquals(2, lines(source(punctuation, enabled = false), 27f).size)
+            assertTrue(enabled.copy(spaceAfter = 2f).eastAsianPunctuationCompression)
+        }
+    }
+
+    @Test
     fun `automatic East Asian number gaps stay between words on the same line`() {
         val source = paragraph(PdfTextRun("東12京大", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
