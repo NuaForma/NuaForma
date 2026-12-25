@@ -15,14 +15,15 @@ internal object ParagraphBounds {
         paragraph.runs.all { run -> run is PdfLineBreak || run is PdfTextRun && run.navigation == null &&
             run.style.background == null && !run.style.underline && !run.style.strikethrough }
 
-    fun check(paragraph: PdfParagraph, page: PdfPage, allowFlowRightOverhang: Boolean = false) {
+    fun check(paragraph: PdfParagraph, page: PdfPage, allowFlowRightOverhang: Boolean = false,
+              leftClearance: Float = 0f, rightClearance: Float = 0f) {
         val format = paragraph.format
         val rightToLeft = format.textDirection == PdfTextDirection.RIGHT_TO_LEFT
         val firstLineOverhang = minOf(0f, format.firstLineIndent)
         val left = page.margins.left + format.leftIndent + if (rightToLeft) 0f else firstLineOverhang
         val right = page.width - page.margins.right - format.rightIndent - if (rightToLeft) firstLineOverhang else 0f
         val allowed = allowFlowRightOverhang && admitsRightOverhang(paragraph, right - page.width)
-        if (left < -.001f || right > page.width + .001f && !allowed || right <= left)
+        if (left < -leftClearance - .001f || right > page.width + rightClearance + .001f && !allowed || right <= left)
             throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, "Paragraph indentation exceeds the physical page")
     }
 }

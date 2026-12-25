@@ -120,7 +120,14 @@ internal object FlowLayouter {
 
         fun measureParagraph(index: Int, textPage: PdfPage?, block: PdfParagraph = document.blocks[index] as PdfParagraph): MeasuredParagraph {
             val columns = regionFor(index)
-            ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null)
+            val currentColumn = columns?.takeIf { textPage != null && it == activeColumns && it.firstWidth != null }
+            // Negative paragraph indents can reach the gutter or the outer page margin without moving either column.
+            val leftClearance = currentColumn?.let { if (columnIndex == 0) textLeft() else it.gap } ?: 0f
+            val rightClearance = currentColumn?.let {
+                if (columnIndex == it.count - 1) page.width - textLeft() - requireNotNull(textPage).width else it.gap
+            } ?: 0f
+            ParagraphBounds.check(block, textPage ?: page, allowFlowRightOverhang = textPage == null,
+                leftClearance = leftClearance, rightClearance = rightClearance)
             val unanchored = if (textPage != null && columns != null && ImageFlow.fixedColumnPictures(block, columns).isNotEmpty())
                 block.copy(anchoredImages = emptyList()) else block
             val content = when {
@@ -141,7 +148,9 @@ internal object FlowLayouter {
             val inline = if (textPage == null) paragraphWithRtlTabPrefix(content, fullWidth, measurer) else content
             val measured = paragraph(inline, textPage?.width ?: fullWidth, measurer, previous, next, permitMarginOverflow = textPage == null,
                 rightMarginAllowance = if (textPage == null) page.margins.right else 0f, ordinaryBody = true, columnBody = textPage != null)
-            return if (ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
+            val columnOverhang = currentColumn != null && (block.format.rightIndent < 0f ||
+                block.format.leftIndent + minOf(0f, block.format.firstLineIndent) < 0f)
+            return if (columnOverhang || ParagraphBounds.hasRightOverhang(block, page)) measured.copy(lines = measured.lines.map { line ->
                 line.map { element -> if (element is PositionedText) element.copy(checkHorizontalInk = true) else element }
             }) else measured
         }

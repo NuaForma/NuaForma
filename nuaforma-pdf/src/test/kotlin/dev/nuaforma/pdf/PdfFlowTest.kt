@@ -340,6 +340,31 @@ class PdfFlowTest {
     }
 
     @Test
+    fun `negative column indents can use the gutter without entering the next column`() {
+        fun render(leftColumnRightIndent: Float, rightColumnLeftIndent: Float): ByteArray {
+            val left = paragraph("L").let { it.copy(format = it.format.copy(rightIndent = leftColumnRightIndent)) }
+            val right = paragraph("R").let { it.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + it.runs,
+                format = it.format.copy(leftIndent = rightColumnLeftIndent)) }
+            val columns = PdfBodyColumns(2, 20f, firstWidth = 60f)
+            val sequence = PdfPageSequence(page, listOf(left, right), PdfFlow()).withBodyColumns(columns)
+            return PdfEngine().render(PdfDocument(listOf(sequence)), FoundationLetter.fonts())
+        }
+        Loader.loadPDF(render(-2.5f, -3f)).use { pdf ->
+            val positions = mutableMapOf<String, Float>()
+            object : PDFTextStripper() {
+                override fun processTextPosition(text: TextPosition) {
+                    positions[text.unicode] = text.xDirAdj
+                    super.processTextPosition(text)
+                }
+            }.getText(pdf)
+            assertEquals(20f, positions.getValue("L"), .001f)
+            assertEquals(97f, positions.getValue("R"), .001f)
+        }
+        val overflow = assertThrows(PdfRenderException::class.java) { render(-21f, 0f) }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+    }
+
+    @Test
     fun `fixed artwork keeps its anchors around successive unequal columns`() {
         fun nextColumn(text: String) = paragraph(text).let { it.copy(runs = listOf(PdfPageBreak(style).withColumnAdvance()) + it.runs) }
         val owner = paragraph("First").copy(semantics = PdfBlockSemantics("column-art-owner"))
