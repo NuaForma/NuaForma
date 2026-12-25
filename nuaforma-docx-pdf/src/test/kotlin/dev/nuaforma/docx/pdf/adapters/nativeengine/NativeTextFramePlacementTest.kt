@@ -38,6 +38,24 @@ class NativeTextFramePlacementTest {
     }
 
     @Test
+    fun `a fixed frame keeps its leading table and subsequent body paragraphs separately`() {
+        val margins = listOf("top", "left", "bottom", "right").joinToString("") {
+            """<w:$it w:w="40" w:type="dxa"/>"""
+        }
+        fun cell(text: String) = """<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/></w:tcPr>
+            <w:p><w:r><w:t>$text</w:t></w:r></w:p></w:tc>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar>$margins</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid>
+            <w:tr>${cell("Label")}${cell("Value")}</w:tr></w:tbl>"""
+        val frame = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$table"))
+        assertEquals(listOf(50f, 50f), frame.leadingTable?.columnWidths)
+        val cells = requireNotNull(frame.leadingTable).rows.single().cells
+        assertEquals(2, cells.size)
+        assertEquals(8f, (cells.first().blocks.single() as PdfParagraph).spaceAfter)
+        assertEquals(1, frame.paragraphs.size)
+    }
+
+    @Test
     fun `unrotated fixed and autofit frames inherit omitted wrapping and internal margins`() {
         val body = Regex("<wps:bodyPr\\b[^>]*>")
         val explicit = """<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720">"""

@@ -103,7 +103,7 @@ internal object LogicalStructureBuilder {
                         val semantic = requireNotNull(block.semantics)
                         require(semantic.role == PdfSemanticRole.FRAME) { "Invalid frame role" }
                         add(PdfSemanticNode(semantic.id, PdfSemanticRole.FRAME, semantic.parentId ?: parent))
-                        blocks(block.paragraphs, semantic.id, false)
+                        blocks(block.contentBlocks, semantic.id, false)
                     }
                     is PdfTable -> {
                         val semantic = requireNotNull(block.semantics)

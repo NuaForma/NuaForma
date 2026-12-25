@@ -919,7 +919,7 @@ internal class NativeDocxReader(
             allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
             blankSectionMark: Boolean = false,
             inlineEastAsianFrame: Boolean = false, legacyEastAsianFullRow: Boolean = false,
-            frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
+            frameTableCell: Boolean = false, frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             val ordinaryEastAsianCell = bodyCell && allowEastAsianText
             source.current = paragraph
@@ -994,7 +994,7 @@ internal class NativeDocxReader(
             // Word supplies its continuation paragraph defaults only when there is no inherited spacing.
             val implicitContinuationSpacing = mergedContinuation && paragraphChain.none { it !== direct && it.one("spacing") != null }
             // Contemporary Word supplies Normal paragraph defaults even when the three-part package has no styles.
-            val initialGeometry = if (minimalPackage || implicitContinuationSpacing)
+            val initialGeometry = if (minimalPackage || implicitContinuationSpacing || frameTableCell)
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
@@ -3243,7 +3243,7 @@ internal class NativeDocxReader(
                                   allowRectangle: Boolean, mergedContinuation: Boolean, lineGrid: XmlElement?,
                                   allowPicture: Boolean, cellContentPictureAnchors: MutableSet<XmlElement>?,
                                   allowWrappedPicture: Boolean, characterGrid: XmlElement?,
-                                  allowEastAsianText: Boolean, legacyEastAsianFullRow: Boolean): PdfParagraph {
+                                  allowEastAsianText: Boolean, legacyEastAsianFullRow: Boolean, frameTableCell: Boolean = false): PdfParagraph {
             val plainText = allowEastAsianText && paragraph.elements().all { node ->
                 node.name == QName(word, "pPr") || node.name == QName(word, "r") && node.elements().all { child ->
                     child.name.namespaceURI == word && (child.name.localPart in setOf("rPr", "t") ||
@@ -3310,7 +3310,7 @@ internal class NativeDocxReader(
             val run = if (!allowRectangle) null else paragraph.elements().firstOrNull { it.name != javax.xml.namespace.QName(word, "pPr") }
             val drawing = run?.let(WordCellRectangle::drawingFrom)
             if (drawing == null) return readParagraph(paragraph, partRelations, false, cellStyles, allowPageBreak = false,
-                tableCell = true, mergedContinuation = mergedContinuation, lineGrid = lineGrid)
+                tableCell = true, mergedContinuation = mergedContinuation, lineGrid = lineGrid, frameTableCell = frameTableCell)
             val shape = WordCellRectangle.read(drawing, theme, themeColors) { origin, message -> source.current = origin; reject(message) }
             val plain = XmlElement(paragraph.name, paragraph.attributes, paragraph.namespaces).also {
                 it.children.addAll(paragraph.children.filterNot { child -> child === run })
@@ -3338,7 +3338,7 @@ internal class NativeDocxReader(
         }
 
         fun readTable(table: XmlElement, partRelations: Map<String, String>, fields: Boolean, depth: Int = 0,
-            nestedCellAvailable: Float? = null): PdfTable {
+            nestedCellAvailable: Float? = null, frameTable: Boolean = false): PdfTable {
             source.current = table
             check(depth <= 1, "Only one nested table level is supported")
             children(table, setOf("tblPr", "tblGrid", "tr", "bookmarkEnd"))
@@ -3981,7 +3981,6 @@ internal class NativeDocxReader(
                         marginSides.all { tableBorders[it] == outer } && tableBorders["insideV"] == inner
                 } == true && exactSpanningMergeGrid &&
                 rowNodes.any { row -> row.elements().any { cell -> cell.one("tcPr")?.one("gridSpan") != null } } &&
-                rowNodes.any { row -> row.elements().any { cell -> cell.one("tcPr")?.one("vMerge") != null } } &&
                 rowNodes.none { it.one("tblPrEx") != null } && directEdges.all { edge ->
                     edge.name.namespaceURI == word && edge.name.localPart in setOf("top", "bottom") &&
                         edge.value("val") == "single" && WordTableBorders.read(edge, themeColors) { origin, message ->
@@ -4654,7 +4653,7 @@ internal class NativeDocxReader(
                                         characterGrid = characterGrid,
                                         allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell) &&
                                             cp.one("noWrap") == null,
-                                        legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14")).let { paragraph ->
+                                        legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14", frameTableCell = frameTable)).let { paragraph ->
                                     val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                     val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&
                                         properties.one("tblInd") != null && preferredTableWidth?.points?.let {
@@ -5924,8 +5923,15 @@ internal class NativeDocxReader(
                 }, allowImplicitFixed = backgroundCoverFrame || trailingSquare || coverArtworkOnly)
             }
             val content = if (plainBackdrop || outlinedRectangle) null else one(one(shape, wps, "txbx"), word, "txbxContent")
+            val leadingTableSource = content?.elements()?.firstOrNull()?.takeIf { it.name == QName(word, "tbl") }
             content?.let {
-                children(it, setOf("p"))
+                children(it, if (leadingTableSource == null) setOf("p") else setOf("tbl", "p"))
+                if (leadingTableSource != null) {
+                    source.current = leadingTableSource
+                    check(!inline && !fields && rotation == 0f && textAxisRotation == 0f && autoFit == null && wrapped == null &&
+                        it.elements().drop(1).isNotEmpty() && it.elements().drop(1).all { child -> child.name == QName(word, "p") },
+                        "A table must precede the text in a fixed unwrapped body frame")
+                }
                 if (coverOverlay) NativeDocxBookmarks(context).omitTerminalFrameSelection(it, parsed.values)
                 if ((inline || (backgroundCoverFrame || trailingSquare || coverArtworkOnly) && textAxisRotation == 0f) && rotation == 0f && autoFit == null) {
                     // The drawing's horizontal body mode controls layout for these fixed frames.
@@ -5968,7 +5974,8 @@ internal class NativeDocxReader(
             val frameTextColor by lazy { WordFramePaint.textThemeColor(qualifiedStyle, themeColors) }
             val eastAsianInline = inline && autoFit == PdfTextBoxAutoFit.HEIGHT && border == null &&
                 rotation == 0f && textAxisRotation == 0f && bodyProps.attribute("", "anchor") in setOf(null, "t")
-            val paragraphs = content?.elements()?.map {
+            val leadingTable = leadingTableSource?.let { readTable(it, partRelations, fields, depth = 1, frameTable = true) }
+            val paragraphs = content?.elements()?.filterNot { it === leadingTableSource }?.map {
                 readParagraph(it, partRelations, fields, allowPageBreak = false, inlineEastAsianFrame = eastAsianInline,
                     frameTextColor = { frameTextColor })
             }
@@ -6133,7 +6140,7 @@ internal class NativeDocxReader(
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
                 return PdfTextBox(left, top, width, boxHeight, paragraphs, placement, rotation, padding, fill, border, vertical, wrap)
-                    .withCornerRadius(cornerRadius)
+                    .withCornerRadius(cornerRadius).withLeadingTable(leadingTable)
             }
 
             if (inlineHost != null) {
@@ -7830,7 +7837,10 @@ internal class NativeDocxReader(
                 context.checkActive()
                 when (block) {
                     is PdfParagraph -> block.semantics?.level?.let { used += it }
-                    is PdfTextBox -> block.paragraphs.forEach(::collect)
+                    is PdfTextBox -> {
+                        block.leadingTable?.let(::collect)
+                        block.paragraphs.forEach(::collect)
+                    }
                     is PdfTable -> block.rows.forEach { row -> row.cells.forEach { cell -> cell.blocks.forEach(::collect) } }
                     is PdfImage -> Unit
                 }
@@ -7861,7 +7871,7 @@ internal class NativeDocxReader(
             fun paragraphs(block: PdfBlock): Sequence<PdfParagraph> = when (block) {
                 is PdfParagraph -> sequenceOf(block)
                 is PdfImage -> emptySequence()
-                is PdfTextBox -> block.paragraphs.asSequence()
+                is PdfTextBox -> block.paragraphs.asSequence() + (block.leadingTable?.let(::paragraphs) ?: emptySequence())
                 is PdfTable -> block.rows.asSequence().flatMap { row -> row.cells.asSequence() }
                     .flatMap { cell -> cell.blocks.asSequence().flatMap(::paragraphs) }
             }

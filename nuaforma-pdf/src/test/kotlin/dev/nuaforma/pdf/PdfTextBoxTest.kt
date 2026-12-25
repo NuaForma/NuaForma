@@ -16,6 +16,24 @@ class PdfTextBoxTest {
     private val page = PdfPage(400f, 500f, PdfMargins(30f, 30f, 30f, 30f))
     private fun p(value: String) = PdfParagraph(listOf(PdfTextRun(value, PdfTextStyle("regular", 10f))), 0f, 0f, PdfParagraphFormat(exactLineHeight = 16f))
 
+    @Test fun `a fixed unwrapped frame prints its table before the trailing paragraph`() {
+        val table = PdfTable(listOf(70f, 90f), listOf(
+            PdfTableRow(listOf(PdfTableCell(listOf(p("Table label"))), PdfTableCell(listOf(p("Table value"))))),
+            PdfTableRow(listOf(PdfTableCell(listOf(p("Another label"))), PdfTableCell(listOf(p("Another value"))))),
+        ), border = PdfBorder(.5f, PdfColor(0, 0, 0)))
+        val box = PdfTextBox(50f, 60f, 220f, 120f, listOf(p("After table")), PdfBoxAnchor.PAGE).withLeadingTable(table)
+        val fonts = FoundationLetter.fonts()
+        val engine = PdfEngine()
+        fun render(frame: PdfTextBox) = engine.render(PdfDocument(page, listOf(frame), PdfFlow()), fonts)
+        Loader.loadPDF(render(box)).use { pdf ->
+            val extracted = PDFTextStripper().getText(pdf).replace(Regex("\\s+"), " ").trim()
+            assertEquals("Table label Table value Another label Another value After table", extracted)
+            assertEquals(1, pdf.numberOfPages)
+        }
+        val error = assertThrows(PdfRenderException::class.java) { render(box.withAutoFit(PdfTextBoxAutoFit.HEIGHT)) }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, error.code)
+    }
+
     @Test fun `same engine and immutable resources support concurrent rotated frame renders without cross request content`() {
         val engine = PdfEngine()
         val fonts = FoundationLetter.fonts()

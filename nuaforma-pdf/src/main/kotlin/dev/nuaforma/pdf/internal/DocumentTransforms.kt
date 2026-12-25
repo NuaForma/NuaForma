@@ -41,13 +41,15 @@ internal object DocumentTransforms {
                 is PdfImage -> listOf(image(block, key))
                 is PdfTextBox -> {
                     if (block.anchorParagraphId != null && scope != Scope.BODY) unsupported("A text frame owner requires body flow")
+                    val frameContent = blocks(block.contentBlocks, key, Scope.FRAME)
                     listOf(PdfTextBox(block.left, block.top, block.width, block.height,
-                    blocks(block.paragraphs, key, Scope.FRAME).map { it as PdfParagraph }, block.anchor, block.rotation,
+                    frameContent.filterIsInstance<PdfParagraph>(), block.anchor, block.rotation,
                     block.padding, block.fill, block.border, block.verticalAlignment, block.wrap, metadata(block, key, PdfSemanticRole.FRAME))
                     .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
                     .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
                     .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets)
-                    .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withAnchorParagraph(block.anchorParagraphId))
+                    .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withAnchorParagraph(block.anchorParagraphId)
+                    .withLeadingTable(frameContent.firstOrNull() as? PdfTable))
                 }
                 is PdfTable -> {
                     val flowScope = scope == Scope.BODY || scope == Scope.CELL && block.isPositionedCellTable()
@@ -120,7 +122,7 @@ internal object DocumentTransforms {
 
         fun collect(block: PdfBlock): Sequence<PdfParagraph> = when (block) {
             is PdfParagraph -> sequenceOf(block)
-            is PdfTextBox -> block.paragraphs.asSequence()
+            is PdfTextBox -> block.contentBlocks.asSequence().flatMap { collect(it) }
             is PdfTable -> block.rows.asSequence().flatMap { it.cells.asSequence() }.flatMap { it.blocks.asSequence() }.flatMap { collect(it) }
             is PdfImage -> emptySequence()
         }

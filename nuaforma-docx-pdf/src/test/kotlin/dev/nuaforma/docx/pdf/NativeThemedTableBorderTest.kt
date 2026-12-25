@@ -135,6 +135,14 @@ class NativeThemedTableBorderTest {
         assertEquals(.5f, spanning.borders?.bottom?.border?.width)
         assertEquals(1f, spanning.borders?.right?.border?.width)
 
+        val acrossColumnsOnly = document.replace(Regex("<w:vMerge[^>]*?/>"), "")
+        val horizontal = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+            .read(PdfFixture.zip(parts + (part to acrossColumnsOnly.toByteArray())))
+            .blocks.filterIsInstance<PdfTable>().single()
+        assertEquals(2, horizontal.rows.first().cells.last().columnSpan)
+        assertEquals(1f, horizontal.rows.first().cells.last().borders?.right?.border?.width)
+        assertEquals(.5f, horizontal.rows.first().cells.last().borders?.bottom?.border?.width)
+
         val header = """<w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(6000, "REPEATGRID", """<w:gridSpan w:val="3"/>""")}</w:tr>"""
         val rowMarkup = document.substringAfter("</w:tblGrid>").substringBefore("</w:tbl>")
         val mergedMargins = """<w:tcMar><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>"""

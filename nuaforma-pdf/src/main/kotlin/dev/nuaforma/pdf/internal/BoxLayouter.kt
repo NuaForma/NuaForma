@@ -41,6 +41,20 @@ internal object BoxLayouter {
             val required = width + padding.left + padding.right
             if (required > page.width + .001f) overflow("Auto-fitted text frame exceeds page width", required, page.width)
         }
+        val leadingTable = box.leadingTable?.let { table ->
+            if (pageBand || box.autoFit != null || box.rotation != 0f || box.wrap != PdfBoxWrap.NONE ||
+                table.widthPolicy != PdfTableWidthPolicy.FIXED || table.anchoredTopOffset != null ||
+                table.repeatedHeaderRows != 0 || table.alignment != PdfTableAlignment.LEFT)
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Tables in text frames require fixed, unwrapped body geometry")
+            val plainCells = table.rows.all { row -> row.cells.all { cell -> cell.printableBlocks.all { block ->
+                block is PdfParagraph && block.anchoredImages.isEmpty() && block.endDestinations.isEmpty() &&
+                    !block.format.pageBreakBefore && block.runs.none { it is PdfPageBreak || it is PdfPageField ||
+                        it is PdfNoteCall || it is PdfReferenceField || it is PdfSequenceField }
+            } } }
+            if (!plainCells) throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "A frame table requires cells with ordinary paragraphs")
+            TableLayouter.measure(table, measurer, width, depth = 1)
+        }
+        val tableHeight = leadingTable?.height ?: 0f
         val fixedSideText = box.wrap == PdfBoxWrap.BOTH && box.anchorParagraphId != null && box.autoFit == null &&
             box.verticalAlignment == PdfVerticalAlignment.TOP && box.paragraphs.all { paragraph ->
                 !paragraph.hasVisualDecorations() && paragraph.listLabel == null && paragraph.format.textDirection == null &&
@@ -66,7 +80,7 @@ internal object BoxLayouter {
                 !paragraph.hasVisualDecorations() && paragraph.listLabel == null &&
                     paragraph.runs.all { it is PdfTextRun && it.style.runBorder == null }
             } == true
-        var used = 0f
+        var used = tableHeight
         var after = 0f
         var finalLineHeight = 0f
         for ((index, p) in paragraphs.withIndex()) {
@@ -78,7 +92,7 @@ internal object BoxLayouter {
                 next = paragraphs.getOrNull(index + 1))
             val last = index == paragraphs.lastIndex
             val trailing = if (last && fixedSideText) 0f else p.spaceAfter
-            used += ParagraphSpacing.before(p, after, index == 0) + measured.height() + trailing
+            used += ParagraphSpacing.before(p, after, index == 0 && leadingTable == null) + measured.height() + trailing
             after = trailing
             if (fixedSideText && last) finalLineHeight = measured.heights.lastOrNull() ?: 0f
         }
@@ -120,7 +134,7 @@ internal object BoxLayouter {
             PdfVerticalAlignment.BOTTOM -> available - used
         }
         val measurementHeight = if (checkFinalInk) maxOf(layoutHeight, contentBottom) else layoutHeight
-        val localPage = PdfPage(resolved.width, measurementHeight, padding.copy(top = padding.top + extra, bottom = 0f))
+        val localPage = PdfPage(resolved.width, measurementHeight, padding.copy(top = padding.top + extra + tableHeight, bottom = 0f))
         val exactLabel = resolved.isQuarterTurnParagraphLabel && resolved.paragraphs.singleOrNull()?.let { label ->
             label.format.exactLineHeight != null && label.runs.all { it is PdfTextRun }
         } == true
@@ -147,7 +161,12 @@ internal object BoxLayouter {
             overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
             cornerRadius = resolved.cornerRadius, fillPath = resolved.backgroundPath)
-        val elements = listOf(outline) + local.elements
+        val tableElements = mutableListOf<PositionedElement>()
+        leadingTable?.let { measured ->
+            TableLayouter.slice(measured, 0f, measured.contentEnd, padding.left + measured.table.leftIndent,
+                padding.top + extra, tableElements)
+        }
+        val elements = listOf(outline) + tableElements + local.elements
         return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight, textClipTop = textClipTop)
     }
 

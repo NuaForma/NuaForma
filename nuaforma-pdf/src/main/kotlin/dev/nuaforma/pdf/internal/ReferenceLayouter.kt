@@ -16,7 +16,7 @@ internal object ReferenceLayouter {
                 else -> false
             } } || value.anchoredImages.any { it.image.semantics != null }
             is PdfImage -> false
-            is PdfTextBox -> value.paragraphs.any { block(it) }
+            is PdfTextBox -> value.contentBlocks.any { block(it) }
             is PdfTable -> value.rows.any { row -> row.cells.any { cell -> cell.blocks.any { block(it) } } }
         }
 
