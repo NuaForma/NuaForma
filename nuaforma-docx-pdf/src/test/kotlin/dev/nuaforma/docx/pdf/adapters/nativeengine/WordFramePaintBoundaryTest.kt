@@ -92,6 +92,29 @@ class WordFramePaintBoundaryTest {
     }
 
     @Test
+    fun `a rectangular callout reserves its pointer and stroke outside the text rectangle`() {
+        fun callout(x: Int, y: Int) = element("""<a:prstGeom prst="wedgeRectCallout"><a:avLst>
+            <a:gd name="adj1" fmla="val $x"/><a:gd name="adj2" fmla="val $y"/></a:avLst></a:prstGeom>""")
+        val left = WordWedgeCallout.read(callout(-73_144, -62_140), 180f, 80f, 2f, ::reject)
+        val leftTip = left.path.segments.minBy { it.end.x }.end
+        assertEquals(-41.6592f, leftTip.x - left.extensions.left, .001f)
+        assertEquals(-9.712f, leftTip.y - left.extensions.top, .001f)
+        assertTrue(left.extensions.left > 42f)
+        assertTrue(left.extensions.top > 10f)
+        val bottom = WordWedgeCallout.read(callout(64_000, 78_000), 180f, 80f, 2f, ::reject)
+        val bottomTip = bottom.path.segments.maxBy { it.end.y }.end
+        assertEquals(205.2f, bottomTip.x - bottom.extensions.left, .001f)
+        assertEquals(102.4f, bottomTip.y - bottom.extensions.top, .001f)
+        assertTrue(bottom.extensions.right > 26f)
+        assertTrue(bottom.extensions.bottom > 23f)
+        assertThrows(IllegalArgumentException::class.java) {
+            val duplicate = element("""<a:prstGeom prst="wedgeRectCallout"><a:avLst>
+                <a:gd name="adj1" fmla="val 1"/><a:gd name="adj1" fmla="val 2"/></a:avLst></a:prstGeom>""")
+            WordWedgeCallout.read(duplicate, 180f, 80f, 2f, ::reject)
+        }
+    }
+
+    @Test
     fun `table-cell lines can keep a theme width and override its color`() {
         val embedded = xml.read(theme.toByteArray())
         val colors = WordThemeColors(null, ::reject)

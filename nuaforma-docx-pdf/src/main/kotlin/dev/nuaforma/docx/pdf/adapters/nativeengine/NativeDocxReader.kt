@@ -5985,6 +5985,7 @@ internal class NativeDocxReader(
                 "Unsupported local transform")
             val size = one(transform, drawing, "ext")
             val geometry = one(props, drawing, "prstGeom")
+            val wedgeCallout = geometry.attribute("", "prst") == "wedgeRectCallout"
             val rounding = if (geometry.attribute("", "prst") == "roundRect") {
                 WordFramePaint.roundedCornerScale(geometry) { origin, message -> source.current = origin; reject(message) }
             } else null
@@ -6010,7 +6011,7 @@ internal class NativeDocxReader(
                         kotlin.math.abs(internal - external) <= 12_700L
                 }
             check((size.attributes == extent.attributes || roundedExtent || cachedInlineAutofitHeight || cachedCoverExtent) &&
-                (geometry.attribute("", "prst") == "rect" || rounding != null),
+                (geometry.attribute("", "prst") == "rect" || rounding != null || wedgeCallout),
                 "Inconsistent frame geometry")
             if (outlinedRectangle) {
                 source.current = geometry
@@ -6033,6 +6034,14 @@ internal class NativeDocxReader(
                 source.current = geometry
                 check(!inline && !plainBackdrop && !outlinedRectangle && wrapped == null && autoFit == null && rotation == 0f,
                     "Rounded rectangles require a fixed anchored frame without wrap")
+            }
+            if (wedgeCallout) {
+                source.current = geometry
+                check(!inline && !fields && !plainBackdrop && !outlinedRectangle && wrapped == null && autoFit == null &&
+                    rotation == 0f && anchor.elements().none { it.name.namespaceURI == wp14 } &&
+                    listOf("positionH", "positionV").all { name ->
+                        one(anchor, wp, name).elements().singleOrNull()?.name == QName(wp, "posOffset")
+                    }, "Rectangular callouts require a fixed unrotated body frame with explicit offsets")
             }
             val textAxisRotation = when (bodyProps.attribute("", "vert")) {
                 "vert270" -> -90f
@@ -6266,6 +6275,21 @@ internal class NativeDocxReader(
                     // Keep the frame's physical center while measuring along its rotated text axis.
                     return PdfTextBox(left + (width - height) / 2, top + (height - width) / 2,
                         height, width, paragraphs, placement, textAxisRotation, padding)
+                }
+                if (wedgeCallout) {
+                    source.current = geometry
+                    check(fill != null && leadingTable == null && wrap == PdfBoxWrap.NONE,
+                        "Rectangular callouts need a solid fill, without body wrapping or an embedded table")
+                    val outline = WordWedgeCallout.read(geometry, width, height, border?.width ?: 0f) { origin, message ->
+                        source.current = origin
+                        reject(message)
+                    }
+                    val outside = outline.extensions
+                    val textPadding = PdfMargins(padding.top + outside.top, padding.right + outside.right,
+                        padding.bottom + outside.bottom, padding.left + outside.left)
+                    return PdfTextBox(left - outside.left, top - outside.top, outline.width, outline.height,
+                        paragraphs, placement, padding = textPadding, fill = fill, border = border, verticalAlignment = vertical)
+                        .withBackgroundPath(outline.path)
                 }
                 // Word may save an undersized editing rectangle. Height-only autofit measures the printed frame.
                 val boxHeight = if (autoFit == PdfTextBoxAutoFit.HEIGHT) maxOf(height, padding.top + padding.bottom + 1f) else height
