@@ -74,7 +74,8 @@ internal object ParagraphKeeps {
                                     // A one-line row cannot start with a smaller content fragment. Move it with its heading.
                                     if (singleLineRow) return Group(full + whole, index)
                                     if (measured.consistentBorders && TableLayouter.canFragmentRow(measured, first)) {
-                                        TableLayouter.firstFragmentHeight(measured, first)?.let { return Group(full + it, index) }
+                                        TableLayouter.firstFragmentHeight(measured, first, allowUnequalSingleLineCells = true)
+                                            ?.let { return Group(full + it, index) }
                                     }
                                 }
                             }

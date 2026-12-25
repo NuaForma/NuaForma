@@ -742,23 +742,32 @@ internal object TableLayouter {
         return contentCut(layout, row, from, limit)
     }
 
-    fun firstFragmentHeight(layout: Measured, row: Int): Float? {
+    fun firstFragmentHeight(layout: Measured, row: Int, allowUnequalSingleLineCells: Boolean = false): Float? {
         val cells = layout.rowCells(row)
         val cell = cells.maxByOrNull { it.pieces.size } ?: return null
         val height = layout.heights[row]
+        var requiredFirstLine = 0f
         if (cells.size > 1) {
             if (cells.all { it.pieces.size <= 1 }) return height + layout.closing
-            // A shared line grid lets every occupied cell start in the same visible fragment.
-            val sameLineGrid = cells.all { candidate -> candidate.pieces.withIndex().all { (index, piece) ->
-                val reference = cell.pieces[index]
-                kotlin.math.abs(piece.top - reference.top) <= .001f &&
-                    kotlin.math.abs(piece.height - reference.height) <= .001f
-            } }
-            if (!sameLineGrid) return null
+            // Multiline cells must share a grid. An independent one-line label still has to fit in the first fragment.
+            val plainTopAligned = allowUnequalSingleLineCells && cells.all { candidate ->
+                candidate.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP && candidate.rotated == null &&
+                    candidate.pictures.isEmpty() && candidate.paths.isEmpty() && candidate.rectangle == null
+            }
+            val compatibleLineGrid = cells.all { candidate ->
+                candidate.pieces.withIndex().all { (index, piece) ->
+                    val reference = cell.pieces[index]
+                    kotlin.math.abs(piece.top - reference.top) <= .001f && kotlin.math.abs(piece.height - reference.height) <= .001f
+                } || plainTopAligned && candidate.pieces.size == 1
+            }
+            if (!compatibleLineGrid) return null
+            if (plainTopAligned) requiredFirstLine = cells.maxOf { candidate ->
+                candidate.pieces.firstOrNull()?.let { it.top + it.height } ?: 0f
+            }
         }
         if (layout.table.rows[row].minimumHeight?.let { it >= height - .001f } == true || cell.pieces.isEmpty())
             return height + layout.closing
-        val first = cell.pieces.first()
+        val first = cell.pieces.firstOrNull { it.top + it.height + .001f >= requiredFirstLine } ?: return null
         var end = first.top + first.height
         for (protected in cells.flatMap { it.widowRanges }.sortedBy { it.start }) {
             PageLayouter.checkCancellation()

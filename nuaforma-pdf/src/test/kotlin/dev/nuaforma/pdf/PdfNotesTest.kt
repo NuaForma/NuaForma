@@ -333,6 +333,31 @@ class PdfNotesTest {
         assertEquals(listOf("HEAD", "ROW"), pages[1])
     }
 
+    @Test fun `a kept first row with a shorter cell can start beside the preceding footnote`() {
+        val note = note("kept-unequal", PdfNoteKind.FOOTNOTE)
+        val shorter = p(listOf(PdfTextRun("SHORT", style)), 10f, 0f)
+        val longer = (1..5).map { p(listOf(PdfTextRun("LONG$it", style)), 14f, 0f) }
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(shorter)), PdfTableCell(longer)), allowSplit = true)
+        val pages = keptTablePages(PdfTable(listOf(80f, 80f), listOf(row)), note)
+        assertEquals(2, pages.size)
+        assertTrue(pages[0].containsAll(listOf("HEAD", "SHORT", "LONG1", "kept-unequal")))
+        assertFalse("SHORT" in pages[1])
+        assertEquals((1..5).map { "LONG$it" }, pages.flatten().filter { it.startsWith("LONG") })
+    }
+
+    @Test fun `a tall single-line cell keeps the heading with enough lines of the adjacent cell`() {
+        val note = note("kept-tall-label", PdfNoteKind.FOOTNOTE)
+        val label = p(listOf(PdfTextRun("LABEL", style)), 33f, 0f)
+        val longer = (1..5).map { p(listOf(PdfTextRun("LONG$it", style)), 14f, 0f) }
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(label)), PdfTableCell(longer)), allowSplit = true)
+        val pages = keptTablePages(PdfTable(listOf(80f, 80f), listOf(row)), note)
+        assertEquals(2, pages.size)
+        assertTrue("kept-tall-label" in pages.first())
+        val heading = pages.single { "HEAD" in it }
+        assertTrue(heading.containsAll(listOf("LABEL", "LONG1", "LONG2", "LONG3")))
+        assertEquals((1..5).map { "LONG$it" }, pages.flatten().filter { it.startsWith("LONG") })
+    }
+
     private fun keptTablePages(table: PdfTable, note: PdfNote): List<List<String>> {
         val owner = p(listOf(PdfTextRun("OWNER", style), PdfNoteCall("owner", note.id, marker)), after = 0f)
         val filler = p(listOf(PdfTextRun("FILLER", style)), 28f, 0f)
