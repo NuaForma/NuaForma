@@ -92,6 +92,16 @@ class WordFramePaintBoundaryTest {
     }
 
     @Test
+    fun `a solid fixed callout accepts horizontal Japanese text without admitting other scripts`() {
+        val paint = shape.replaceFirst("<a:noFill/>", """<a:prstGeom prst="wedgeRectCallout"/>
+            <a:solidFill><a:srgbClr val="AACCEE"/></a:solidFill>""", ignoreCase = false)
+            .replace("Café", "日本語・文章※")
+        assertTrue(inactive(paint))
+        assertFalse(inactive(paint.replace("wedgeRectCallout", "rect")))
+        assertFalse(inactive(paint.replace("日本語・文章※", "עברית")))
+    }
+
+    @Test
     fun `a rectangular callout reserves its pointer and stroke outside the text rectangle`() {
         fun callout(x: Int, y: Int) = element("""<a:prstGeom prst="wedgeRectCallout"><a:avLst>
             <a:gd name="adj1" fmla="val $x"/><a:gd name="adj2" fmla="val $y"/></a:avLst></a:prstGeom>""")

@@ -27,12 +27,20 @@ internal object WordEastAsianFontSelection {
     fun usesEastAsianSlot(point: Int): Boolean = Character.UnicodeScript.of(point) in scripts ||
         point in 0x3000..0x303F || point in 0xFF01..0xFF60 || point == 0x30FC
 
+    fun isMincho(family: String?) = family in setOf("MS Mincho", "ＭＳ 明朝")
+
+    fun usesJapaneseFrameSlot(point: Int) = usesEastAsianSlot(point) || point == 0x203B || point == 0x30FB
+
+    fun supportsJapaneseFrameText(text: String): Boolean =
+        text.isNotEmpty() && text.codePoints().allMatch { it in 0x20..0x7E || usesJapaneseFrameSlot(it) }
+
     fun isFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D
 
     fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing,
                  simSunFrameQuotes: Boolean = false, latinQuotes: Boolean = false,
-                 latinCellEllipsis: Boolean = false): List<Segment> {
-        fun eastAsian(point: Int) = usesEastAsianSlot(point) || simSunFrameQuotes && isFrameQuote(point)
+                 latinCellEllipsis: Boolean = false, japaneseFrame: Boolean = false): List<Segment> {
+        fun eastAsian(point: Int) = usesEastAsianSlot(point) || simSunFrameQuotes && isFrameQuote(point) ||
+            japaneseFrame && usesJapaneseFrameSlot(point)
         val result = mutableListOf<Segment>()
         var start = 0
         var offset = 0

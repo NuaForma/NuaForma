@@ -55,7 +55,7 @@ internal object WordFramePaint {
                         color.name.namespaceURI == drawing && color.name.localPart == "schemeClr" &&
                             color.attributes.size == 1 && color.attribute("", "val") in setOf("dk1", "lt1") &&
                             color.elements().isEmpty() && !hasText(color)
-                    } == true && shape != null && hasQualifiedLatinText(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
+                    } == true && shape != null && hasQualifiedFrameText(shape, style.child(drawing, "lnRef")?.attribute("", "idx") in setOf("1", "2", "3")))
             } else {
                 val color = reference.elements().singleOrNull()
                 val index = reference.attribute("", "idx")
@@ -167,10 +167,11 @@ internal object WordFramePaint {
         return colors.drawingColor(color, slot, 100_000, 0)
     }
 
-    private fun hasQualifiedLatinText(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
+    private fun hasQualifiedFrameText(shape: XmlElement, allowOutlineWidth: Boolean): Boolean {
         val paint = shape.child(wps, "spPr") ?: return false
         val directFill = paint.child(drawing, "noFill")?.let(::empty) == true || hasDirectSolidFill(paint)
         if (!directFill || !(hasHiddenTextOutline(shape, allowAutoFit = allowOutlineWidth) || allowOutlineWidth && hasInheritedTextOutline(shape))) return false
+        val japaneseCallout = paint.child(drawing, "prstGeom")?.attribute("", "prst") == "wedgeRectCallout"
         val line = paint.child(drawing, "ln")
         if (!allowOutlineWidth && line?.attributes?.isNotEmpty() == true && hiddenCompoundInset(line) == null) return false
         val content = shape.child(wps, "txbx")?.child(word, "txbxContent") ?: return false
@@ -188,7 +189,8 @@ internal object WordFramePaint {
                 val value = text.children.filterIsInstance<XmlText>().joinToString("") { it.text }
                 run.elements().size == (if (properties == null) 1 else 2) &&
                     text.elements().isEmpty() && value.isNotEmpty() &&
-                    value.all { it in ' '..'~' || it in '\u00A0'..'\u00FF' || it in '\u2018'..'\u201D' } &&
+                    (value.all { it in ' '..'~' || it in '\u00A0'..'\u00FF' || it in '\u2018'..'\u201D' } ||
+                        japaneseCallout && WordEastAsianFontSelection.supportsJapaneseFrameText(value)) &&
                     properties?.child(word, "rtl") == null && properties?.child(word, "cs") == null &&
                     listOf("ascii", "hAnsi").none { fonts?.attribute(word, it)?.isBlank() == true }
             }

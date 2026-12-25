@@ -919,7 +919,7 @@ internal class NativeDocxReader(
             allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
             blankSectionMark: Boolean = false,
             inlineEastAsianFrame: Boolean = false, legacyEastAsianFullRow: Boolean = false,
-            frameTableCell: Boolean = false, frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
+            frameTableCell: Boolean = false, japaneseCalloutFrame: Boolean = false, frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
             val bodyCell = tableCell && !fields
             val ordinaryEastAsianCell = bodyCell && allowEastAsianText
             source.current = paragraph
@@ -1173,10 +1173,13 @@ internal class NativeDocxReader(
                 if (bodyQuotes && !latinBodyQuotes) unqualifiedBodyQuotes = true
                 // The explicit East Asian hint selects SimSun for these ambiguous characters.
                 val quotesUseSimSun = simSunFrame || timesFrame && eastAsianHint
+                val minchoCallout = japaneseCalloutFrame && WordEastAsianFontSelection.isMincho(face.eastAsianFamily ?: face.family) &&
+                    face.eastAsianLanguageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(text)
                 val eastAsianFamily = (face.eastAsianFamily ?: face.family).takeIf {
                     !scriptFaceResolved && (face.eastAsianFamily != null || alternateEastAsianLanguage || it == "SimSun" ||
-                        WordEastAsianFontSelection.isQualifiedOfficeChineseFace(it)) &&
-                        (hasFrameQuotes || text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot))
+                        WordEastAsianFontSelection.isQualifiedOfficeChineseFace(it) || minchoCallout) &&
+                        (hasFrameQuotes || text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) ||
+                            minchoCallout && text.codePoints().anyMatch(WordEastAsianFontSelection::usesJapaneseFrameSlot))
                 }
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
                     face.rtl != true && geometry.direction == null && '\u25A2' in text) face.family?.let(roundedSquareFallback) else null
@@ -1203,7 +1206,7 @@ internal class NativeDocxReader(
                     if (segment.highAnsi) textStyle(face.copy(family = face.highAnsiFamily)) else run.style
 
                 val visible = if (eastAsianFamily != null) {
-                    check(WordEastAsianFontSelection.isQualifiedFace(eastAsianFamily),
+                    check(WordEastAsianFontSelection.isQualifiedFace(eastAsianFamily) || minchoCallout,
                         "A separate East Asian face used by visible text is outside this profile")
                     val officeChineseFace = WordEastAsianFontSelection.isQualifiedOfficeChineseFace(eastAsianFamily)
                     val pureInheritedChinese = topLevelBody && eastAsianFamily == "STKaiti" &&
@@ -1234,8 +1237,11 @@ internal class NativeDocxReader(
                         run.style.size in 8f..14f
                     val noteFace = ordinaryChineseFootnote && simSunAndTimes && run.style.size == 9f &&
                         face.eastAsianLanguageTag == "zh-CN" && !face.bold && !face.italic && !hasFrameQuotes
-                    check(((topLevelBody || ordinaryEastAsianCell || frameFont) && currentNoteKind == null || noteFace) && !fields &&
-                        (geometry.line != null || singleLineSpacing || officeChineseSpacing) &&
+                    val minchoBody = minchoCallout && !face.bold && !face.italic && geometry.minimum == null &&
+                        geometry.textAlignment == null && geometry.alignment == PdfAlignment.LEFT &&
+                        run.style.size in 8f..16f && geometry.automatic?.multiple in setOf(1f, 1.15f)
+                    check(((topLevelBody || ordinaryEastAsianCell || frameFont || minchoBody) && currentNoteKind == null || noteFace) &&
+                        !fields && (geometry.line != null || singleLineSpacing || officeChineseSpacing || minchoBody) &&
                         geometry.direction == null && face.rtl != true && !face.capitals && !usesSmallCaps && !mixed &&
                         preservesEastAsianDestinations(run.navigation) && run.style.fontFeatures == PdfFontFeatures() &&
                         run.style.runBorder == null && run.style.baselineShift == 0f,
@@ -1249,13 +1255,15 @@ internal class NativeDocxReader(
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
                         if (officeChineseSpacing) {
                             style.withAdditionalLineLeading(WordEastAsianFontSelection.officeChineseLeading(eastAsianFamily, style.size))
+                        } else if (minchoBody && geometry.line == null) {
+                            style.withAdditionalLineLeading(style.size * .3f)
                         } else if (geometry.line == null && eastAsianFamily == "SimSun") {
                             simSunAutomaticLineStyle(style)
                         } else style
                     }
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
                         simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinQuotes = latinBodyQuotes || hasFrameQuotes && !quotesUseSimSun,
-                        latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman")
+                        latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman", japaneseFrame = minchoCallout)
                         .map { it.text to if (it.eastAsian) eastAsianStyle else run.style }
                 } else if (symbolFont != null) {
                     roundedSquareRuns(text, run.style, symbolFont, 1_000 - emittedTextRuns)
@@ -1551,7 +1559,11 @@ internal class NativeDocxReader(
                         text.text.codePoints().anyMatch { point -> WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                             directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) }
                     } }
-                val ordinaryEastAsianHint = directEastAsianHint || fontHint == "eastAsia" && inheritsChineseFont
+                val japaneseCalloutHint = japaneseCalloutFrame && directHorizontalText && fontHint == "eastAsia" &&
+                    contents.all { node -> node.children.all { child ->
+                        child is XmlText && WordEastAsianFontSelection.supportsJapaneseFrameText(child.text)
+                    } }
+                val ordinaryEastAsianHint = directEastAsianHint || fontHint == "eastAsia" && inheritsChineseFont || japaneseCalloutHint
                 val inheritedFace = faceFor(properties, ordinaryLatinOnly = ordinaryLatinOnly || standaloneWrappingBreak,
                     allowVisibleBorder = directBodyText, allowEastAsianHint = ordinaryEastAsianHint)
                 properties?.one("bdr")?.takeIf { inheritedFace.runBorder != null }?.let { border ->
@@ -2521,14 +2533,14 @@ internal class NativeDocxReader(
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
                 centeredChineseCell || parenthesizedLatinBody || justifiedChineseBody) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
-                    (extendedSimSunLineSpacing || inlineEastAsianFrame) && geometry.automatic?.multiple == 1.15f)
+                    (extendedSimSunLineSpacing || inlineEastAsianFrame || japaneseCalloutFrame) && geometry.automatic?.multiple == 1.15f)
             fun preservesChineseNoteLink(run: PdfTextRun): Boolean {
                 val navigation = run.navigation ?: return false
                 val link = navigation.link as? PdfLink.External ?: return false
                 return chineseNoteText && navigation.destinations.isEmpty() && run.text == link.uri &&
                     automaticTextSpacing.isFootnoteWebAddress(run.text)
             }
-            val eastAsian = (allowEastAsianText || inlineEastAsianFrame || chineseNoteText) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
+            val eastAsian = (allowEastAsianText || inlineEastAsianFrame || japaneseCalloutFrame || chineseNoteText) && (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && geometry.textAlignment == null &&
                 (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
@@ -2573,7 +2585,11 @@ internal class NativeDocxReader(
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                 }
                 val wordLocales = setOf("ja-JP", "zh-TW")
-                if (asianRuns.any { it.style.languageTag in wordLocales }) {
+                if (japaneseCalloutFrame && asianRuns.isNotEmpty() && asianRuns.all {
+                    it.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(it.text)
+                }) {
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．・）］｝」』】", cannotEndLine = "（［｛「『【")
+                } else if (asianRuns.any { it.style.languageTag in wordLocales }) {
                     source.current = paragraph
                     check(asianRuns.all { run -> run.style.languageTag in wordLocales && run.text.codePoints().allMatch { point ->
                         !WordEastAsianFontSelection.usesEastAsianSlot(point) || point == 0xFF08 || point == 0xFF09 ||
@@ -6116,7 +6132,7 @@ internal class NativeDocxReader(
             val leadingTable = leadingTableSource?.let { readTable(it, partRelations, fields, depth = 1, frameTable = true) }
             val paragraphs = content?.elements()?.filterNot { it === leadingTableSource }?.map {
                 readParagraph(it, partRelations, fields, allowPageBreak = false, inlineEastAsianFrame = eastAsianInline,
-                    frameTextColor = { frameTextColor })
+                    japaneseCalloutFrame = wedgeCallout, frameTextColor = { frameTextColor })
             }
                 ?: run {
                     val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
