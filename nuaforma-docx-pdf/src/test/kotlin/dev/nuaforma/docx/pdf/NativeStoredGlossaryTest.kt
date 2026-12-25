@@ -138,6 +138,49 @@ class NativeStoredGlossaryTest {
         assertFalse(prompt.parts.containsKey("${prefix}document.xml"))
     }
 
+    @Test
+    fun `an unreferenced isolated catalog never contributes its building blocks to the PDF`() {
+        val story = "word/document.xml"
+        val input = archive { parts ->
+            val original = parts.getValue(story).decodeToString()
+            parts[story] = original.replace(Regex("<w:sdt>.*?</w:sdt>", RegexOption.DOT_MATCHES_ALL),
+                "<w:r><w:t>Actual document text</w:t></w:r>").toByteArray()
+        }
+        val original = input.bytes()
+        val support = NativeWordFeatureSupport(temporary)
+        Loader.loadPDF(support.generate(original, "standard")).use { pdf ->
+            assertEquals("BEFORE Actual document text AFTER", PDFTextStripper().getText(pdf).trim())
+        }
+        assertTrue(PdfFixture.unzip(original).containsKey("${prefix}document.xml"))
+    }
+
+    @Test
+    fun `ordinary table text and matching prompts retain their runs with Word editing decorations`() {
+        val story = "word/document.xml"
+        val placeholder = """<w:placeholder><w:docPart w:val="SamplePrompt"/></w:placeholder>"""
+        val paragraph = """<w:p><w:r><w:t>Filled in</w:t></w:r></w:p>"""
+        val tableControl = """<w:sdt><w:sdtPr><w:id w:val="51"/>$placeholder</w:sdtPr>
+            <w:sdtContent>$paragraph</w:sdtContent></w:sdt>"""
+        val controlDecoration = """<w:alias w:val="Form prompt"/><w:tag w:val="Label"/><w:temporary/>
+            <w15:appearance xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" w15:val="hidden"/>"""
+        val saved = archive { parts ->
+            val source = parts.getValue(story).decodeToString()
+            parts[story] = source.replace("<w:showingPlcHdr/>", "<w:showingPlcHdr/>$controlDecoration")
+                .replace("<w:sectPr>", "<w:tbl><w:tr><w:tc>$tableControl</w:tc></w:tr></w:tbl><w:sectPr>").toByteArray()
+        }
+        assertTrue(WordGlossaryPlaceholders.normalize(saved, GenerationContext()))
+        val root = saved.root(story)!!
+        assertFalse(root.descendants().any { it.name.localPart == "sdt" })
+        val cell = root.descendants().single { it.name.localPart == "tc" }
+        assertEquals("p", cell.elements().single().name.localPart)
+        assertTrue(cell.descendants().any { it.name.localPart == "t" })
+        assertFalse(saved.parts.containsKey("${prefix}document.xml"))
+
+        val malformed = archive(change(story, "<w:showingPlcHdr/>",
+            """<w:showingPlcHdr/><w15:appearance xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" w15:val="unknown"/>"""))
+        assertFalse(WordGlossaryPlaceholders.normalize(malformed, GenerationContext()))
+    }
+
     private fun archive(mutate: (MutableMap<String, ByteArray>) -> Unit): CleanupPackage {
         val parts = PdfFixture.unzip(template()).toMutableMap()
         mutate(parts)

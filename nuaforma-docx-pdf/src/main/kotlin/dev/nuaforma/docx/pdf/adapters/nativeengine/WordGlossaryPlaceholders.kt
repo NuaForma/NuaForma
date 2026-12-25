@@ -8,7 +8,12 @@ import javax.xml.namespace.QName
 /** Use only existing printable controls whose placeholder text agrees with an isolated Word glossary. */
 internal object WordGlossaryPlaceholders {
     private const val word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-    private val controlColor = QName("http://schemas.microsoft.com/office/word/2012/wordml", "color")
+    private const val word15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+    private val controlColor = QName(word15, "color")
+    private val controlAppearance = QName(word15, "appearance")
+    private val controlDecorations = setOf(controlColor, controlAppearance)
+    private val placeholderProperties = setOf("id", "rPr", "placeholder", "showingPlcHdr", "text", "date", "temporary", "alias", "tag")
+    private val savedTableControlProperties = setOf("id", "rPr", "placeholder")
     private const val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private const val relationship = "http://schemas.openxmlformats.org/package/2006/relationships"
     private const val types = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -94,7 +99,6 @@ internal object WordGlossaryPlaceholders {
                 }
             }
         }
-        if (edits.isEmpty()) return false
         for ((file, owner, control, replacement) in edits.asReversed()) {
             val index = owner.children.indexOf(control)
             owner.children.removeAt(index)
@@ -111,17 +115,29 @@ internal object WordGlossaryPlaceholders {
     private fun qualifiedContent(owner: XmlElement, control: XmlElement, properties: XmlElement, placeholder: XmlElement,
         saved: Map<String, String>, context: GenerationContext): List<XmlElement>? {
         if (!control.completeChildren(setOf("sdtPr", "sdtEndPr", "sdtContent")) ||
-            !properties.completeChildren(setOf("id", "rPr", "placeholder", "showingPlcHdr", "text", "date"), controlColor) ||
+            !properties.completeChildren(placeholderProperties, controlDecorations) ||
             !placeholder.completeChildren(setOf("docPart"))) return null
         properties.elements().singleOrNull { it.name == controlColor }?.let { color ->
             if (!color.validValue() || color.attribute(word, "val")?.matches(Regex("[0-9a-fA-F]{6}|auto")) != true) return null
+        }
+        properties.elements().singleOrNull { it.name == controlAppearance }?.let { appearance ->
+            if (!appearance.blankLeaf() || appearance.attributes.keys != setOf(QName(word15, "val")) ||
+                appearance.attribute(word15, "val") !in setOf("boundingBox", "tags", "hidden")) return null
+        }
+        if (listOf("alias", "tag").any { name -> properties.one(name)?.validValue() == false }) return null
+        properties.one("temporary")?.let { marker ->
+            if (!marker.blankLeaf() || marker.attributes.isNotEmpty()) return null
         }
         val id = properties.one("id") ?: return null
         if (!id.validValue() || id.attribute(word, "val")?.toIntOrNull() == null) return null
         val reference = placeholder.one("docPart")?.takeIf { it.validValue() }?.attribute(word, "val") ?: return null
         val value = saved[reference] ?: return null
-        val visible = properties.one("showingPlcHdr") ?: return null
-        if (!visible.blankLeaf() || visible.attributes.keys.any { it != QName(word, "val") } || visible.attribute(word, "val") !in enabled) return null
+        val visible = properties.one("showingPlcHdr")
+        if (visible == null) {
+            // A plain wrapper in a table cell can hold saved content without showing its configured prompt.
+            if (!owner.isWord("tc") || !properties.completeChildren(savedTableControlProperties)) return null
+        } else if (!visible.blankLeaf() || visible.attributes.keys.any { it != QName(word, "val") } ||
+            visible.attribute(word, "val") !in enabled) return null
         properties.one("text")?.let { if (!it.blankLeaf() || it.attributes.keys.any { attr -> attr != QName(word, "multiLine") } ||
             it.attribute(word, "multiLine") !in (enabled + disabled)) return null }
         properties.one("date")?.let { date ->
@@ -146,7 +162,9 @@ internal object WordGlossaryPlaceholders {
             content.elements().any { !it.isWord(child) } || content.descendants().any { node ->
                 context.checkActive()
                 node.name.namespaceURI == word && node.name.localPart in activeContent || node.attributes.keys.any { it.namespaceURI == office }
-            } || content.printableText() != value) return null
+            }) return null
+        val printed = content.printableText()
+        if (visible == null && printed.isBlank() || visible != null && printed != value) return null
         return content.elements()
     }
 
@@ -155,8 +173,9 @@ internal object WordGlossaryPlaceholders {
         attribute("", "Id")?.let(::bounded) == true && attribute("", "Type") == "$office/$kind" && attribute("", "Target") == target &&
         attribute("", "TargetMode") in setOf(null, "Internal") && blankLeaf()
 
-    private fun XmlElement.completeChildren(allowed: Set<String>, extension: QName? = null): Boolean = attributes.isEmpty() && blankText() &&
-        elements().map { it.name }.distinct().size == elements().size && elements().all { it.name == extension || it.name.namespaceURI == word && it.name.localPart in allowed }
+    private fun XmlElement.completeChildren(allowed: Set<String>, extensions: Set<QName> = emptySet()): Boolean =
+        attributes.isEmpty() && blankText() && elements().map { it.name }.distinct().size == elements().size &&
+            elements().all { it.name in extensions || it.name.namespaceURI == word && it.name.localPart in allowed }
     private fun XmlElement.printableText(): String = descendants().filter { it.isWord("t") }
         .flatMap { it.children.filterIsInstance<XmlText>() }.joinToString("") { it.text }
     private fun XmlElement.blankLeaf(): Boolean = elements().isEmpty() && blankText()
