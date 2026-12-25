@@ -568,8 +568,41 @@ internal class NativeDocxReader(
             else start to (start until end)
         }.toMap()
         val successiveContinuations = successiveColumns.values.flatMap { it.drop(1) }.toSet()
+        val chainedFullWidth = mutableMapOf<Int, IntRange>()
+        val bandNames = setOf("headerReference", "footerReference")
+        val matchingGeometry = setOf("pgSz", "pgMar", "docGrid", "cols")
+        val hasBodyNotes by lazy {
+            body.descendants().any { node ->
+                context.checkActive()
+                node.name.namespaceURI == word && node.name.localPart in setOf("footnoteReference", "endnoteReference")
+            }
+        }
+        fun inactiveNoteRestart(section: XmlElement): Boolean {
+            val policy = section.one("footnotePr") ?: return true
+            val restart = policy.elements().singleOrNull() ?: return false
+            return !hasBodyNotes && policy.attributes.isEmpty() && policy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                restart.name == QName(word, "numRestart") && restart.attributes == mapOf(QName(word, "val") to "eachSect") &&
+                restart.elements().isEmpty() && restart.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+        }
+        for (start in 0 until ranges.lastIndex - 1) {
+            val opening = ranges[start].first
+            if (sectionStart(opening) !in setOf(null, "nextPage") || opening.one("cols")?.value("num")?.toIntOrNull() in 2..3) continue
+            val end = (start + 1 until ranges.size).firstOrNull { sectionStart(ranges[it].first) != "continuous" } ?: ranges.size
+            if (end - start < 3) continue
+            val continuations = ranges.subList(start + 1, end).map { it.first }
+            val permitted = matchingGeometry + bandNames + setOf("type", "footnotePr")
+            val identicalLayout = continuations.all { section ->
+                section.elements().all { it.name.namespaceURI == word && it.name.localPart in permitted } &&
+                    matchingGeometry.all { opening.one(it)?.attributes == section.one(it)?.attributes } &&
+                    inactiveNoteRestart(section)
+            }
+            if (identicalLayout && continuations.dropLast(1).none { section -> section.elements().any { it.name.localPart in bandNames } }) {
+                chainedFullWidth[start] = start until end
+            }
+        }
+        val chainedContinuations = chainedFullWidth.values.flatMap { it.drop(1) }.toSet()
         val continuousRegions = (returnContinuationIndices + tailContinuationIndices + successiveContinuations +
-            balancedContinuations + fullWidthContinuations)
+            balancedContinuations + fullWidthContinuations + chainedContinuations)
             .map { ranges[it].first }.toSet()
         val columnPrefixes = columnReturns.flatMap { ranges.subList(it, it + 2) } + columnTails.map(ranges::get) +
             successiveColumns.values.flatMap { region -> (region.first until region.last).map(ranges::get) } +
@@ -7886,6 +7919,30 @@ internal class NativeDocxReader(
                 .withContinuationLayout(margins, bands, prefix.size.takeIf { margins != null || bands != null })
         }
 
+        fun chainedFullWidthSequence(indices: IntRange): PdfPageSequence {
+            val first = parsedSequences[indices.first]
+            val last = parsedSequences[indices.last]
+            activePart = "word/document.xml"
+            source.current = ranges[indices.last].first
+            check(indices.drop(1).map(parsedSequences::get).all { segment ->
+                segment.page == first.page && segment.pageFrame == first.pageFrame &&
+                    segment.numbering == PdfPageNumbering() && segment.bodyColumns == null &&
+                    segment.startingPageParity == null && segment.flow?.firstPageBands == null && segment.flow?.evenPageBands == null
+            } && first.flow?.firstPageBands == null && first.flow?.evenPageBands == null && first.bodyColumns == null,
+                "Consecutive continuous sections require unchanged page geometry and numbering")
+            val opening = (indices.first until indices.last).flatMap { index ->
+                withoutInvisibleSectionMark(parsedSequences[index].blocks, ranges[index].second.last())
+            }
+            val following = withoutClosingMarkBeforeNextPage(last.blocks, indices.last)
+            check(opening.isNotEmpty() && following.isNotEmpty(), "Consecutive continuous sections require body content")
+            val bandChange = ranges[indices.last].first.elements().any { it.name.localPart in bandNames }
+            val bands = last.flow?.let { PdfPageBands(it.header, it.footer) }.takeIf { bandChange }
+            return PdfPageSequence(first.page, opening + following, first.flow, first.numbering)
+                .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
+                .withStartingPageParity(first.startingPageParity)
+                .withContinuationLayout(null, bands, opening.size.takeIf { bands != null })
+        }
+
         fun balancedColumnSequence(start: Int): PdfPageSequence {
             val initial = ranges[start].first
             val closing = ranges[start + 1].first
@@ -8177,13 +8234,14 @@ internal class NativeDocxReader(
         val sequences = if (samePageTail) listOf(continuousTailSequence(0))
         else parsedSequences.mapIndexedNotNull { index, sequence ->
             when (index) {
+                in chainedFullWidth -> chainedFullWidthSequence(chainedFullWidth.getValue(index))
                 in fullWidthContinuousStarts -> fullWidthContinuousSequence(index)
                 in balancedColumnStarts -> balancedColumnSequence(index)
                 in successiveColumns -> successiveColumnSequence(successiveColumns.getValue(index))
                 in columnReturns -> returningColumnSequence(index)
                 in columnTails -> continuousTailSequence(index)
                 in returnContinuationIndices, in tailContinuationIndices, in successiveContinuations,
-                in balancedContinuations, in fullWidthContinuations -> null
+                in balancedContinuations, in fullWidthContinuations, in chainedContinuations -> null
                 else -> sequence
             }
         }

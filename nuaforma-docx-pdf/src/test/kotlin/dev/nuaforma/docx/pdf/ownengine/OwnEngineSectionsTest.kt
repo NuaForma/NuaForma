@@ -44,6 +44,43 @@ class OwnEngineSectionsTest {
         }
     }
 
+    @Test
+    fun `continuous sections keep the shared page bands and use new bands on later physical pages`() {
+        for (middle in listOf(false, true)) {
+            val template = change { xml ->
+                val footer = requireNotNull(Regex("""<w:footerReference[^>]+/>""").find(xml)).value
+                val paper = requireNotNull(Regex("""<w:pgSz[^>]+/>""").find(xml)).value
+                val margins = requireNotNull(Regex("""<w:pgMar[^>]+/>""").find(xml)).value
+                val restart = """<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>""".takeIf { middle }.orEmpty()
+                fun section(properties: String) = "<w:sectPr>$properties$restart$paper$margins</w:sectPr>"
+                fun boundary(properties: String) = "<w:p><w:pPr>${section(properties)}</w:pPr></w:p>"
+                fun line(text: String, breaking: Boolean = false): String {
+                    val breakBefore = if (breaking) "<w:pageBreakBefore/>" else ""
+                    return "<w:p><w:pPr>$breakBefore</w:pPr><w:r><w:t>$text</w:t></w:r></w:p>"
+                }
+
+                val continuing = """<w:type w:val="continuous"/>"""
+                val additional = if (middle) line("Middle section") + boundary(continuing) else ""
+                val body = line("Opening section") + boundary("") + additional + line("Shared physical page") +
+                    line("Following physical page", breaking = true) + section(footer + continuing)
+                xml.replace(Regex("""(?s)<w:body>.*?</w:body>"""), "<w:body>$body</w:body>")
+            }
+            val model = OwnEngineDocxReader().read(template)
+
+            val sequence = model.pageSequences.single()
+            assertNull(sequence.flow?.footer)
+            assertNotNull(sequence.continuationBands?.footer)
+            Loader.loadPDF(PdfEngine().render(model, fonts())).use { pdf ->
+                assertEquals(2, pdf.numberOfPages)
+                val first = PDFTextStripper().apply { startPage = 1; endPage = 1 }.getText(pdf)
+                val following = PDFTextStripper().apply { startPage = 2; endPage = 2 }.getText(pdf)
+                assertTrue(first.contains("Shared physical page"))
+                assertFalse(first.contains("Pagina"))
+                assertTrue(following.contains("Pagina 2"))
+            }
+        }
+    }
+
     @Test fun `default next-page transitions work while unqualified section properties reject`() {
         val defaults = OwnEngineDocxReader().read(change { it.replace(Regex("<w:type[^>]*/>"), "") })
         assertEquals(3, defaults.pageSequences.size)
