@@ -134,10 +134,10 @@ class PdfMinimumRowHeightTest {
     fun `a bottom blank paragraph does not grow either exact row of a merged cell`() {
         val points = PdfMargins(0f, 0f, 0f, 0f)
         fun source(lastHeight: Float): PdfTable {
-            val label = listOf(paragraph("First"), paragraph("Second"), paragraph("Third"), paragraph(" "))
-            val first = PdfTableRow(listOf(PdfTableCell(label, rowSpan = 2), PdfTableCell(listOf(paragraph("A")))))
+            val label = listOf(paragraph("First"), paragraph("Second"), paragraph("Third")) + List(5) { paragraph(" ") }
+            val first = PdfTableRow(listOf(PdfTableCell(label, rowSpan = 2), PdfTableCell(listOf(paragraph("A")))), minimumHeight = 20f)
             val second = PdfTableRow(listOf(PdfTableCell(listOf(paragraph("B")))))
-            return PdfTable(listOf(70f, 30f), listOf(first.withExactHeight(20f), second.withExactHeight(lastHeight)),
+            return PdfTable(listOf(70f, 30f), listOf(first, second.withExactHeight(lastHeight)),
                 cellMargins = points, border = null)
         }
         val fitted = TableLayouter.measure(source(22f), measure, 100f)

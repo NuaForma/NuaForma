@@ -60,6 +60,18 @@ class PdfBidiTextTest {
         }
     }
 
+    @Test fun `an explicitly LTR signature line retains isolated Hebrew and neutral form marks`() {
+        val text = "_________ שלום עולם _____________"
+        val signature = paragraph(text, PdfTextDirection.LEFT_TO_RIGHT)
+        val extracted = extract(signature)
+        assertTrue(extracted.contains("שלום עולם"))
+        assertEquals(text.count { it == '_' }, extracted.count { it == '_' })
+        val failure = assertThrows(PdfRenderException::class.java) {
+            extract(paragraph("Latin שלום", PdfTextDirection.LEFT_TO_RIGHT))
+        }
+        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
+    }
+
     @Test fun `paragraph bidi context survives wrapping and mixed face boundaries`() {
         val text = "שלום עולם מסמך בעברית עם טקסט נוסף לצורך בדיקת גלישת שורות והמשך העבודה"
         val p = paragraph(text)

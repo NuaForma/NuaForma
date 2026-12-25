@@ -177,7 +177,11 @@ internal object PageLayouter {
                         val points = block.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.codePoints().toArray()
                         val hebrew = points.any { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val latin = points.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }
-                        if (hebrew && (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT ||
+                        val isolatedHebrewSignature = ordinaryBody && format.textDirection == PdfTextDirection.LEFT_TO_RIGHT && points.any { it == '_'.code } &&
+                            format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT, PdfAlignment.CENTER) &&
+                            label == null && lineArea == null && block.runs.all { it is PdfTextRun } &&
+                            points.all { it in 0x05D0..0x05EA || it <= 0x7F && it.toChar() in " _.,:" }
+                        if (hebrew && (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT && !isolatedHebrewSignature ||
                                 latin && !BidiLine.supportsEmbeddedLatinLetter(points)))
                             throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Mixed Hebrew and LTR text is not qualified for logical extraction")
                         hebrew && latin

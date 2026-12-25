@@ -1074,6 +1074,34 @@ internal class NativeDocxReader(
                         }
                     }
             }
+            val isolatedHebrewSignature by lazy {
+                topLevelBody && hasHebrew && geometry.direction == PdfTextDirection.LEFT_TO_RIGHT &&
+                    paragraph.elements().filter { it.name != QName(word, "pPr") }.let { runs ->
+                        runs.any { run -> run.one("t")?.children?.filterIsInstance<XmlText>()?.any { '_' in it.text } == true } && runs.all { run ->
+                            run.name == QName(word, "r") &&
+                                run.one("rPr")?.one("rtl")?.value("val") in setOf(null, "1", "on", "true") &&
+                                run.one("rPr")?.one("rtl") != null &&
+                                run.elements().all { it.name in setOf(QName(word, "t"), QName(word, "rPr")) } &&
+                                run.one("t")?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.let { text ->
+                                    text.length in 1..160 && text.all { character ->
+                                        character in " _.,:" || character in 'א'..'ת'
+                                    }
+                                } == true
+                        }
+                    }
+            }
+            val directRtlBlank by lazy {
+                topLevelBody && hasHebrew && geometry.tabStops.all { it.leader == PdfTabLeader.NONE } &&
+                    paragraph.elements().filter { it.name != QName(word, "pPr") }.let { runs ->
+                        runs.isNotEmpty() && runs.all { run ->
+                            run.name == QName(word, "r") &&
+                                run.elements().all { it.name in setOf(QName(word, "t"), QName(word, "rPr"), QName(word, "tab")) } &&
+                                run.one("t")?.children?.filterIsInstance<XmlText>()?.joinToString("") { it.text }?.let { text ->
+                                    text.length in 1..64 && text.all { it == ' ' }
+                                } == true
+                        }
+                    }
+            }
             val markProperties = paragraphChain.mapNotNull { it.one("rPr") }
             var markerBaseHighlight = base.highlight
             val markFace = markProperties.takeIf { it.isNotEmpty() }?.fold(base) { face, property ->
@@ -1652,13 +1680,15 @@ internal class NativeDocxReader(
                         val hebrew = text.codePoints().anyMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HEBREW }
                         val bandCellBlank = fields && tableCell && face.rtl == true && text == "\u00A0"
                         val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew &&
-                            (directRtlDots || directHebrewText && (text.all { it in " -–.," } ||
+                            (directRtlDots || directRtlBlank || isolatedHebrewSignature ||
+                                directHebrewText && (text.all { it in " -–.," } ||
                                 text.length <= 64 && text.all { it in " -–.,_:\"'()" } || text.trim(' ').let {
                                 dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
                             }))
                         check(face.rtl != true || hebrew || hebrewNeutral,
                             "Only Hebrew text, qualified punctuation and form fillers, dotted dates and single digits with an optional spaced en dash may force complex-script reading order")
-                        if ((hebrew || face.rtl == true) && !bandCellBlank) check(geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && face.rtl == true &&
+                        if ((hebrew || face.rtl == true) && !bandCellBlank && !directRtlBlank) check(
+                            (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT || isolatedHebrewSignature) && face.rtl == true &&
                             text.codePoints().noneMatch { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }, "Only explicitly marked Hebrew RTL runs are qualified")
                         val printableFace = if (hebrew || hebrewNeutral) {
                             val family = face.hebrewFace.family ?: reject("Hebrew text requires a resolved complex-script font family")
@@ -1682,7 +1712,9 @@ internal class NativeDocxReader(
                         check(item.elements().isEmpty(), "Invalid tab control")
                         check(link == null || !fields && currentNoteKind == null && geometry.direction == null,
                             "Linked tabs require ordinary left-to-right body text")
-                        PdfTab(textStyle(face)).withNavigation(link?.let { PdfTextNavigation(it, emptyList(), logicalLink) })
+                        if (directRtlBlank && link == null && !face.underline && !face.strikethrough &&
+                            face.shading == null && face.highlight == null && face.runBorder == null) null
+                        else PdfTab(textStyle(face)).withNavigation(link?.let { PdfTextNavigation(it, emptyList(), logicalLink) })
                     }
                     "br", "cr" -> {
                         attributes(item, if (item.name.localPart == "br") setOf("type", "clear") else emptySet())

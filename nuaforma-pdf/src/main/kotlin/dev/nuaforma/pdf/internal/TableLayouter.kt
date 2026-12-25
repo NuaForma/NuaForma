@@ -487,7 +487,8 @@ internal object TableLayouter {
             }
             val rowsHeight = heights.subList(start, end).sum()
             val deficit = cell.contentHeight + cellFrame - rowsHeight
-            if (deficit > .001f && ordinaryParagraphRows && table.rows.subList(start, end).all { it.exactHeight != null } &&
+            if (deficit > .001f && ordinaryParagraphRows && table.rows[end - 1].exactHeight != null &&
+                table.rows.subList(start, end).all { it.exactHeight != null || it.minimumHeight != null } &&
                 cell.placement.cell.verticalAlignment == PdfVerticalAlignment.TOP &&
                 cell.pictures.isEmpty() && cell.rectangle == null && cell.paths.isEmpty()) {
                 val pieces = cell.pieces.toMutableList()
@@ -529,21 +530,23 @@ internal object TableLayouter {
             blank.format.keepWithNext || blank.format.keepLines || blank.contents != null) return false
         fun unpainted(piece: Piece): Boolean = piece.elements.all { element ->
             element is PositionedText && element.text.isBlank() && element.navigation == null &&
-                element.background == null && element.runBorderBox == null
+                element.background == null && element.runBorderBox == null && element.span == null && !element.decoration
         }
         if (!unpainted(pieces.last())) return false
         if (blocks.all { it is PdfParagraph && isPlainEmptyParagraph(it) } && pieces.all(::unpainted)) {
             pieces.clear()
             return true
         }
-        val last = pieces[pieces.lastIndex - 1]
+        val lastPaintedIndex = pieces.indexOfLast { !unpainted(it) }
+        if (lastPaintedIndex < 0) return false
+        val last = pieces[lastPaintedIndex]
         val remaining = available - last.top
         if (remaining <= .001f || remaining < last.height - .5f) return false
         val inkBottom = FlowLayouter.textInkBottom(last.elements, measurer) ?: return false
         if (inkBottom > remaining + .001f || last.elements.any { it !is PositionedText || it.runBorderBox != null }) return false
-        // At an exact bottom edge Word omits the blank paragraph and can use the unused descent of the last line.
-        pieces.removeAt(pieces.lastIndex)
-        if (remaining < last.height) pieces[pieces.lastIndex] = last.copy(height = remaining)
+        // An exact bottom edge can omit trailing blank paragraphs and the unused descent of the last painted line.
+        pieces.subList(lastPaintedIndex + 1, pieces.size).clear()
+        if (remaining < last.height) pieces[lastPaintedIndex] = last.copy(height = remaining)
         return true
     }
 
