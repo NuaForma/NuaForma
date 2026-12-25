@@ -151,10 +151,15 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
             val archive = try { CleanupPackage(bytes, context) }
             catch (_: ZipException) { return bytes }
             catch (_: IllegalArgumentException) { return bytes }
-            WordCustomXmlMetadata(context).validateSource(archive.parts)
             val source = NativeDocxSource(context)
+            val propertyControls = WordSavedPropertyBinding.normalizeDocument(archive, context) { node, message ->
+                archive.root("word/document.xml")?.let { source.index(it, "word/document.xml") }
+                source.current = node
+                throw source.failure(message, "word/document.xml")
+            }
+            WordCustomXmlMetadata(context).validateSource(archive.currentParts())
             val selection = WordMarkupCompatibility(context)
-            var changed = try { normalizeReviewAnnotations(archive, context, source, selection) }
+            var changed = try { normalizeReviewAnnotations(archive, context, source, selection) || propertyControls }
             catch (error: GenerationException) {
                 if (error.diagnostics.any { it.code == DiagnosticCodes.INVALID_TEMPLATE }) return bytes
                 throw error
@@ -248,7 +253,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     source.current = node
                     throw source.failure(message, part)
                 }
-                if (WordSavedTitleBinding.normalize(root, { archive.root("docProps/core.xml") }, { archive.root("_rels/.rels") }, context) { node, message ->
+                if (WordSavedPropertyBinding.normalize(root, { archive.root("docProps/core.xml") }, { archive.root("_rels/.rels") }, context) { node, message ->
                         source.current = node
                         throw source.failure(message, part)
                     }) {

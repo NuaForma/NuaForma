@@ -147,10 +147,15 @@ internal class CleanupPackage(private val original: ByteArray, private val conte
         relationshipPart(part)?.let { remove(it, "Removed relationships belonging to a removed part") }
     }
 
-    fun bytes(): ByteArray {
-        if (!changed) return original
+    fun currentParts(): Map<String, ByteArray> {
         for (name in edited) parsed[name]?.let { parts[name] = xml.write(it) }
         edited.clear()
+        return parts
+    }
+
+    fun bytes(): ByteArray {
+        if (!changed) return original
+        currentParts()
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
             parts.forEach { (name, bytes) ->

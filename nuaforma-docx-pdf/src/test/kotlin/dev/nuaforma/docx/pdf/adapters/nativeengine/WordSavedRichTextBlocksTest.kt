@@ -1,6 +1,7 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
@@ -134,7 +135,7 @@ class WordSavedRichTextBlocksTest {
             "w:storeItemID=" to "w:unknown=",
         )) {
             val xml = titleControl("Styled title") { it.replaceFirst(original, replacement) }
-            assertFalse(WordSavedTitleBinding.normalize(xml, { error("Unknown binding read metadata") },
+            assertFalse(WordSavedPropertyBinding.normalize(xml, { error("Unknown binding read metadata") },
                 { error("Unknown binding read relationships") }, GenerationContext()) { _, reason -> error(reason) })
         }
     }
@@ -166,6 +167,92 @@ class WordSavedRichTextBlocksTest {
         }
     }
 
+
+    @Test
+    fun `saved body controls print the formatted Word text even with a separate passive datastore`() {
+        val parts = bodyPropertyParts()
+        val source = PdfFixture.zip(parts)
+        val normalized = PdfFixture.unzip(WordMarkupCompatibility.prepare(source, GenerationContext()))
+        val root = ConversionXml(GenerationContext()).read(normalized.getValue("word/document.xml"))
+        val runs = root.descendants().filter { it.name.localPart == "r" }.toList()
+        assertEquals(listOf("Document title", "Example company"), runs.map { run ->
+            (run.elements().last().children.single() as XmlText).text
+        })
+        assertEquals(listOf("i", "b"), runs.map { it.elements().first().elements().single().name.localPart })
+        assertFalse(root.descendants().any { it.name.localPart in setOf("dataBinding", "sdt") })
+        for ((name, value) in parts) assertArrayEquals(value, PdfFixture.unzip(source).getValue(name), name)
+    }
+
+    @Test
+    fun `stale forged and arbitrary body property bindings remain explicit`() {
+        val malformed = listOf<Pair<String, (String) -> String>>(
+            "word/document.xml" to { it.replace("Example company", "Stale value") },
+            "word/document.xml" to { it.replace("Company[1]", "Manager[1]") },
+            "docProps/core.xml" to { it.replace("/>", """ xmlns:d="http://purl.org/dc/elements/1.1/"><d:title>Active value</d:title></cp:coreProperties>""") },
+            "_rels/.rels" to { it.replace("""Target="docProps/app.xml"""", """Target="docProps/app.xml" TargetMode="External"""") },
+            "customXml/itemProps1.xml" to { it.replace("{00000000-0000-0000-0000-000000000001}", "{6668398D-A668-4E3E-A5EB-62B293D839F1}") },
+        )
+        for ((part, edit) in malformed) {
+            val parts = bodyPropertyParts()
+            val before = parts.getValue(part).decodeToString()
+            val after = edit(before)
+            assertNotEquals(before, after)
+            parts[part] = after.toByteArray()
+            val error = assertThrows(NativeDocxReadException::class.java) {
+                WordMarkupCompatibility.prepare(PdfFixture.zip(parts), GenerationContext())
+            }
+            assertFalse(error.message.orEmpty().contains("Stale value"))
+            assertFalse(error.message.orEmpty().contains("Active value"))
+        }
+    }
+
+    private fun bodyPropertyParts(): MutableMap<String, ByteArray> {
+        val core = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+        val dublin = "http://purl.org/dc/elements/1.1/"
+        val extended = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+        val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val custom = "http://schemas.openxmlformats.org/officeDocument/2006/customXml"
+        val title = """<w:p><w:sdt><w:sdtPr><w:id w:val="1"/><w:text/>
+            <w:placeholder><w:docPart w:val="DefaultTitlePlaceholder"/></w:placeholder><w:showingPlcHdr/>
+            <w:dataBinding w:storeItemID="{6C3C8BC8-F283-45AE-878A-BAB7291924A1}"
+                           w:prefixMappings="xmlns:cp='$core' xmlns:d='$dublin'"
+                           w:xpath="/cp:coreProperties[1]/d:title[1]"/>
+            </w:sdtPr><w:sdtEndPr><w:rPr><w:i/></w:rPr></w:sdtEndPr>
+            <w:sdtContent><w:r><w:rPr><w:i/></w:rPr><w:t>Document title</w:t></w:r></w:sdtContent></w:sdt></w:p>"""
+        val company = """<w:sdt><w:sdtPr><w:id w:val="2"/><w:text/>
+            <w:dataBinding w:storeItemID="{6668398D-A668-4E3E-A5EB-62B293D839F1}"
+                           w:prefixMappings="xmlns:p='$extended'" w:xpath="/p:Properties[1]/p:Company[1]"/>
+            </w:sdtPr><w:sdtContent><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Example company</w:t></w:r></w:p></w:sdtContent></w:sdt>"""
+        return PdfFixture.parts().apply {
+            fun append(part: String, end: String, entries: String) {
+                this[part] = getValue(part).decodeToString().replace(end, entries + end).toByteArray()
+            }
+            val mainPart = "word/document.xml"
+            this[mainPart] = getValue(mainPart).decodeToString()
+                .replace(Regex("<w:p>.*?</w:p>"), title + company).toByteArray()
+            this["docProps/core.xml"] = """<cp:coreProperties xmlns:cp="$core"/>""".toByteArray()
+            this["docProps/app.xml"] = """<p:Properties xmlns:p="$extended"><p:Company>Example company</p:Company></p:Properties>""".toByteArray()
+            this["customXml/item1.xml"] = "<m:metadata xmlns:m=\"urn:test\">passive</m:metadata>".toByteArray()
+            this["customXml/itemProps1.xml"] = """<ds:datastoreItem xmlns:ds="$custom" ds:itemID="{00000000-0000-0000-0000-000000000001}"/>""".toByteArray()
+            this["customXml/_rels/item1.xml.rels"] = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="props" Type="$office/customXmlProps" Target="itemProps1.xml"/>
+                </Relationships>""".toByteArray()
+            append("word/_rels/document.xml.rels", "</Relationships>", """
+                <Relationship Id="custom1" Type="$office/customXml" Target="../customXml/item1.xml"/>
+            """)
+            append("_rels/.rels", "</Relationships>", """
+                <Relationship Id="core" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+                <Relationship Id="app" Type="$office/extended-properties" Target="docProps/app.xml"/>
+            """)
+            append("[Content_Types].xml", "</Types>", """
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/>
+                <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+                <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+            """)
+        }
+    }
+
     private fun titleControl(value: String, xpath: String = "/meta:coreProperties[1]/data:title[1]",
         edit: (String) -> String = { it }) =
         ConversionXml(GenerationContext()).read(edit("""<w:hdr xmlns:w="$word"
@@ -185,7 +272,7 @@ class WordSavedRichTextBlocksTest {
             <Relationship Id="title" Target="docProps/core.xml"
                Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"/>
             </Relationships>""").toByteArray())
-        return WordSavedTitleBinding.normalize(root, { corePart }, { relations.takeIf { withRelationship } }, context) { node, reason ->
+        return WordSavedPropertyBinding.normalize(root, { corePart }, { relations.takeIf { withRelationship } }, context) { node, reason ->
             throw IllegalArgumentException("${node.name.localPart}: $reason")
         }
     }
