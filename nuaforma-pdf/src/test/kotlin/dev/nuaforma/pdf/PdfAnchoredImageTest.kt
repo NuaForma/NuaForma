@@ -113,6 +113,37 @@ class PdfAnchoredImageTest {
     }
 
     @Test
+    fun `an unwrapped foreground logo can paint below the body from an empty paragraph`() {
+        val preceding = List(9) { paragraph("Preceding") }
+        val logo = PdfAnchoredImage(image(), 30f, 12f, wrap = PdfImageWrap.NONE)
+            .withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 3))
+        val following = paragraph("Following")
+        val owner = paragraph(" ", listOf(logo))
+        val plain = layout(preceding + paragraph(" ") + following).single().elements
+        val rendered = layout(preceding + owner + following).single().elements
+        assertEquals(158f, rendered.filterIsInstance<PositionedImage>().single().top, .001f)
+        assertEquals(plain.filterIsInstance<PositionedText>(), rendered.filterIsInstance<PositionedText>())
+        assertEquals(2, layout(preceding + paragraph("Painted owner", listOf(logo))).size)
+        assertEquals(2, layout(preceding + paragraph(" ", listOf(logo.copy(top = 30f)))).size)
+    }
+
+    @Test
+    fun `an inline picture moves to the next page when it cannot fit around a floating image`() {
+        val resource = image()
+        val anchored = PdfAnchoredImage(resource.withPlacement(160f, 130f, resource.crop), 20f, 5f, wrap = PdfImageWrap.BOTH)
+        val inline = PdfImageRun(resource.withPlacement(156f, 115f, resource.crop)).withLineClipping(true)
+        val owner = paragraph(" ", listOf(anchored))
+        val following = PdfParagraph(listOf(inline), spaceAfter = 0f, format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+        val pages = layout(listOf(owner, following))
+        assertEquals(2, pages.size)
+        val first = pages[0].elements.filterIsInstance<PositionedImage>().single()
+        val second = pages[1].elements.filterIsInstance<PositionedImage>().single()
+        assertEquals(25f, first.top, .001f)
+        assertTrue(second.top in 20f..25f)
+        assertEquals(layout(listOf(following)).single().elements.filterIsInstance<PositionedImage>().single(), second)
+    }
+
+    @Test
     fun `a wrapped picture keeps its background raster when layout assigns an image identity`() {
         val picture = PdfAnchoredImage(image(), 56f, 35f, wrap = PdfImageWrap.BOTH)
             .withWrapInsets(PdfMargins(0f, 0f, 0f, 0f)).withDrawingOrder(PdfDrawingOrder(PdfDrawingLayer.FOREGROUND, 2))

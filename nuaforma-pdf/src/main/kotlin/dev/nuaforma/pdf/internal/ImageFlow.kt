@@ -145,15 +145,19 @@ internal object ImageFlow {
         val minimumTextHeight = height * minimumLines
         val clearAbovePicture = p.anchoredImages.size == 1 && sideFrames.isEmpty() && sideTables[anchorPage].isNullOrEmpty() &&
             exclusions[anchorPage].orEmpty().none { it.bottom > start + .001f }
+        val emptyForegroundOwner = paragraphImages.size == 1 && clearAbovePicture && fixedFrame == null &&
+            backdropOrnaments.isEmpty() && FlowLayouter.unprintedBandAnchor(p)
         // A picture sharing a vertical label's anchor uses the same origin before paragraph spacing.
         fun beforeSpacing(image: PdfAnchoredImage) = fixedFrame?.anchor == PdfBoxAnchor.PARAGRAPH || image.anchorBeforeParagraphSpacing
 
         fun required(paragraphTop: Float, leadingSpace: Float, pageHeight: Float): Float {
             val imageSpace = paragraphImages.maxOfOrNull { image ->
                 val top = image.top - if (beforeSpacing(image)) leadingSpace else 0f
-                // A behind-text image without wrapping can paint into the bottom margin without moving its owner.
-                if (image.wrap == PdfImageWrap.NONE && image.drawingOrder?.layer == PdfDrawingLayer.BACKGROUND &&
-                    image.link == null && paragraphTop + top + image.image.height <= pageHeight + .001f) return@maxOfOrNull 0f
+                // A fixed foreground ornament on an empty line can also paint outside the body area.
+                val layer = image.drawingOrder?.layer
+                if (image.wrap == PdfImageWrap.NONE && image.link == null &&
+                    (layer == PdfDrawingLayer.BACKGROUND || emptyForegroundOwner && layer == PdfDrawingLayer.FOREGROUND) &&
+                    paragraphTop + top + image.image.height <= pageHeight + .001f) return@maxOfOrNull 0f
                 // Text can satisfy the initial line requirement above a low picture.
                 val textFitsAbove = clearAbovePicture && top - image.distances.top >= minimumTextHeight - .001f
                 val textAfterImage = image.wrap == PdfImageWrap.TOP_BOTTOM && !textFitsAbove

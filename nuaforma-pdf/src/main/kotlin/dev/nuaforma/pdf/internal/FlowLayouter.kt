@@ -544,7 +544,11 @@ internal object FlowLayouter {
                         }
                     } else false
                     // Measure the keep group on the next page when its first line has no usable area here.
-                    if (movedPastFloatingTail) nextPage()
+                    val needsPageForInlinePicture = !inColumns && frames.isEmpty() && block.anchoredImages.isEmpty() &&
+                        sideTables[pages.lastIndex].isNullOrEmpty() && pageAnchoredTables[pages.lastIndex].isNullOrEmpty() &&
+                        exclusions[pages.lastIndex].isNullOrEmpty() && inlinePictureBlockedByFloatingImage(
+                            block, page, top, after, floating[pages.lastIndex].orEmpty()) { measuredAt(blockIndex) }
+                    if (movedPastFloatingTail || needsPageForInlinePicture) nextPage()
                     if (sideFrames.isNotEmpty() || block.anchoredImages.isNotEmpty() && columnPictures.isEmpty() ||
                         floating[pages.lastIndex].orEmpty().any { top < it.bottom - .001f }) {
                         val anchorPage = pages.lastIndex
@@ -1184,6 +1188,32 @@ internal object FlowLayouter {
         return row.continuationParagraph == null && cell.borders == null && cell.background == null &&
             cell.rowSpan == 1 && cell.columnSpan == 1 && paragraph.anchoredImages.isEmpty() &&
             paragraph.cellPaths.isEmpty() && paragraph.cellRectangle == null && unprintedBandAnchor(paragraph)
+    }
+
+    private fun inlinePictureBlockedByFloatingImage(
+        paragraph: PdfParagraph,
+        page: PdfPage,
+        top: Float,
+        previousAfter: Float,
+        exclusions: List<ImageFlow.Exclusion>,
+        measured: () -> MeasuredParagraph,
+    ): Boolean {
+        val picture = paragraph.runs.singleOrNull() as? PdfImageRun ?: return false
+        if (!picture.clipToLine || paragraph.listLabel != null || paragraph.format.keepWithNext ||
+            paragraph.format.keepLines || paragraph.format.textDirection != null ||
+            paragraph.lines.isNotEmpty() || paragraph.borders != null || paragraph.background != null ||
+            paragraph.endDestinations.isNotEmpty()) return false
+        val obstruction = exclusions.filter { it.bottom > top + .001f }.singleOrNull() ?: return false
+        if (obstruction.wrap != PdfImageWrap.BOTH || obstruction.polygon != null) return false
+        val lineTop = top + ParagraphSpacing.before(paragraph, previousAfter, top <= page.margins.top + .001f)
+        val left = page.margins.left + paragraph.format.leftIndent + maxOf(0f, paragraph.format.firstLineIndent)
+        val right = page.width - page.margins.right - paragraph.format.rightIndent
+        val availableAtSides = maxOf(obstruction.left - left, right - obstruction.right)
+        if (picture.image.width <= availableAtSides + .001f) return false
+        val height = measured().heights.singleOrNull() ?: return false
+        val bodyBottom = page.height - page.margins.bottom
+        return lineTop + height > obstruction.top + .001f && lineTop < obstruction.bottom - .001f &&
+            obstruction.bottom + height > bodyBottom + .001f
     }
 
     private fun coveredBlankPageTables(paragraph: PdfParagraph, page: PdfPage, top: Float, after: Float,
