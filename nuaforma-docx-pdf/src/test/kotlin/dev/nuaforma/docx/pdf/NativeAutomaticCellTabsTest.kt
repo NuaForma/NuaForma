@@ -85,6 +85,23 @@ class NativeAutomaticCellTabsTest {
     }
 
     @Test
+    fun `a fitting explicit left terminal stop preserves the automatic table geometry`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val control = support.generate(template(support, "", plainStop = 2400), "standard")
+        val qualified = support.generate(template(support, terminalTab, plainStop = 2400), "standard")
+        Loader.loadPDF(control).use { expected ->
+            Loader.loadPDF(qualified).use { actual ->
+                assertImagesMatch(PDFRenderer(expected).renderImageWithDPI(0, 96f), PDFRenderer(actual).renderImageWithDPI(0, 96f)) {
+                    pixelTolerance = 0.0; allowedDifferentPixelsPercent = 0.0; threshold = 1
+                }
+            }
+        }
+        assertThrows(GenerationException::class.java) {
+            support.generate(template(support, terminalTab, width = 112, plainStop = 2400), "standard")
+        }
+    }
+
+    @Test
     fun `left aligned overhanging saved grid retains multiple inline tabs on A4 and Letter`() {
         val support = NativeWordFeatureSupport(temporary)
         val markers = Regex("START|MID_FIELD|LAST_FIELD|OTHER_CELL|AFTER_TABLE")
@@ -141,7 +158,7 @@ class NativeAutomaticCellTabsTest {
     }
 
     private fun template(support: NativeWordFeatureSupport, suffix: String, width: Int = 240,
-        layout: String = "autofit", explicitTab: Boolean = false): ByteArray {
+        layout: String = "autofit", explicitTab: Boolean = false, plainStop: Int? = null): ByteArray {
         val parts = PdfFixture.unzip(support.bytes("/floating-drawings/control/a4/source.docx")).toMutableMap()
         val name = "word/document.xml"
         val xml = parts.getValue(name).decodeToString()
@@ -156,6 +173,8 @@ class NativeAutomaticCellTabsTest {
             paragraph("START_WIDE_FIELD", suffix).let { paragraph ->
                 if (explicitTab) paragraph.replace("</w:pPr>",
                     """<w:tabs><w:tab w:val="left" w:pos="1080" w:leader="dot"/></w:tabs></w:pPr>""")
+                else if (plainStop != null) paragraph.replace("</w:pPr>",
+                    """<w:tabs><w:tab w:val="left" w:pos="$plainStop"/></w:tabs></w:pPr>""")
                 else paragraph
             } + """</w:tc><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="2600"/></w:tcPr>""" +
             paragraph("OTHER_CELL") + "</w:tc></w:tr></w:tbl>" + paragraph("BELOW_TABLE") +

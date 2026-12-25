@@ -152,10 +152,15 @@ internal object AutoTableWidths {
                     is PdfParagraph -> {
                         val savedPicture = pictureFitsSavedSpan(table, placement, block, padding, depth)
                         if (savedPicture) savedSpanPicture = true
-                        val text = if (savedPicture) block.copy(anchoredImages = emptyList()) else block
+                        val terminalTab = fittingTerminalTab(table, placement, block, padding)
+                        val text = when {
+                            savedPicture -> block.copy(anchoredImages = emptyList())
+                            terminalTab != null -> block.copy(runs = block.runs.dropLast(1))
+                            else -> block
+                        }
                         val result = PageLayouter.intrinsicWidths(text, measurer, reflowFillers, breakWebAddresses)
                         if (result.widestDottedFiller > 0f) widestDottedFiller = maxOf(widestDottedFiller, result.widestDottedFiller + padding)
-                        result.minimum to result.maximum
+                        maxOf(result.minimum, terminalTab ?: 0f) to maxOf(result.maximum, terminalTab ?: 0f)
                     }
                     is PdfTable -> {
                         if (block.widthPolicy == PdfTableWidthPolicy.FIXED) block.columnWidths.sum().let { it to it }
@@ -179,6 +184,24 @@ internal object AutoTableWidths {
             if (!minimum.isFinite() || !maximum.isFinite() || minimum + padding > 14_400f) overflow()
             Constraint(placement, minimum + padding + .001f, maximum + padding + .001f, widestDottedFiller, savedSpanPicture)
         }
+    }
+
+    private fun fittingTerminalTab(table: PdfTable, placement: TablePlacement, paragraph: PdfParagraph, padding: Float): Float? {
+        val format = paragraph.format
+        val stop = format.tabs?.stops?.singleOrNull() ?: return null
+        val tab = paragraph.runs.lastOrNull() as? PdfTab ?: return null
+        if (stop.alignment != PdfTabAlignment.LEFT || stop.leader != PdfTabLeader.NONE || tab.navigation != null ||
+            tab.style.background != null || tab.style.underline || tab.style.strikethrough || tab.style.runBorder != null ||
+            format.alignment != PdfAlignment.LEFT || format.textDirection != null || format.rightIndent < 0f ||
+            format.leftIndent + format.firstLineIndent < 0f || paragraph.eastAsianCharacterWrapping ||
+            paragraph.listLabel != null || paragraph.anchoredImages.isNotEmpty()) return null
+        val text = paragraph.runs.dropLast(1)
+        if (text.any { it !is PdfTextRun || it.navigation != null } || text.none { it is PdfTextRun && it.text.isNotBlank() }) return null
+        val saved = table.columnWidths.subList(placement.column, placement.column + placement.cell.columnSpan).sum()
+        val preferred = placement.cell.preferredWidth?.points ?: return null
+        val required = stop.position + format.rightIndent
+        // The saved cell has room for this unpainted stop. Keep the stop in layout and preserve its clearance if the grid contracts.
+        return required.takeIf { kotlin.math.abs(preferred - saved) <= .051f && it + padding <= minOf(preferred, saved) }
     }
 
     private fun pictureFitsSavedSpan(table: PdfTable, placement: TablePlacement, paragraph: PdfParagraph,
