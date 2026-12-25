@@ -159,6 +159,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (error.diagnostics.any { it.code == DiagnosticCodes.INVALID_TEMPLATE }) return bytes
                 throw error
             }
+            if (WordSensitivityMetadata(context).removeMissingPrintReference(archive)) changed = true
             if (WordGlossaryPlaceholders.normalize(archive, context)) changed = true
             if (WordInactiveTaskPane.normalize(archive, context)) changed = true
             if (WordCachedPictureLinks.normalize(archive.root(WordCachedPictureLinks.documentPart),

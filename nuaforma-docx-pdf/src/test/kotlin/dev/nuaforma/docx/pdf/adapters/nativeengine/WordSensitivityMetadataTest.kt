@@ -1,6 +1,7 @@
 package dev.nuaforma.docx.pdf.adapters.nativeengine
 
 import dev.nuaforma.contracts.*
+import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.junit.jupiter.api.Assertions.*
@@ -68,6 +69,41 @@ class WordSensitivityMetadataTest {
         }
         rejects(parts().also { it.remove(part) })
         rejects(parts().also { it.remove("_rels/.rels") })
+    }
+
+    @Test
+    fun `only the exact missing label declaration is detached before print preparation`() {
+        val original = PdfFixture.parts()
+        val types = "[Content_Types].xml"
+        val relationships = "_rels/.rels"
+        val descriptor = """<Override PartName="/$part" ContentType="application/vnd.ms-office.classificationlabels+xml"/>"""
+        val link = """<Relationship Id="label" Type="$relation" Target="$part"/>"""
+        fun template() = original.toMutableMap().apply {
+            this[types] = getValue(types).decodeToString().replace("</Types>", "$descriptor</Types>").toByteArray()
+            this[relationships] = getValue(relationships).decodeToString().replace("</Relationships>", "$link</Relationships>").toByteArray()
+        }
+        fun prepare(parts: Map<String, ByteArray>) = PdfFixture.unzip(WordMarkupCompatibility.prepare(PdfFixture.zip(parts), context))
+        val missing = template()
+        val prepared = prepare(missing)
+        assertEquals(original.keys, prepared.keys)
+        assertEquals(xml(original.getValue(types).decodeToString()).elements().map { it.attributes },
+            xml(prepared.getValue(types).decodeToString()).elements().map { it.attributes })
+        assertEquals(xml(original.getValue(relationships).decodeToString()).elements().map { it.attributes },
+            xml(prepared.getValue(relationships).decodeToString()).elements().map { it.attributes })
+        original.keys.filterNot { it in setOf(types, relationships) }.forEach { name ->
+            assertArrayEquals(original.getValue(name), prepared.getValue(name))
+        }
+        for (invalid in listOf(
+            template().apply { put(part, """<labelList xmlns="$ns">$label</labelList>""".toByteArray()) },
+            template().apply { put(relationships, getValue(relationships).decodeToString().replace(link, link + link).toByteArray()) },
+            template().apply { put(types, getValue(types).decodeToString().replace(descriptor, descriptor + descriptor).toByteArray()) },
+            template().apply { put(relationships, getValue(relationships).decodeToString().replace("Target=\"$part\"", "Target=\"$part\" TargetMode=\"External\"").toByteArray()) },
+        )) {
+            val result = prepare(invalid)
+            assertArrayEquals(invalid.getValue(types), result.getValue(types))
+            assertArrayEquals(invalid.getValue(relationships), result.getValue(relationships))
+            if (part in invalid) assertArrayEquals(invalid.getValue(part), result.getValue(part))
+        }
     }
 
     @Test

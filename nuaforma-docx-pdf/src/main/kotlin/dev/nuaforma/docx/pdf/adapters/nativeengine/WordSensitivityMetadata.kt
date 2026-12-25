@@ -3,6 +3,7 @@ package dev.nuaforma.docx.pdf.adapters.nativeengine
 import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
+import javax.xml.namespace.QName
 
 /** Classification metadata is not print content; existing page markings remain ordinary document objects. */
 internal class WordSensitivityMetadata(private val context: GenerationContext) {
@@ -12,6 +13,37 @@ internal class WordSensitivityMetadata(private val context: GenerationContext) {
     private val packageNamespace = "http://schemas.openxmlformats.org/package/2006/relationships"
     private val typesNamespace = "http://schemas.openxmlformats.org/package/2006/content-types"
     private val guid = Regex("\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}")
+
+    /** Ignore a dangling package-level declaration without altering any existing sensitivity data. */
+    fun removeMissingPrintReference(archive: CleanupPackage): Boolean {
+        if (archive.parts.keys.any { it.startsWith("docMetadata/", ignoreCase = true) }) return false
+        val relationshipPart = "_rels/.rels"
+        val contentTypes = "[Content_Types].xml"
+        val relationships = archive.root(relationshipPart) ?: return false
+        val types = archive.root(contentTypes) ?: return false
+        if (relationships.name != QName(packageNamespace, "Relationships") || !inert(relationships) ||
+            relationships.attributes.isNotEmpty() || types.name != QName(typesNamespace, "Types") ||
+            !inert(types) || types.attributes.isNotEmpty()) return false
+        val relations = relationships.elements()
+        val ids = relations.map { it.attribute("", "Id") }
+        if (ids.any { it.isNullOrBlank() } || ids.distinct().size != ids.size) return false
+        val link = relations.filter { it.attribute("", "Type") == relation }.singleOrNull() ?: return false
+        if (link.name != QName(packageNamespace, "Relationship") || !inert(link) || link.elements().isNotEmpty() ||
+            link.attributes.keys.any { it.namespaceURI.isNotEmpty() || it.localPart !in setOf("Id", "Target", "Type", "TargetMode") } ||
+            link.attribute("", "Target") != part || link.attribute("", "TargetMode") !in setOf(null, "Internal") ||
+            relations.count { it.attribute("", "Target")?.removePrefix("/")?.equals(part, ignoreCase = true) == true } != 1) return false
+        val declaration = types.elements().filter { it.attribute("", "PartName")?.equals("/$part", ignoreCase = true) == true }
+            .singleOrNull() ?: return false
+        if (declaration.name != QName(typesNamespace, "Override") || !inert(declaration) || declaration.elements().isNotEmpty() ||
+            declaration.attributes.keys != setOf(QName("PartName"), QName("ContentType")) || declaration.attribute("", "PartName") != "/$part" ||
+            declaration.attribute("", "ContentType") != "application/vnd.ms-office.classificationlabels+xml") return false
+        context.checkActive()
+        relationships.children.remove(link)
+        types.children.remove(declaration)
+        archive.touch(relationshipPart)
+        archive.touch(contentTypes)
+        return true
+    }
 
     fun removeFromPrintModel(parts: MutableMap<String, XmlElement>) {
         val relations = parts["_rels/.rels"]
