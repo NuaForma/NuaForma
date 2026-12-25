@@ -6282,9 +6282,11 @@ internal class NativeDocxReader(
             val japaneseFixedFrame = wedgeCallout || !inline && !fields && geometry.attribute("", "prst") == "rect" &&
                 wrapPolicy?.name == QName(wp, "wrapNone") && order?.layer == PdfDrawingLayer.FOREGROUND &&
                 autoFit == null && rotation == 0f && textAxisRotation == 0f && leadingTable == null
+            val frameLineGrid = sectionGrid?.takeIf { japaneseFixedFrame && it.value("type") == "lines" }
             val paragraphs = content?.elements()?.filterNot { it === leadingTableSource }?.map {
-                readParagraph(it, partRelations, fields, allowPageBreak = false, inlineEastAsianFrame = eastAsianInline,
-                    japaneseFixedFrame = japaneseFixedFrame, frameTextColor = { frameTextColor })
+                readParagraph(it, partRelations, fields, allowPageBreak = false, lineGrid = frameLineGrid,
+                    inlineEastAsianFrame = eastAsianInline, japaneseFixedFrame = japaneseFixedFrame,
+                    frameTextColor = { frameTextColor })
             }
                 ?: run {
                     val blank = readParagraph(XmlElement(javax.xml.namespace.QName(word, "p")), partRelations, fields, allowPageBreak = false)
