@@ -62,6 +62,22 @@ class PdfPageBandsTest {
     }
 
     @Test
+    fun `RTL tabs in headers use the right edge of the paragraph or its cell`() {
+        val format = PdfParagraphFormat(exactLineHeight = 14f, alignment = PdfAlignment.RIGHT, leftIndent = -2.85f,
+            textDirection = PdfTextDirection.RIGHT_TO_LEFT, tabs = PdfTabSettings(listOf(PdfTabStop(40f))))
+        val content = PdfParagraph(listOf(PdfTab(style), PdfTextRun("שלום עולם", style)), format = format)
+        val table = PdfTable(listOf(200f), listOf(PdfTableRow(listOf(PdfTableCell(listOf(content))))),
+            cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null)
+        val metrics = TextMeasurer { text, _ -> TextMetrics(text.length * 5f, 9f, 3f) }
+        fun bands(block: PdfBlock) = FlowLayouter.bandContent(PdfPageBand(8f, 45f, listOf(block)), page, 1, 1, 1, metrics)
+            .first.filterIsInstance<PositionedText>().map { it.text to it.x }
+
+        assertEquals(bands(content), bands(table))
+        assertEquals(135f, bands(content).minOf { it.second }, .001f)
+        assertTrue(bands(content.copy(runs = listOf(PdfTab(style)))).all { it.first.isBlank() })
+    }
+
+    @Test
     fun `a full-width wrap moves intersecting empty header lines below the artwork`() {
         val blank = p(" ")
         val fixedRule = PdfLineDrawing(36f, 13f, 86f, 13f, PdfLineStroke(width = 1f),

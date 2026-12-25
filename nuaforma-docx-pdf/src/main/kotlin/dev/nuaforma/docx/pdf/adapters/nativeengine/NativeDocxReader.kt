@@ -2350,12 +2350,15 @@ internal class NativeDocxReader(
                         else -> false
                     }
                 }
-            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || rtlBodyIndent ||
+            val rtlBandIndent = geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && fields && !bodyCell &&
+                currentNoteKind == null && label == null && !geometry.mirror && contents == null &&
+                geometry.background == null && geometry.borders == null && lineDrawings.isEmpty() && rtlTabPrefix
+            check(geometry.direction != PdfTextDirection.RIGHT_TO_LEFT || rtlList || rtlBodyIndent || rtlBandIndent ||
                 geometry.left == 0f && geometry.right == 0f,
                 "RTL source indentation is not qualified")
             if (geometry.direction == PdfTextDirection.RIGHT_TO_LEFT && label != null)
                 check(rtlList, "RTL lists require ordinary body text")
-            val logicalRtlIndent = rtlList || rtlBodyIndent
+            val logicalRtlIndent = rtlList || rtlBodyIndent || rtlBandIndent
             val leftIndent = if (logicalRtlIndent) geometry.right else geometry.left
             val rightIndent = if (logicalRtlIndent) geometry.left else geometry.right
             val mirrorShift = geometry.right - geometry.left + maxOf(0f, -geometry.first)

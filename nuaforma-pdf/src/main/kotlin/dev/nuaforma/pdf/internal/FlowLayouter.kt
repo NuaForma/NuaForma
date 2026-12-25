@@ -1203,7 +1203,7 @@ internal object FlowLayouter {
             paragraph.cellPaths.isEmpty() && paragraph.cellRectangle == null && unprintedBandAnchor(paragraph)
     }
 
-    private fun paragraphWithRtlTabPrefix(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
+    internal fun paragraphWithRtlTabPrefix(paragraph: PdfParagraph, width: Float, measurer: TextMeasurer): PdfParagraph {
         val format = paragraph.format
         if (format.textDirection != PdfTextDirection.RIGHT_TO_LEFT || paragraph.runs.firstOrNull() !is PdfTab ||
             paragraph.listLabel != null || paragraph.anchoredImages.isNotEmpty() || paragraph.lines.isNotEmpty() ||
@@ -1233,7 +1233,7 @@ internal object FlowLayouter {
             fail(PdfFailureCode.CONTENT_OVERFLOW, "RTL tab field exceeds the available body width; " +
                 "required=${maxOf(distance, right + printedWidth)} pt; available=$width pt")
         val minimumStyle = paragraph.minimumLineStyle ?: tabs.map(PdfTab::style).maxBy(PdfTextStyle::size)
-        return paragraph.copy(runs = tail.ifEmpty { listOf(PdfTextRun("", minimumStyle)) },
+        return paragraph.copy(runs = tail.ifEmpty { listOf(PdfTextRun(" ", minimumStyle)) },
             format = format.copy(alignment = PdfAlignment.RIGHT, leftIndent = 0f, rightIndent = right,
                 firstLineIndent = 0f, tabs = null)).withMinimumLineStyle(minimumStyle).withExplicitLineBreaksOnly(true)
     }
@@ -1514,10 +1514,12 @@ internal object FlowLayouter {
                         continue
                     }
                     val marginAllowance = if (block.anchoredImages.isEmpty()) page.margins.right else 0f
-                    val p = paragraph(resolve(block).copy(anchoredImages = emptyList()), width, measurer,
+                    val resolved = resolve(block).copy(anchoredImages = emptyList())
+                    val rtlTabPrefix = if (block.anchoredImages.isEmpty()) paragraphWithRtlTabPrefix(resolved, width, measurer) else resolved
+                    val p = paragraph(rtlTabPrefix, width, measurer,
                         previous = band.blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
                         next = band.blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block,
-                        rightMarginAllowance = marginAllowance)
+                        rightMarginAllowance = marginAllowance, permitMarginOverflow = rtlTabPrefix !== resolved)
                     val beforeSpacing = top
                     top += ParagraphSpacing.before(block, after, blockIndex == 0)
                     val wrapStart = band.leadingWrapTop

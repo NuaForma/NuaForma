@@ -326,7 +326,8 @@ internal object TableLayouter {
                                 suppressOverwideBlankSpaces(shapeFree, layoutWidth, measurer), layoutWidth, measurer)
                             else -> shapeFree
                         }
-                        val p = FlowLayouter.paragraph(content, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
+                        val cellParagraph = if (band && depth == 0) FlowLayouter.paragraphWithRtlTabPrefix(content, layoutWidth, measurer) else content
+                        val p = FlowLayouter.paragraph(cellParagraph, layoutWidth, measurer, previous = blocks.getOrNull(blockIndex - 1) as? PdfParagraph,
                             next = blocks.getOrNull(blockIndex + 1) as? PdfParagraph, owner = block, permitMarginOverflow = true,
                             leftMarkerAllowance = leftMarkerAllowance, fixedBodyCell = !band && depth == 0 &&
                                 source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1,
