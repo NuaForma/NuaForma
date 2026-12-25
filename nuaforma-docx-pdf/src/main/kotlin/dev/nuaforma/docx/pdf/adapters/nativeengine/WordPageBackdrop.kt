@@ -109,6 +109,52 @@ internal object WordPageBackdrop {
             padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withDrawingOrder(order).withBackgroundPath(path)
     }
 
+    fun matchesBodyRectangle(node: XmlElement): Boolean {
+        val wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+        fun XmlElement.child(namespace: String, local: String) =
+            elements().singleOrNull { it.name == QName(namespace, local) }
+
+        val anchor = node.child(wp, "anchor") ?: return false
+        if (anchor.attribute("", "behindDoc") !in setOf("1", "true") || anchor.child(wp, "wrapNone") == null) return false
+        val shape = anchor.child(a, "graphic")?.child(a, "graphicData")?.child(wps, "wsp") ?: return false
+        return WordUnlabelledShape.isUnlabelledShape(shape) &&
+            shape.child(wps, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "rect"
+    }
+
+    fun readBodyRectangle(shape: XmlElement, extent: XmlElement, left: Float, top: Float, width: Float, height: Float,
+                          page: PdfPage, order: PdfDrawingOrder, owner: String, style: PdfTextStyle, colors: WordThemeColors,
+                          reject: (XmlElement, String) -> Nothing): PdfTextBox {
+        fun check(node: XmlElement, valid: Boolean) {
+            if (!valid || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
+                reject(node, "Unsupported body backdrop property: ${node.name.localPart}")
+        }
+
+        fun children(node: XmlElement, namespace: String, vararg names: String): Map<String, XmlElement> {
+            val children = node.elements()
+            check(node, children.size == names.size && children.map { it.name }.toSet() == names.map { QName(namespace, it) }.toSet())
+            return children.associateBy { it.name.localPart }
+        }
+
+        fun leaf(node: XmlElement, attributes: Map<QName, String> = emptyMap()) =
+            check(node, node.attributes == attributes && node.elements().isEmpty())
+
+        check(shape, shape.attributes.isEmpty() && WordUnlabelledShape.isUnlabelledShape(shape) &&
+            left >= 0f && top in -72f..0f && width in (page.width * .75f)..page.width &&
+            left + width <= page.width && height in 1f..page.height)
+        val paint = children(shape, wps, "cNvSpPr", "spPr", "style", "bodyPr").getValue("spPr")
+        check(paint, paint.attributes.isEmpty())
+        val parts = children(paint, a, "xfrm", "prstGeom", "solidFill", "ln")
+        fixedWordPresetSize(paint, extent, "body backdrop", "rect", reject)
+        val stroke = parts.getValue("ln")
+        check(stroke, stroke.attributes.isEmpty())
+        leaf(children(stroke, a, "noFill").getValue("noFill"))
+        val fill = WordFramePaint.fill(paint, colors, reject) ?: reject(paint, "A body backdrop requires an opaque fill")
+        val blank = PdfParagraph(listOf(PdfTextRun(" ", style.copy(size = 1f))), spaceAfter = 0f,
+            format = PdfParagraphFormat(exactLineHeight = 3f))
+        return PdfTextBox(left, top, width, height, listOf(blank), PdfBoxAnchor.PARAGRAPH,
+            padding = PdfMargins(0f, 0f, 0f, 0f), fill = fill).withDrawingOrder(order).withAnchorParagraph(owner)
+    }
+
     private fun clip(points: List<PdfPathPoint>, limit: Float, coordinate: (PdfPathPoint) -> Float): List<PdfPathPoint> =
         buildList {
             if (points.isEmpty()) return@buildList

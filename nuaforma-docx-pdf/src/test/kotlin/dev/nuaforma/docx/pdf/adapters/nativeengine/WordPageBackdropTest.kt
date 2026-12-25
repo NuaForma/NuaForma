@@ -24,7 +24,8 @@ class WordPageBackdropTest {
     private fun reject(node: XmlElement, message: String): Nothing =
         throw NativeDocxReadException(message, node.name.localPart)
 
-    private fun backdrop(geometry: String, line: String = "", left: Float = 0f, width: Float = 500f, height: Float = 846f): PdfTextBox {
+    private fun backdrop(geometry: String, line: String = "", left: Float = 0f, width: Float = 500f,
+                         height: Float = 846f, bodyTop: Float? = null): PdfTextBox {
         val xml = ConversionXml(context)
         val cx = (width * 12_700f).toInt()
         val cy = (height * 12_700f).toInt()
@@ -33,14 +34,34 @@ class WordPageBackdropTest {
               <wps:cNvSpPr/><wps:spPr>
                 <a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm>
                 $geometry<a:solidFill><a:srgbClr val="CE132C"/></a:solidFill>$line
-              </wps:spPr><wps:bodyPr rot="0" fromWordArt="0">
+              </wps:spPr>${if (bodyTop == null) "" else """<wps:style>
+                <a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>
+                <a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef>
+                <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+                <a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>
+              </wps:style>"""}<wps:bodyPr rot="0" fromWordArt="0">
                 <a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/>
               </wps:bodyPr>
             </wps:wsp>""".trimIndent().toByteArray())
         val extent = xml.read("""<wp:extent xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
             cx="$cx" cy="$cy"/>""".toByteArray())
-        return WordPageBackdrop.read(shape, extent, left, width, height, page, PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 1),
-            PdfTextStyle("regular", 10f), null, WordThemeColors(null, ::reject), ::reject)
+        val order = PdfDrawingOrder(PdfDrawingLayer.BACKGROUND, 1)
+        val style = PdfTextStyle("regular", 10f)
+        val colors = WordThemeColors(null, ::reject)
+        return if (bodyTop == null) WordPageBackdrop.read(shape, extent, left, width, height, page, order, style, null, colors, ::reject)
+        else WordPageBackdrop.readBodyRectangle(shape, extent, left, bodyTop, width, height, page, order, "heading", style, colors, ::reject)
+    }
+
+    @Test
+    fun `a body backdrop retains its signed anchor offset and explicit fill`() {
+        val noStroke = "<a:ln><a:noFill/></a:ln>"
+        val box = backdrop(rectangle, noStroke, left = 31f, height = 420f, bodyTop = -24f)
+        assertEquals("heading", box.anchorParagraphId)
+        assertEquals(PdfBoxAnchor.PARAGRAPH, box.anchor)
+        assertEquals(-24f, box.top)
+        assertEquals(PdfColor(206, 19, 44), box.fill)
+        assertNull(box.border)
+        assertThrows(NativeDocxReadException::class.java) { backdrop(rectangle, stroke, height = 420f, bodyTop = -24f) }
     }
 
     @Test

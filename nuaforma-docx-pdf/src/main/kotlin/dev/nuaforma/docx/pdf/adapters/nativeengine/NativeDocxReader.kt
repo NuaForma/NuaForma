@@ -5533,6 +5533,31 @@ internal class NativeDocxReader(
                     }
                 }
             }
+            if (bodyOwner != null && !fields && isolatedBodyFrame && unlabelled &&
+                order?.layer == PdfDrawingLayer.BACKGROUND && !leavesOtherObjects &&
+                wrapPolicy?.name == QName(wp, "wrapNone") && wrapPolicy.attributes.isEmpty() &&
+                wrapPolicy.elements().isEmpty() && wrapPolicy.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                savedVertical?.attributes == mapOf(QName("relativeFrom") to "paragraph")) {
+                source.current = anchor
+                val position = one(anchor, wp, "positionH")
+                val sizes = anchor.elements().filter { it.name.namespaceURI == wp14 }
+                check(position.attribute("", "relativeFrom") in setOf("column", "margin") &&
+                    exterior.left == 0f && exterior.right == 0f && exterior.top == 0f && exterior.bottom <= .1f &&
+                    sizes.map { it.name }.toSet().size == sizes.size &&
+                    sizes.all { size -> WordAnchorMetadata.read(size) { message -> source.current = size; reject(message) } == null },
+                    "Body backdrop requires fixed paragraph and column offsets without effects")
+                val width = numeric(extent.attribute("", "cx")) / 12_700f
+                val height = numeric(extent.attribute("", "cy")) / 12_700f
+                val (left, alignment) = horizontal(width)
+                check(alignment == null, "Body backdrop requires a horizontal offset")
+                val blank = readParagraph(XmlElement(QName(word, "p")), partRelations, allowPageBreak = false)
+                val style = blank.runs.filterIsInstance<PdfTextRun>().single().style
+                return WordPageBackdrop.readBodyRectangle(shape, extent, left, offset(requireNotNull(savedVertical)),
+                    width, height, page, order, bodyOwner, style, themeColors) { origin, message ->
+                        source.current = origin
+                        reject(message)
+                    }
+            }
             val plainBackdrop = firstHeaderFrame && order?.layer == PdfDrawingLayer.BACKGROUND && unlabelled
             val outlinedRectangle = square != null && bodyOwner != null && unlabelled
             val shapeChildren = if (plainBackdrop || outlinedRectangle) setOf("cNvSpPr", "spPr", "style", "bodyPr")
@@ -6715,7 +6740,10 @@ internal class NativeDocxReader(
                                 bodySpaceBefore = paragraph.spaceBefore,
                                 firstHeaderFrame = firstHeaderFrame || firstHeaderBackdrop,
                                 laterHeaderFrame = laterHeaderFrame, isolatedHeaderFrame = isolatedHeaderFrame,
-                                bodyOwner = bodyOwner ?: ellipseOwner?.takeIf { WordBodyEllipse.matchesDrawing(drawing) },
+                                bodyOwner = bodyOwner ?: ellipseOwner?.takeIf {
+                                    WordBodyEllipse.matchesDrawing(drawing) || frames.size == 1 && images.isEmpty() &&
+                                        !sectionHasBodyColumns && WordPageBackdrop.matchesBodyRectangle(drawing)
+                                },
                                 maySkipEmptyMarginFrame = maySkipEmptyMarginFrame, leadingMarginFrames = eligibleMarginGroup,
                                 isolatedCoverFrame = isolatedCoverFrame, backgroundCoverFrame = backgroundCoverFrame,
                                 emptyHeaderHost = emptyHeaderHost, coverArtworkOnly = coverArtworkOnly,
