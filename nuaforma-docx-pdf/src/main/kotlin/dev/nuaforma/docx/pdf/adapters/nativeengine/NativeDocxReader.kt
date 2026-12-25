@@ -2900,6 +2900,40 @@ internal class NativeDocxReader(
                 source.current = it
                 reject("Unsupported anchored image child: ${it.name.localPart.take(64)}")
             }
+            val outline = if (savedThrough != null) {
+                val properties = anchor.descendants().singleOrNull { it.name == QName(picture, "spPr") }
+                val strokes = properties?.elements()?.filter { it.name == QName(drawing, "ln") }.orEmpty()
+                strokes.singleOrNull()?.let { line ->
+                    val fill = line.elements().singleOrNull()
+                    if (fill?.name != QName(drawing, "solidFill")) return@let null
+                    source.current = line
+                    check(line.attributes.keys.all { it == QName("w") } && line.elements().size == 1 &&
+                        line.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
+                        fill.attributes.isEmpty() && fill.children.filterIsInstance<XmlText>().all { it.text.isBlank() },
+                        "Unsupported floating picture outline")
+                    val weight = line.attribute("", "w")?.let { number(it) / 12_700f } ?: .75f
+                    check(weight in .1f..3f, "Unsupported floating picture outline width")
+                    val ink = fill.elements().singleOrNull() ?: reject("Missing floating picture outline color")
+                    source.current = ink
+                    val value = ink.attribute("", "val")
+                    check(ink.attributes.keys == setOf(QName("val")) && ink.elements().isEmpty() &&
+                        ink.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Unsupported floating picture outline color")
+                    val color = when (ink.name) {
+                        QName(drawing, "schemeClr") -> {
+                            check(value == "tx1" || value == "dk1", "Unsupported floating picture outline color role")
+                            themeColors.drawingColor(ink, "dk1", 100_000, 0)
+                        }
+                        QName(drawing, "srgbClr") -> {
+                            val rgb = value?.takeIf { it.matches(Regex("[A-Fa-f0-9]{6}")) }?.toInt(16)
+                                ?: reject("Invalid floating picture outline color")
+                            PdfColor(rgb shr 16, rgb shr 8 and 255, rgb and 255)
+                        }
+                        else -> reject("Unsupported floating picture outline color")
+                    }
+                    requireNotNull(properties).children.remove(line)
+                    PdfBorder(weight, color)
+                }
+            } else null
             source.current = node
             val effects = anchor.elements().filter { it.name.namespaceURI == wp && it.name.localPart == "effectExtent" }
             effects.getOrNull(1)?.let { duplicate ->
@@ -2948,7 +2982,10 @@ internal class NativeDocxReader(
                 if (unprintedTailContour) check(padding.left == 0f && padding.top == 0f &&
                     padding.right in 0f..0.5f && padding.bottom in 0f..0.05f,
                     "Unsupported trailing tight image effect extent")
-                if (policy != PdfImageWrap.NONE && !tinyBottom && !footerBottom && !cellSquareBottom && !contourRounding &&
+                // Word stores this bounded outline padding separately from the active wrap rectangle.
+                val outlinePadding = outline != null && listOf(padding.left, padding.top, padding.right, padding.bottom)
+                    .all { it <= outline.width * 2f + .05f }
+                if (policy != PdfImageWrap.NONE && !outlinePadding && !tinyBottom && !footerBottom && !cellSquareBottom && !contourRounding &&
                     !repeatedContourInset &&
                     !passiveTopBottomRight && !squarePictureEffects && !marginPictureEffects && !marginContourEffect && !bottomContourEffect &&
                     padding != PdfMargins(0f, 0f, 0f, 0f)) {
@@ -3138,7 +3175,7 @@ internal class NativeDocxReader(
                     number(anchor.attribute("", "distL") ?: "0") / 12700 + (savedThrough?.extraLeft ?: 0f))).withDrawingOrder(order).withLink(link)
                 .withWrapInsets(bodyInsets).withWrapContour(curvedBodyContour)
                 .withWrapLimitedToEmptyHost(marginEnvelope?.rectangular == false)
-                .withAnchorBeforeParagraphSpacing(centeredTopBottomBody)
+                .withAnchorBeforeParagraphSpacing(centeredTopBottomBody).withOutline(outline)
         }
 
         fun readBandCellParagraph(paragraph: XmlElement, partRelations: Map<String, String>, cellStyles: List<XmlElement>,

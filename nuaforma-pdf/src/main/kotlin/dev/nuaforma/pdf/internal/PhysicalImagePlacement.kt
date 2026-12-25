@@ -6,6 +6,7 @@ import dev.nuaforma.pdf.PdfPage
 internal fun clipAnchoredPicture(anchor: PdfAnchoredImage, left: Float, top: Float, page: PdfPage,
                            foreground: Boolean, pageY: Boolean): PositionedImage? {
     val image = anchor.image
+    if (anchor.outline != null) return null
     val cropLeft = (-left).coerceAtLeast(0f)
     val cropTop = (-top).coerceAtLeast(0f)
     val cropRight = (left + image.width - page.width).coerceAtLeast(0f)

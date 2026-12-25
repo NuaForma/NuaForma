@@ -23,7 +23,7 @@ internal object PageBandObjects {
                 if (image.anchor != PdfBoxAnchor.PARAGRAPH || image.link != null || image.drawingOrder == null) overflow()
                 clipAnchoredPicture(image, image.left, top, page, foreground, pageY = true) ?: overflow()
             } else PositionedImage(image.image, image.left, top, foreground = foreground, pageY = true,
-                drawingOrder = image.drawingOrder, link = image.link)
+                drawingOrder = image.drawingOrder, link = image.link, outline = image.outline)
             result += picture
         }
         for ((anchor, baseLeft, baseTop) in cellPictures) {

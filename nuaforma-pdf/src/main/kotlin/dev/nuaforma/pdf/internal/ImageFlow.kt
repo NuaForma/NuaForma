@@ -214,7 +214,7 @@ internal object ImageFlow {
                 clipAnchoredPicture(anchor, anchor.left, y, page, foreground = true, pageY = false)
                     ?: fail(PdfFailureCode.CONTENT_OVERFLOW, "Anchored image exceeds the physical page")
             } else PositionedImage(anchor.image, anchor.left, y, foreground = true, drawingOrder = anchor.drawingOrder,
-                link = anchor.link, permitsFixedOverlap = anchor.wrap == PdfImageWrap.NONE && anchor.link == null &&
+                link = anchor.link, outline = anchor.outline, permitsFixedOverlap = anchor.wrap == PdfImageWrap.NONE && anchor.link == null &&
                     (anchor.drawingOrder?.stackingOrder ?: 0L) > 0L)
             val insets = anchor.wrapInsets
             val polygon = anchor.wrapContour?.points?.map { point ->
@@ -435,7 +435,10 @@ internal object ImageFlow {
         return (used.lastOrNull()?.let { it.top + height } ?: start) + p.spaceAfter
     }
 
-    private fun PositionedImage.paintBounds() = RectangleClip(x, top, x + image.width, top + image.height)
+    private fun PositionedImage.paintBounds(): RectangleClip {
+        val stroke = outline?.width ?: 0f
+        return RectangleClip(x - stroke, top - stroke, x + image.width + stroke, top + image.height + stroke)
+    }
 
     private fun separatedTransparentFrameText(first: PositionedBox, second: PositionedBox, measurer: TextMeasurer): Boolean {
         fun PositionedBox.isTransparentFixedFrame(): Boolean =

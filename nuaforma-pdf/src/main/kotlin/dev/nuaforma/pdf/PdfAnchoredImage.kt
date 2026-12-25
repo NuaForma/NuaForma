@@ -43,6 +43,7 @@ class PdfAnchoredImage private constructor(
     /** Measure the vertical offset from the top of the aligned cell content. */
     val anchorAtCellContentTop: Boolean = false,
     val wrapContour: PdfImageWrapContour? = null,
+    val outline: PdfBorder? = null,
 ) {
 
     @JvmOverloads constructor(image: PdfImage, left: Float, top: Float,
@@ -52,41 +53,46 @@ class PdfAnchoredImage private constructor(
 
     fun withDrawingOrder(order: PdfDrawingOrder?): PdfAnchoredImage =
         PdfAnchoredImage(image, left, top, anchor, wrap, distances, order, link, cellRelative, wrapInsets,
-            anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour)
+            anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, outline)
 
     /** Inset from the painted image rectangle to its rectangular text exclusion, in points. */
     fun withWrapInsets(insets: PdfMargins?): PdfAnchoredImage =
         if (insets == wrapInsets) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link,
-            cellRelative, insets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour)
+            cellRelative, insets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, outline)
 
     /** A conservative contour can participate in wrapping only within its empty owning paragraph. */
     fun withWrapLimitedToEmptyHost(enabled: Boolean): PdfAnchoredImage =
         if (enabled == wrapLimitedToEmptyHost) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances,
-            drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, enabled, anchorAtCellContentTop, wrapContour)
+            drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, enabled, anchorAtCellContentTop, wrapContour, outline)
 
     /** Wrap against the supplied outline instead of a rectangle. */
     fun withWrapContour(contour: PdfImageWrapContour?): PdfAnchoredImage =
         if (contour == wrapContour) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link,
-            cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, contour)
+            cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, contour, outline)
+
+    /** Paint a stroke around the outside of a paragraph picture without resizing its raster. */
+    fun withOutline(border: PdfBorder?): PdfAnchoredImage =
+        if (border == outline) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link,
+            cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, border)
 
     /** An inert hyperlink covering a fixed unwrapped picture on the page. */
     fun withLink(link: PdfLink.External?): PdfAnchoredImage =
         PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, wrapInsets,
-            anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour)
+            anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, outline)
 
     /** Measure a top-and-bottom body picture's offset before its paragraph's leading space. */
     fun withAnchorBeforeParagraphSpacing(enabled: Boolean): PdfAnchoredImage =
         if (enabled == anchorBeforeParagraphSpacing) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances,
-            drawingOrder, link, cellRelative, wrapInsets, enabled, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour)
+            drawingOrder, link, cellRelative, wrapInsets, enabled, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, outline)
 
     fun withAnchorAtCellContentTop(enabled: Boolean): PdfAnchoredImage =
         if (enabled == anchorAtCellContentTop) this else PdfAnchoredImage(image, left, top, anchor, wrap, distances,
-            drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, enabled, wrapContour)
+            drawingOrder, link, cellRelative, wrapInsets, anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, enabled, wrapContour, outline)
 
     fun copy(image: PdfImage = this.image, left: Float = this.left, top: Float = this.top,
         anchor: PdfBoxAnchor = this.anchor, wrap: PdfImageWrap = this.wrap, distances: PdfMargins = this.distances,
     ): PdfAnchoredImage = PdfAnchoredImage(image, left, top, anchor, wrap, distances, drawingOrder, link, cellRelative, wrapInsets,
-        anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour)
+        anchorBeforeParagraphSpacing, wrapLimitedToEmptyHost, anchorAtCellContentTop, wrapContour, outline)
 
     operator fun component1(): PdfImage = image
 
@@ -103,7 +109,7 @@ class PdfAnchoredImage private constructor(
     override fun equals(other: Any?): Boolean = other is PdfAnchoredImage && image == other.image && left.toBits() == other.left.toBits() &&
         top.toBits() == other.top.toBits() && anchor == other.anchor && wrap == other.wrap && distances == other.distances && drawingOrder == other.drawingOrder && link == other.link && cellRelative == other.cellRelative && wrapInsets == other.wrapInsets &&
         anchorBeforeParagraphSpacing == other.anchorBeforeParagraphSpacing && wrapLimitedToEmptyHost == other.wrapLimitedToEmptyHost &&
-        anchorAtCellContentTop == other.anchorAtCellContentTop && wrapContour == other.wrapContour
+        anchorAtCellContentTop == other.anchorAtCellContentTop && wrapContour == other.wrapContour && outline == other.outline
 
     override fun hashCode(): Int {
         var value = image.hashCode()
@@ -112,6 +118,7 @@ class PdfAnchoredImage private constructor(
         link?.let { value = 31 * value + it.hashCode() }
         wrapInsets?.let { value = 31 * value + it.hashCode() }
         wrapContour?.let { value = 31 * value + it.hashCode() }
+        outline?.let { value = 31 * value + it.hashCode() }
         if (anchorBeforeParagraphSpacing) value = 31 * value + 1
         if (wrapLimitedToEmptyHost) value = 31 * value + 1
         if (anchorAtCellContentTop) value = 31 * value + 1
@@ -134,6 +141,9 @@ class PdfAnchoredImage private constructor(
     }
 
     init {
+        require(outline == null || !cellRelative && anchor == PdfBoxAnchor.PARAGRAPH && link == null) {
+            "An outline requires a paragraph picture outside a table"
+        }
         require(!anchorAtCellContentTop || cellRelative && top >= 0f) { "A cell-content origin requires a nonnegative cell picture offset" }
         require(!anchorBeforeParagraphSpacing || anchor == PdfBoxAnchor.PARAGRAPH &&
             (!cellRelative && wrap == PdfImageWrap.TOP_BOTTOM || cellRelative && wrap == PdfImageWrap.BOTH && !anchorAtCellContentTop)) {

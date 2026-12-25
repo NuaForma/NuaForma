@@ -655,6 +655,39 @@ class OwnEngineAnchoredImagesTest {
         Loader.loadPDF(PdfEngine().render(model, fonts())).use { assertEquals(1, it.numberOfPages) }
     }
 
+    @Test fun `a saved through picture paints its outside outline without expanding text exclusion`() {
+        val through = """<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
+            <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>
+            <wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"""
+        fun source(line: String, qualified: Boolean = true, leftEffect: Int = 19_050) = rewrite("left") { xml ->
+            val drawing = Regex("<w:r><w:drawing>.*?</w:drawing></w:r>", RegexOption.DOT_MATCHES_ALL).find(xml)!!
+            val squared = drawing.value.replace(Regex("<wp:effectExtent[^>]*/>"), "")
+            val replacement = squared.replace("</pic:spPr>", "$line</pic:spPr>")
+                .replace(Regex("<wp:wrapSquare[^>]*/>"), """<wp:effectExtent l="$leftEffect" t="0" r="0" b="0"/>""" +
+                    if (qualified) through else """<wp:wrapSquare wrapText="bothSides"/>""")
+            xml.replaceRange(drawing.range, replacement)
+        }
+        val outline = """<a:ln><a:solidFill><a:srgbClr val="AA4422"/></a:solidFill></a:ln>"""
+        val withOutline = OwnEngineDocxReader().read(source(outline))
+        val noOutline = OwnEngineDocxReader().read(source("", leftEffect = 0))
+        fun anchor(model: PdfDocument) = model.blocks.filterIsInstance<PdfParagraph>().flatMap { it.anchoredImages }.single()
+        val actual = anchor(withOutline)
+        val plain = anchor(noOutline)
+        assertEquals(PdfBorder(.75f, PdfColor(170, 68, 34)), actual.outline)
+        assertEquals(actual.outline, actual.copy(left = actual.left + 1f).outline)
+        assertEquals(plain.distances, actual.distances)
+        assertEquals(plain.wrapInsets, actual.wrapInsets)
+        assertArrayEquals(plain.image.bytes(), actual.image.bytes())
+        Loader.loadPDF(PdfEngine().render(withOutline, fonts())).use { pdf ->
+            val rendered = PDFRenderer(pdf).renderImageWithDPI(0, 144f)
+            assertTrue((0 until rendered.height).any { row ->
+                (0 until rendered.width).any { column -> rendered.getRGB(column, row) and 0xffffff == 0xaa4422 }
+            })
+        }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(source(outline, qualified = false)) }
+        assertThrows(IllegalArgumentException::class.java) { OwnEngineDocxReader().read(source(outline, leftEffect = 38_100)) }
+    }
+
     @Test fun `two trailing tight pictures retain their saved geometry without wrapping empty paragraphs`() {
         val contour = """<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>
             <wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>

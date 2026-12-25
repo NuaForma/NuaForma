@@ -603,6 +603,24 @@ internal object PdfBoxWriter {
                                         number(element.x - width * crop.left), number(canvasHeight - element.top - height * (1f - crop.top)))
                                     command("Do", page.resources.add(image))
                                     command("Q")
+                                    element.outline?.let { border ->
+                                        val weight = border.width
+                                        val half = weight / 2f
+                                        val left = element.x - weight
+                                        val top = element.top - weight
+                                        val right = element.x + element.image.width + weight
+                                        val bottom = element.top + element.image.height + weight
+                                        if (left < -.001f || top < -.001f || right > canvasWidth + .001f || bottom > canvasHeight + .001f)
+                                            fail(PdfFailureCode.CONTENT_OVERFLOW, "Image outline exceeds the physical page")
+                                        command("q")
+                                        command("RG", number(border.color.red / 255f), number(border.color.green / 255f), number(border.color.blue / 255f))
+                                        command("w", number(weight))
+                                        command("j", COSInteger.ZERO)
+                                        command("re", number(element.x - half), number(canvasHeight - element.top - element.image.height - half),
+                                            number(element.image.width + weight), number(element.image.height + weight))
+                                        command("S")
+                                        command("Q")
+                                    }
                                     element.link?.let { link ->
                                         navigation.addImage(page, link, originX + element.x, originTop + element.top,
                                             element.image.width, element.image.height)
