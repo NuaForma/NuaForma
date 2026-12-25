@@ -79,7 +79,9 @@ class NativeTextFramePlacementTest {
         val withTab = table.replaceFirst("<w:t>Fixed row text</w:t>", "<w:t>Fixed</w:t><w:tab/><w:t>row text</w:t>")
         val tabbedFrame = read(document.replaceFirst("<w:txbxContent>", "<w:txbxContent>$withTab"))
         val tabbedCell = requireNotNull(tabbedFrame.leadingTable).rows.single().cells.single()
-        assertEquals(1, (tabbedCell.blocks.first() as PdfParagraph).runs.count { it is PdfTab })
+        val tabbedParagraph = tabbedCell.blocks.first() as PdfParagraph
+        assertEquals(1, tabbedParagraph.runs.count { it is PdfTab })
+        assertTrue(tabbedParagraph.breakLongWords)
 
         val edges = listOf("top", "left", "bottom", "right", "insideH", "insideV").joinToString("") {
             """<w:$it w:val="single" w:sz="4" w:color="000000"/>"""

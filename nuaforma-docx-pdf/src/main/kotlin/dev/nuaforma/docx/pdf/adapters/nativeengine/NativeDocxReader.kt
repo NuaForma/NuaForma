@@ -4660,7 +4660,8 @@ internal class NativeDocxReader(
                                             kotlin.math.abs(it - widths.sum()) <= 2f
                                         } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
                                     val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
-                                    val resolved = paragraph.withLongWordBreaking(depth == 0 && (fixedWrapping || savedGridWrapping))
+                                    val fixedFrameWrapping = frameTable && fixedWrapping && ordinaryText
+                                    val resolved = paragraph.withLongWordBreaking(fixedFrameWrapping || depth == 0 && (fixedWrapping || savedGridWrapping))
                                     if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
                                         // The first cell controls row keep-with-next. A single empty paragraph in a
                                         // later cell of an indivisible row has no successor within its own cell.
