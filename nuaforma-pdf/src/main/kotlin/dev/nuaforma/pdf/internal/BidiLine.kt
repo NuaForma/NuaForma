@@ -38,6 +38,8 @@ internal object BidiLine {
                     val paired = when (original) {
                         "(" -> ")"
                         ")" -> "("
+                        "[" -> "]"
+                        "]" -> "["
                         else -> null
                     }
                     // Mirroring must preserve advances already used when wrapping the paragraph.

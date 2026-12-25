@@ -1682,7 +1682,7 @@ internal class NativeDocxReader(
                         val hebrewNeutral = bandCellBlank || face.rtl == true && !hebrew &&
                             (directRtlDots || directRtlBlank || isolatedHebrewSignature ||
                                 directHebrewText && (text.all { it in " -–.," } ||
-                                text.length <= 64 && text.all { it in " -–.,_:\"'()" } || text.trim(' ').let {
+                                text.length <= 64 && text.all { it in " -–.,_:\"'()[]" } || text.trim(' ').let {
                                 dottedDate.matches(it) || hebrewNumberSeparator.matches(it)
                             }))
                         check(face.rtl != true || hebrew || hebrewNeutral,

@@ -81,8 +81,8 @@ class PdfBidiTextTest {
         assertEquals("שלום עולם 123", extract(mixed))
     }
 
-    @Test fun `Hebrew parentheses paint in their visual direction and copy in logical order`() {
-        for (text in listOf("שלום (עולם) בדיקה", "(שלום עולם)", "שלום (עולם 123) בדיקה")) {
+    @Test fun `Hebrew paired brackets paint in their visual direction and copy in logical order`() {
+        for (text in listOf("שלום (עולם) בדיקה", "(שלום עולם)", "שלום (עולם 123) בדיקה", "שלום [עולם 123] בדיקה", "[שלום עולם]")) {
             assertEquals(text, extract(paragraph(text)))
             assertEquals(text, extract(paragraph(text), sorted = true))
         }
@@ -101,7 +101,7 @@ class PdfBidiTextTest {
     }
 
     @Test fun `unsupported direction controls marks and mirroring fail explicitly`() {
-        for (text in listOf("שָׁלוֹם", "مرحبا", "שלום [עולם]", "שלום\u200F", "\uFB1D", "שלום NuaForma עולם", "HEA שלום", "שלום Мир", "שלום Αθήνα")) {
+        for (text in listOf("שָׁלוֹם", "مرحبا", "שלום <עולם>", "שלום\u200F", "\uFB1D", "שלום NuaForma עולם", "HEA שלום", "שלום Мир", "שלום Αθήνα")) {
             assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, assertThrows(PdfRenderException::class.java) {
                 PdfEngine().render(document(paragraph(text)), FoundationLetter.fonts())
             }.code, text)
