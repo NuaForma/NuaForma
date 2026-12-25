@@ -6644,6 +6644,45 @@ internal class NativeDocxReader(
                         val paragraph = readParagraph(plain, partRelations, fields, allowPictureWithTerminalBreak = fields && frames.isEmpty(),
                             lineGrid = sectionGrid.takeUnless { fields }, allowEastAsianText = !fields && frames.isEmpty(),
                             topLevelBody = !fields, blankSectionMark = block in blankColumnSectionMarks)
+                        val bodyCover = drawings.singleOrNull()?.takeIf {
+                            !fields && index == 0 && sequenceIndex > 0 && !sectionHasBodyColumns && WordPageBandPictureGroup.matchesBodyCover(it)
+                        }
+                        if (bodyCover != null) {
+                            source.current = bodyCover
+                            check(plain.elements().all { it.name == QName(word, "pPr") } && paragraph.lines.isEmpty() &&
+                                paragraph.endDestinations.isEmpty() && root.elements().drop(1).all { remaining ->
+                                    remaining.name == QName(word, "sectPr") || remaining.name == QName(word, "p") &&
+                                        remaining.elements().all { it.name == QName(word, "pPr") }
+                                }, "A page cover requires a separate section with no following body text")
+                            val group = WordPageBandPictureGroup.read(bodyCover, source::alias, theme = themeColors, coverPage = page) { node, message ->
+                                source.current = node
+                                reject(message)
+                            }
+                            val cover = requireNotNull(group.cover)
+                            val mark = paragraph.runs.filterIsInstance<PdfTextRun>().firstOrNull()?.style ?: paragraph.paragraphMarkStyle
+                                ?: reject("Missing cover paragraph font")
+                            val drawingParagraph = PdfParagraph(listOf(PdfTextRun(" ", PdfTextStyle(mark.fontId, 1f))),
+                                format = PdfParagraphFormat(exactLineHeight = 1.5f))
+                            val panel = PdfTextBox(group.left, group.top, cover.width, cover.height, listOf(drawingParagraph), PdfBoxAnchor.PAGE,
+                                padding = PdfMargins(0f, 0f, 0f, 0f), fill = cover.fill)
+                                .withDrawingOrder(group.order.copy(groupMemberOrder = 0))
+                            val captions = group.frames.map { (frame, memberIndex) ->
+                                val contents = frame.content.elements().map { child ->
+                                    readParagraph(child, partRelations, allowPageBreak = false)
+                                }
+                                PdfTextBox(frame.left, frame.top, frame.width, frame.height, contents, PdfBoxAnchor.PAGE,
+                                    padding = frame.padding, fill = frame.fill).withVisibleTextOverflow(frame.visibleTextOverflow)
+                                    .withDrawingOrder(group.order.copy(groupMemberOrder = memberIndex))
+                            }
+                            val logos = group.pictures.map { logo ->
+                                val resolved = image(logo.inline, partRelations, parts, themeColors,
+                                    renderedSize = logo.width to logo.height)
+                                PdfAnchoredImage(resolved.image, group.left + logo.left, group.top + logo.top,
+                                    PdfBoxAnchor.PAGE, PdfImageWrap.NONE)
+                                    .withDrawingOrder(group.order.copy(groupMemberOrder = logo.memberIndex))
+                            }
+                            return@flatMapIndexed listOf(panel) + captions + paragraph.copy(anchoredImages = logos)
+                        }
                         if (bandPictureGroup != null) {
                             source.current = bandPictureGroup
                             check(index == 0 && plain.elements().all { it.name == QName(word, "pPr") } &&

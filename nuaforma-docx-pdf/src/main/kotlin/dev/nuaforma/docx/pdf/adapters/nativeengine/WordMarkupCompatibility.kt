@@ -29,6 +29,21 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
     fun normalize(root: XmlElement, failure: (XmlElement, String) -> NativeDocxReadException): Boolean {
         if (root.name.namespaceURI == compatibility) throw failure(root, "Invalid compatibility document root")
         var changed = false
+        val word = document.namespaceURI
+        val openingOfFinalSection = if (root.name == document) {
+            val body = root.elements().singleOrNull { it.name == QName(word, "body") }?.elements().orEmpty()
+            val previousSectionEnd = body.indexOfLast { paragraph ->
+                paragraph.name == QName(word, "p") && paragraph.elements().any { properties ->
+                    properties.name == QName(word, "pPr") && properties.elements().any { it.name == QName(word, "sectPr") }
+                }
+            }
+            val section = body.drop(previousSectionEnd + 1).filterNot { it.name == QName(word, "sectPr") }
+            section.firstOrNull()?.takeIf {
+                previousSectionEnd >= 0 && section.size <= 3 && section.all { block -> block.name == QName(word, "p") } &&
+                    section.drop(1).all { block -> block.elements().all { child -> child.name == QName(word, "pPr") } }
+            }
+        } else null
+        val bodyCoverRuns = openingOfFinalSection?.elements()?.filter { it.name == QName(word, "r") }.orEmpty()
 
         fun visit(parent: XmlElement, inherited: Map<String, String>) {
             context.checkActive()
@@ -40,7 +55,8 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                 if (child.name.namespaceURI == compatibility) {
                     if (child.name.localPart != "AlternateContent") throw failure(child, "Misplaced compatibility branch")
                     val wrapperScope = scope + child.namespaces
-                    val selected = select(child, wrapperScope, parent === root && root.name == settings, root.name, failure)
+                    val selected = select(child, wrapperScope, parent === root && root.name == settings, root.name,
+                        parent in bodyCoverRuns, failure)
                     changed = true
                     if (selected == null) continue
                     val selectedScope = wrapperScope + selected.namespaces
@@ -63,7 +79,7 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
         return changed
     }
 
-    private fun select(wrapper: XmlElement, scope: Map<String, String>, documentSettings: Boolean, story: QName,
+    private fun select(wrapper: XmlElement, scope: Map<String, String>, documentSettings: Boolean, story: QName, bodyCover: Boolean,
         failure: (XmlElement, String) -> NativeDocxReadException): XmlElement? {
         if (wrapper.attributes.isNotEmpty() || wrapper.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
             throw failure(wrapper, "Unsupported compatibility container policy")
@@ -89,7 +105,8 @@ internal class WordMarkupCompatibility(private val context: GenerationContext) {
                     val group = branch.elements().singleOrNull()
                     val printGroup = when (story) {
                         document -> namespaces == listOf(WordBodyRectangleGroup.namespace) && group?.let {
-                            WordBodyRectangleGroup.matches(it) || WordHeaderDrawingGroup.matchesBodyStroke(it) || WordFilledShapeGroup.matchesBody(it)
+                            WordBodyRectangleGroup.matches(it) || WordHeaderDrawingGroup.matchesBodyStroke(it) ||
+                                WordFilledShapeGroup.matchesBody(it) || bodyCover && WordPageBandPictureGroup.matchesBodyCover(it)
                         } == true
                         header -> namespaces == listOf(WordHeaderDrawingGroup.namespace) && group?.let {
                             WordHeaderDrawingGroup.matches(it) || WordPageBandPictureGroup.matchesHeader(it)

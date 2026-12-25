@@ -25,8 +25,10 @@ internal object WordPageBandPictureGroup {
     data class Picture(val inline: XmlElement, val left: Float, val top: Float, val width: Float, val height: Float,
                        val memberIndex: Int)
     data class Frame(val geometry: WordHeaderDrawingGroup.Frame, val memberIndex: Int)
+    data class CoverPanel(val width: Float, val height: Float, val fill: PdfColor)
     data class Group(val left: Float, val top: Float, val order: PdfDrawingOrder, val pictures: List<Picture>,
-                     val rules: List<PdfLineDrawing>, val frames: List<Frame>, val minimumBodyOffset: Float, val sideWrapBottom: Float)
+                     val rules: List<PdfLineDrawing>, val frames: List<Frame>, val minimumBodyOffset: Float, val sideWrapBottom: Float,
+                     val cover: CoverPanel? = null)
     private data class Point(val x: Long, val y: Long)
     private data class View(val origin: Point, val size: Point, val left: Double, val top: Double,
                             val width: Double, val height: Double) {
@@ -56,6 +58,16 @@ internal object WordPageBandPictureGroup {
             }
         } == true
 
+    fun matchesBodyCover(drawing: XmlElement): Boolean =
+        group(drawing)?.elements()?.filterNot { it.name in rootMetadata }?.let { members ->
+            members.size == 4 && isCoverPanel(members.first()) && members.drop(1).count(::isFrame) == 1 &&
+                members.drop(1).count { it.name == picture } == 2
+        } == true && drawing.child(wp, "anchor")?.child(wp, "wrapNone") != null
+
+    private fun isCoverPanel(node: XmlElement): Boolean =
+        node.name == QName(wsp, "wsp") && node.child(wsp, "txbx") == null &&
+            node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "rect"
+
     private fun isRule(node: XmlElement): Boolean =
         node.name == QName(wsp, "wsp") &&
             node.child(wsp, "spPr")?.child(a, "prstGeom")?.attribute("", "prst") == "line"
@@ -66,7 +78,7 @@ internal object WordPageBandPictureGroup {
 
     fun read(drawing: XmlElement, alias: (XmlElement, XmlElement) -> Unit, headerPage: PdfPage? = null,
              theme: WordThemeColors? = null, occupiedHeaderFloor: Float = 0f,
-             reject: (XmlElement, String) -> Nothing): Group {
+             coverPage: PdfPage? = null, reject: (XmlElement, String) -> Nothing): Group {
         fun valid(node: XmlElement, condition: Boolean) {
             if (!condition || node.children.filterIsInstance<XmlText>().any { it.text.isNotBlank() })
                 reject(node, "Unsupported page-band picture group geometry: ${node.name.localPart}")
@@ -130,10 +142,12 @@ internal object WordPageBandPictureGroup {
         validateIdentity(one(anchor, wp, "docPr"), reject)
         val extent = point(one(anchor, wp, "extent"), "cx", "cy")
         valid(anchor, extent.x > 0 && extent.y > 0)
-        val top = position(anchor, "positionV", if (headerPage == null) "paragraph" else "page")
+        val top = position(anchor, "positionV", if (headerPage == null) "paragraph" else "page") +
+            (coverPage?.margins?.top ?: 0f)
         var minimumBodyOffset = 0f
         var sideWrapBottom = 0f
-        val left = if (headerPage == null) position(anchor, "positionH", "column") else {
+        val left = if (headerPage == null)
+            position(anchor, "positionH", "column") + (coverPage?.margins?.left ?: 0f) else {
             val horizontal = one(anchor, wp, "positionH")
             val local = horizontal.child(wp, "align")
             val width = (extent.x / emusPerPoint).toFloat()
@@ -165,6 +179,13 @@ internal object WordPageBandPictureGroup {
             }
             x
         }
+        if (coverPage != null) {
+            val width = extent.x / emusPerPoint
+            val height = extent.y / emusPerPoint
+            valid(anchor, matchesBodyCover(drawing) && order.layer == PdfDrawingLayer.FOREGROUND &&
+                width >= coverPage.width * .75f && height >= coverPage.height * .75f &&
+                left >= 0f && top >= 0f && left + width <= coverPage.width && top + height <= coverPage.height)
+        }
         val graphic = one(anchor, a, "graphic")
         plain(graphic, names(a, "graphicData"))
         val data = one(graphic, a, "graphicData")
@@ -177,7 +198,8 @@ internal object WordPageBandPictureGroup {
             valid(container, container.attributes.isEmpty() && members.size in 1..memberLimit &&
                 members.count { it.name == subgroup } <= 4 &&
                 metadata.map { it.name }.distinct().size == metadata.size && members.all {
-                    it.name == picture || headerPage != null && (isRule(it) || root && (isFrame(it) || it.name == subgroup))
+                    it.name == picture || headerPage != null && (isRule(it) || root && (isFrame(it) || it.name == subgroup)) ||
+                        coverPage != null && root && (isFrame(it) || isCoverPanel(it))
                 })
             container.child(wpg, "cNvGrpSpPr")?.let { frame ->
                 val locks = if (headerPage == null) emptySet() else names(a, "grpSpLocks")
@@ -230,8 +252,9 @@ internal object WordPageBandPictureGroup {
         val pictures = mutableListOf<Picture>()
         val rules = mutableListOf<PdfLineDrawing>()
         val frames = mutableListOf<Frame>()
+        var cover: CoverPanel? = null
         fun addMember(member: XmlElement, viewport: View) {
-            val memberIndex = pictures.size + frames.size + rules.size
+            val memberIndex = pictures.size + frames.size + rules.size + if (cover == null) 0 else 1
             if (member.name == picture) {
                 pictures += mapPicture(member, viewport, memberIndex)
                 valid(member, pictures.size <= 4)
@@ -240,6 +263,36 @@ internal object WordPageBandPictureGroup {
             val shape = one(member, wsp, "spPr")
             val local = one(shape, a, "xfrm")
             val size = point(one(local, a, "ext"), "cx", "cy")
+            if (coverPage != null && isCoverPanel(member)) {
+                valid(member, memberIndex == 0)
+                plain(member, names(wsp, "cNvPr", "cNvSpPr", "spPr", "style", "bodyPr"))
+                validateIdentity(one(member, wsp, "cNvPr"), reject)
+                plain(one(member, wsp, "cNvSpPr"), emptySet())
+                // There is no text in the painted panel. Its saved text layout does not affect the group.
+                val body = one(member, wsp, "bodyPr")
+                valid(body, body.attributes.keys.all { it.namespaceURI.isEmpty() } &&
+                    body.elements().all { it.name in names(a, "prstTxWarp", "noAutofit") })
+                plain(shape, names(a, "xfrm", "prstGeom", "solidFill", "ln"))
+                plain(local, names(a, "off", "ext"))
+                val origin = localOrigin(local, viewport, size, 0)
+                valid(local, origin == Point(0, 0) && size == viewport.size)
+                val preset = one(shape, a, "prstGeom")
+                valid(preset, preset.attributes == mapOf(QName("prst") to "rect") &&
+                    preset.elements().all { it.name == QName(a, "avLst") && it.attributes.isEmpty() && it.elements().isEmpty() })
+                val line = one(shape, a, "ln")
+                plain(line, names(a, "noFill"))
+                plain(one(line, a, "noFill"), emptySet())
+                member.child(wsp, "style")?.let { style ->
+                    plain(style, names(a, "lnRef", "fillRef", "effectRef", "fontRef"))
+                    val effect = one(style, a, "effectRef")
+                    valid(effect, effect.attributes == mapOf(QName("idx") to "0") &&
+                        effect.elements().all { it.name == QName(a, "schemeClr") && it.elements().isEmpty() })
+                }
+                val color = WordFramePaint.fill(shape, theme ?: WordThemeColors(null, reject), reject)
+                    ?: reject(shape, "A body cover group requires an opaque rectangle")
+                cover = CoverPanel(viewport.width.toFloat(), viewport.height.toFloat(), color)
+                return
+            }
             if (isFrame(member)) {
                 valid(member, frames.isEmpty())
                 plain(local, names(a, "off", "ext"))
@@ -291,7 +344,7 @@ internal object WordPageBandPictureGroup {
         val pageFrames = frames.map { (frame, index) ->
             Frame(frame.copy(left = left + frame.left, top = top + frame.top), index)
         }
-        return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset, sideWrapBottom)
+        return Group(left, top, order, pictures, pageRules, pageFrames, minimumBodyOffset, sideWrapBottom, cover)
     }
 
     private fun validateIdentity(node: XmlElement, reject: (XmlElement, String) -> Nothing) {

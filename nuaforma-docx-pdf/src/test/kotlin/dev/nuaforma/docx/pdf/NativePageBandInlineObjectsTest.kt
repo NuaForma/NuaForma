@@ -10,6 +10,8 @@ import dev.nuaforma.docx.pdf.adapters.nativeengine.WordThemeColors
 import dev.nuaforma.docx.pdf.adapters.ooxml.ConversionXml
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import org.apache.pdfbox.rendering.PDFRenderer
 import org.apache.pdfbox.text.PDFTextStripper
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -429,6 +431,65 @@ class NativePageBandInlineObjectsTest {
         }
         assertThrows(GenerationException::class.java) {
             support.generate(document(fixed.replace("<wp:posOffset>9144000", "<wp:posOffset>10160000")), "standard")
+        }
+    }
+
+    @Test
+    fun `the DrawingML cover in its final section keeps the panel caption and both logos`() {
+        fun transform(x: Int, y: Int, width: Int, height: Int) =
+            """<a:xfrm><a:off x="${x * 12700}" y="${y * 12700}"/><a:ext cx="${width * 12700}" cy="${height * 12700}"/></a:xfrm>"""
+        val panel = """<wps:wsp><wps:cNvPr id="11"/><wps:cNvSpPr/><wps:spPr>${transform(0, 0, 500, 720)}
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="5CAAB2"/></a:solidFill><a:ln><a:noFill/></a:ln>
+            </wps:spPr><wps:bodyPr/></wps:wsp>"""
+        val caption = """<wps:wsp><wps:cNvPr id="12"/><wps:cNvSpPr txBox="1"/><wps:spPr>${transform(220, 680, 150, 25)}
+            <a:prstGeom prst="rect"/><a:noFill/></wps:spPr><wps:txbx><w:txbxContent><w:p>
+              <w:hyperlink r:id="coverLink"><w:r><w:t>Cover caption</w:t></w:r></w:hyperlink>
+            </w:p></w:txbxContent></wps:txbx><wps:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"><a:noAutofit/></wps:bodyPr></wps:wsp>"""
+        val originalLogo = picture.substringAfter("<pic:pic>").substringBefore("</pic:pic>")
+        fun logo(id: Int, relation: String, x: Int) = "<pic:pic>" + originalLogo.replace("id=\"1\"", "id=\"$id\"")
+            .replace("r:embed=\"logo\"", "r:embed=\"$relation\"")
+            .replace(Regex("<a:xfrm>.*?</a:xfrm>", RegexOption.DOT_MATCHES_ALL), transform(x, 680, 40, 20)) + "</pic:pic>"
+        val wpg = WordFilledShapeGroup.namespace
+        val artwork = """<w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>
+          <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="20"
+            behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+            <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>-152400</wp:posOffset></wp:positionH>
+            <wp:positionV relativeFrom="paragraph"><wp:posOffset>-152400</wp:posOffset></wp:positionV>
+            <wp:extent cx="6350000" cy="9144000"/><wp:wrapNone/><wp:docPr id="10" name="Cover"/>
+            <a:graphic><a:graphicData uri="$wpg"><wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/>
+              <a:ext cx="6350000" cy="9144000"/><a:chOff x="0" y="0"/><a:chExt cx="6350000" cy="9144000"/>
+            </a:xfrm></wpg:grpSpPr>$panel$caption${logo(13, "logo", 24)}${logo(14, "secondLogo", 432)}
+            </wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>
+            <mc:Fallback><w:t>Fallback text</w:t></mc:Fallback></mc:AlternateContent></w:r>"""
+        val section = """<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:left="720" w:right="720"
+            w:top="720" w:bottom="720" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>"""
+        val parts = PdfFixture.unzip(source(footerPictures = true)).toMutableMap()
+        val document = """<w:document $namespaces xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wpg="$wpg">
+            <w:body><w:p><w:r><w:t>Opening page</w:t></w:r></w:p><w:p><w:pPr>$section</w:pPr></w:p>
+            <w:p>$artwork</w:p><w:p/>$section</w:body></w:document>"""
+        parts["word/document.xml"] = document.toByteArray()
+        val relationshipPart = "word/_rels/document.xml.rels"
+        parts[relationshipPart] = parts.getValue(relationshipPart).decodeToString().replace("</Relationships>", """
+            <Relationship Id="logo" Type="$rel/image" Target="media/logo.png"/>
+            <Relationship Id="secondLogo" Type="$rel/image" Target="media/second.png"/>
+            <Relationship Id="coverLink" Type="$rel/hyperlink" Target="https://example.test/cover" TargetMode="External"/>
+            </Relationships>
+        """.trimIndent()).toByteArray()
+        val output = NativeWordFeatureSupport(temporary).generate(PdfFixture.zip(parts), "standard")
+        Loader.loadPDF(output).use { pdf ->
+            assertEquals(2, pdf.numberOfPages)
+            val text = PDFTextStripper().getText(pdf)
+            assertTrue(text.contains("Cover caption"))
+            assertFalse(text.contains("Fallback text"))
+            val renderer = PDFRenderer(pdf)
+            assertEquals(Color.WHITE.rgb, renderer.renderImageWithDPI(0, 72f).getRGB(30, 30))
+            val cover = renderer.renderImageWithDPI(1, 72f)
+            assertEquals(Color(92, 170, 178).rgb, cover.getRGB(30, 30))
+            assertEquals(Color.BLUE.rgb, cover.getRGB(75, 710))
+            assertEquals(Color.GREEN.rgb, cover.getRGB(475, 710))
+            val destinations = pdf.getPage(1).annotations.filterIsInstance<PDAnnotationLink>()
+                .mapNotNull { (it.action as? PDActionURI)?.uri }.toSet()
+            assertEquals(setOf("https://example.test/cover"), destinations)
         }
     }
 
