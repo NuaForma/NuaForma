@@ -2751,6 +2751,16 @@ internal class NativeDocxReader(
                             it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
                         } || justifiedMinchoGrid && run.style.languageTag == "zh-CN" && chineseMinchoHeading(run.text))
                 }
+            geometry.wordWrap?.let { saved ->
+                source.current = saved
+                activePart = provenance[saved] ?: activePart
+                // The character-level option has no effect on a Gothic cell containing Han and ideographic spaces.
+                check(saved.value("val") in setOf("false", "0", "off") && ordinaryEastAsianCell && gothicGridParagraph &&
+                    alignment == PdfAlignment.RIGHT &&
+                    content.all { run -> run is PdfTextRun && run.text.codePoints().allMatch {
+                        it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
+                    } }, "Character-level Word wrapping requires qualified horizontal table text")
+            }
             val traditionalMingBullet = label != null && numberFormat == "bullet" && label.value.level == 0 &&
                 label.value.text == "\uF06C" && label.alignment == PdfAlignment.LEFT && label.suffix == PdfListSuffix.TAB &&
                 label.markerOutline == null && label.markerPicture == null && !label.highlightSuffix &&
@@ -2836,14 +2846,16 @@ internal class NativeDocxReader(
                         "Japanese punctuation compression requires an ordinary left-aligned or justified paragraph")
                     val unsupported = runs.firstNotNullOfOrNull { run -> run.text.firstOrNull { it in "？！" } }
                     check(unsupported == null, "Japanese punctuation compression is not qualified for U+${unsupported?.code?.toString(16)?.uppercase().orEmpty()}")
+                    val oneLineChineseMincho = justifiedMinchoGrid && content.size == runs.size &&
+                        runs.all { it.style.languageTag == "zh-CN" && chineseMinchoHeading(it.text) }
                     check(runs.all { run ->
-                        val printable = run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
+                        val printable = oneLineChineseMincho || run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                             WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
                         printable && run.navigation == null && run.style.characterSpacing == 0f && run.style.runBorder == null &&
                             run.style.baselineShift == 0f && run.style.background == null && !run.style.underline &&
                             !run.style.strikethrough && run.style.horizontalScale == 1f
                     }, "Japanese punctuation compression requires unadorned horizontal text")
-                    true
+                    !oneLineChineseMincho
                 }
             } ?: false
             val traditionalChineseRuns = content.filterIsInstance<PdfTextRun>()
@@ -5123,10 +5135,15 @@ internal class NativeDocxReader(
                             } }
                         val horizontalJapaneseGridCell = characterGrid != null && !automaticLayout && depth == 0 && position == null &&
                             alignment == PdfVerticalAlignment.CENTER && span == 1 && cp.one("vMerge") == null && cp.one("textDirection") == null &&
-                            sourceBlocks.singleOrNull()?.let { paragraph ->
+                            sourceBlocks.isNotEmpty() && sourceBlocks.all { paragraph ->
+                                val justification = paragraph.one("pPr")?.one("jc")?.value("val")
                                 paragraph.name == QName(word, "p") &&
-                                    paragraph.one("pPr")?.one("jc")?.value("val") in setOf(null, "center", "both", "right")
-                            } == true
+                                    (justification == "right" || sourceBlocks.size == 1 && justification in setOf(null, "center", "both"))
+                            }
+                        // Word keeps character-grid widths in these right-aligned cells with natural paragraph heights.
+                        val cellLineGrid = sectionGrid.takeIf {
+                            formatting.lineGridInTables && !(horizontalJapaneseGridCell && sourceBlocks.size > 1)
+                        }
                         val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
                             span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
                             cp.one("textDirection") == null && sourceBlocks.all { it.name == QName(word, "p") }
@@ -5155,7 +5172,7 @@ internal class NativeDocxReader(
                                             allowRectangle = allowCellRectangle,
                                             mergedContinuation = depth == 0 && modernTableAlignment && cp.one("vMerge")?.let {
                                                 it.value("val") in setOf(null, "continue")
-                                            } == true, lineGrid = sectionGrid.takeIf { formatting.lineGridInTables },
+                                            } == true, lineGrid = cellLineGrid,
                                             allowPicture = depth == 0 && position == null && cp.one("vMerge") == null &&
                                                 cp.one("textDirection") == null,
                                             cellContentPictureAnchors = cellContentAnchors.takeIf { depth == 0 && position != null &&
@@ -9105,7 +9122,7 @@ internal class NativeDocxReader(
         val alignment: PdfAlignment = PdfAlignment.LEFT, val left: Float = 0f, val right: Float = 0f, val first: Float = 0f,
         val keepWithNext: Boolean = false, val keepLines: Boolean = false, val widowControl: Boolean = true, val pageBreakBefore: Boolean = false, val outline: Int? = null, val listTab: Float? = null, val tabStops: List<PdfTabStop> = emptyList(), val automatic: PdfAutomaticLineSpacing? = PdfAutomaticLineSpacing(), val contextual: Boolean = false, val direction: PdfTextDirection? = null, val borders: PdfParagraphBorders? = null,
         val beforeLines: Float? = null, val afterLines: Float? = null, val textAlignment: XmlElement? = null,
-        val snapToGrid: Boolean = true, val kinsoku: Boolean? = null)
+        val snapToGrid: Boolean = true, val kinsoku: Boolean? = null, val wordWrap: XmlElement? = null)
 
     private fun paragraphProperties(property: XmlElement, initial: Geometry, themeColors: WordThemeColors,
         allowsBodyOutline: Boolean, allowCharacterIndent: Boolean = false): Geometry {
@@ -9114,7 +9131,7 @@ internal class NativeDocxReader(
             activePart = provenance[node] ?: activePart
             reject(message)
         }
-        children(property, setOf("pStyle", "bidi", "contextualSpacing", "spacing", "jc", "ind", "rPr", "mirrorIndents", "widowControl", "keepNext", "keepLines", "pageBreakBefore", "numPr", "outlineLvl", "tabs", "pBdr", "overflowPunct", "suppressAutoHyphens", "shd", "textAlignment", "framePr", "suppressOverlap", "snapToGrid", "kinsoku"))
+        children(property, setOf("pStyle", "bidi", "contextualSpacing", "spacing", "jc", "ind", "rPr", "mirrorIndents", "widowControl", "keepNext", "keepLines", "pageBreakBefore", "numPr", "outlineLvl", "tabs", "pBdr", "overflowPunct", "suppressAutoHyphens", "shd", "textAlignment", "framePr", "suppressOverlap", "snapToGrid", "kinsoku", "wordWrap"))
         var result = initial
         property.one("shd")?.let { node ->
             val fill = themeColors.runFill(node)
@@ -9139,6 +9156,14 @@ internal class NativeDocxReader(
             check(it.children.filterIsInstance<XmlText>().all { text -> text.text.isBlank() }, "Invalid paragraph line-breaking preference")
             val enabled = flag(it)
             result = if (name == "overflowPunct") result.copy(overflowPunctuation = enabled) else result.copy(suppressAutoHyphens = enabled)
+        }
+        property.one("wordWrap")?.let { node ->
+            source.current = node
+            activePart = provenance[node] ?: activePart
+            children(node, emptySet())
+            check(node.children.filterIsInstance<XmlText>().all { it.text.isBlank() }, "Invalid word wrapping preference")
+            flag(node)
+            result = result.copy(wordWrap = node)
         }
         property.one("outlineLvl")?.let {
             attributes(it, setOf("val"))

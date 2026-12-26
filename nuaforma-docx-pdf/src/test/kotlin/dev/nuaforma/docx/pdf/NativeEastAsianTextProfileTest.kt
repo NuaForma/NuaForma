@@ -563,15 +563,17 @@ class NativeEastAsianTextProfileTest {
 
     @Test
     fun `Japanese fonts preserve right-aligned cell grids and Chinese Mincho headings`() {
-        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/><w:adjustLineHeightInTable/>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
             <w:kern w:val="2"/><w:lang w:eastAsia="zh-TW"/></w:rPr>"""
         val right = read("MS Gothic", "right", "日本語　　資料", settings = settings, sectionProperties = grid,
-            runProperties = gothic, inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
+            runProperties = gothic, inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false,
+            additionalCellParagraphProperties = """<w:wordWrap w:val="0"/>""")
         assertEquals(PdfAlignment.RIGHT, right.format.alignment)
         assertTrue(right.eastAsianCharacterWrapping)
+        assertNull(right.lineGridPitch)
 
         val mincho = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
             <w:kern w:val="2"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
@@ -1078,7 +1080,8 @@ class NativeEastAsianTextProfileTest {
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
         noteParagraph: String? = null, footnoteWebAddress: String? = null,
         japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
-        trailingRuns: String = "", paragraphStyleProperties: String? = null): PdfParagraph {
+        trailingRuns: String = "", paragraphStyleProperties: String? = null,
+        additionalCellParagraphProperties: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).let { contents ->
@@ -1108,11 +1111,14 @@ class NativeEastAsianTextProfileTest {
         val leadingWidth = 4800 / cellColumns * leadingCellColumns
         val remaining = if (leadingWidth == 4800) "" else
             """<w:tc><w:tcPr><w:tcW w:w="${4800 - leadingWidth}" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
+        val paragraphs = paragraph + additionalCellParagraphProperties?.let { extra ->
+            paragraph.replace("</w:pPr>", "$extra</w:pPr>")
+        }.orEmpty()
         val mark = if (hideCellMark) "<w:hideMark/>" else ""
         val vertical = cellVerticalAlignment?.let { """<w:vAlign w:val="$it"/>""" }.orEmpty()
         val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
             <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
-            <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$vertical$mark</w:tcPr>$paragraph</w:tc>$remaining</w:tr></w:tbl>"""
+            <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$vertical$mark</w:tcPr>$paragraphs</w:tc>$remaining</w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
             .replace("</w:sectPr>", "$sectionProperties</w:sectPr>").toByteArray()
@@ -1158,6 +1164,14 @@ class NativeEastAsianTextProfileTest {
             .read(PdfFixture.zip(parts))
         if (noteParagraph != null) return documentModel.notes.single().paragraphs.single()
         val result = documentModel.blocks.single()
-        return if (!inCell) result as PdfParagraph else (result as PdfTable).rows.single().cells.first().blocks.single() as PdfParagraph
+        if (!inCell) return result as PdfParagraph
+        val paragraphsInCell = (result as PdfTable).rows.single().cells.first().blocks
+        if (additionalCellParagraphProperties == null) return paragraphsInCell.single() as PdfParagraph
+        assertEquals(2, paragraphsInCell.size)
+        val first = paragraphsInCell.first() as PdfParagraph
+        val second = paragraphsInCell.last() as PdfParagraph
+        assertEquals(first.format.alignment, second.format.alignment)
+        assertTrue(second.eastAsianCharacterWrapping)
+        return first
     }
 }
