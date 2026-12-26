@@ -260,6 +260,27 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `modern character-grid tracking preserves centered bold Gothic and right-aligned Mincho`() {
+        val options = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:b/><w:kern w:val="0"/><w:sz w:val="32"/><w:lang w:eastAsia="zh-TW"/></w:rPr>"""
+        val heading = read("MS Gothic", "center", "日本語資料", settings = options, sectionProperties = grid,
+            runProperties = gothic, japaneseFontHasPairPositioning = false)
+        val mincho = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Mincho"/>
+            <w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val signature = read("Arial", "right", "　　資料（案）", settings = options, sectionProperties = grid,
+            runProperties = mincho)
+        assertEquals(PdfAlignment.CENTER, heading.format.alignment)
+        assertEquals(PdfAlignment.RIGHT, signature.format.alignment)
+        for (paragraph in listOf(heading, signature)) {
+            assertEquals(17.4f, paragraph.lineGridPitch)
+            assertTrue(paragraph.eastAsianCharacterWrapping)
+            assertTrue(paragraph.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
