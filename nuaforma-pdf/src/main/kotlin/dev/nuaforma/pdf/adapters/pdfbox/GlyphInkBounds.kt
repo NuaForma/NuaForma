@@ -38,7 +38,8 @@ internal object GlyphInkBounds {
                 ?: throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Font has no qualified $kind metrics")
             val thickness = lineMetrics.getOrNull(thicknessIndex)?.takeIf { it.isFinite() }
                 ?: throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Font has no qualified $kind thickness")
-            val underline = if (positionIndex == 3 && style.thickUnderline) underlineGeometry(style, position, thickness) else null
+            val underline = if (positionIndex == 3 && (style.thickUnderline || style.underlineMetrics != null))
+                underlineGeometry(style, position, thickness) else null
             val top = underline?.top ?: position * style.size
             val depth = underline?.let { -it.bottom } ?: (thickness - position) * style.size
             ascent = maxOf(ascent, top + style.baselineShift)
@@ -55,6 +56,11 @@ internal object GlyphInkBounds {
 internal data class UnderlineGeometry(val top: Float, val thickness: Float, val bottom: Float)
 
 internal fun underlineGeometry(style: PdfTextStyle, position: Float, thickness: Float): UnderlineGeometry {
+    style.underlineMetrics?.let { metrics ->
+        val top = -metrics.descent * style.size
+        val weight = metrics.thickness * style.size
+        return UnderlineGeometry(top, weight, top - weight)
+    }
     val top = position * style.size
     val weight = thickness * style.size
     if (!style.thickUnderline) return UnderlineGeometry(top, weight, (position - thickness) * style.size)

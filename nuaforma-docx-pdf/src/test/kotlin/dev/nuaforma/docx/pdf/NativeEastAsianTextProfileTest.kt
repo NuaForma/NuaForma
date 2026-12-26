@@ -433,6 +433,29 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `uniform underlined Traditional Ming headings keep their punctuation on one line`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
+            <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:b/><w:bCs/><w:u w:val="single"/><w:lang w:eastAsia="zh-TW"/><w:sz w:val="22"/></w:rPr>"""
+        fun paragraph(properties: String) = read("Times New Roman", "both", "資料說明：文件附件", settings = settings,
+            runProperties = properties, defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman")
+        val heading = paragraph(runs)
+        assertTrue(heading.explicitLineBreaksOnly)
+        assertFalse(heading.eastAsianPunctuationCompression)
+        val style = heading.runs.filterIsInstance<PdfTextRun>().single().style
+        assertTrue(style.underline)
+        val metrics = requireNotNull(style.underlineMetrics)
+        assertEquals(2.04f, metrics.descent * style.size, .001f)
+        assertEquals(.6f, metrics.thickness * style.size, .001f)
+        assertEquals(metrics, style.copy().underlineMetrics)
+        assertThrows(NativeDocxReadException::class.java) {
+            paragraph(runs.replace("w:val=\"single\"", "w:val=\"dotted\""))
+        }
+    }
+
+    @Test
     fun `a level-zero Wingdings bullet keeps Traditional Ming punctuation and its hanging indent`() {
         val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
             <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>

@@ -492,7 +492,7 @@ internal object PdfBoxWriter {
                                         val underline = underlineGeometry(element.style, position, thickness)
                                         val depth = if (element.style.thickUnderline) underline.bottom / element.style.size else position - thickness
                                         val fontBottom = font.fontDescriptor.fontBoundingBox.lowerLeftY / 1000f
-                                        if (depth < fontBottom) {
+                                        if (element.style.underlineMetrics == null && depth < fontBottom) {
                                             val designUnits = (font.descendantFont as PDCIDFontType2).trueTypeFont.unitsPerEm
                                             val designUnit = 1f / maxOf(256, designUnits)
                                             // The stored glyph box can round a solid underline's bottom by one design unit.

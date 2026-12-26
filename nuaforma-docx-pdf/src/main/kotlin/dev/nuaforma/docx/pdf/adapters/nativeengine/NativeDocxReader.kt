@@ -2819,16 +2819,30 @@ internal class NativeDocxReader(
                     true
                 }
             } ?: false
-            val compressTraditionalChinesePunctuation = automaticTextSpacing.traditionalChinesePunctuationCompression != null &&
-                content.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in compressibleEastAsianPunctuation || it in "？！" } }
-            if (compressTraditionalChinesePunctuation) {
+            val traditionalChineseRuns = content.filterIsInstance<PdfTextRun>()
+            val traditionalChinesePunctuation = automaticTextSpacing.traditionalChinesePunctuationCompression != null &&
+                traditionalChineseRuns.any { run -> run.text.any { it in compressibleEastAsianPunctuation || it in "？！" } }
+            // A uniform underlined heading that fits on one line needs no punctuation compression.
+            val underlinedTraditionalHeading = traditionalChinesePunctuation && eastAsian && ordinaryTraditionalChineseText &&
+                topLevelBody && alignment == PdfAlignment.JUSTIFY && label == null && traditionalChineseRuns.size == content.size &&
+                traditionalChineseRuns.map { it.style }.distinct().singleOrNull()?.let { style ->
+                    style.underline && !style.thickUnderline && style.underlinePattern == PdfUnderlinePattern.SOLID &&
+                        style.underlineColor == null && style.size in 9f..16f &&
+                        WordEastAsianFontSelection.isTraditionalChinese(style.languageTag)
+                } == true && traditionalChineseRuns.all { run ->
+                    run.text.codePoints().allMatch { point -> point == 0xFF1A ||
+                        Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN }
+                }
+            if (traditionalChinesePunctuation) {
                 source.current = paragraph
-                check(eastAsian && ordinaryTraditionalChineseText && content.filterIsInstance<PdfTextRun>().all { run ->
+                check(eastAsian && ordinaryTraditionalChineseText && traditionalChineseRuns.all { run ->
                     run.text.none { it in "？！" } && run.navigation == null && run.style.characterSpacing == 0f &&
                         run.style.runBorder == null && run.style.baselineShift == 0f && run.style.background == null &&
-                        !run.style.underline && !run.style.strikethrough && run.style.horizontalScale == 1f
+                        (!run.style.underline || underlinedTraditionalHeading) && !run.style.strikethrough &&
+                        run.style.horizontalScale == 1f
                 }, "Traditional Chinese punctuation compression requires ordinary horizontal Ming text")
             }
+            val compressTraditionalChinesePunctuation = traditionalChinesePunctuation && !underlinedTraditionalHeading
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
@@ -2930,11 +2944,23 @@ internal class NativeDocxReader(
             val legacyChineseAdvance = legacyChineseFullRow && characterGrid == null && outputRuns.all { run ->
                 run is PdfTextRun && run.style.size == 11f && run.style.characterSpacing == 0f && run.style.horizontalScale == 1f
             }
-            val printableRuns = if (legacyChineseAdvance) outputRuns.map { run ->
-                // In legacy Word tables, 41 eleven-point glyphs take just over 451.3 points.
-                (run as PdfTextRun).copy(style = run.style.withCharacterSpacing(.01f))
-            } else if (qualifiesGermanHyphenation || proofingOverrides == null) outputRuns else outputRuns.map { run ->
-                if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
+            val printableRuns = when {
+                legacyChineseAdvance -> outputRuns.map { run ->
+                    // In legacy Word tables, 41 eleven-point glyphs take just over 451.3 points.
+                    (run as PdfTextRun).copy(style = run.style.withCharacterSpacing(.01f))
+                }
+                underlinedTraditionalHeading -> traditionalChineseRuns.map { run ->
+                    val size = run.style.size
+                    // Word rounds the baseline offset and the stroke to multiples of 0.12 point.
+                    val descent = kotlin.math.floor(size + 6.5f) * .12f
+                    val thickness = kotlin.math.round(size * .052f / .12f) * .12f
+                    run.copy(style = run.style.withUnderlineMetrics(PdfUnderlineMetrics(descent / size, thickness / size)))
+                }
+                qualifiesGermanHyphenation || proofingOverrides == null -> outputRuns
+                else -> outputRuns.map { run ->
+                    if (run is PdfTextRun && run.style.automaticHyphenation != null)
+                        run.copy(style = run.style.withAutomaticHyphenation(null)) else run
+                }
             }
             val gridTracking = characterGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
             // A source paragraph mark becomes a synthetic space for line metrics, without a character advance to track.
@@ -3071,7 +3097,7 @@ internal class NativeDocxReader(
                     PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedJapaneseGridHeading ||
-                    traditionalMingBullet && topLevelBody)
+                    traditionalMingBullet && topLevelBody || underlinedTraditionalHeading)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,

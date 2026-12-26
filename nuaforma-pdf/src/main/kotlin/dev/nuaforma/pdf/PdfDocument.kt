@@ -1328,6 +1328,13 @@ data class PdfColor(val red: Int, val green: Int, val blue: Int) {
 /** Immutable value style. Explicit copy/components preserve the original six-property JVM API. */
 enum class PdfUnderlinePattern { SOLID, DOTTED }
 
+/** Underline descent from the baseline to its top edge, and thickness, in fractions of the font size. */
+data class PdfUnderlineMetrics(val descent: Float, val thickness: Float) {
+    init {
+        require(descent in 0f..1f && thickness in .001f..1f && descent + thickness <= 1f) { "Invalid underline metrics" }
+    }
+}
+
 /** An inline border around a group of text with a gap in PDF points. */
 data class PdfRunBorder(val stroke: PdfBorder, val gap: Float = 0f) {
     init { require(gap.isFinite() && gap in 0f..31f) { "Invalid run border spacing" } }
@@ -1360,6 +1367,7 @@ class PdfTextStyle private constructor(
         val underlineColor: PdfColor? = null,
         val thickUnderline: Boolean = false,
         val underlinePattern: PdfUnderlinePattern = PdfUnderlinePattern.SOLID,
+        val underlineMetrics: PdfUnderlineMetrics? = null,
         val runBorder: PdfRunBorder? = null,
         val automaticHyphenation: PdfAutomaticHyphenation? = null,
         val eastAsianPunctuationKerning: Boolean = false,
@@ -1407,6 +1415,13 @@ class PdfTextStyle private constructor(
     fun withUnderlinePattern(pattern: PdfUnderlinePattern): PdfTextStyle =
         if (pattern == underlinePattern) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
             decoration.copy(underlinePattern = pattern))
+
+    /** Explicit underline geometry, or null to use the font metrics. */
+    val underlineMetrics: PdfUnderlineMetrics? get() = decoration.underlineMetrics
+
+    fun withUnderlineMetrics(metrics: PdfUnderlineMetrics?): PdfTextStyle =
+        if (metrics == underlineMetrics) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(underlineMetrics = metrics))
 
     val automaticHyphenation: PdfAutomaticHyphenation? get() = decoration.automaticHyphenation
 
@@ -1482,7 +1497,8 @@ class PdfTextStyle private constructor(
         java.lang.Float.compare(size, other.size) == 0 && color == other.color && languageTag == other.languageTag &&
         underline == other.underline && java.lang.Float.compare(baselineShift, other.baselineShift) == 0 && strikethrough == other.strikethrough && fontFeatures == other.fontFeatures && syntheticBold == other.syntheticBold && java.lang.Float.compare(characterSpacing, other.characterSpacing) == 0 && background == other.background && horizontalScale == other.horizontalScale && lineMetricSize == other.lineMetricSize &&
         additionalLineLeading == other.additionalLineLeading && underlineColor == other.underlineColor &&
-        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern && runBorder == other.runBorder &&
+        thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern &&
+        underlineMetrics == other.underlineMetrics && runBorder == other.runBorder &&
         automaticHyphenation == other.automaticHyphenation
 
     override fun hashCode(): Int {
@@ -1500,6 +1516,7 @@ class PdfTextStyle private constructor(
         if (underlineColor != null) result = 31 * result + underlineColor.hashCode()
         if (thickUnderline) result = 31 * result + true.hashCode()
         if (underlinePattern != PdfUnderlinePattern.SOLID) result = 31 * result + underlinePattern.hashCode()
+        if (underlineMetrics != null) result = 31 * result + underlineMetrics.hashCode()
         if (runBorder != null) result = 31 * result + runBorder.hashCode()
         if (automaticHyphenation != null) result = 31 * result + automaticHyphenation.hashCode()
         return if (syntheticBold) 31 * result + true.hashCode() else result
@@ -1508,6 +1525,7 @@ class PdfTextStyle private constructor(
     override fun toString(): String = "PdfTextStyle(fontId=$fontId, size=$size, color=$color, languageTag=$languageTag, underline=$underline, baselineShift=$baselineShift" +
         (if (strikethrough) ", strikethrough=true" else "") + (if (fontFeatures.active) ", fontFeatures=$fontFeatures" else "") + (if (syntheticBold) ", syntheticBold=true" else "") + (if (characterSpacing != 0f) ", characterSpacing=$characterSpacing" else "") + (background?.let { ", background=$it" } ?: "") + (if (horizontalScale != 1f) ", horizontalScale=$horizontalScale" else "") + (lineMetricSize?.let { ", lineMetricSize=$it" } ?: "") +
         (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") +
+        (underlineMetrics?.let { ", underlineMetrics=$it" } ?: "") +
         (runBorder?.let { ", runBorder=$it" } ?: "") + (automaticHyphenation?.let { ", automaticHyphenation=$it" } ?: "") + ")"
 
     init {
