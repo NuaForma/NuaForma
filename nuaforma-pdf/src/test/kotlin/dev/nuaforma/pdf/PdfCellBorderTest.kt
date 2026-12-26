@@ -111,6 +111,24 @@ class PdfCellBorderTest {
         }
     }
 
+    @Test
+    fun `joined compound bands do not fill the clearance at a top-left corner`() {
+        val stroke = PdfEdgeStroke(PdfBorder(3f, blue)).withLineStyle(PdfLineStyle.THIN_THICK_SMALL_GAP)
+            .withJoinedCompoundCorner(true)
+        assertTrue(stroke.copy().joinsCompoundCorner)
+        val table = Any()
+        val top = PositionedTableBorder(20f, 20f, 50f, true, stroke, table)
+        val left = PositionedTableBorder(20f, 20f, 30f, false, stroke, table)
+        fun painted(edges: List<PositionedTableBorder>, x: Float, y: Float) =
+            TableBorderLayouter.paintElements(edges, 100f, 100f).filterIsInstance<PositionedRectangle>().any {
+                x in it.x..(it.x + it.width) && y in it.top..(it.top + it.height)
+            }
+        assertFalse(painted(listOf(top,left), 21f, 21.75f))
+        assertTrue(painted(listOf(top,left), 21f, 22.5f))
+        assertTrue(painted(listOf(left), 21f, 21.75f))
+        assertTrue(painted(listOf(top,left), 19f, 21.75f))
+    }
+
     @Test fun `raw row top insets and final bottom reserve determine actual PDF text positions`() {
         val strong=PdfEdgeStroke(PdfBorder(4f,red))
         val thin=PdfEdgeStroke(PdfBorder(2f,blue))

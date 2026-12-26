@@ -342,6 +342,25 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `only the last Traditional Chinese terminal mark may extend into a justified line margin`() {
+        val source = paragraph(PdfTextRun("甲乙丙丁？！後文", style),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, exactLineHeight = 10f))
+            .withEastAsianCharacterWrapping(true)
+            .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "？！"))
+            .withHangingEastAsianTerminalMarks(true)
+        assertTrue(source.copy().hangingEastAsianTerminalMarks)
+        fun lines(p: PdfParagraph, width: Float, margin: Float) = FlowLayouter.paragraph(p, width, measure,
+            permitMarginOverflow = true, rightMarginAllowance = margin, ordinaryBody = true).lines
+            .map { line -> line.filterIsInstance<PositionedText>() }
+        val outer = lines(source, 51f, 10f)
+        assertEquals(listOf("甲乙丙丁？！", "後文"), outer.map { line -> line.joinToString("") { it.text } })
+        assertEquals(51f, outer.first().last().x, .01f)
+        val narrow = lines(source, 49f, 10f)
+        assertEquals("甲乙丙", narrow.first().joinToString("") { it.text })
+        assertEquals(lines(source.withHangingEastAsianTerminalMarks(false), 51f, 10f), lines(source, 51f, 5f))
+    }
+
+    @Test
     fun `left aligned Chinese note text can hang a closing stop while keeping its preceding character`() {
         val source = paragraph(PdfTextRun("東京都。", style))
             .withEastAsianCharacterWrapping(true)

@@ -1092,7 +1092,8 @@ internal object PageLayouter {
                                 continue
                             }
                         }
-                        if (block.hangingEastAsianPunctuation && (justifyEastAsian || format.alignment == PdfAlignment.LEFT) &&
+                        if ((block.hangingEastAsianPunctuation || block.hangingEastAsianTerminalMarks) &&
+                            (justifyEastAsian || format.alignment == PdfAlignment.LEFT) &&
                             permitMarginOverflow && lineArea == null &&
                             label == null && line.isNotEmpty() && spaces.isEmpty() && scriptGap == 0f && excess > .001f &&
                             (line.none { it.tab != null } || format.alignment == PdfAlignment.LEFT &&
@@ -1100,8 +1101,10 @@ internal object PageLayouter {
                                 line.count { it.tab != null } == 1 && format.tabs?.stops?.all { it.alignment == PdfTabAlignment.LEFT } == true)) {
                             val lastFragment = word.lastOrNull()
                             val closing = lastFragment?.text?.lastOrNull()
-                            if (lastFragment?.style != null &&
-                                (closing == '）' || closing == '。' || format.alignment == PdfAlignment.LEFT && closing == '，')) {
+                            val hangingPunctuation = block.hangingEastAsianPunctuation &&
+                                (closing == '）' || closing == '。' || format.alignment == PdfAlignment.LEFT && closing == '，')
+                            val hangingTerminalMark = block.hangingEastAsianTerminalMarks && (closing == '？' || closing == '！')
+                            if (lastFragment?.style != null && (hangingPunctuation || hangingTerminalMark)) {
                                 val hangingWidth = if (lastFragment.text.length == 1) lastFragment.metrics.width
                                     else measurer.measure(requireNotNull(closing).toString(), lastFragment.style).width
                                 if (excess <= hangingWidth + .001f &&

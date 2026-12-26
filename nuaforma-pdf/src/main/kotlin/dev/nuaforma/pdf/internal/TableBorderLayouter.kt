@@ -21,6 +21,10 @@ internal object TableBorderLayouter {
         for (group in edges.groupBy { it.group }.values) {
             PageLayouter.checkCancellation()
             val resolved = group.groupBy { it.horizontal to key(if (it.horizontal) it.top else it.x) }.values.flatMap(::collapse)
+            val compoundCorners = resolved.filter { it.stroke.joinsCompoundCorner }.groupBy { key(it.x) to key(it.top) }
+                .filterValues { corner -> corner.size == 2 && corner[0].horizontal != corner[1].horizontal &&
+                    corner[0].stroke.border == corner[1].stroke.border &&
+                        corner.all { it.length > it.stroke.border.width } }.keys
             val vertical = resolved.filter { !it.horizontal }.groupBy { key(it.x) }.mapValues { (_, lines) -> lines.sortedBy { it.top } }
             fun before(lines: List<PositionedTableBorder>, value: Float, x: Boolean): Int {
                 var low = 0; var high = lines.size
@@ -64,9 +68,14 @@ internal object TableBorderLayouter {
                     val forward = edge.stroke.lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP
                     val first = if (forward) large else small
                     val last = if (forward) small else large
+                    val offset = first + small
+                    val joinsCorner = edge.stroke.joinsCompoundCorner && (key(edge.x) to key(edge.top)) in compoundCorners &&
+                        offset < (if (edge.horizontal) rectangle.width else rectangle.height)
+                    val trim = if (joinsCorner) offset else 0f
                     val bands = if (edge.horizontal) listOf(rectangle.copy(height = first),
-                        rectangle.copy(top = rectangle.top + first + small, height = last))
-                    else listOf(rectangle.copy(width = first), rectangle.copy(x = rectangle.x + first + small, width = last))
+                        rectangle.copy(x = rectangle.x + trim, top = rectangle.top + offset, width = rectangle.width - trim, height = last))
+                    else listOf(rectangle.copy(width = first),
+                        rectangle.copy(x = rectangle.x + offset, top = rectangle.top + trim, width = last, height = rectangle.height - trim))
                     bands.forEach { painting += Triple(it, edge.stroke, order) }
                 }
             }

@@ -341,22 +341,30 @@ data class PdfBorder(val width: Float, val color: PdfColor) {
 }
 
 /** An edge with neutral conflict precedence; its border width is the whole occupied stroke. */
-class PdfEdgeStroke private constructor(val border: PdfBorder, val priority: Long, val lineStyle: PdfLineStyle) {
+class PdfEdgeStroke private constructor(
+    val border: PdfBorder, val priority: Long, val lineStyle: PdfLineStyle, val joinsCompoundCorner: Boolean,
+) {
 
     @JvmOverloads
-    constructor(border: PdfBorder, priority: Long = 0) : this(border, priority, PdfLineStyle.SOLID)
+    constructor(border: PdfBorder, priority: Long = 0) : this(border, priority, PdfLineStyle.SOLID, false)
 
     /** A compound edge includes both bands and the intervening clearance in its border width. */
-    fun withLineStyle(style: PdfLineStyle): PdfEdgeStroke = PdfEdgeStroke(border, priority, style)
+    fun withLineStyle(style: PdfLineStyle): PdfEdgeStroke = PdfEdgeStroke(border, priority, style,
+        joinsCompoundCorner && style == PdfLineStyle.THIN_THICK_SMALL_GAP)
+
+    /** Let matching thin/thick edges join bands at their common top-left corner. */
+    fun withJoinedCompoundCorner(enabled: Boolean): PdfEdgeStroke =
+        PdfEdgeStroke(border, priority, lineStyle, enabled)
 
     fun copy(border: PdfBorder = this.border, priority: Long = this.priority): PdfEdgeStroke =
-        PdfEdgeStroke(border, priority, lineStyle)
+        PdfEdgeStroke(border, priority, lineStyle, joinsCompoundCorner)
 
     operator fun component1(): PdfBorder = border
     operator fun component2(): Long = priority
 
     init {
         require(priority >= 0) { "Invalid edge priority" }
+        require(!joinsCompoundCorner || lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP) { "Invalid compound corner style" }
         require(lineStyle == PdfLineStyle.SOLID || lineStyle == PdfLineStyle.DASHED && border.width <= 4f ||
             lineStyle == PdfLineStyle.DOUBLE && border.width >= .3f ||
             (lineStyle == PdfLineStyle.THIN_THICK_SMALL_GAP || lineStyle == PdfLineStyle.THICK_THIN_SMALL_GAP) &&
@@ -364,14 +372,18 @@ class PdfEdgeStroke private constructor(val border: PdfBorder, val priority: Lon
     }
 
     override fun equals(other: Any?): Boolean = other is PdfEdgeStroke &&
-        border == other.border && priority == other.priority && lineStyle == other.lineStyle
+        border == other.border && priority == other.priority && lineStyle == other.lineStyle &&
+            joinsCompoundCorner == other.joinsCompoundCorner
 
     override fun hashCode(): Int {
         val base = 31 * border.hashCode() + priority.hashCode()
-        return if (lineStyle == PdfLineStyle.SOLID) base else 31 * base + lineStyle.hashCode()
+        val styled = if (lineStyle == PdfLineStyle.SOLID) base else 31 * base + lineStyle.hashCode()
+        return if (joinsCompoundCorner) 31 * styled + true.hashCode() else styled
     }
 
-    override fun toString(): String = "PdfEdgeStroke(border=$border, priority=$priority, lineStyle=$lineStyle)"
+    override fun toString(): String =
+        "PdfEdgeStroke(border=$border, priority=$priority, lineStyle=$lineStyle" +
+            (if (joinsCompoundCorner) ", joinsCompoundCorner=true)" else ")")
 }
 
 /** Resolved cell edges. Null edges have no stroke; a null cell policy inherits the table border. */
@@ -1099,6 +1111,7 @@ class PdfParagraph private constructor(
         val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
         val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
         val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false,
+        val hangingEastAsianTerminalMarks: Boolean = false,
         val centeredListMarker: Boolean = false, val eastAsianPunctuationCompression: Boolean = false,
         val eastAsianPunctuationCompressionFactor: Float = 1f, val balanceEastAsianSpaceWidth: Boolean = false,
         val centeredEastAsianPunctuation: Boolean = false)
@@ -1213,6 +1226,13 @@ class PdfParagraph private constructor(
 
     fun withHangingEastAsianPunctuation(enabled: Boolean): PdfParagraph =
         if (enabled == hangingEastAsianPunctuation) this else withDecoration(decoration.copy(hangingEastAsianPunctuation = enabled))
+
+    /** Permit a fullwidth question or exclamation mark to hang at a wrapped East Asian line edge. */
+    val hangingEastAsianTerminalMarks: Boolean = decoration.hangingEastAsianTerminalMarks
+
+    fun withHangingEastAsianTerminalMarks(enabled: Boolean): PdfParagraph =
+        if (enabled == hangingEastAsianTerminalMarks) this
+        else withDecoration(decoration.copy(hangingEastAsianTerminalMarks = enabled))
 
     /** Require each explicit line to fit without additional wrapping, including resolved fields. */
     val explicitLineBreaksOnly: Boolean = decoration.explicitLineBreaksOnly

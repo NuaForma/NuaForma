@@ -2929,6 +2929,13 @@ internal class NativeDocxReader(
             val traditionalChineseRuns = content.filterIsInstance<PdfTextRun>()
             val traditionalChinesePunctuation = automaticTextSpacing.traditionalChinesePunctuationCompression != null &&
                 traditionalChineseRuns.any { run -> run.text.any { it in compressibleEastAsianPunctuation || it in "？！" } }
+            val hasTraditionalTerminalMarks = traditionalChineseRuns.any { run -> run.text.any { it in "？！" } }
+            val traditionalTerminalMarks = hasTraditionalTerminalMarks && eastAsian && ordinaryTraditionalChineseText &&
+                label == null && traditionalChineseRuns.size == content.size && traditionalChineseRuns.all { run ->
+                    run.navigation == null && run.style.runBorder == null && run.style.baselineShift == 0f &&
+                        run.style.background == null && !run.style.underline && !run.style.strikethrough &&
+                        run.style.characterSpacing == 0f && run.style.horizontalScale == 1f
+                }
             // A uniform underlined heading that fits on one line needs no punctuation compression.
             val underlinedTraditionalHeading = traditionalChinesePunctuation && eastAsian && ordinaryTraditionalChineseText &&
                 topLevelBody && alignment == PdfAlignment.JUSTIFY && label == null && traditionalChineseRuns.size == content.size &&
@@ -2954,7 +2961,7 @@ internal class NativeDocxReader(
             if (traditionalChinesePunctuation) {
                 source.current = paragraph
                 check(eastAsian && ordinaryTraditionalChineseText && traditionalChineseRuns.all { run ->
-                    run.text.none { it in "？！" } &&
+                    (traditionalTerminalMarks || run.text.none { it in "？！" }) &&
                         (run.navigation == null || shadedTraditionalLine && preservesEastAsianDestinations(run.navigation)) &&
                         run.style.characterSpacing == 0f &&
                         run.style.runBorder == null && run.style.baselineShift == 0f &&
@@ -2970,7 +2977,8 @@ internal class NativeDocxReader(
                 }
                 val wordLocales = setOf("ja-JP", "zh-TW")
                 if (ordinaryTraditionalChineseText) {
-                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．：；）］｝」』】", cannotEndLine = "（［｛「『【")
+                    val terminalMarks = if (traditionalTerminalMarks) "？！" else ""
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．：；）］｝」』】" + terminalMarks, cannotEndLine = "（［｛「『【")
                 } else if ((japaneseFixedFrame || compressJapanesePunctuation || ordinaryJapaneseParagraph || alignedJapaneseGrid) &&
                     asianRuns.isNotEmpty() && asianRuns.all {
                     it.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(it.text)
@@ -3217,6 +3225,7 @@ internal class NativeDocxReader(
                 .withEastAsianPunctuationCompressionFactor(if (compressJapanesePunctuation && modernTableAlignment) .5f else 1f)
                 .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
                     geometry.overflowPunctuation != false)
+                .withHangingEastAsianTerminalMarks(traditionalTerminalMarks && geometry.overflowPunctuation != false)
                 .withEastAsianNumberSpacing(if (eastAsian && gothicGridDigits) {
                     if (automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDN")) null else {
                         val gridAdvance = (content.first() as PdfTextRun).style.size + gridTracking / 4096f
@@ -4142,6 +4151,26 @@ internal class NativeDocxReader(
                 position == null && !regions.active && headerCount == 0 && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" &&
                 tableWidth.value("w") == "0" && WordTableWidths.normalizeSavedGothicLabelCell(rowNodes, savedWidths)
+            val joinedCompoundEdges = mutableSetOf<XmlElement>()
+            if (savedGothicLabelGrid) {
+                val cell = rowNodes.single().one("tc")?.one("tcPr")
+                val corner = properties.one("tblBorders")?.takeIf { borders ->
+                    borders.attributes.isEmpty() && borders.elements().size == 2 &&
+                        borders.elements().map { it.name }.toSet() == setOf(QName(word, "top"), QName(word, "left")) &&
+                        borders.elements().all { it.value("val") == "thinThickSmallGap" } &&
+                        borders.children.filterIsInstance<XmlText>().all { it.text.isBlank() }
+                }
+                if (cell != null && corner != null && cell.one("tcBorders") == null) {
+                    // Word paints these two table edges exactly as the only cell's edges.
+                    val edges = XmlElement(QName(word, "tcBorders"), linkedMapOf(), corner.namespaces)
+                    edges.children.addAll(corner.elements())
+                    joinedCompoundEdges.addAll(corner.elements())
+                    provenance[edges] = provenance[corner] ?: activePart
+                    source.alias(edges, corner)
+                    cell.children.add(edges)
+                    properties.children.remove(corner)
+                }
+            }
             val automaticLayout = layout != "fixed" && !reverseBandGrid && !savedOmissionGrid &&
                 !legacyOmittedAnchorGrid && doubleTableBorder == null && !savedGothicLabelGrid
             val fixedTextRelativeTable = position?.value("vertAnchor") == "text" && horizontalAnchor == null &&
@@ -4864,6 +4893,7 @@ internal class NativeDocxReader(
                         val fitted = WordTableBorders.compoundCell(edge, style) { origin, message -> source.current = origin; reject(message) }
                         val originalWidth = requireNotNull(edge.value("sz")).toInt() / 8f
                         return ranked(fitted, edge, originalWidth).withLineStyle(style)
+                            .withJoinedCompoundCorner(edge in joinedCompoundEdges)
                     }
                     val stroke = WordTableBorders.read(edge, themeColors) { origin, message -> source.current = origin; reject(message) }
                     if (WordTableBorders.borderNumber(edge) > 1) hasRaisedCellBorders = true
