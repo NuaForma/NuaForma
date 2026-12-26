@@ -430,6 +430,7 @@ internal class NativeDocxReader(
         val minimalPackage = parts.keys == setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml")
         children(document, setOf("body"))
         val body = document.one("body") ?: reject("Missing document body")
+        val nonWrappingBodyTables = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<XmlElement, Boolean>())
         val bodyTableAnchors by lazy {
             body.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "tblpPr" }.toList()
         }
@@ -960,7 +961,7 @@ internal class NativeDocxReader(
             tableCell: Boolean = false, mergedContinuation: Boolean = false, allowPictureWithTerminalBreak: Boolean = false,
             lineGrid: XmlElement? = null, characterGrid: XmlElement? = lineGrid,
             allowEastAsianText: Boolean = false, topLevelBody: Boolean = false,
-            blankSectionMark: Boolean = false,
+            blankSectionMark: Boolean = false, followsNonWrappingTable: Boolean = false,
             inlineEastAsianFrame: Boolean = false, legacyEastAsianFullRow: Boolean = false,
             frameTableCell: Boolean = false, japaneseFixedFrame: Boolean = false, allowJapaneseHeaderText: Boolean = false,
             frameTextColor: () -> PdfColor? = { null }): PdfParagraph {
@@ -1882,7 +1883,12 @@ internal class NativeDocxReader(
                             return@mapNotNull null
                         }
                         val pageBreak = type == "page" || type == "column" && topLevelBody
-                        check((type in setOf(null, "textWrapping") || pageBreak) && clear in setOf(null, "none"),
+                        val ordinaryWrap = type in setOf(null, "textWrapping")
+                        val clearedInlineTable = ordinaryWrap && clear == "all" && followsNonWrappingTable &&
+                            link == null && geometry.direction == null && contents.firstOrNull() === item &&
+                            paragraph.elements().firstOrNull { it.name != QName(word, "pPr") } === run &&
+                            run.elements().takeWhile { it !== item }.all { it.name == QName(word, "rPr") }
+                        check((ordinaryWrap || pageBreak) && (clear in setOf(null, "none") || clearedInlineTable),
                             "Only ordinary text-wrapping and page breaks are qualified")
                         if (pageBreak) {
                             source.current = item
@@ -5807,6 +5813,7 @@ internal class NativeDocxReader(
                     } && floating.all { anchor -> anchor.value("tblpX") != null || anchor.value("tblpXSpec") == "center" }
                     check((floating.size == 1 || separateOffsets || sequentialMarginTables || blankPageTable) && !otherObjects,
                         "Overlapping body objects with text-relative tables are not qualified")
+                    if (closesNarrowSide) nonWrappingBodyTables += table
                 }
                 val fixedOffset = when (alignment) {
                     PdfTableAlignment.LEFT -> physicalIndent
@@ -7197,7 +7204,13 @@ internal class NativeDocxReader(
             val leadingMarginFrames = mutableListOf<Pair<PdfTextBox, Boolean>>()
             var marginGroupOpen = !fields
             var trailingPictureHost: Pair<XmlElement, PdfParagraph>? = null
+            var previousFlowBlock: XmlElement? = null
             val ordinary = root.elements().filter { it.name.localPart != "sectPr" }.flatMapIndexed { index, block ->
+                val followsNonWrappingTable = !fields && previousFlowBlock in nonWrappingBodyTables
+                val blankFollower = block.name == QName(word, "p") && block.elements().all { child ->
+                    child.name == QName(word, "pPr") && child.one("sectPr") == null && child.one("framePr") == null
+                }
+                if (!fields && !blankFollower) previousFlowBlock = block
                 when (block.name.localPart) {
                     "p" -> {
                         if (fields && omitEmptyLegacyBandFrame(block, partRelations)) return@flatMapIndexed emptyList()
@@ -7272,7 +7285,8 @@ internal class NativeDocxReader(
                             lineGrid = sectionGrid.takeUnless { fields },
                             allowEastAsianText = !fields && (frames.isEmpty() || isolatedUnwrappedFrame),
                             allowJapaneseHeaderText = fields && root.name == QName(word, "hdr") && frames.isEmpty(),
-                            topLevelBody = !fields, blankSectionMark = block in blankColumnSectionMarks)
+                            topLevelBody = !fields, blankSectionMark = block in blankColumnSectionMarks,
+                            followsNonWrappingTable = followsNonWrappingTable && frames.isEmpty())
                         val bodyCover = drawings.singleOrNull()?.takeIf {
                             !fields && index == 0 && sequenceIndex > 0 && !sectionHasBodyColumns && WordPageBandPictureGroup.matchesBodyCover(it)
                         }

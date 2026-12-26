@@ -176,6 +176,36 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a leading clearing break after a nonwrapping floating table preserves the soft line break`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        fun input(floating: Boolean, clear: String): ByteArray {
+            val parts = PdfFixture.unzip(template(support, floating, full = true, spareTwips = 265))
+            val source = parts.getValue(part).decodeToString()
+            val after = paragraph("AFTER_TABLE")
+            val replaced = source.replace(after, after.replace("<w:r><w:t>",
+                """<w:r><w:br w:type="textWrapping" w:clear="$clear"/><w:t>"""))
+            return PdfFixture.zip(parts + (part to replaced.toByteArray()))
+        }
+        val controls = Regex("BEFORE_TABLE|FIRST_CELL|SECOND_CELL|AFTER_TABLE")
+        val ordinary = support.generate(input(true, "none"), "standard")
+        val clearing = support.generate(input(true, "all"), "standard")
+        Loader.loadPDF(ordinary).use { expected ->
+            Loader.loadPDF(clearing).use { actual ->
+                val found = support.positions(actual, controls)
+                assertTrue(found.isNotEmpty())
+                assertEquals(support.positions(expected, controls), found)
+            }
+        }
+        assertThrows(GenerationException::class.java) {
+            support.generate(input(false, "all"), "standard")
+        }
+        assertThrows(GenerationException::class.java) {
+            support.generate(input(true, "left"), "standard")
+        }
+    }
+
+    @Test
     fun `a narrow floating table still needs actual text wrapping support`() {
         val support = NativeWordFeatureSupport(temporary)
         val output = ByteArrayOutputStream()
