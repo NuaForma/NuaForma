@@ -388,7 +388,7 @@ internal class NativeDocxReader(
                 else -> null
             }
         }, hasEastAsianPunctuationLanguage,
-            allowJapanesePunctuation = wordCompatibilityMode == "14" && japaneseThemeAliases && hasEastAsianScript) { part, node, message ->
+            allowJapanesePunctuation = wordCompatibilityMode in setOf("14", "15") && japaneseThemeAliases && hasEastAsianScript) { part, node, message ->
             source.current = node
             source.failure(message, part)
         }
@@ -2926,6 +2926,7 @@ internal class NativeDocxReader(
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
                 .withEastAsianPunctuationCompression(compressJapanesePunctuation)
+                .withEastAsianPunctuationCompressionFactor(if (compressJapanesePunctuation && modernTableAlignment) .5f else 1f)
                 .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
                     geometry.overflowPunctuation != false)
                 .withEastAsianNumberSpacing(if (eastAsian && (justifiedChineseCell || eastAsianNumericFrame || chineseCellNumberSize != null)) {

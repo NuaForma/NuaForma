@@ -448,7 +448,7 @@ internal object PageLayouter {
                         val excess = lineWidth - availableWidth()
                         if (compressEastAsianPunctuation && excess > .001f) {
                             val capacity = punctuationCapacity(line, atLineStart = true)
-                            if (excess <= capacity + .001f && capacity > 0f) {
+                            if (excess <= capacity * block.eastAsianPunctuationCompressionFactor + .001f && capacity > 0f) {
                                 val fraction = minOf(excess / capacity, 1f)
                                 for ((index, fragment) in line.withIndex()) {
                                     val allowance = fragment.punctuationAllowance ?: continue
@@ -1055,8 +1055,9 @@ internal object PageLayouter {
                         if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
                         if (compressEastAsianPunctuation && excess > .001f &&
-                            excess <= punctuationCapacity(line, atLineStart = true) +
-                                punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty()) + .001f) {
+                            excess <= (punctuationCapacity(line, atLineStart = true) +
+                                punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty())) *
+                                block.eastAsianPunctuationCompressionFactor + .001f) {
                             line += spaces
                             spaces.clear()
                             line += if (scriptGap > 0f) listOf(word.first().copy(leadingScriptGap = scriptGap)) + word.drop(1) else word

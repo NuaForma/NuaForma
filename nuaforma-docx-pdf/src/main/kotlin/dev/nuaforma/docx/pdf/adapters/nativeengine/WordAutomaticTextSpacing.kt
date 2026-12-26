@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlElement
 import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import java.util.IdentityHashMap
+import javax.xml.namespace.QName
 
 /** Qualify inactive spacing and baseline alignment without inventing script-specific metrics. */
 internal class WordAutomaticTextSpacing(private val context: GenerationContext) {
@@ -113,7 +114,14 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
                 node.name.namespaceURI == word && node.name.localPart == "lvlText" &&
                     node.attribute(word, "val")?.let(::couldBeCompressed) == true
             } == true
-            if (value == "compressPunctuation" && allowJapanesePunctuation && !eastAsianList) {
+            // A saved list definition cannot affect typography if neither the stories nor their styles reference numbering.
+            val usesSavedNumbering = eastAsianList && allowJapanesePunctuation && parts.any { (name, root) ->
+                name != "word/numbering.xml" && root.descendants().any { node ->
+                    context.checkActive()
+                    node.name == QName(word, "numId") && node.attribute(word, "val") != "0"
+                }
+            }
+            if (value == "compressPunctuation" && allowJapanesePunctuation && !usesSavedNumbering) {
                 japanesePunctuationCompression = setting
             } else if (value != "compressPunctuation" || eastAsianLanguage || eastAsianList ||
                 WordAuthoringMetadata.containsComplexText(parts.values) || containsText(parts.values, fieldText, ::couldBeCompressed))

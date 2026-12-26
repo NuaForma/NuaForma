@@ -29,6 +29,26 @@ class WordAutomaticTextSpacingTest {
     }
 
     @Test
+    fun `unused Japanese numbering does not disable punctuation compression`() {
+        fun source() = withCompression(parts("", "資料（案）。")).apply {
+            this["word/numbering.xml"] =
+                xml("""<w:numbering xmlns:w="$word"><w:abstractNum><w:lvl><w:lvlText w:val="第%1章"/></w:lvl></w:abstractNum></w:numbering>""")
+        }
+        fun parse(source: Map<String, XmlElement>) = WordAutomaticTextSpacing(context).also { spacing ->
+            spacing.normalize(source, { null }, eastAsianLanguage = true, allowJapanesePunctuation = true) { part, _, message ->
+                NativeDocxReadException(message, part)
+            }
+        }
+
+        assertNotNull(parse(source()).japanesePunctuationCompression)
+        val numbered = source()
+        numbered["word/document.xml"] = xml("""<w:document xmlns:w="$word"><w:body><w:p><w:pPr>
+            <w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>資料（案）。</w:t></w:r>
+            </w:p></w:body></w:document>""")
+        assertThrows(NativeDocxReadException::class.java) { parse(numbered) }
+    }
+
+    @Test
     fun `active punctuation compression rejects even in notes lists and evaluated fields`() {
         val footnote = withCompression(parts(""))
         footnote["word/footnotes.xml"] =

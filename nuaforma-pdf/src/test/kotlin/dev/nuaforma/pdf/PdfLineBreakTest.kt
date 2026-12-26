@@ -200,6 +200,10 @@ class PdfLineBreakTest {
             assertEquals(2, lines(enabled, 24f).size)
             assertEquals(2, lines(source(punctuation, enabled = false), 27f).size)
             assertTrue(enabled.copy(spaceAfter = 2f).eastAsianPunctuationCompression)
+            val limited = enabled.withEastAsianPunctuationCompressionFactor(.5f)
+            assertEquals(2, lines(limited, 27f).size)
+            assertEquals(28f, lines(limited, 28f).single().last().x + 10f, .01f)
+            assertEquals(.5f, limited.copy(spaceAfter = 2f).eastAsianPunctuationCompressionFactor)
         }
     }
 

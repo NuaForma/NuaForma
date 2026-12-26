@@ -1078,7 +1078,8 @@ class PdfParagraph private constructor(
         val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = null,
         val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
         val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false,
-        val centeredListMarker: Boolean = false, val eastAsianPunctuationCompression: Boolean = false)
+        val centeredListMarker: Boolean = false, val eastAsianPunctuationCompression: Boolean = false,
+        val eastAsianPunctuationCompressionFactor: Float = 1f)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -1153,6 +1154,15 @@ class PdfParagraph private constructor(
 
     fun withEastAsianPunctuationCompression(enabled: Boolean): PdfParagraph =
         if (enabled == eastAsianPunctuationCompression) this else withDecoration(decoration.copy(eastAsianPunctuationCompression = enabled))
+
+    /** Fraction of the available punctuation side bearings that may be removed. */
+    val eastAsianPunctuationCompressionFactor: Float = decoration.eastAsianPunctuationCompressionFactor
+
+    fun withEastAsianPunctuationCompressionFactor(factor: Float): PdfParagraph {
+        require(factor in 0f..1f) { "East Asian punctuation compression factor must be in 0..1" }
+        return if (factor == eastAsianPunctuationCompressionFactor) this
+            else withDecoration(decoration.copy(eastAsianPunctuationCompressionFactor = factor))
+    }
 
     val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = decoration.eastAsianNumberSpacing
 
