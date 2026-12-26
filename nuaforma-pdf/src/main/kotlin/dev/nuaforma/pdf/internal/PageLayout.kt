@@ -457,7 +457,8 @@ internal object PageLayouter {
                             val capacity = punctuationCapacity(line, atLineStart = true)
                             val lineEndCapacity = if (block.centeredEastAsianPunctuation)
                                 line.last().punctuationAllowance?.trailing ?: 0f else 0f
-                            if (excess <= punctuationCompressionLimit(block, capacity, lineEndCapacity) + .001f && capacity > 0f) {
+                            val limit = punctuationCompressionLimit(block, capacity, lineEndCapacity, line.asSequence())
+                            if (excess <= limit + .001f && capacity > 0f) {
                                 val lineEndReduction = minOf(excess, lineEndCapacity)
                                 val remainingCapacity = capacity - lineEndCapacity
                                 val fraction = if (remainingCapacity > 0f)
@@ -1084,7 +1085,8 @@ internal object PageLayouter {
                             val capacity = punctuationCapacity(line, atLineStart = true) +
                                 punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty())
                             val lineEndCapacity = word.last().punctuationAllowance?.trailing ?: 0f
-                            if (excess <= punctuationCompressionLimit(block, capacity, lineEndCapacity) + .001f) {
+                            val limit = punctuationCompressionLimit(block, capacity, lineEndCapacity, line.asSequence() + word.asSequence())
+                            if (excess <= limit + .001f) {
                                 line += spaces
                                 spaces.clear()
                                 line += if (scriptGap > 0f) listOf(word.first().copy(leadingScriptGap = scriptGap)) + word.drop(1) else word
@@ -1680,14 +1682,38 @@ internal object PageLayouter {
         )
     }
 
-    private fun punctuationCompressionLimit(paragraph: PdfParagraph, capacity: Float, lineEndCapacity: Float): Float {
+    private fun punctuationCompressionLimit(paragraph: PdfParagraph, capacity: Float, lineEndCapacity: Float,
+                                            fragments: Sequence<Fragment>): Float {
         if (!paragraph.centeredEastAsianPunctuation) return capacity * paragraph.eastAsianPunctuationCompressionFactor
         val interiorCapacity = capacity - lineEndCapacity
         // An isolated pair ending the line can use both bearings. Allow for Word's twip-rounded advance at that edge.
         if (lineEndCapacity > 0f && interiorCapacity <= lineEndCapacity + .001f)
             return capacity * paragraph.eastAsianPunctuationCompressionFactor + .1f
         val interiorFraction = if (lineEndCapacity == 0f) .825f else .75f
-        return (lineEndCapacity + interiorCapacity * interiorFraction) * paragraph.eastAsianPunctuationCompressionFactor
+        val bearingLimit = lineEndCapacity + interiorCapacity * interiorFraction
+        val lineLimit = if (lineEndCapacity == 0f) {
+            minOf(bearingLimit, centeredTraditionalInteriorLimit(fragments) ?: bearingLimit)
+        } else bearingLimit
+        return lineLimit * paragraph.eastAsianPunctuationCompressionFactor
+    }
+
+    private fun centeredTraditionalInteriorLimit(fragments: Sequence<Fragment>): Float? {
+        var count = 0
+        var size = 0f
+        for (fragment in fragments) {
+            if (fragment.punctuationAllowance == null) continue
+            val style = fragment.style ?: return null
+            val character = fragment.text.singleOrNull() ?: return null
+            if (character !in "、。，．" ||
+                style.languageTag !in setOf("zh-TW", "zh-HK", "zh-MO") || style.size !in 8f..18f ||
+                kotlin.math.abs(fragment.metrics.width - style.size) > .15f ||
+                count != 0 && size != style.size) return null
+            size = style.size
+            count++
+        }
+        // Word limits the aggregate reduction to less than one full-width glyph when every mark is interior.
+        // Leave two twips for Word's rounding at the boundary.
+        return if (count > 0) size * count / (count + 1) - .1f else null
     }
 
     private fun punctuationCapacity(line: List<Fragment>, atLineStart: Boolean): Float =

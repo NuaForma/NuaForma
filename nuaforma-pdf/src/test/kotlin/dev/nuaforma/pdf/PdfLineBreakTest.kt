@@ -81,6 +81,26 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `centered Traditional Chinese interior punctuation stops compression before one full glyph`() {
+        val widths = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = this@PdfLineBreakTest.measure.measure(text, style)
+            override fun ink(text: String, style: PdfTextStyle) = measure(text, style).let { metrics ->
+                if (text == "，") metrics.copy(inkLeft = 4f, inkRight = 6f) else metrics
+            }
+        }
+        val content = "甲乙，丙丁，戊己，庚辛，壬癸後文"
+        fun firstLine(width: Float, language: String?) = FlowLayouter.paragraph(
+            paragraph(PdfTextRun(content, style.copy(languageTag = language)))
+                .withEastAsianCharacterWrapping(true)
+                .withEastAsianPunctuationCompression(true)
+                .withCenteredEastAsianPunctuation(true),
+            width, widths).lines.first().filterIsInstance<PositionedText>().joinToString("") { it.text }
+        assertEquals(content.take(13), firstLine(126f, "zh-TW"))
+        assertEquals(content.take(14), firstLine(133f, "zh-TW"))
+        assertEquals(content.take(14), firstLine(126f, null))
+    }
+
+    @Test
     fun `line breaks retain one paragraph and restart text at the continuation indent`() {
         val p = paragraph(PdfTextRun("ab", style), PdfLineBreak(style), PdfTextRun("cd", style),
             format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = 10f, exactLineHeight = 10f))

@@ -2699,8 +2699,8 @@ internal class NativeDocxReader(
                     "Explicit paragraph text alignment requires uniform unshifted text in natural-height lines")
             }
             val gridPitch = lineGrid?.takeIf { geometry.line == null && geometry.snapToGrid }?.let { grid ->
-                source.current = grid
-                activePart = provenance[grid] ?: activePart
+                source.current = paragraph
+                activePart = provenance[paragraph] ?: activePart
                 check((geometry.automatic?.multiple ?: 1f) == 1f && geometry.direction == null && contents == null &&
                     lineDrawings.isEmpty() && content.all {
                         it is PdfTextRun || it is PdfLineBreak || it is PdfTab ||

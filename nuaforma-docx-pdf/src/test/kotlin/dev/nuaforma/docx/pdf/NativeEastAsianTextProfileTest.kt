@@ -1,6 +1,8 @@
 package dev.nuaforma.docx.pdf
 
 import dev.nuaforma.contracts.GenerationContext
+import dev.nuaforma.contracts.GenerationLogging
+import dev.nuaforma.contracts.LoggingMode
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfAlignment
@@ -514,6 +516,21 @@ class NativeEastAsianTextProfileTest {
         assertTrue(partial.explicitLineBreaksOnly)
         assertFalse(partialRuns.first().style.backgroundUsesFontMetrics)
         assertTrue(partialRuns.last().style.backgroundUsesFontMetrics)
+    }
+
+    @Test
+    fun `a line grid spacing rejection identifies the affected paragraph`() {
+        val error = assertThrows(NativeDocxReadException::class.java) {
+            read("DejaVu Sans", "left", "Grid example",
+                sectionProperties = """<w:docGrid w:type="lines" w:linePitch="360"/>""",
+                paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""",
+                context = GenerationContext(GenerationLogging(LoggingMode.DEVELOPMENT)))
+        }
+        assertEquals("Document line grid requires ordinary single-spaced body text", error.message)
+        assertEquals("paragraph:1", error.documentLocation)
+        assertEquals("word/document.xml", error.part)
+        assertEquals("w:p", error.sourceContext.construct)
+        assertEquals("/w:document[1]/w:body[1]/w:p[1]", error.sourceContext.path)
     }
 
     @Test
@@ -1343,7 +1360,7 @@ class NativeEastAsianTextProfileTest {
         japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
         trailingRuns: String = "", paragraphStyleProperties: String? = null,
         additionalCellParagraphProperties: String? = null, implicitCellLayout: Boolean = false,
-        leadingRuns: String = "", remainingCellMarkup: String? = null): PdfParagraph {
+        leadingRuns: String = "", remainingCellMarkup: String? = null, context: GenerationContext = GenerationContext()): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).let { contents ->
@@ -1422,7 +1439,7 @@ class NativeEastAsianTextProfileTest {
                     </Relationships>""".trimIndent().toByteArray()
             }
         }
-        val documentModel = NativeDocxReader(GenerationContext(), { familyName, _, _ -> familyName.replace(' ', '-') },
+        val documentModel = NativeDocxReader(context, { familyName, _, _ -> familyName.replace(' ', '-') },
             syntheticBold = { _, _, _ -> false }, roundedSquareFallback = { null }, registerAlternates = null,
             hasJapanesePairPositioning = { _, _, _, _ -> japaneseFontHasPairPositioning })
             .read(PdfFixture.zip(parts))
