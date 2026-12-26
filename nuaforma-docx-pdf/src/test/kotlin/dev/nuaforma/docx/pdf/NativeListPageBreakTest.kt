@@ -7,6 +7,7 @@ import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -26,6 +27,35 @@ class NativeListPageBreakTest {
             val pages = when (variant) { "consecutive" -> 5; "trailing", "empty-first", "empty-last" -> 2; else -> 3 }
             support.verify(resource, profiles, Regex("L[01][01]_(?:START|TAIL)|END_LIST_PAGE_BREAK|[12][.]"),
                 if (variant.startsWith("empty-")) 4 else 6, pageCount = pages)
+        }
+    }
+
+    @Test
+    fun `a page break in a line grid starts the following page on the same baseline`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val entries = PdfFixture.unzip(support.bytes("/list-page-breaks/leading/a4/source.docx"))
+        val source = entries.getValue(part).decodeToString()
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(source)).value
+        val markers = Regex("BEFORE_GRID_BREAK|AFTER_GRID_BREAK|NEXT_GRID_LINE")
+        fun paragraph(text: String) = """<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r>$text</w:r></w:p>"""
+        val before = paragraph("<w:t>BEFORE_GRID_BREAK</w:t>")
+        val gap = paragraph("""<w:br w:type="page"/>""")
+        val after = paragraph("<w:t>AFTER_GRID_BREAK</w:t>")
+        val next = paragraph("<w:t>NEXT_GRID_LINE</w:t>")
+        val grid = section.replace(Regex("""<w:docGrid\b[^>]*/>"""), "")
+            .replace("</w:sectPr>", """<w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>""")
+        val body = source.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL),
+            "<w:body>$before$gap$after$next$grid</w:body>")
+        val generated = support.generate(PdfFixture.zip(entries + (part to body.toByteArray())), "standard")
+        Loader.loadPDF(generated).use { output ->
+            assertEquals(2, output.numberOfPages)
+            val found = support.positions(output, markers)
+            assertEquals(1, found.getValue("1:BEFORE_GRID_BREAK").page)
+            assertEquals(2, found.getValue("2:AFTER_GRID_BREAK").page)
+            assertEquals(2, found.getValue("2:NEXT_GRID_LINE").page)
+            assertEquals(found.getValue("1:BEFORE_GRID_BREAK").y, found.getValue("2:AFTER_GRID_BREAK").y, .01f)
+            assertEquals(18f, found.getValue("2:NEXT_GRID_LINE").y - found.getValue("2:AFTER_GRID_BREAK").y, .05f)
         }
     }
 

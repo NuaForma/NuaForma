@@ -2627,8 +2627,11 @@ internal class NativeDocxReader(
                 source.current = grid
                 activePart = provenance[grid] ?: activePart
                 check((geometry.automatic?.multiple ?: 1f) == 1f && geometry.direction == null && contents == null &&
-                    lineDrawings.isEmpty() && content.all { it is PdfTextRun || it is PdfLineBreak || it is PdfTab },
-                    "Document line grid requires ordinary single-spaced body text")
+                    lineDrawings.isEmpty() && content.all {
+                        it is PdfTextRun || it is PdfLineBreak || it is PdfTab ||
+                            it is PdfPageBreak && topLevelBody && grid.value("type") == "lines" && !it.advancesColumn &&
+                                (!formatting.splitPageBreakAndParagraphMark || wordCompatibilityMode == "15")
+                    }, "Document line grid requires ordinary single-spaced body text")
                 twips(grid.value("linePitch"))
             }
             val eastAsianNumericFrame = inlineEastAsianFrame && qualifiedEastAsianFontSelection &&
