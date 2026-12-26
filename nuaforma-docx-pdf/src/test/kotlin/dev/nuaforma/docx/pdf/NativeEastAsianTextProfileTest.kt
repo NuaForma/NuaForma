@@ -802,15 +802,18 @@ class NativeEastAsianTextProfileTest {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
             <w:kern w:val="0"/><w:sz w:val="22"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
-        val paragraph = read("MS Gothic", "both", "参考資料のご案内", settings = settings, sectionProperties = grid,
-            runProperties = run, paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""",
+        fun paragraph(text: String, language: String) = read("MS Gothic", "both", text, settings = settings,
+            sectionProperties = grid, runProperties = run.replace("ja-JP", language),
+            paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>${run.replace("ja-JP", language)}""",
             defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
             inCell = true, implicitCellLayout = true, cellColumns = 3, leadingCellColumns = 2,
             cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
-        assertEquals(17.4f, paragraph.lineGridPitch)
-        assertEquals(1.5f, paragraph.format.automaticLineSpacing?.multiple)
-        assertTrue(paragraph.eastAsianCharacterWrapping)
-        assertEquals(3435f / 4096f, paragraph.runs.filterIsInstance<PdfTextRun>().single().style.characterSpacing)
+        listOf(paragraph("参考資料のご案内", "ja-JP"), paragraph("担当者\u3000\u3000氏名", "zh-TW")).forEach { result ->
+            assertEquals(17.4f, result.lineGridPitch)
+            assertEquals(1.5f, result.format.automaticLineSpacing?.multiple)
+            assertTrue(result.eastAsianCharacterWrapping)
+            assertEquals(3435f / 4096f, result.runs.filterIsInstance<PdfTextRun>().single().style.characterSpacing)
+        }
     }
 
     @Test

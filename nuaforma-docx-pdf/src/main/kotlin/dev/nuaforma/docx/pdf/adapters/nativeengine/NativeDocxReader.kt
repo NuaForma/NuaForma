@@ -2724,12 +2724,21 @@ internal class NativeDocxReader(
                     WordEastAsianFontSelection.isGothic(savedFonts?.value("ascii") ?: base.family) &&
                         WordEastAsianFontSelection.isGothic(savedFonts?.value("hAnsi") ?: base.highAnsiFamily ?: base.family)
                 }
+            val traditionalGothicGridLabel = gothicGridParagraph && gothicCellGridMultiple && gothicGridFace &&
+                cellFace.eastAsianLanguageTag == "zh-TW" && content.filterIsInstance<PdfTextRun>().let { runs ->
+                    runs.isNotEmpty() && runs.size == content.size && runs.all { run ->
+                        run.style.languageTag == "zh-TW" && run.text.codePoints().allMatch {
+                            it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
+                        }
+                    }
+                }
             val gridPitch = lineGrid?.takeIf { geometry.line == null && geometry.snapToGrid }?.let { grid ->
                 source.current = paragraph
                 activePart = provenance[paragraph] ?: activePart
                 val multiple = geometry.automatic?.multiple ?: 1f
                 val ordinaryGothicCell = gothicCellGridMultiple && label == null &&
-                    (content.isEmpty() || shortGothicGridLabel || gothicGridFace && cellFace.eastAsianLanguageTag == "ja-JP" &&
+                    (content.isEmpty() || shortGothicGridLabel || gothicGridFace &&
+                        (cellFace.eastAsianLanguageTag == "ja-JP" || traditionalGothicGridLabel) &&
                         content.all { run -> run is PdfTextRun && run.navigation == null &&
                             run.style.runBorder == null && run.style.baselineShift == 0f && run.style.horizontalScale == 1f &&
                             run.style.background == null && WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
@@ -2906,7 +2915,7 @@ internal class NativeDocxReader(
                 ordinaryJapaneseParagraph && alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
                 ((geometry.automatic?.multiple ?: 1f) == 1f ||
                     (extendedSimSunLineSpacing || inlineEastAsianFrame || japaneseFixedFrame || ordinaryJapaneseParagraph || alignedJapaneseGrid) &&
-                        geometry.automatic?.multiple == 1.15f || gothicCellGridMultiple && ordinaryJapaneseParagraph)
+                        geometry.automatic?.multiple == 1.15f || gothicCellGridMultiple && (ordinaryJapaneseParagraph || traditionalGothicGridLabel))
             fun preservesChineseNoteLink(run: PdfTextRun): Boolean {
                 val navigation = run.navigation ?: return false
                 val link = navigation.link as? PdfLink.External ?: return false

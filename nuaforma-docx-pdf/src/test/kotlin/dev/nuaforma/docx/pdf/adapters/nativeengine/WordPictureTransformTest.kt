@@ -134,6 +134,19 @@ class WordPictureTransformTest {
     }
 
     @Test
+    fun `whole EMU rounding does not leave blank space in a uniformly resized picture`() {
+        val rounded = requireNotNull(WordPictureTransform.fit("2400001", "1600001", "3000000", "2000000"))
+        assertEquals(2400001f / 12_700f, rounded.width)
+        assertEquals(1600001f / 12_700f, rounded.height)
+        assertEquals(0f, rounded.blankRight)
+        assertEquals(0f, rounded.blankBottom)
+
+        val asymmetric = requireNotNull(WordPictureTransform.fit("2400001", "1600040", "3000000", "2000000"))
+        assertTrue(asymmetric.blankBottom > .003f)
+        assertEquals(0f, asymmetric.blankRight)
+    }
+
+    @Test
     fun `invalid and excessively different dimensions do not qualify for aspect fitting`() {
         val outer = "1219200"
         assertNull(WordPictureTransform.fit(outer, outer, "0", outer))

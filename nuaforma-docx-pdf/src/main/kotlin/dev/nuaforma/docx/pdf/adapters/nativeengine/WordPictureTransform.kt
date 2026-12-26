@@ -18,6 +18,12 @@ internal object WordPictureTransform {
         val width = minOf(boxWidth, sourceWidth * scale)
         val height = minOf(boxHeight, sourceHeight * scale)
         if (width < 1.0 || height < 1.0) return null
-        return Fit(width.toFloat(), height.toFloat(), (boxWidth - width).toFloat(), (boxHeight - height).toFloat())
+        val blankRight = boxWidth - width
+        val blankBottom = boxHeight - height
+        // Word rounds stored dimensions independently to whole EMUs.
+        if (blankRight <= 1.0 / 12_700 && blankBottom <= 1.0 / 12_700) {
+            return Fit(boxWidth.toFloat(), boxHeight.toFloat(), 0f, 0f)
+        }
+        return Fit(width.toFloat(), height.toFloat(), blankRight.toFloat(), blankBottom.toFloat())
     }
 }
