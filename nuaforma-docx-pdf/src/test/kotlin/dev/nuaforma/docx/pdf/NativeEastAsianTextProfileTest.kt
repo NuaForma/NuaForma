@@ -10,6 +10,7 @@ import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfLink
 import dev.nuaforma.pdf.PdfNoteCall
+import dev.nuaforma.pdf.PdfPageBreak
 import dev.nuaforma.pdf.PdfParagraph
 import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTextRun
@@ -471,6 +472,34 @@ class NativeEastAsianTextProfileTest {
         val runsWithShading = heading.runs.filterIsInstance<PdfTextRun>()
         assertTrue(runsWithShading.all { it.style.background != null && it.style.backgroundUsesFontMetrics })
         assertEquals(listOf("ShadedHeading"), runsWithShading.flatMap { it.navigation?.destinations.orEmpty() }.map { it.name })
+
+        val font = runs.replace("""<w:shd w:val="clear" w:color="auto" w:fill="B6D7EF"/>""", "")
+        val partial = read("Times New Roman", "both", "\u8cc7\u6599\uff1a", settings = settings,
+            runProperties = font, paragraphProperties = """<w:spacing w:lineRule="auto" w:line="240"/>""",
+            sectionProperties = """<w:docGrid w:type="lines" w:linePitch="360"/>""",
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman",
+            trailingRuns = """<w:r>$runs<w:t>&#x6587;&#x4EF6;</w:t></w:r>""")
+        val partialRuns = partial.runs.filterIsInstance<PdfTextRun>()
+        assertTrue(partial.explicitLineBreaksOnly)
+        assertFalse(partialRuns.first().style.backgroundUsesFontMetrics)
+        assertTrue(partialRuns.last().style.backgroundUsesFontMetrics)
+    }
+
+    @Test
+    fun `a hard page break keeps Traditional Ming character layout in a line grid`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="24"/></w:rPr>"""
+        val rendered = read("Times New Roman", "both", "\u8cc7\u6599", settings = settings, runProperties = runs,
+            paragraphProperties = """<w:spacing w:lineRule="auto" w:line="240"/>""",
+            sectionProperties = """<w:docGrid w:type="lines" w:linePitch="360"/>""",
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman",
+            trailingRuns = """<w:r><w:br w:type="page"/></w:r><w:r>$runs<w:t>&#x6587;&#x4EF6;</w:t></w:r>""")
+        assertTrue(rendered.eastAsianCharacterWrapping)
+        assertTrue(rendered.explicitLineBreaksOnly)
+        assertEquals(1, rendered.runs.count { it is PdfPageBreak })
+        assertEquals(18f, rendered.lineGridPitch)
     }
 
     @Test

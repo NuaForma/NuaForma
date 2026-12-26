@@ -2767,10 +2767,17 @@ internal class NativeDocxReader(
                 label.style.baselineShift == 0f && label.style.background == null && !label.style.underline &&
                 !label.style.strikethrough && label.style.runBorder == null && label.style.fontFeatures == PdfFontFeatures() &&
                 listEntry?.level?.one("rPr")?.one("rFonts")?.value("ascii").equals("Wingdings", ignoreCase = true)
+            val traditionalGridPageBreak = modernTableAlignment && topLevelBody && gridPitch != null &&
+                geometry.direction == null && !fields && label == null && content.count { it is PdfPageBreak } == 1 &&
+                content.all { run -> run is PdfPageBreak && !run.advancesColumn || run is PdfTextRun &&
+                    WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) && run.text.codePoints().allMatch {
+                        Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
+                    }
+                }
             val ordinaryTraditionalChineseText = modernTableAlignment && traditionalMingFontSelection &&
                 (topLevelBody || ordinaryEastAsianCell) &&
                 alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && (label == null || traditionalMingBullet) && content.all { run ->
-                    run is PdfLineBreak || run is PdfTextRun &&
+                    run is PdfLineBreak || traditionalGridPageBreak && run is PdfPageBreak || run is PdfTextRun &&
                         (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) ||
                             run.text.all { it in ' '..'~' || it == '\u00A0' })
                 }
@@ -2793,7 +2800,8 @@ internal class NativeDocxReader(
                 geometry.direction == null && (geometry.textAlignment == null || explicitMingBaseline) &&
                 (label == null || traditionalMingBullet || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
-                    run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
+                    run is PdfLineBreak || traditionalGridPageBreak && run is PdfPageBreak ||
+                        (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
                         chineseNoteText && (run is PdfNoteLabel || run is PdfTab) ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         (preservesEastAsianDestinations(run.navigation) || preservesChineseNoteLink(run)) &&
@@ -2872,29 +2880,30 @@ internal class NativeDocxReader(
                     run.text.codePoints().allMatch { point -> point == 0xFF1A ||
                         Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN }
                 }
-            val shadedTraditionalHeading = traditionalChinesePunctuation && eastAsian && ordinaryTraditionalChineseText &&
-                topLevelBody && gridPitch != null && alignment == PdfAlignment.JUSTIFY && label == null && geometry.outline != null &&
-                traditionalChineseRuns.size == content.size && traditionalChineseRuns.map { it.style }.distinct().singleOrNull()?.let { style ->
-                    style.background != null && !style.underline && style.size in 9f..16f &&
+            val shadedTraditionalLine = traditionalChinesePunctuation && eastAsian && ordinaryTraditionalChineseText &&
+                topLevelBody && gridPitch != null && alignment == PdfAlignment.JUSTIFY && label == null &&
+                traditionalChineseRuns.size == content.size && traditionalChineseRuns.any { it.style.background != null } &&
+                traditionalChineseRuns.map { it.style.withBackground(null) }.distinct().singleOrNull()?.let { style ->
+                    !style.underline && style.size in 9f..16f &&
                         WordEastAsianFontSelection.isTraditionalChinese(style.languageTag)
                 } == true && traditionalChineseRuns.all { run ->
                     run.text.codePoints().allMatch { point -> point in setOf(0xFF08, 0xFF09, 0xFF0E, 0xFF1A) ||
                         Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN }
                 }
-            val decoratedTraditionalHeading = underlinedTraditionalHeading || shadedTraditionalHeading
+            val decoratedTraditionalLine = underlinedTraditionalHeading || shadedTraditionalLine
             if (traditionalChinesePunctuation) {
                 source.current = paragraph
                 check(eastAsian && ordinaryTraditionalChineseText && traditionalChineseRuns.all { run ->
                     run.text.none { it in "？！" } &&
-                        (run.navigation == null || shadedTraditionalHeading && preservesEastAsianDestinations(run.navigation)) &&
+                        (run.navigation == null || shadedTraditionalLine && preservesEastAsianDestinations(run.navigation)) &&
                         run.style.characterSpacing == 0f &&
                         run.style.runBorder == null && run.style.baselineShift == 0f &&
-                        (run.style.background == null || shadedTraditionalHeading) &&
+                        (run.style.background == null || shadedTraditionalLine) &&
                         (!run.style.underline || underlinedTraditionalHeading) && !run.style.strikethrough &&
                         run.style.horizontalScale == 1f
                 }, "Traditional Chinese punctuation compression requires ordinary horizontal Ming text")
             }
-            val compressTraditionalChinesePunctuation = traditionalChinesePunctuation && !decoratedTraditionalHeading
+            val compressTraditionalChinesePunctuation = traditionalChinesePunctuation && !decoratedTraditionalLine
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
@@ -3008,8 +3017,8 @@ internal class NativeDocxReader(
                     val thickness = kotlin.math.round(size * .052f / .12f) * .12f
                     run.copy(style = run.style.withUnderlineMetrics(PdfUnderlineMetrics(descent / size, thickness / size)))
                 }
-                shadedTraditionalHeading -> traditionalChineseRuns.map { run ->
-                    run.copy(style = run.style.withFontMetricBackground(true))
+                shadedTraditionalLine -> traditionalChineseRuns.map { run ->
+                    if (run.style.background == null) run else run.copy(style = run.style.withFontMetricBackground(true))
                 }
                 qualifiesGermanHyphenation || proofingOverrides == null -> outputRuns
                 else -> outputRuns.map { run ->
@@ -3155,7 +3164,7 @@ internal class NativeDocxReader(
                     PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedJapaneseGridHeading ||
-                    traditionalMingBullet && topLevelBody || decoratedTraditionalHeading)
+                    traditionalMingBullet && topLevelBody || traditionalGridPageBreak || decoratedTraditionalLine)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
