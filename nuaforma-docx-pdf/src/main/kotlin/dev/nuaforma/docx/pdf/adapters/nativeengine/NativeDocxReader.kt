@@ -2572,7 +2572,9 @@ internal class NativeDocxReader(
                 check(ordinaryCharacterIndent && !fields && currentNoteKind == null && listEntry == null &&
                     !geometry.mirror && geometry.direction == null && contents == null && lineDrawings.isEmpty() &&
                     (!cellFirstLineCharacters || geometry.alignment == PdfAlignment.LEFT) &&
-                    characterGrid == null && qualifiedEastAsianFontSelection && first != null &&
+                    // A line-only grid supplies vertical pitch and does not change horizontal character units.
+                    (characterGrid == null || characterGrid.value("type") == "lines") &&
+                    qualifiedEastAsianFontSelection && first != null &&
                     first.text.isNotEmpty() && WordEastAsianFontSelection.usesEastAsianSlot(first.text.codePointAt(0)) &&
                     first.style.horizontalScale == 1f && first.style.characterSpacing == 0f &&
                     content.all { it is PdfTextRun && it.navigation == null || justifiedChineseBody && it === chineseFootnote },
@@ -4120,8 +4122,12 @@ internal class NativeDocxReader(
                     tableWidth.value("w")?.toIntOrNull()?.let { kotlin.math.abs(it / 20f - savedWidths.sum()) < .01f } == true &&
                     rowNodes.none { it.one("tblPrEx") != null } && WordTableWidths.matchesExactSpanningGrid(rowNodes, savedWidths)
             }?.let { borders -> WordTableBorders.uniformDoubleTable(borders) { origin, message -> source.current = origin; reject(message) } }
+            val savedGothicLabelGrid = layout == null && characterGrid != null && !fields && depth == 0 &&
+                position == null && !regions.active && headerCount == 0 && modernTableAlignment &&
+                alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" &&
+                tableWidth.value("w") == "0" && WordTableWidths.normalizeSavedGothicLabelCell(rowNodes, savedWidths)
             val automaticLayout = layout != "fixed" && !reverseBandGrid && !savedOmissionGrid &&
-                !legacyOmittedAnchorGrid && doubleTableBorder == null
+                !legacyOmittedAnchorGrid && doubleTableBorder == null && !savedGothicLabelGrid
             val fixedTextRelativeTable = position?.value("vertAnchor") == "text" && horizontalAnchor == null &&
                 floatingOffset == null && !automaticLayout && position.value("leftFromText") == "180" &&
                 position.value("rightFromText") == "180"
@@ -5252,7 +5258,8 @@ internal class NativeDocxReader(
                                             } == true && span == 1 && cp.one("vMerge") == null && ordinaryText
                                         val fixedWrapping = !automaticLayout && (!fields || ordinaryText)
                                         val fixedFrameWrapping = frameTable && fixedWrapping && ordinaryText
-                                        val resolved = paragraph.withLongWordBreaking(fixedFrameWrapping || depth == 0 && (fixedWrapping || savedGridWrapping))
+                                        val wrapped = paragraph.withLongWordBreaking(fixedFrameWrapping || depth == 0 && (fixedWrapping || savedGridWrapping))
+                                        val resolved = if (savedGothicLabelGrid) wrapped.withExplicitLineBreaksOnly(true) else wrapped
                                         if (depth == 0 && !fields && span == 1 && cp.one("vMerge") == null) {
                                             // The first cell controls row keep-with-next. A single empty paragraph in a
                                             // later cell of an indivisible row has no successor within its own cell.

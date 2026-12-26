@@ -199,6 +199,50 @@ internal object WordTableWidths {
             physical.withIndex().all { (index, width) -> width / 20f == widths[index] }
         }
 
+    /** A short horizontal Gothic label preserves the preferred physical width of its single cell. */
+    fun normalizeSavedGothicLabelCell(rows: List<XmlElement>, widths: List<Float>): Boolean {
+        if (widths.size != 1 || !matchesExactPhysicalGrid(rows, widths)) return false
+        val row = rows.singleOrNull() ?: return false
+        val cell = row.child("tc") ?: return false
+        val properties = cell.child("tcPr") ?: return false
+        if (properties.child("vAlign")?.attribute(word, "val") != "center" || properties.child("noWrap") != null ||
+            properties.child("textDirection") != null || row.child("tblPrEx") != null) return false
+        val paragraph = cell.elements().singleOrNull { it.name != QName(word, "tcPr") }
+            ?.takeIf { it.name == QName(word, "p") } ?: return false
+        val runs = paragraph.elements().filter { it.name != QName(word, "pPr") }
+        val leadingBreaks = runs.takeWhile { run ->
+            run.name == QName(word, "r") && run.attributes.keys.all { it == QName(word, "rsidRPr") } &&
+                run.child("rPr")?.elements().orEmpty().all {
+                    it.name.namespaceURI == word && it.name.localPart in setOf("rFonts", "b", "bCs", "sz", "szCs") &&
+                        it.elements().isEmpty()
+                } &&
+                run.elements().singleOrNull { it.name != QName(word, "rPr") }?.let { marker ->
+                    marker.name == QName(word, "br") && marker.attributes == mapOf(QName(word, "type") to "page") &&
+                        marker.children.all { it is XmlText && it.text.isBlank() }
+                } == true
+        }
+        if (leadingBreaks.size > 2) return false
+        val labels = runs.drop(leadingBreaks.size)
+        var characters = 0
+        val plainLabel = labels.isNotEmpty() && labels.all { run ->
+            val fonts = run.child("rPr")?.child("rFonts")
+            val face = fonts?.attribute(word, "eastAsia")
+            val text = run.elements().filter { it.name != QName(word, "rPr") }
+            run.name == QName(word, "r") && WordEastAsianFontSelection.isGothic(face) &&
+                fonts?.attribute(word, "ascii") == face && fonts?.attribute(word, "hAnsi") == face && text.isNotEmpty() &&
+                text.all { node -> node.name == QName(word, "t") && node.children.all { child ->
+                    child is XmlText && child.text.codePoints().allMatch { point ->
+                        ++characters <= 24 && (point == 0x3000 || Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
+                            Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA))
+                    }
+                } }
+        } && characters > 0
+        if (!plainLabel) return false
+        // Word ignores page breaks before the label inside this single-cell table.
+        paragraph.children.removeAll(leadingBreaks.toSet())
+        return true
+    }
+
     /** Equal explicit rows can replace a saved distribution if they match the expected table width. */
     fun commonPhysicalGrid(rows: List<XmlElement>, savedWidths: List<Float>, expectedWidth: Float = savedWidths.sum()): List<Float>? {
         val first = rows.firstOrNull()?.let { physicalRowWidths(it, savedWidths.size) } ?: return null

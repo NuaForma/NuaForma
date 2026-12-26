@@ -170,6 +170,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a line-only grid preserves the printed glyph size for character indentation`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="28"/></w:rPr>"""
+        val indent = """<w:spacing w:lineRule="auto" w:line="240"/><w:ind w:firstLineChars="200" w:firstLine="100"/>"""
+        fun paragraph(grid: String) = read("Times New Roman", "both", "\u8cc7\u6599\u6587\u4ef6",
+            settings = settings, runProperties = runs, paragraphProperties = indent, sectionProperties = grid,
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman")
+        val rendered = paragraph("""<w:docGrid w:type="lines" w:linePitch="360"/>""")
+        assertEquals(28f, rendered.format.firstLineIndent)
+        assertEquals(18f, rendered.lineGridPitch)
+        assertThrows(NativeDocxReadException::class.java) {
+            paragraph("""<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="2446"/>""")
+        }
+    }
+
+    @Test
     fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
         val text = "東京都（資料）"
         val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""
@@ -699,6 +717,27 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a centered Gothic label keeps its matching physical cell width when table width is automatic`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:lang w:eastAsia="ja-JP"/><w:sz w:val="22"/></w:rPr>"""
+        fun paragraph(text: String, implicit: Boolean, leading: String = "") = read("MS Gothic", "both", text, settings = settings,
+            sectionProperties = grid, runProperties = run, defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP",
+            inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false, implicitCellLayout = implicit,
+            leadingRuns = leading)
+        val fixed = paragraph("\u6587\u4ef6\u3000\u306e\u8cc7\u6599", false)
+        val printed = paragraph("\u6587\u4ef6\u3000\u306e\u8cc7\u6599", true)
+        assertEquals(fixed.runs, printed.runs)
+        assertTrue(printed.eastAsianCharacterWrapping)
+        assertTrue(printed.explicitLineBreaksOnly)
+        val savedPageBreaks = """<w:r><w:br w:type="page"/></w:r>""".repeat(2)
+        assertEquals(printed.runs, paragraph("\u6587\u4ef6\u3000\u306e\u8cc7\u6599", true, savedPageBreaks).runs)
+        assertThrows(NativeDocxReadException::class.java) { paragraph("\u6587\u4ef6 name", true) }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
@@ -1196,7 +1235,8 @@ class NativeEastAsianTextProfileTest {
         noteParagraph: String? = null, footnoteWebAddress: String? = null,
         japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
         trailingRuns: String = "", paragraphStyleProperties: String? = null,
-        additionalCellParagraphProperties: String? = null): PdfParagraph {
+        additionalCellParagraphProperties: String? = null, implicitCellLayout: Boolean = false,
+        leadingRuns: String = ""): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).let { contents ->
@@ -1219,7 +1259,7 @@ class NativeEastAsianTextProfileTest {
             <w:footnoteReference w:id="1"/></w:r>""" else ""
         val style = if (paragraphStyleProperties == null) "" else """<w:pStyle w:val="ProbeStyle"/>"""
         val paragraph = """<w:p><w:pPr>$style<w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
-            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$trailingRuns$call$end</w:p>""".trimIndent()
+            $start$leadingRuns<w:r>$runProperties<w:t>$sample</w:t></w:r>$trailingRuns$call$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
         val span = if (leadingCellColumns == 1) "" else """<w:gridSpan w:val="$leadingCellColumns"/>"""
@@ -1231,8 +1271,10 @@ class NativeEastAsianTextProfileTest {
         }.orEmpty()
         val mark = if (hideCellMark) "<w:hideMark/>" else ""
         val vertical = cellVerticalAlignment?.let { """<w:vAlign w:val="$it"/>""" }.orEmpty()
-        val block = if (!inCell) paragraph else """<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/>
-            <w:tblLayout w:type="fixed"/><w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
+        val tableWidth = if (implicitCellLayout) """<w:tblW w:w="0" w:type="auto"/>"""
+            else """<w:tblW w:w="4800" w:type="dxa"/><w:tblLayout w:type="fixed"/>"""
+        val block = if (!inCell) paragraph else """<w:tbl><w:tblPr>$tableWidth
+            <w:tblCellMar>$edges</w:tblCellMar></w:tblPr><w:tblGrid>$grid</w:tblGrid>
             <w:tr><w:tc><w:tcPr><w:tcW w:w="$leadingWidth" w:type="dxa"/>$span$vertical$mark</w:tcPr>$paragraphs</w:tc>$remaining</w:tr></w:tbl>"""
         parts[document] = parts.getValue(document).decodeToString()
             .replace(Regex("<w:p>.*?</w:p>", RegexOption.DOT_MATCHES_ALL), block)
