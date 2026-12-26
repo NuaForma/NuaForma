@@ -2926,8 +2926,14 @@ internal class NativeDocxReader(
                 } }
                 if (!punctuation) false else {
                     source.current = paragraph
+                    val centeredGothicLabel = ordinaryEastAsianCell && gothicGridParagraph && alignment == PdfAlignment.CENTER &&
+                        content.size == runs.size && runs.map { it.style.fontId to it.style.size }.distinct().size == 1 &&
+                        runs.all { run -> run.style.languageTag == "ja-JP" && run.text.codePoints().allMatch {
+                            it in setOf(0xFF08, 0xFF09, 0x3000) || Character.UnicodeScript.of(it) in
+                                setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
+                        } }
                     check(eastAsian && label == null &&
-                        (alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || japaneseHeaderText) &&
+                        (alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) || japaneseHeaderText || centeredGothicLabel) &&
                         content.all { it is PdfTextRun || it is PdfLineBreak },
                         "Japanese punctuation compression requires an ordinary left-aligned or justified paragraph")
                     val unsupported = runs.firstNotNullOfOrNull { run -> run.text.firstOrNull { it in "？！" } }
@@ -2942,15 +2948,16 @@ internal class NativeDocxReader(
                         matchesJapaneseGridLatin(run) || run.style.languageTag in setOf("zh-CN", "zh-TW") &&
                             WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
                     }
-                    val oneLineGridText = oneLineMinchoHeading || oneLineGothicLabel || gothicReferenceHeading || oneLineLeftMinchoGrid
+                    val uncompressedGridText = oneLineMinchoHeading || oneLineGothicLabel || gothicReferenceHeading ||
+                        oneLineLeftMinchoGrid || centeredGothicLabel
                     check(runs.all { run ->
-                        val printable = oneLineGridText || run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
+                        val printable = uncompressedGridText || run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                             WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
                         printable && run.navigation == null && run.style.characterSpacing == 0f && run.style.runBorder == null &&
                             run.style.baselineShift == 0f && run.style.background == null && !run.style.underline &&
                             !run.style.strikethrough && run.style.horizontalScale == 1f
                     }, "Japanese punctuation compression requires unadorned horizontal text")
-                    !oneLineGridText
+                    !uncompressedGridText
                 }
             } ?: false
             val traditionalChineseRuns = content.filterIsInstance<PdfTextRun>()
@@ -4179,6 +4186,18 @@ internal class NativeDocxReader(
                 position == null && !regions.active && headerCount == 0 && modernTableAlignment &&
                 alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" &&
                 tableWidth.value("w") == "0" && WordTableWidths.normalizeSavedGothicLabelCell(rowNodes, savedWidths)
+            val tableCharacterTracking = characterGrid?.takeIf { it.value("type") == "linesAndChars" }
+                ?.value("charSpace")?.toIntOrNull()?.takeIf { it > 0 }?.div(4096f)
+            val savedCharacterTableGrid = layout in setOf(null, "fixed") && tableCharacterTracking != null &&
+                !fields && depth == 0 && position == null && !regions.active && headerCount == 0 &&
+                modernTableAlignment && alignment == PdfTableAlignment.LEFT && tableWidth?.value("type") == "auto" &&
+                tableWidth.value("w") == "0" && savedWidths.size > 1 &&
+                rowNodes.none { it.one("tblPrEx") != null } &&
+                regions.property("tblCellMar")?.elements().orEmpty().filter { it.name.localPart in setOf("left", "right", "start", "end") }
+                    .all { it.value("type") == "dxa" && it.value("w")?.toIntOrNull() in 0..120 } &&
+                rowNodes.any { row -> row.elements().any { cell -> cell.one("tcPr")?.one("gridSpan") != null } } &&
+                WordTableWidths.matchesExactSpanningGrid(rowNodes, savedWidths, allowCellBorders = true, allowVerticalContinuations = true) &&
+                WordTableWidths.fitsSavedGothicSpanningGrid(rowNodes, tableCharacterTracking)
             val joinedCompoundEdges = mutableSetOf<XmlElement>()
             if (savedGothicLabelGrid) {
                 val cell = rowNodes.single().one("tc")?.one("tcPr")
@@ -4200,7 +4219,7 @@ internal class NativeDocxReader(
                 }
             }
             val automaticLayout = layout != "fixed" && !reverseBandGrid && !savedOmissionGrid &&
-                !legacyOmittedAnchorGrid && doubleTableBorder == null && !savedGothicLabelGrid
+                !legacyOmittedAnchorGrid && doubleTableBorder == null && !savedGothicLabelGrid && !savedCharacterTableGrid
             val fixedTextRelativeTable = position?.value("vertAnchor") == "text" && horizontalAnchor == null &&
                 floatingOffset == null && !automaticLayout && position.value("leftFromText") == "180" &&
                 position.value("rightFromText") == "180"
@@ -5276,15 +5295,22 @@ internal class NativeDocxReader(
                                 descendant.name.localPart in setOf("drawing", "pict", "object")
                             } }
                         val horizontalJapaneseGridCell = characterGrid != null && !automaticLayout && depth == 0 && position == null &&
-                            alignment == PdfVerticalAlignment.CENTER && span == 1 && cp.one("vMerge") == null && cp.one("textDirection") == null &&
-                            sourceBlocks.isNotEmpty() && sourceBlocks.all { paragraph ->
+                            alignment == PdfVerticalAlignment.CENTER && span == 1 &&
+                            (cp.one("vMerge") == null || savedCharacterTableGrid && cp.one("vMerge")?.value("val") == "restart") &&
+                            cp.one("textDirection") == null && sourceBlocks.isNotEmpty() && sourceBlocks.all { paragraph ->
                                 val justification = paragraph.one("pPr")?.one("jc")?.value("val")
                                 paragraph.name == QName(word, "p") &&
                                     (justification in setOf(null, "both", "right") || sourceBlocks.size == 1 && justification == "center")
                             }
-                        // Word keeps character-grid widths in these cells with natural paragraph heights.
+                        val centeredNaturalGridLabel = savedCharacterTableGrid && sourceBlocks.singleOrNull()?.one("pPr")?.let {
+                            it.one("jc")?.value("val") == "center" && it.one("spacing")?.let { spacing ->
+                                spacing.value("lineRule") == "atLeast" && spacing.value("line") == "0"
+                            } == true
+                        } == true
+                        // Word retains the horizontal character grid in these naturally spaced cells.
                         val cellLineGrid = sectionGrid.takeIf {
-                            formatting.lineGridInTables && !(horizontalJapaneseGridCell && sourceBlocks.size > 1)
+                            formatting.lineGridInTables &&
+                                !(horizontalJapaneseGridCell && (sourceBlocks.size > 1 || centeredNaturalGridLabel))
                         }
                         val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
                             span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
@@ -5308,6 +5334,9 @@ internal class NativeDocxReader(
                                             neighbors[plain] = neighbors[child] ?: (null to null)
                                         }
                                     } ?: child
+                                    val emptyCharacterGridCell = characterGrid != null && !automaticLayout && !fields &&
+                                        depth == 0 && position == null && cp.one("textDirection") == null &&
+                                        host.elements().all { it.name == QName(word, "pPr") }
                                     val resolvedHost = (if (fields) readBandCellParagraph(host, partRelations, cellStyles,
                                         allowCellPictures && (!reverseBandGrid || blockIndex == 0), paragraphRelativePicture = reverseBandGrid)
                                         else readBodyCellParagraph(host, partRelations, cellStyles,
@@ -5322,8 +5351,8 @@ internal class NativeDocxReader(
                                                 cp.one("textDirection") == null },
                                             allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                             characterGrid = characterGrid,
-                                            allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell || horizontalJapaneseGridCell) &&
-                                                cp.one("noWrap") == null,
+                                            allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell ||
+                                                horizontalJapaneseGridCell || emptyCharacterGridCell) && cp.one("noWrap") == null,
                                             legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14", frameTableCell = frameTable)).let { paragraph ->
                                         val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
                                         val savedGridWrapping = automaticLayout && !fields && modernTableAlignment && rowNodes.size == 1 &&

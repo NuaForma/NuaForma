@@ -243,6 +243,49 @@ internal object WordTableWidths {
         return true
     }
 
+    fun fitsSavedGothicSpanningGrid(rows: List<XmlElement>, tracking: Float): Boolean = rows.all { row ->
+        row.elements().filter { it.name == QName(word, "tc") }.all cellFits@{ cell ->
+            val properties = cell.child("tcPr") ?: return@cellFits false
+            val points = properties.child("tcW")?.attribute(word, "w")?.toIntOrNull()?.div(20f) ?: return@cellFits false
+            properties.child("tcMar") == null && properties.child("textDirection") == null &&
+                cell.elements().filter { it.name == QName(word, "p") }.all { paragraph ->
+                    fitsGothicGridParagraph(paragraph, points, tracking)
+                }
+        }
+    }
+
+    private fun fitsGothicGridParagraph(paragraph: XmlElement, points: Float, tracking: Float): Boolean {
+        var wordWidth = 0f
+        for (run in paragraph.elements().filterNot { it.name == QName(word, "pPr") }) {
+            if (run.name != QName(word, "r")) return false
+            val properties = run.child("rPr") ?: return false
+            val face = properties.child("rFonts") ?: return false
+            val family = face.attribute(word, "eastAsia")
+            val size = properties.child("sz")?.attribute(word, "val")?.toIntOrNull()?.div(2f) ?: return false
+            if (!WordEastAsianFontSelection.isGothic(family) || face.attribute(word, "ascii") != family ||
+                face.attribute(word, "hAnsi") != family || size !in 8f..20f ||
+                properties.elements().any { it.name.localPart in setOf("w", "spacing", "fitText") }) return false
+            val advance = size + tracking
+            // Leave room for standard horizontal cell margins and an opening or closing glyph at a break.
+            val maximumWord = points - 12f - advance
+            if (maximumWord < 2 * advance) return false
+            for (text in run.elements().filterNot { it === properties }) {
+                if (text.name != QName(word, "t")) return false
+                for (value in text.children.filterIsInstance<XmlText>()) {
+                    for (character in value.text) {
+                        wordWidth = when {
+                            character in '!'..'~' -> wordWidth + advance
+                            character == ' ' || WordEastAsianFontSelection.usesJapaneseFrameSlot(character.code) -> 0f
+                            else -> return false
+                        }
+                        if (wordWidth > maximumWord) return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /** Equal explicit rows can replace a saved distribution if they match the expected table width. */
     fun commonPhysicalGrid(rows: List<XmlElement>, savedWidths: List<Float>, expectedWidth: Float = savedWidths.sum()): List<Float>? {
         val first = rows.firstOrNull()?.let { physicalRowWidths(it, savedWidths.size) } ?: return null

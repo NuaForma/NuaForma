@@ -751,6 +751,33 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a saved Gothic spanning grid keeps centered labels and empty merged cells`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/><w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:balanceSingleByteDoubleByteWidth/><w:adjustLineHeightInTable/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:b/><w:lang w:eastAsia="ja-JP"/><w:sz w:val="22"/></w:rPr>"""
+        val emptySpan = """<w:tc><w:tcPr><w:tcW w:w="3200" w:type="dxa"/><w:gridSpan w:val="2"/>
+            <w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>"""
+        fun paragraph(implicit: Boolean, remaining: String = emptySpan, label: String = "製品安全管理規定（社内向け）") =
+            read("MS Gothic", "center", label, settings = settings, sectionProperties = grid, runProperties = run,
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", inCell = true, cellColumns = 3,
+            leadingCellColumns = 1, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false,
+            implicitCellLayout = implicit, remainingCellMarkup = remaining, defaultComplexFont = "Times New Roman",
+            paragraphProperties = """<w:spacing w:lineRule="atLeast" w:line="0"/>""")
+        val fixed = paragraph(false)
+        val saved = paragraph(true)
+        assertEquals(fixed.runs, saved.runs)
+        assertEquals(PdfAlignment.CENTER, saved.format.alignment)
+        assertTrue(saved.eastAsianCharacterWrapping)
+        assertFalse(saved.eastAsianPunctuationCompression)
+        assertNull(saved.lineGridPitch)
+        assertThrows(NativeDocxReadException::class.java) { paragraph(true, emptySpan.replace("3200", "3199")) }
+        assertThrows(NativeDocxReadException::class.java) { paragraph(true, label = "資料"+ "A".repeat(80)) }
+    }
+
+    @Test
     fun `a left aligned Mincho grid keeps the hanging indent and half width Latin advance`() {
         val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
             <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/>
@@ -1316,7 +1343,7 @@ class NativeEastAsianTextProfileTest {
         japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
         trailingRuns: String = "", paragraphStyleProperties: String? = null,
         additionalCellParagraphProperties: String? = null, implicitCellLayout: Boolean = false,
-        leadingRuns: String = ""): PdfParagraph {
+        leadingRuns: String = "", remainingCellMarkup: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).let { contents ->
@@ -1344,7 +1371,7 @@ class NativeEastAsianTextProfileTest {
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
         val span = if (leadingCellColumns == 1) "" else """<w:gridSpan w:val="$leadingCellColumns"/>"""
         val leadingWidth = 4800 / cellColumns * leadingCellColumns
-        val remaining = if (leadingWidth == 4800) "" else
+        val remaining = remainingCellMarkup ?: if (leadingWidth == 4800) "" else
             """<w:tc><w:tcPr><w:tcW w:w="${4800 - leadingWidth}" w:type="dxa"/></w:tcPr><w:p/></w:tc>"""
         val paragraphs = paragraph + additionalCellParagraphProperties?.let { extra ->
             paragraph.replace("</w:pPr>", "$extra</w:pPr>")
