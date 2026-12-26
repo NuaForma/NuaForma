@@ -1335,10 +1335,11 @@ internal class NativeDocxReader(
                             !face.bold && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT)) &&
                         face.eastAsianLanguageTag in setOf("ja-JP", "zh-TW") && WordEastAsianFontSelection.isGothic(eastAsianFamily) &&
                         WordEastAsianFontSelection.isGothic(face.family) && run.style.size in 8f..20f &&
-                        text.codePoints().allMatch { WordEastAsianFontSelection.usesEastAsianSlot(it) || ordinaryEastAsianCell && it == 0x20 } &&
+                        text.codePoints().allMatch { WordEastAsianFontSelection.usesEastAsianSlot(it) ||
+                            ordinaryEastAsianCell && (it == 0x20 || it == 0x30FB && face.eastAsianLanguageTag == "ja-JP") } &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val minchoGridHeading = modernCharacterGrid && topLevelBody && minchoBody && geometry.alignment == PdfAlignment.JUSTIFY &&
-                        text.codePoints().allMatch { point -> point == 0x3000 || point == 0x30FC ||
+                        text.codePoints().allMatch { point -> point in setOf(0x3000, 0x30FC, 0xFF08, 0xFF09) ||
                             Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
                                 Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) }
                     val japaneseHeaderFace = japaneseHeaderText && (japaneseMincho || japaneseGothic) && !face.italic &&
@@ -1682,17 +1683,18 @@ internal class NativeDocxReader(
                 val centeredJapaneseGridHint = ordinaryEastAsianCell && modernCharacterGrid && directHorizontalText &&
                     geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY) && WordEastAsianFontSelection.isGothic(ascii) &&
                     WordEastAsianFontSelection.isGothic(runFonts?.value("eastAsia"))
+                fun matchesHintedEastAsianSlot(point: Int) = WordEastAsianFontSelection.usesEastAsianSlot(point) ||
+                    directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) ||
+                    centeredJapaneseGridHint && point == 0x30FB
                 val directEastAsianHint =
                     (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || centeredJapaneseGridHint) &&
                     fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
-                            point in 0x20..0x7E || point <= 0xFFFF && (WordEastAsianFontSelection.usesEastAsianSlot(point) ||
-                                directFrameFont && WordEastAsianFontSelection.isFrameQuote(point))
+                            point in 0x20..0x7E || point <= 0xFFFF && matchesHintedEastAsianSlot(point)
                         } }
                     } && contents.any { node -> node.children.filterIsInstance<XmlText>().any { text ->
-                        text.text.codePoints().anyMatch { point -> WordEastAsianFontSelection.usesEastAsianSlot(point) ||
-                            directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) }
+                        text.text.codePoints().anyMatch(::matchesHintedEastAsianSlot)
                     } }
                 val japaneseFixedFrameHint = japaneseFixedFrame && directHorizontalText && fontHint == "eastAsia" &&
                     contents.all { node -> node.children.all { child ->
