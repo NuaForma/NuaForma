@@ -1203,7 +1203,8 @@ internal class NativeDocxReader(
             var traditionalMingMinimumHeight = false
             var extendedSimSunLineSpacing = false
             var omittedJapaneseKerning = false
-            val modernCharacterGrid = (topLevelBody || ordinaryEastAsianCell && geometry.alignment == PdfAlignment.CENTER) &&
+            val modernCharacterGrid = (topLevelBody || ordinaryEastAsianCell &&
+                geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
                 modernTableAlignment && characterGrid?.value("type") == "linesAndChars" &&
                 (characterGrid.value("charSpace")?.toIntOrNull() ?: 0) > 0
             var gothicGridParagraph = false
@@ -1336,7 +1337,9 @@ internal class NativeDocxReader(
                         text.codePoints().allMatch { WordEastAsianFontSelection.usesEastAsianSlot(it) || ordinaryEastAsianCell && it == 0x20 } &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val minchoGridHeading = modernCharacterGrid && topLevelBody && minchoBody && geometry.alignment == PdfAlignment.JUSTIFY &&
-                        text.codePoints().allMatch { it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
+                        text.codePoints().allMatch { point -> point == 0x3000 || point == 0x30FC ||
+                            Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
+                                Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) }
                     val japaneseHeaderFace = japaneseHeaderText && (japaneseMincho || japaneseGothic) && !face.italic &&
                         geometry.minimum == null && geometry.textAlignment == null && run.style.size in 8f..18f &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
@@ -1676,7 +1679,7 @@ internal class NativeDocxReader(
                     geometry.automatic?.multiple == 1f && contents.any { node -> node.children.isNotEmpty() } &&
                     contents.all { node -> node.children.all { it is XmlText && automaticTextSpacing.supportsSimplifiedChineseText(it.text) } }
                 val centeredJapaneseGridHint = ordinaryEastAsianCell && modernCharacterGrid && directHorizontalText &&
-                    geometry.alignment == PdfAlignment.CENTER && WordEastAsianFontSelection.isGothic(ascii) &&
+                    geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY) && WordEastAsianFontSelection.isGothic(ascii) &&
                     WordEastAsianFontSelection.isGothic(runFonts?.value("eastAsia"))
                 val directEastAsianHint =
                     (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || centeredJapaneseGridHint) &&
@@ -2917,7 +2920,7 @@ internal class NativeDocxReader(
                 check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     (alignment == PdfAlignment.LEFT || modernTableAlignment && topLevelBody &&
                         (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedJapaneseGridHeading) ||
-                        ordinaryEastAsianCell && gothicGridParagraph && alignment == PdfAlignment.CENTER) &&
+                        ordinaryEastAsianCell && gothicGridParagraph && alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
                     label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
@@ -5019,9 +5022,12 @@ internal class NativeDocxReader(
                             sourceBlocks.all { it.name == QName(word, "p") && it.descendants().none { descendant ->
                                 descendant.name.localPart in setOf("drawing", "pict", "object")
                             } }
-                        val centeredJapaneseGridCell = characterGrid != null && !automaticLayout && depth == 0 && position == null &&
+                        val horizontalJapaneseGridCell = characterGrid != null && !automaticLayout && depth == 0 && position == null &&
                             alignment == PdfVerticalAlignment.CENTER && span == 1 && cp.one("vMerge") == null && cp.one("textDirection") == null &&
-                            sourceBlocks.singleOrNull()?.let { it.name == QName(word, "p") && it.one("pPr")?.one("jc")?.value("val") == "center" } == true
+                            sourceBlocks.singleOrNull()?.let { paragraph ->
+                                paragraph.name == QName(word, "p") &&
+                                    paragraph.one("pPr")?.one("jc")?.value("val") in setOf(null, "center", "both")
+                            } == true
                         val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
                             span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
                             cp.one("textDirection") == null && sourceBlocks.all { it.name == QName(word, "p") }
@@ -5058,7 +5064,7 @@ internal class NativeDocxReader(
                                                 cp.one("textDirection") == null },
                                             allowWrappedPicture = column == 0 && blockIndex == 0 && hideMark == null,
                                             characterGrid = characterGrid,
-                                            allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell || centeredJapaneseGridCell) &&
+                                            allowEastAsianText = (allowCellRectangle || spanningEastAsianText || plainEastAsianCell || horizontalJapaneseGridCell) &&
                                                 cp.one("noWrap") == null,
                                             legacyEastAsianFullRow = spanningEastAsianText && wordCompatibilityMode == "14", frameTableCell = frameTable)).let { paragraph ->
                                         val ordinaryText = cp.one("noWrap") == null && paragraph.format.textDirection == null
@@ -9095,7 +9101,12 @@ internal class NativeDocxReader(
             when (it.value("lineRule") ?: "auto") {
                 "exact" -> if (line != null) result = result.copy(line = twips(line), automatic = null, minimum = null)
                 "auto" -> if (line != null) result = result.copy(line = null, automatic = PdfAutomaticLineSpacing(number(line) / 240f), minimum = null)
-                "atLeast" -> if (line != null) result = result.copy(line = null, automatic = null, minimum = twips(line))
+                "atLeast" -> if (line != null) {
+                    val floor = twips(line)
+                    result = if (floor == 0f)
+                        result.copy(line = null, automatic = PdfAutomaticLineSpacing(1f), minimum = null)
+                    else result.copy(line = null, automatic = null, minimum = floor)
+                }
                 else -> reject("Unsupported line spacing policy")
             }
             fun inLines(name: String, inherited: Float?): Float? {
