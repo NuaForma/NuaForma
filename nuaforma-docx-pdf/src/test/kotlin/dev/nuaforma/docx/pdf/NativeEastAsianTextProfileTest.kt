@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfAlignment
+import dev.nuaforma.pdf.PdfKerning
 import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
 import dev.nuaforma.pdf.PdfLink
@@ -277,6 +278,25 @@ class NativeEastAsianTextProfileTest {
             assertEquals(17.4f, paragraph.lineGridPitch)
             assertTrue(paragraph.eastAsianCharacterWrapping)
             assertTrue(paragraph.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+        }
+    }
+
+    @Test
+    fun `right-aligned Japanese grid text ignores kerning only when its font has no pair positioning`() {
+        val options = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        for ((face, locale) in listOf("MS Gothic" to "zh-TW", "MS Mincho" to "ja-JP")) {
+            val text = "　　資料案　　"
+            val properties = """<w:rPr><w:rFonts w:ascii="$face" w:hAnsi="$face" w:eastAsia="$face"/>
+                <w:kern w:val="2"/><w:lang w:eastAsia="$locale"/></w:rPr>"""
+            fun qualified(fontHasPairs: Boolean) = read(face, "right", text, settings = options, sectionProperties = grid,
+                runProperties = properties, japaneseFontHasPairPositioning = fontHasPairs)
+            val actual = qualified(false)
+            assertEquals(PdfAlignment.RIGHT, actual.format.alignment)
+            assertTrue(actual.eastAsianCharacterWrapping)
+            assertEquals(text, actual.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+            assertTrue(actual.runs.filterIsInstance<PdfTextRun>().all { it.style.fontFeatures.kerning == PdfKerning.NONE })
+            assertThrows(NativeDocxReadException::class.java) { qualified(true) }
         }
     }
 
