@@ -467,15 +467,19 @@ class NativeEastAsianTextProfileTest {
             <w:lvlText w:val="&#xF06C;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr>
             <w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings" w:hint="default"/></w:rPr></w:lvl></w:abstractNum>
             <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"""
-        fun paragraph(numbering: String) = read("Times New Roman", "both", "資料（案）、「文件」", settings = settings,
-            runProperties = runs, paragraphProperties = options, numbering = numbering,
-            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman")
-        val rendered = paragraph(list)
+        fun paragraph(numbering: String, indentation: String = "", inherited: Boolean = false) = read("Times New Roman", "both", "資料（案）、「文件」", settings = settings,
+            runProperties = runs, paragraphProperties = options + indentation, numbering = numbering,
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman",
+            paragraphStyleProperties = if (inherited) """<w:ind w:left="720"/>""" else null)
+        val rendered = paragraph(list, inherited = true)
         assertTrue(rendered.eastAsianCharacterWrapping)
         assertTrue(rendered.eastAsianPunctuationCompression)
         assertEquals(18f, rendered.format.leftIndent, .001f)
         assertTrue(rendered.explicitLineBreaksOnly)
         assertTrue(requireNotNull(rendered.listLabel).useIndentAsImplicitTab)
+        val direct = paragraph(list, """<w:ind w:left="480"/>""", inherited = true)
+        assertEquals(24f, direct.format.leftIndent, .001f)
+        assertTrue(requireNotNull(direct.listLabel).useIndentAsImplicitTab)
         assertThrows(NativeDocxReadException::class.java) {
             paragraph(list.replace("&#xF06C;", "o"))
         }
@@ -1036,10 +1040,13 @@ class NativeEastAsianTextProfileTest {
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
         noteParagraph: String? = null, footnoteWebAddress: String? = null,
         japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
-        trailingRuns: String = ""): PdfParagraph {
+        trailingRuns: String = "", paragraphStyleProperties: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
-        val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
+        val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family).let { contents ->
+            if (paragraphStyleProperties == null) contents else contents.replace("</w:styles>",
+                """<w:style w:type="paragraph" w:styleId="ProbeStyle"><w:pPr>$paragraphStyleProperties</w:pPr></w:style></w:styles>""")
+        }
         val fontStyle = defaultEastAsian?.let {
             val complexFont = defaultComplexFont?.let { " w:cs=\"$it\"" }.orEmpty()
             storedFont.replaceFirst("""w:hAnsi="$family"/>""", """w:hAnsi="$family" w:eastAsia="$it"$complexFont/>""")
@@ -1054,7 +1061,8 @@ class NativeEastAsianTextProfileTest {
         val hasFootnote = withFootnote || noteParagraph != null
         val call = if (hasFootnote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
             <w:footnoteReference w:id="1"/></w:r>""" else ""
-        val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
+        val style = if (paragraphStyleProperties == null) "" else """<w:pStyle w:val="ProbeStyle"/>"""
+        val paragraph = """<w:p><w:pPr>$style<w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
             $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$trailingRuns$call$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)

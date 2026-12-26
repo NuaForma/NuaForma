@@ -1014,6 +1014,12 @@ internal class NativeDocxReader(
             val explicitBodyBullet = explicitBodyList && numberFormat == "bullet" &&
                 (directLeft == null || directLeft != levelLeft) && savedTabDelta in setOf(-1L, 0L, 1L)
             val levelFonts = listEntry?.level?.one("rPr")?.one("rFonts")
+            val explicitWingdingsBodyBullet = explicitBodyList && modernTableAlignment && listEntry != null &&
+                numberFormat == "bullet" && listEntry.value.level == 0 && listEntry.value.text == "\uF06C" &&
+                listEntry.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
+                levelFonts?.value("ascii").equals("Wingdings", true) && levelFonts?.value("hAnsi").equals("Wingdings", true) &&
+                levelLeft != null && levelLeft > 0 && (levelIndent?.value("hanging")?.toIntOrNull() ?: 0) > 0 &&
+                levelProperties?.one("tabs") == null
             val explicitCellBullet = bodyCell && modernTableAlignment && listEntry != null && numberFormat == "bullet" &&
                 direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true &&
                 listEntry.value.level == 0 && listEntry.value.text == "\uF0B7" &&
@@ -1051,9 +1057,9 @@ internal class NativeDocxReader(
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
-                // An explicit cell list takes its indent from the saved list level before direct paragraph overrides.
-                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor ||
-                    explicitCellBullet))
+                // These explicit lists take their indent from the saved list level before direct paragraph overrides.
+                val numbered = if (property === direct && (explicitBodyBullet || explicitWingdingsBodyBullet || explicitBodyDecimal ||
+                    explicitOrdinalAnchor || explicitCellBullet))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
                     allowCharacterIndent = property === direct && characterIndent != null && ordinaryCharacterIndent && !fields)
@@ -2355,7 +2361,8 @@ internal class NativeDocxReader(
                     entry.level.one("numFmt")?.value("val") == "bullet" && geometry.direction == null &&
                     geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                     geometry.left > 0f && geometry.first < 0f && geometry.listTab == null && levelIndent != null &&
-                    levelIndent.value("left")?.toIntOrNull()?.div(20f) == geometry.left &&
+                    (levelLeft?.div(20f) == geometry.left || modernMingBullet && explicitWingdingsBodyBullet &&
+                        directLeft?.div(20f) == geometry.left) &&
                     levelIndent.value("hanging")?.toIntOrNull()?.div(20f) == -geometry.first &&
                     (stops.isEmpty() || roundedIndentStops) && content.all { it is PdfTextRun }
                 // In compatibility mode 14, Word uses the paragraph's direct hanging indent
