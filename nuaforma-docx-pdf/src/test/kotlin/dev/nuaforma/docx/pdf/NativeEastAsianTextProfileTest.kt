@@ -433,6 +433,32 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a level-zero Wingdings bullet keeps Traditional Ming punctuation and its hanging indent`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
+            <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="22"/></w:rPr>"""
+        val options = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"""
+        val list = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>
+            <w:lvlText w:val="&#xF06C;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr>
+            <w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings" w:hint="default"/></w:rPr></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"""
+        fun paragraph(numbering: String) = read("Times New Roman", "both", "資料（案）、「文件」", settings = settings,
+            runProperties = runs, paragraphProperties = options, numbering = numbering,
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman")
+        val rendered = paragraph(list)
+        assertTrue(rendered.eastAsianCharacterWrapping)
+        assertTrue(rendered.eastAsianPunctuationCompression)
+        assertEquals(18f, rendered.format.leftIndent, .001f)
+        assertTrue(rendered.explicitLineBreaksOnly)
+        assertTrue(requireNotNull(rendered.listLabel).useIndentAsImplicitTab)
+        assertThrows(NativeDocxReadException::class.java) {
+            paragraph(list.replace("&#xF06C;", "o"))
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"

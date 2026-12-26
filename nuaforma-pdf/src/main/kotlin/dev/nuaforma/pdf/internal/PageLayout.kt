@@ -341,7 +341,10 @@ internal object PageLayouter {
                                 scriptSpacing?.numbers != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val compressEastAsianPunctuation = block.eastAsianPunctuationCompression &&
-                        block.eastAsianCharacterWrapping && format.textDirection == null && label == null &&
+                        block.eastAsianCharacterWrapping && format.textDirection == null &&
+                        (label == null || block.centeredEastAsianPunctuation && label.value.level == 0 &&
+                            label.alignment == PdfAlignment.LEFT && label.suffix == PdfListSuffix.TAB &&
+                            label.markerPicture == null && label.markerOutline == null) &&
                         format.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
                         block.runs.all { it is PdfTextRun || it is PdfLineBreak }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,

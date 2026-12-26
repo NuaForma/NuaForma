@@ -2336,7 +2336,10 @@ internal class NativeDocxReader(
                 val modernCourierBullet = modernTableAlignment && entry.value.text == "o" &&
                     selected.family.equals("Courier New", true) && selected.highAnsiFamily.equals("Courier New", true) &&
                     !selected.bold && !selected.italic
-                val savedBodyBulletIndent = (wordCompatibilityMode == null || modernCourierBullet) && topLevelBody && !bodyCell && !fields &&
+                val modernMingBullet = modernTableAlignment && traditionalMingFontSelection && entry.value.text == "\uF06C" &&
+                    selected.family.equals("Wingdings", true) && selected.highAnsiFamily.equals("Wingdings", true) &&
+                    !selected.bold && !selected.italic
+                val savedBodyBulletIndent = (wordCompatibilityMode == null || modernCourierBullet || modernMingBullet) && topLevelBody && !bodyCell && !fields &&
                     entry.suffix == PdfListSuffix.TAB && entry.alignment == PdfAlignment.LEFT &&
                     entry.level.one("numFmt")?.value("val") == "bullet" && geometry.direction == null &&
                     geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
@@ -2711,9 +2714,15 @@ internal class NativeDocxReader(
                             it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
                         })
                 }
+            val traditionalMingBullet = label != null && numberFormat == "bullet" && label.value.level == 0 &&
+                label.value.text == "\uF06C" && label.alignment == PdfAlignment.LEFT && label.suffix == PdfListSuffix.TAB &&
+                label.markerOutline == null && label.markerPicture == null && !label.highlightSuffix &&
+                label.style.baselineShift == 0f && label.style.background == null && !label.style.underline &&
+                !label.style.strikethrough && label.style.runBorder == null && label.style.fontFeatures == PdfFontFeatures() &&
+                listEntry?.level?.one("rPr")?.one("rFonts")?.value("ascii").equals("Wingdings", ignoreCase = true)
             val ordinaryTraditionalChineseText = modernTableAlignment && traditionalMingFontSelection &&
                 (topLevelBody || ordinaryEastAsianCell) &&
-                alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label == null && content.all { run ->
+                alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && (label == null || traditionalMingBullet) && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun &&
                         (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) ||
                             run.text.all { it in ' '..'~' || it == '\u00A0' })
@@ -2735,7 +2744,7 @@ internal class NativeDocxReader(
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame || japaneseFixedFrame || japaneseHeaderText || chineseNoteText) &&
                 (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
                 geometry.direction == null && (geometry.textAlignment == null || explicitMingBaseline) &&
-                (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
+                (label == null || traditionalMingBullet || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
                         chineseNoteText && (run is PdfNoteLabel || run is PdfTab) ||
@@ -3050,7 +3059,8 @@ internal class NativeDocxReader(
                 .withEastAsianLatinSpacing(if (chineseNoteText && !automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDE")) {
                     PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
-                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedJapaneseGridHeading)
+                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedJapaneseGridHeading ||
+                    traditionalMingBullet && topLevelBody)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,

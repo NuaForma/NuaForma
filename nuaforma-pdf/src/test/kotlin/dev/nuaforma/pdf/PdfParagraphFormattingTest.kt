@@ -120,7 +120,7 @@ class PdfParagraphFormattingTest {
     }
 
     @Test
-    fun `paragraph fill paints behind inline objects in both foundation and paginated output`() {
+    fun `paragraph fill paints behind inline and unwrapped anchored images`() {
         val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB)
         for (x in 0..1) for (y in 0..1) image.setRGB(x, y, 0xFF0000)
         val bytes = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
@@ -134,11 +134,13 @@ class PdfParagraphFormattingTest {
         }
         val floating = PdfParagraph(listOf(PdfTextRun("Text", style)), format = PdfParagraphFormat(exactLineHeight = 30f),
             anchoredImages = listOf(PdfAnchoredImage(PdfImage(bytes, 20f, 20f), 30f, 0f, wrap = PdfImageWrap.NONE))).withBackground(color)
-        val failure = assertThrows(PdfRenderException::class.java) {
-            PdfEngine().render(PdfDocument(page, listOf(floating), PdfFlow()), FoundationLetter.fonts())
+        val rendered = PdfEngine().render(PdfDocument(page, listOf(floating), PdfFlow()), FoundationLetter.fonts())
+        Loader.loadPDF(rendered).use { pdf ->
+            val actual = PDFRenderer(pdf).renderImageWithDPI(0, 72f)
+            assertEquals(0xFF0000, actual.getRGB(45, 20) and 0xFFFFFF)
+            assertEquals(0xDDEEFF, actual.getRGB(100, 20) and 0xFFFFFF)
+            assertEquals("Text", PDFTextStripper().getText(pdf).trim())
         }
-        assertEquals(PdfFailureCode.UNSUPPORTED_TEXT, failure.code)
-        assertEquals("Paragraph backgrounds beside floating images are not qualified", failure.message)
     }
 
     @Test
