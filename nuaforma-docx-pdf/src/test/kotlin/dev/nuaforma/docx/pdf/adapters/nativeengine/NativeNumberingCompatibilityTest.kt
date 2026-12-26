@@ -222,6 +222,20 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `a saved Traditional Chinese child level does not block the visible decimal list`() {
+        val definition = root(first = level(0) + level(1, "ideographTraditional", "%2、") + level(2, pattern = "%2.%3"))
+        val visible = body(paragraph() + paragraph())
+        val result = NativeDocxNumbering(definition, visible, capturePositions = true) { emptyList() }
+        assertEquals(listOf("1.", "2."), visible.elements().map { result.entry(it)!!.value.text })
+        for (depth in listOf(1, 2)) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                NativeDocxNumbering(definition, body(paragraph(depth = depth))) { emptyList() }
+            }
+            assertEquals("Unsupported numbering format", failure.message)
+        }
+    }
+
+    @Test
     fun `unused numbering style references retain other lists and active references remain unsupported`() {
         val link = """<w:numStyleLink w:val="NumberingStyle"/>"""
         val abstract = """<w:abstractNum w:abstractNumId="9">$link</w:abstractNum>"""

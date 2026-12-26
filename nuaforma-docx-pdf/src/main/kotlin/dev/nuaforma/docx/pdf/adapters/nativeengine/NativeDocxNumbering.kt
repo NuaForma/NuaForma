@@ -122,9 +122,13 @@ internal class NativeDocxNumbering(
         }
         // Drawing text boxes retain an independent numbering story. Only marked lists get a new counter per section.
         for ((key, story) in selected) {
-            val definitions = story.map { it.second.instanceId }.distinct().map { id ->
+            val definitions = story.groupBy { it.second.instanceId }.map { (id, items) ->
                 val instance = instances.getValue(id)
-                PdfListDefinition(id, instance.levels.mapIndexed { index, level -> rule(level, instance.starts[index]) }, "sequence_${instance.abstractId}")
+                val deepestUsedLevel = items.maxOf { it.second.level }
+                val levels = instance.levels.mapIndexed { index, level ->
+                    rule(level, instance.starts[index], index > deepestUsedLevel)
+                }
+                PdfListDefinition(id, levels, "sequence_${instance.abstractId}")
             }
             val values = resolve(definitions, story, root ?: body, key.takeIf { capturePositions })
             story.zip(values).forEach { (pair, value) ->
@@ -275,7 +279,9 @@ internal class NativeDocxNumbering(
         // Word can store gallery formats that are never used by a visible list. Active formats are checked by rule().
         require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
                 "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal", "hebrew1", "hebrew2",
-                "chosung", "aiueoFullWidth", "decimalEnclosedCircle", "decimalFullWidth")) { "Unsupported numbering format" }
+                "chosung", "aiueoFullWidth", "decimalEnclosedCircle", "decimalFullWidth", "ideographTraditional")) {
+            "Unsupported numbering format"
+        }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }
@@ -292,13 +298,19 @@ internal class NativeDocxNumbering(
         }
     }
 
-    private fun rule(level: XmlElement, start: Int?): PdfListLevel {
+    private fun rule(level: XmlElement, start: Int?, unusedChildLevel: Boolean): PdfListLevel {
         focus(level)
+        val sourceFormat = level.one("numFmt")?.value("val") ?: "decimal"
+        val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }?.minus(1)
+        val firstCounter = start ?: level.one("start")?.let { integer(it.value("val")) } ?: 0
+        // A deeper gallery format cannot appear in the visible label or a paragraph-number reference.
+        if (unusedChildLevel && sourceFormat == "ideographTraditional")
+            return PdfListLevel(PdfNumberFormat.NONE, "", firstCounter, restart)
         val picture = level.one("lvlPicBulletId")
         require(picture == null || picture.value("val")?.toIntOrNull() in pictureBullets &&
             level.one("numFmt")?.value("val") == "bullet") { "Visible picture bullets are outside the qualified profile" }
         require(level.one("legacy")?.let { flag(it, "legacy") } != true) { "Visible legacy list geometry is outside the qualified profile" }
-        val format = when (level.one("numFmt")?.value("val") ?: "decimal") {
+        val format = when (sourceFormat) {
             "decimal" -> PdfNumberFormat.DECIMAL; "decimalZero" -> PdfNumberFormat.DECIMAL_ZERO
             "lowerLetter" -> PdfNumberFormat.LOWER_LETTER; "upperLetter" -> PdfNumberFormat.UPPER_LETTER
             "lowerRoman" -> PdfNumberFormat.LOWER_ROMAN; "upperRoman" -> PdfNumberFormat.UPPER_ROMAN; "bullet" -> PdfNumberFormat.BULLET
@@ -306,7 +318,6 @@ internal class NativeDocxNumbering(
             "none" -> PdfNumberFormat.NONE
             else -> throw IllegalArgumentException("Unsupported numbering format")
         }
-        val restart = level.one("lvlRestart")?.let { integer(it.value("val")) }
         val legal = level.one("isLgl")?.let { flag(it) } ?: false
         val pattern = level.one("lvlText")?.value("val") ?: if (format == PdfNumberFormat.NONE) ""
             else throw IllegalArgumentException("Missing visible list pattern")
@@ -317,9 +328,7 @@ internal class NativeDocxNumbering(
             fonts.value("hAnsi").equals("Times New Roman", ignoreCase = true) &&
             fonts.value("asciiTheme") == null && fonts.value("hAnsiTheme") == null
         ) "\u2022" else pattern
-        return PdfListLevel(format, visiblePattern,
-            start ?: level.one("start")?.let { integer(it.value("val")) } ?: 0,
-            restart?.minus(1), legal)
+        return PdfListLevel(format, visiblePattern, firstCounter, restart, legal)
     }
 
     private fun numProperties(node: XmlElement): Pair<String?, Int?> {
