@@ -464,6 +464,30 @@ class NativePageBandInlineObjectsTest {
     }
 
     @Test
+    fun `paragraph spacing preserves the origin of qualified grouped artwork`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val drawing = group.replace("relativeFrom=\"column\"", "relativeFrom=\"page\"")
+            .replace("FOOTER ART", "ARTLABEL")
+        for (wrap in listOf("wrapNone", "wrapTopAndBottom")) {
+            val artwork = drawing.replace("wrapNone", wrap)
+
+            fun positions(before: Int) = Loader.loadPDF(support.generate(
+                PdfFixture.zip(PdfFixture.unzip(source()).toMutableMap().apply {
+                    val spacing = """<w:pPr><w:spacing w:before="$before"/></w:pPr>"""
+                    val host = """<w:p $namespaces>$spacing$artwork</w:p><w:p><w:r><w:t>AFTERART</w:t></w:r></w:p>"""
+                    this["word/document.xml"] = getValue("word/document.xml").decodeToString()
+                        .replaceFirst("</w:p>", "</w:p>$host").toByteArray()
+                }), "standard",
+            )).use { pdf -> support.positions(pdf, Regex("ARTLABEL|AFTERART")) }
+
+            val original = positions(0)
+            val oneTwip = positions(1)
+            assertEquals(original.getValue("ARTLABEL"), oneTwip.getValue("ARTLABEL"))
+            assertEquals(original.getValue("AFTERART").y, oneTwip.getValue("AFTERART").y, .11f)
+        }
+    }
+
+    @Test
     fun `the DrawingML cover in its final section keeps the panel caption and both logos`() {
         fun transform(x: Int, y: Int, width: Int, height: Int) =
             """<a:xfrm><a:off x="${x * 12700}" y="${y * 12700}"/><a:ext cx="${width * 12700}" cy="${height * 12700}"/></a:xfrm>"""

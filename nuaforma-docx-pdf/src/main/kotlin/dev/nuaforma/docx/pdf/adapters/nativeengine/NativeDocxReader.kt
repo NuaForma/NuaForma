@@ -7406,7 +7406,7 @@ internal class NativeDocxReader(
                                 check(bodyOwner != null && !sectionHasBodyColumns && frames.size == 1 && images.isEmpty() &&
                                     paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty() &&
                                     paragraph.listLabel == null && paragraph.format.textDirection == null &&
-                                    !paragraph.format.pageBreakBefore && paragraph.spaceBefore == 0f,
+                                    !paragraph.format.pageBreakBefore,
                                     "Paragraph-relative grouped artwork requires one ordinary body anchor")
                                 readFilledShapeGroup(drawing, partRelations, pageRelative = true, paragraphWrap = groupedParagraphWrap)
                                     .withAnchorParagraph(bodyOwner)
