@@ -544,6 +544,26 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Japanese fonts preserve right-aligned cell grids and Chinese Mincho headings`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="zh-TW"/></w:rPr>"""
+        val right = read("MS Gothic", "right", "日本語　　資料", settings = settings, sectionProperties = grid,
+            runProperties = gothic, inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
+        assertEquals(PdfAlignment.RIGHT, right.format.alignment)
+        assertTrue(right.eastAsianCharacterWrapping)
+
+        val mincho = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="zh-CN"/></w:rPr>"""
+        val body = read("MS Mincho", "both", "３．資料", settings = settings, sectionProperties = grid,
+            runProperties = mincho, japaneseFontHasPairPositioning = false)
+        assertTrue(body.explicitLineBreaksOnly)
+        assertEquals(3435f / 4096f, (body.runs.single() as PdfTextRun).style.characterSpacing)
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"

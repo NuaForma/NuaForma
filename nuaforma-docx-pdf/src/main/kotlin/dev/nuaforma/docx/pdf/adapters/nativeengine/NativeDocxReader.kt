@@ -1220,7 +1220,7 @@ internal class NativeDocxReader(
             var extendedSimSunLineSpacing = false
             var omittedJapaneseKerning = false
             val modernCharacterGrid = (topLevelBody || ordinaryEastAsianCell &&
-                geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
+                geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY, PdfAlignment.RIGHT)) &&
                 modernTableAlignment && characterGrid?.value("type") == "linesAndChars" &&
                 (characterGrid.value("charSpace")?.toIntOrNull() ?: 0) > 0
             var gothicGridParagraph = false
@@ -1238,6 +1238,10 @@ internal class NativeDocxReader(
                 val centeredLeading = 2f * (220f / 256f + .148f - metricScale)
                 return style.withLineMetricSize(style.size * metricScale)
                     .withAdditionalLineLeading(style.size * centeredLeading)
+            }
+
+            fun chineseMinchoHeading(text: String): Boolean = text.codePoints().allMatch { point ->
+                point == 0xFF0E || point in 0xFF10..0xFF19 || Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN
             }
 
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false,
@@ -1261,7 +1265,9 @@ internal class NativeDocxReader(
                     (face.eastAsianLanguageTag == "ja-JP" || modernCharacterGrid && geometry.alignment == PdfAlignment.CENTER &&
                         face.eastAsianLanguageTag == "zh-TW" && text.codePoints().allMatch {
                             Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN || it == 0x3000
-                        }) && WordEastAsianFontSelection.supportsJapaneseFrameText(text)
+                        } || modernCharacterGrid && topLevelBody && geometry.alignment == PdfAlignment.JUSTIFY &&
+                        face.eastAsianLanguageTag == "zh-CN" && chineseMinchoHeading(text)) &&
+                    WordEastAsianFontSelection.supportsJapaneseFrameText(text)
                 val japaneseGothic = (topLevelBody || ordinaryEastAsianCell || japaneseFixedFrame || japaneseHeaderText) &&
                     face.eastAsianLanguageTag == "ja-JP" &&
                     WordEastAsianFontSelection.isGothic(face.eastAsianFamily ?: face.family) &&
@@ -1354,9 +1360,10 @@ internal class NativeDocxReader(
                             ordinaryEastAsianCell && (it == 0x20 || it == 0x30FB && face.eastAsianLanguageTag == "ja-JP") } &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val minchoGridHeading = modernCharacterGrid && topLevelBody && minchoBody && geometry.alignment == PdfAlignment.JUSTIFY &&
-                        text.codePoints().allMatch { point -> point in setOf(0x3000, 0x30FC, 0xFF08, 0xFF09, 0xFF0C) ||
-                            Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
-                                Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) }
+                        (face.eastAsianLanguageTag == "zh-CN" && chineseMinchoHeading(text) ||
+                            text.codePoints().allMatch { point -> point in setOf(0x3000, 0x30FC, 0xFF08, 0xFF09, 0xFF0C) ||
+                                Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
+                                    Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) })
                     val japaneseHeaderFace = japaneseHeaderText && (japaneseMincho || japaneseGothic) && !face.italic &&
                         geometry.minimum == null && geometry.textAlignment == null && run.style.size in 8f..18f &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
@@ -1695,14 +1702,15 @@ internal class NativeDocxReader(
                     base.family == "Candara" && base.eastAsianFamily == "STKaiti" && base.eastAsianLanguageTag == "zh-CN" &&
                     geometry.automatic?.multiple == 1f && contents.any { node -> node.children.isNotEmpty() } &&
                     contents.all { node -> node.children.all { it is XmlText && automaticTextSpacing.supportsSimplifiedChineseText(it.text) } }
-                val centeredJapaneseGridHint = ordinaryEastAsianCell && modernCharacterGrid && directHorizontalText &&
-                    geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY) && WordEastAsianFontSelection.isGothic(ascii) &&
+                val gothicCellGridHint = ordinaryEastAsianCell && modernCharacterGrid && directHorizontalText &&
+                    geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY, PdfAlignment.RIGHT) &&
+                    WordEastAsianFontSelection.isGothic(ascii) &&
                     WordEastAsianFontSelection.isGothic(runFonts?.value("eastAsia"))
                 fun matchesHintedEastAsianSlot(point: Int) = WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                     directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) ||
-                    centeredJapaneseGridHint && point == 0x30FB
+                    gothicCellGridHint && point == 0x30FB
                 val directEastAsianHint =
-                    (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || centeredJapaneseGridHint) &&
+                    (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || gothicCellGridHint) &&
                     fontHint == "eastAsia" && sameDirectLatinFace &&
                     WordEastAsianFontSelection.isQualifiedFace(runFonts.value("eastAsia")) && contents.all { node ->
                         node.children.all { it is XmlText && it.text.codePoints().allMatch { point ->
@@ -2741,7 +2749,7 @@ internal class NativeDocxReader(
                         run.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(run.text) ||
                         run.style.languageTag == "zh-TW" && run.text.codePoints().allMatch {
                             it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
-                        })
+                        } || justifiedMinchoGrid && run.style.languageTag == "zh-CN" && chineseMinchoHeading(run.text))
                 }
             val traditionalMingBullet = label != null && numberFormat == "bullet" && label.value.level == 0 &&
                 label.value.text == "\uF06C" && label.alignment == PdfAlignment.LEFT && label.suffix == PdfListSuffix.TAB &&
@@ -2991,7 +2999,8 @@ internal class NativeDocxReader(
                 check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     (alignment == PdfAlignment.LEFT || modernTableAlignment && topLevelBody &&
                         (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedJapaneseGridHeading) ||
-                        ordinaryEastAsianCell && gothicGridParagraph && alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
+                        ordinaryEastAsianCell && gothicGridParagraph &&
+                            alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY, PdfAlignment.RIGHT)) &&
                     label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
@@ -5100,7 +5109,7 @@ internal class NativeDocxReader(
                             alignment == PdfVerticalAlignment.CENTER && span == 1 && cp.one("vMerge") == null && cp.one("textDirection") == null &&
                             sourceBlocks.singleOrNull()?.let { paragraph ->
                                 paragraph.name == QName(word, "p") &&
-                                    paragraph.one("pPr")?.one("jc")?.value("val") in setOf(null, "center", "both")
+                                    paragraph.one("pPr")?.one("jc")?.value("val") in setOf(null, "center", "both", "right")
                             } == true
                         val spanningEastAsianText = !fields && depth == 0 && wordCompatibilityMode in setOf("14", "15") && position == null &&
                             span > 1 && span == widths.size && cp.one("vMerge") == null && alignment == PdfVerticalAlignment.TOP &&
