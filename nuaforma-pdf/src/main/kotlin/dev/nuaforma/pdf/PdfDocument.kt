@@ -1321,13 +1321,20 @@ class PdfParagraph private constructor(
         require(minimumLineHeight == null || minimumLineHeight.isFinite() && minimumLineHeight in 0f..14_400f) { "Invalid minimum line height" }
         require(minimumLineHeight == null || format.exactLineHeight == null && format.automaticLineSpacing == null) { "Conflicting minimum line policy" }
         require(justifiedSpaceCompression in 0f..0.5f) { "Invalid justified space compression" }
-        require(lineGridPitch == null || lineGridPitch.isFinite() && lineGridPitch in 1f..14_400f &&
-            format.exactLineHeight == null && (format.automaticLineSpacing?.multiple ?: 1f) >= 1f && contents == null &&
-            format.textDirection == null && this.runs.all {
-                it is PdfTextRun || it is PdfTab || it is PdfLineBreak ||
-                    it is PdfPageBreak && !it.advancesColumn && it.followingParagraphMark == null
-            }) {
-            "Vertical line grids require ordinary natural-height text"
+        if (lineGridPitch != null) {
+            val multiple = format.automaticLineSpacing?.multiple ?: 1f
+            val standalonePicture = (this.runs.singleOrNull() as? PdfImageRun)?.let {
+                multiple == 1f && anchoredImages.isEmpty() && it.baselineShift == 0f &&
+                    it.padding.top == 0f && it.padding.bottom == 0f
+            } == true
+            require(lineGridPitch.isFinite() && lineGridPitch in 1f..14_400f &&
+                format.exactLineHeight == null && multiple >= 1f && contents == null && format.textDirection == null &&
+                (standalonePicture || this.runs.all {
+                    it is PdfTextRun || it is PdfTab || it is PdfLineBreak ||
+                        it is PdfPageBreak && !it.advancesColumn && it.followingParagraphMark == null
+                })) {
+                "Vertical line grids require ordinary natural-height text or a standalone inline picture"
+            }
         }
         require(pageOffset == null || format.leftIndent + pageOffset.x >= 0 && format.rightIndent - pageOffset.x >= 0 &&
             format.leftIndent + format.firstLineIndent + pageOffset.x >= 0) { "Alternating offset exceeds paragraph indentation" }

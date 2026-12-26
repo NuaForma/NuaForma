@@ -838,6 +838,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a short Latin label uses half tracking in a justified Gothic grid cell`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:adjustLineHeightInTable/><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:kern w:val="0"/><w:sz w:val="22"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        fun paragraph(text: String) = read("MS Gothic", "both", text, settings = settings, sectionProperties = grid,
+            runProperties = run, paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""",
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+            inCell = true, japaneseFontHasPairPositioning = false)
+        val label = paragraph("REF:")
+        assertEquals(17.4f, label.lineGridPitch)
+        assertEquals(3435f / 8192f, label.runs.filterIsInstance<PdfTextRun>().single().style.characterSpacing)
+        assertThrows(NativeDocxReadException::class.java) { paragraph("LONG".repeat(12)) }
+    }
+
+    @Test
     fun `a hinted Japanese horizontal bar uses the Mincho character grid's full advance`() {
         val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
             <w:compat><w:balanceSingleByteDoubleByteWidth/>

@@ -1344,8 +1344,11 @@ internal object PageLayouter {
             val spaced = if (spacingHeight != null && multiple >= 1f)
                 naturalHeight + (multiple - 1f) * spacingHeight else naturalHeight * multiple
             val height = maxOf(spaced, minimumHeight ?: 0f)
-            checkAutomaticHeight(height, naturalHeight)
-            return height to (baseline + if (minimumHeight != null) height - naturalHeight else 0f)
+            val snappedHeight = lineGridHeight(height, p.lineGridPitch)
+            checkAutomaticHeight(snappedHeight, naturalHeight)
+            val minimumShift = if (minimumHeight != null) height - naturalHeight else 0f
+            // Word centers an inline picture within the next full grid slot without rescaling its pixels.
+            return snappedHeight to (baseline + minimumShift + (snappedHeight - height) / 2f)
         }
         val metricRuns = if (p.runs.any { it is PdfTextRun && it.text.any { character -> !character.isBreakSpace() } })
             p.runs.filterNot { it is PdfTextRun && it.text.all { character -> character.isBreakSpace() } } else p.runs
@@ -1402,13 +1405,16 @@ internal object PageLayouter {
         val ascent = maxOf(all.maxOfOrNull { it.naturalAscent + it.lineGap } ?: 0f, vectorHeight, imageHeight, pictureMarker?.ascent ?: 0f)
         val descent = maxOf(all.maxOfOrNull { it.naturalDescent } ?: 0f, pictureMarker?.descent ?: 0f)
         val naturalHeight = ascent + descent
-        val gridHeight = p.lineGridPitch?.let { pitch -> kotlin.math.ceil(naturalHeight / pitch - .0001f) * pitch } ?: naturalHeight
+        val gridHeight = lineGridHeight(naturalHeight, p.lineGridPitch)
         val spacedHeight = gridHeight * multiple
         val height = maxOf(spacedHeight, minimumHeight ?: 0f)
         checkAutomaticHeight(height, naturalHeight * minOf(1f, multiple))
         val gridLeading = if (p.lineGridPitch == null) 0f else (spacedHeight - naturalHeight) / 2f
         return height to (ascent * minOf(1f, multiple) + gridLeading + if (minimumHeight != null) height - gridHeight else 0f)
     }
+
+    private fun lineGridHeight(height: Float, pitch: Float?): Float =
+        if (pitch == null) height else kotlin.math.ceil(height / pitch - .0001f) * pitch
 
     internal fun unwrappedTextWidth(paragraph: PdfParagraph, measurer: TextMeasurer): Float =
         maximumLineWidth(words(paragraph.runs, measurer, false, paragraph.eastAsianCharacterWrapping,

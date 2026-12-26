@@ -38,6 +38,20 @@ class PdfImagePaddingTest {
     }
 
     @Test
+    fun `a standalone inline image is centered in its full vertical grid slot`() {
+        val picture = PdfImageRun(image()).withLineClipping(true)
+        val paragraph = PdfParagraph(listOf(picture), format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing()))
+        val measure = TextMeasurer { _, _ -> TextMetrics(0f, 8f, 2f) }
+        val onGrid = paragraph.withLineGridPitch(18f)
+        assertEquals(10f to 10f, PageLayouter.automaticBox(paragraph, measure))
+        assertEquals(18f to 14f, PageLayouter.automaticBox(onGrid, measure))
+        assertEquals(listOf(picture), onGrid.runs)
+        assertEquals(10f to 10f, PageLayouter.automaticBox(paragraph.withLineGridPitch(10f), measure))
+        val mixed = paragraph.copy(runs = listOf(picture, PdfTextRun("Caption", PdfTextStyle("regular", 10f))))
+        assertThrows(IllegalArgumentException::class.java) { mixed.withLineGridPitch(18f) }
+    }
+
+    @Test
     fun `padding moves pixels and following text without resizing the image`() {
         val run = PdfImageRun(image()).withPadding(PdfMargins(5f, 7f, 3f, 4f))
         val p = PdfParagraph(listOf(run, PdfTextRun("X", PdfTextStyle("regular", 12f))), 0f, 0f,

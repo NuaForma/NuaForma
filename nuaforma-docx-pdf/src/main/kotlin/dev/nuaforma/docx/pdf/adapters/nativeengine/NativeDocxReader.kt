@@ -2712,24 +2712,38 @@ internal class NativeDocxReader(
                     styles.all { it.baselineShift == 0f } && styles.map { it.fontId to it.size }.distinct().size <= 1,
                     "Explicit paragraph text alignment requires uniform unshifted text in natural-height lines")
             }
+            val cellFace = markFace ?: base
+            val gothicGridFace = WordEastAsianFontSelection.isGothic(cellFace.eastAsianFamily ?: cellFace.family)
+            val shortGothicGridLabel = gothicCellGridMultiple && gothicGridFace && label == null && content.isNotEmpty() &&
+                content.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
+                    run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.background == null &&
+                    run.text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == ':' || it == ' ' }
+                } && content.filterIsInstance<PdfTextRun>().sumOf { it.text.length } in 1..16 &&
+                paragraph.elements().filter { it.name == QName(word, "r") }.all { run ->
+                    val savedFonts = run.one("rPr")?.one("rFonts")
+                    WordEastAsianFontSelection.isGothic(savedFonts?.value("ascii") ?: base.family) &&
+                        WordEastAsianFontSelection.isGothic(savedFonts?.value("hAnsi") ?: base.highAnsiFamily ?: base.family)
+                }
             val gridPitch = lineGrid?.takeIf { geometry.line == null && geometry.snapToGrid }?.let { grid ->
                 source.current = paragraph
                 activePart = provenance[paragraph] ?: activePart
                 val multiple = geometry.automatic?.multiple ?: 1f
-                val cellFace = markFace ?: base
                 val ordinaryGothicCell = gothicCellGridMultiple && label == null &&
-                    (content.isEmpty() || cellFace.eastAsianLanguageTag == "ja-JP" &&
-                        WordEastAsianFontSelection.isGothic(cellFace.eastAsianFamily ?: cellFace.family) &&
+                    (content.isEmpty() || shortGothicGridLabel || gothicGridFace && cellFace.eastAsianLanguageTag == "ja-JP" &&
                         content.all { run -> run is PdfTextRun && run.navigation == null &&
                             run.style.runBorder == null && run.style.baselineShift == 0f && run.style.horizontalScale == 1f &&
                             run.style.background == null && WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
                         })
+                val standaloneGridPicture = topLevelBody && grid.value("type") == "lines" && label == null && multiple == 1f &&
+                    (content.singleOrNull() as? PdfImageRun)?.let {
+                        it.baselineShift == 0f && it.padding.top == 0f && it.padding.bottom == 0f
+                    } == true
                 check((multiple == 1f || multiple == 1.5f && ordinaryGothicCell) && geometry.direction == null && contents == null &&
-                    lineDrawings.isEmpty() && content.all {
+                    lineDrawings.isEmpty() && (standaloneGridPicture || content.all {
                         it is PdfTextRun || it is PdfLineBreak || it is PdfTab ||
                             it is PdfPageBreak && topLevelBody && grid.value("type") == "lines" && !it.advancesColumn &&
                                 (!formatting.splitPageBreakAndParagraphMark || wordCompatibilityMode == "15")
-                    }, "Document line grid requires ordinary single-spaced body text")
+                    }), "Document line grid requires ordinary single-spaced body text")
                 twips(grid.value("linePitch"))
             }
             val eastAsianNumericFrame = inlineEastAsianFrame && qualifiedEastAsianFontSelection &&
@@ -2765,7 +2779,7 @@ internal class NativeDocxReader(
 
             fun matchesJapaneseGridLatin(run: PdfTextRun): Boolean = !run.style.fontFeatures.standardLigatures &&
                 ((justifiedMinchoGrid || leftMinchoGrid) && run.text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' } ||
-                    gothicGridDigits && run.text.all { it in '0'..'9' })
+                    gothicGridDigits && run.text.all { it in '0'..'9' } || shortGothicGridLabel)
 
             val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame &&
                 !parenthesizedLatinBody && !chineseNoteText) {
@@ -3170,7 +3184,7 @@ internal class NativeDocxReader(
                 check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     (alignment == PdfAlignment.LEFT || modernTableAlignment && topLevelBody &&
                         (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedJapaneseGridHeading) ||
-                        ordinaryEastAsianCell && gothicGridParagraph &&
+                        ordinaryEastAsianCell && (gothicGridParagraph || shortGothicGridLabel) &&
                             alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY, PdfAlignment.RIGHT)) &&
                     label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
