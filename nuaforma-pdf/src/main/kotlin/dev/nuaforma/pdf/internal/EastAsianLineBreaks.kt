@@ -54,6 +54,10 @@ internal object EastAsianLineBreaks {
 
     fun isAsciiLetter(char: Char): Boolean = char in 'A'..'Z' || char in 'a'..'z'
 
+    fun hasWideAdvance(point: Int): Boolean =
+        isUnshapedScript(Character.UnicodeScript.of(point)) ||
+            point in 0x3001..0x303F || point in 0xFF01..0xFF60 || point in 0xFFE0..0xFFE6
+
     private fun eastAsian(point: Int): Boolean = isUnshapedScript(Character.UnicodeScript.of(point)) ||
         point in 0x3000..0x303F || point in 0xFF00..0xFFEF || point == 0x30FC
 }

@@ -165,6 +165,44 @@ class WordSettingsMetadataTest {
     }
 
     @Test
+    fun `modern Traditional Chinese space balancing preserves its separate line-grid policy`() {
+        val xml = ConversionXml(context)
+        fun formatting(mode: String, enabled: String, additionalContent: String = "",
+            footerContent: String = ""): WordSettingsMetadata.Formatting {
+            val settings = """<w:settings xmlns:w="$word"><w:themeFontLang w:eastAsia="zh-TW"/>
+                <w:compat><w:balanceSingleByteDoubleByteWidth w:val="$enabled"/>
+                <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="$mode"/>
+                </w:compat></w:settings>"""
+            val document = """<w:document xmlns:w="$word"><w:body><w:p><w:r><w:t>文字 A 文件</w:t></w:r>
+                $additionalContent</w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr></w:body></w:document>"""
+            val parts = mutableMapOf(
+                "word/settings.xml" to xml.read(settings.toByteArray()),
+                "word/document.xml" to xml.read(document.toByteArray()),
+            )
+            if (footerContent.isNotEmpty()) {
+                val footer = """<w:ftr xmlns:w="$word"><w:p>$footerContent</w:p></w:ftr>"""
+                parts["word/footer1.xml"] = xml.read(footer.toByteArray())
+            }
+            return WordSettingsMetadata(context).normalize(parts) { name, node -> NativeDocxReadException(node.name.localPart, name) }
+        }
+
+        val modern = formatting("15", "1")
+        assertTrue(modern.balanceEastAsianSpaceWidth)
+        assertFalse(modern.balanceCharacterGrid)
+        val page = """<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"""
+        assertTrue(formatting("15", "1", footerContent = page).balanceEastAsianSpaceWidth)
+        assertFalse(formatting("15", "0").balanceEastAsianSpaceWidth)
+        assertThrows(NativeDocxReadException::class.java) {
+            formatting("15", "1", footerContent = "<w:r><w:t>頁</w:t></w:r>$page")
+        }
+        assertThrows(NativeDocxReadException::class.java) { formatting("14", "1") }
+        assertThrows(NativeDocxReadException::class.java) {
+            formatting("15", "1", """<w:fldSimple w:instr="DOCPROPERTY Example"/>""")
+        }
+    }
+
+    @Test
     fun `Far East layout is inert with Arabic text unless East Asian typography can participate`() {
         val flag = "<w:compat><w:useFELayout/></w:compat>"
         val arabic = """<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>العربية Latin 123</w:t></w:r></w:p>"""

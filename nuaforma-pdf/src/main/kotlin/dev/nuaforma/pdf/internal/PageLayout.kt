@@ -345,12 +345,14 @@ internal object PageLayouter {
                         block.runs.all { it is PdfTextRun || it is PdfLineBreak }
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules, keepNoteWithPrevious = label == null,
-                        compressEastAsianPunctuation = compressEastAsianPunctuation)
+                        compressEastAsianPunctuation = compressEastAsianPunctuation,
+                        balanceEastAsianSpaceWidth = block.balanceEastAsianSpaceWidth)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
                         if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
                             containsLatinWord && fragment.text.all { EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9' } ||
-                            fragment.text.all { it == '…' }) listOf(fragment)
+                            fragment.text.all { it == '…' } ||
+                            block.balanceEastAsianSpaceWidth && fragment.text.all { it == ' ' }) listOf(fragment)
                         else fragment.text.mapIndexed { index, character ->
                             val text = character.toString()
                             fragment.copy(text = text, metrics = measurer.measure(text, requireNotNull(fragment.style)),
@@ -1369,7 +1371,8 @@ internal object PageLayouter {
 
     internal fun unwrappedTextWidth(paragraph: PdfParagraph, measurer: TextMeasurer): Float =
         maximumLineWidth(words(paragraph.runs, measurer, false, paragraph.eastAsianCharacterWrapping,
-            eastAsianRules = paragraph.eastAsianLineBreakRules), scriptSpacing(paragraph))
+            eastAsianRules = paragraph.eastAsianLineBreakRules, balanceEastAsianSpaceWidth = paragraph.balanceEastAsianSpaceWidth),
+            scriptSpacing(paragraph))
 
     internal data class IntrinsicWidths(val minimum: Float, val maximum: Float, val widestDottedFiller: Float)
 
@@ -1384,7 +1387,8 @@ internal object PageLayouter {
         }
         val runs = if (tabIndex >= 0) automaticTableTextRuns(paragraph) else paragraph.runs
         val groups = words(runs, measurer, paragraph.format.textDirection != null, paragraph.eastAsianCharacterWrapping,
-            eastAsianRules = paragraph.eastAsianLineBreakRules, keepNoteWithPrevious = paragraph.listLabel == null)
+            eastAsianRules = paragraph.eastAsianLineBreakRules, keepNoteWithPrevious = paragraph.listLabel == null,
+            balanceEastAsianSpaceWidth = paragraph.balanceEastAsianSpaceWidth)
         var widestDottedFiller = 0f
         val minimum = groups.filter { group -> group.any { fragment -> fragment.text.any { !it.isBreakSpace() } } }.maxOfOrNull { group ->
             val full = group.sumOf { it.metrics.width.toDouble() }.toFloat()
@@ -1655,7 +1659,8 @@ internal object PageLayouter {
     private fun words(runs: List<PdfInline>, measurer: TextMeasurer, bidi: Boolean, eastAsianWrap: Boolean,
                       defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null,
                       keepNoteWithPrevious: Boolean = true,
-                      compressEastAsianPunctuation: Boolean = false): List<List<Fragment>> {
+                      compressEastAsianPunctuation: Boolean = false,
+                      balanceEastAsianSpaceWidth: Boolean = false): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1776,6 +1781,7 @@ internal object PageLayouter {
                 groups[index][0] = gap.copy(metrics = measurer.gap(previous.text, gap.text, next.text, style))
             }
         }
+        if (horizontalEastAsian && balanceEastAsianSpaceWidth) balanceEastAsianSpaces(groups)
         if (!bidi && !horizontalEastAsian && (defaultTabHyphenation || shaped.none { it is PdfTab })) {
             for ((index, group) in groups.withIndex()) {
                 val automatic = automaticBreaks(group, measurer) ?: continue
@@ -1791,6 +1797,24 @@ internal object PageLayouter {
         val first = groups.first().first()
         val style = requireNotNull(first.style).copy(underline = false).withStrikethrough(false).withBackground(null)
         return listOf(listOf(Fragment(" ", style, measurer.measure("", style))))
+    }
+
+    private fun balanceEastAsianSpaces(groups: List<MutableList<Fragment>>) {
+        for (index in 1 until groups.lastIndex) {
+            val spaces = groups[index]
+            if (spaces.any { fragment -> fragment.text.isEmpty() || fragment.text.any { it != ' ' } }) continue
+            val previous = groups[index - 1].lastOrNull()?.text.orEmpty()
+            val next = groups[index + 1].firstOrNull()?.text.orEmpty()
+            val leftIsWide = previous.isNotEmpty() && EastAsianLineBreaks.hasWideAdvance(previous.codePointBefore(previous.length))
+            val rightIsWide = next.isNotEmpty() && EastAsianLineBreaks.hasWideAdvance(next.codePointAt(0))
+            if (!leftIsWide && !rightIsWide) continue
+            for (spaceIndex in spaces.indices) {
+                val space = spaces[spaceIndex]
+                val style = requireNotNull(space.style)
+                if (style.characterSpacing != 0f || style.horizontalScale != 1f) continue
+                spaces[spaceIndex] = space.copy(metrics = space.metrics.copy(width = space.text.length * style.size / 2f))
+            }
+        }
     }
 
     private fun kernEastAsianPunctuation(group: MutableList<Fragment>) {

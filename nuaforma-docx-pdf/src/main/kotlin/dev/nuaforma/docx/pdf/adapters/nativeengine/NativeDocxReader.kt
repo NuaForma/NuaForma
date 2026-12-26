@@ -2595,10 +2595,13 @@ internal class NativeDocxReader(
                     !WordEastAsianFontSelection.usesEastAsianSlot(point) &&
                         (Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN || point in 0x30..0x39)
                 } }
-                val ordinarySpacedFontSlots = defaultEastAsianSpacing.value("eastAsia") == "STKaiti" && qualifiedEastAsianFontSelection &&
-                    topLevelBody && alignment == PdfAlignment.LEFT && runs.size == content.size &&
+                val defaultEastAsianFamily = defaultEastAsianSpacing.value("eastAsia")
+                val traditionalChineseSlots = modernTableAlignment && defaultEastAsianFamily == "SimSun" &&
+                    runs.any { it.style.languageTag == "zh-TW" }
+                val ordinarySpacedFontSlots = (defaultEastAsianFamily == "STKaiti" || traditionalChineseSlots) &&
+                    qualifiedEastAsianFontSelection && topLevelBody && alignment == PdfAlignment.LEFT && runs.size == content.size &&
                     (geometry.automatic?.multiple == 1f || extendedSimSunLineSpacing && geometry.automatic?.multiple == 1.15f)
-                val spacedFontSlots = ordinarySpacedFontSlots && runs.zipWithNext().all { (left, right) ->
+                val spacedFontSlots = ordinarySpacedFontSlots && runs.filter { it.text.isNotEmpty() }.zipWithNext().all { (left, right) ->
                         val before = left.text.last()
                         val after = right.text.first()
                         before.isWhitespace() || after.isWhitespace() ||
@@ -2950,6 +2953,7 @@ internal class NativeDocxReader(
                 .withOverwideLeadingSpaceWrapping(modernTableAlignment && bodyCell && !fields && !complexText &&
                     (printableRuns.firstOrNull() as? PdfTextRun)?.text?.startsWith(' ') == true)
                 .withEastAsianCharacterWrapping(eastAsian)
+                .withEastAsianSpaceWidthBalancing(eastAsian && formatting.balanceEastAsianSpaceWidth && gridTracking == 0)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
                 .withEastAsianPunctuationCompression(compressJapanesePunctuation)
                 .withEastAsianPunctuationCompressionFactor(if (compressJapanesePunctuation && modernTableAlignment) .5f else 1f)

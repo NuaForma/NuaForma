@@ -21,6 +21,21 @@ class PdfLineBreakTest {
     private fun layout(p: PdfParagraph) = PageLayouter.layout(PdfDocument(page, listOf(p)), measure)
 
     @Test
+    fun `East Asian space balancing measures and wraps preserved mixed-script text`() {
+        val widths = TextMeasurer { value, _ -> TextMetrics(
+            value.sumOf { if (it == ' ') 2.5 else 10.0 }.toFloat(), 8f, 2f,
+        ) }
+        val original = paragraph(PdfTextRun("甲 A B 乙", style)).withEastAsianCharacterWrapping(true)
+        val balanced = original.withEastAsianSpaceWidthBalancing(true)
+        assertEquals(47.5f, PageLayouter.unwrappedTextWidth(original, widths), .001f)
+        assertEquals(52.5f, PageLayouter.unwrappedTextWidth(balanced, widths), .001f)
+        assertEquals(52.5f, PageLayouter.intrinsicWidths(balanced, widths).maximum, .001f)
+        assertEquals(1, FlowLayouter.paragraph(original, 50f, widths).lines.size)
+        assertEquals(2, FlowLayouter.paragraph(balanced, 50f, widths).lines.size)
+        assertTrue(balanced.copy(spaceAfter = 2f).balanceEastAsianSpaceWidth)
+    }
+
+    @Test
     fun `line breaks retain one paragraph and restart text at the continuation indent`() {
         val p = paragraph(PdfTextRun("ab", style), PdfLineBreak(style), PdfTextRun("cd", style),
             format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = 10f, exactLineHeight = 10f))

@@ -1100,7 +1100,7 @@ class PdfParagraph private constructor(
         val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
         val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false,
         val centeredListMarker: Boolean = false, val eastAsianPunctuationCompression: Boolean = false,
-        val eastAsianPunctuationCompressionFactor: Float = 1f)
+        val eastAsianPunctuationCompressionFactor: Float = 1f, val balanceEastAsianSpaceWidth: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -1184,6 +1184,12 @@ class PdfParagraph private constructor(
         return if (factor == eastAsianPunctuationCompressionFactor) this
             else withDecoration(decoration.copy(eastAsianPunctuationCompressionFactor = factor))
     }
+
+    /** Give ordinary spaces between or beside East Asian glyphs a half-em advance. */
+    val balanceEastAsianSpaceWidth: Boolean = decoration.balanceEastAsianSpaceWidth
+
+    fun withEastAsianSpaceWidthBalancing(enabled: Boolean): PdfParagraph =
+        if (enabled == balanceEastAsianSpaceWidth) this else withDecoration(decoration.copy(balanceEastAsianSpaceWidth = enabled))
 
     val eastAsianNumberSpacing: PdfEastAsianNumberSpacing? = decoration.eastAsianNumberSpacing
 
