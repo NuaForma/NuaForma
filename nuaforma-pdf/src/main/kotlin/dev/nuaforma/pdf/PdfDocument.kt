@@ -859,9 +859,9 @@ class PdfTextBox private constructor(
             (cornerRadius == 0f || wrap == PdfBoxWrap.NONE && autoFit == null && rotation == 0f)) {
             "Rounded frames require fixed unrotated geometry with no text wrapping around the frame"
         }
-        require(backgroundPath == null || fill != null && wrap == PdfBoxWrap.NONE &&
-            autoFit == null && rotation == 0f && cornerRadius == 0f) {
-            "A filled path requires a fixed unrotated frame with no corner radius or wrapping"
+        require(backgroundPath == null || fill != null && autoFit == null && rotation == 0f && cornerRadius == 0f &&
+            (wrap == PdfBoxWrap.NONE || wrap == PdfBoxWrap.TOP_BOTTOM && anchor == PdfBoxAnchor.PARAGRAPH)) {
+            "A filled path requires a fixed unrotated frame without side wrapping or a corner radius"
         }
         if (backgroundPath != null && border != null) {
             val inset = border.width / 2f

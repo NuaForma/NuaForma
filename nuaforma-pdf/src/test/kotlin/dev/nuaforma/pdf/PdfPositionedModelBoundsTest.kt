@@ -85,6 +85,7 @@ class PdfPositionedModelBoundsTest {
         assertSame(path, vector.backgroundPath)
         assertSame(vector, vector.withBackgroundPath(path))
         assertNull(vector.withBackgroundPath(null).backgroundPath)
+        assertSame(path, frame(wrap = PdfBoxWrap.TOP_BOTTOM).withBackgroundPath(path).backgroundPath)
         for (operation in listOf<() -> Unit>(
             { fixed.withCornerRadius(Float.NaN) },
             { fixed.withCornerRadius(-.01f) },

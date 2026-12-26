@@ -237,6 +237,35 @@ class NativePageBandInlineObjectsTest {
     }
 
     @Test
+    fun `grouped body artwork keeps its paragraph anchor and moves following text only when wrapped`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val frame = group.replace("""relativeFrom="column"""", """relativeFrom="page"""")
+            .replace(">4318000</wp:posOffset>", ">914400</wp:posOffset>").replace("FOOTER ART", "ARTWORK")
+        fun template(drawing: String): ByteArray {
+            val parts = PdfFixture.parts()
+            parts["word/styles.xml"] = parts.getValue("word/styles.xml").decodeToString()
+                .replace("DejaVu Sans", "Liberation Sans").toByteArray()
+            parts["word/document.xml"] = """<w:document $namespaces><w:body>
+                <w:p><w:r><w:t>BEFORE</w:t></w:r></w:p><w:p>$drawing</w:p>
+                <w:p><w:r><w:t>AFTER</w:t></w:r></w:p>
+                <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440"
+                    w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
+                </w:body></w:document>""".toByteArray()
+            return PdfFixture.zip(parts)
+        }
+        fun positions(drawing: String) = Loader.loadPDF(support.generate(template(drawing), "standard")).use { pdf ->
+            assertEquals(1, pdf.numberOfPages)
+            support.positions(pdf, Regex("BEFORE|ARTWORK|AFTER"))
+        }
+
+        val fixed = positions(frame)
+        val wrapped = positions(frame.replace("<wp:wrapNone/>", "<wp:wrapTopAndBottom/>"))
+        assertEquals(fixed.getValue("BEFORE").y, wrapped.getValue("BEFORE").y, .01f)
+        assertEquals(fixed.getValue("ARTWORK").y, wrapped.getValue("ARTWORK").y, .01f)
+        assertTrue(wrapped.getValue("AFTER").y > fixed.getValue("AFTER").y + 10f)
+    }
+
+    @Test
     fun `footer source inspection rejects active geometry and formatting that cannot preserve located artwork`() {
         val field = """<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"""
         fun inspect(footer: String) = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }

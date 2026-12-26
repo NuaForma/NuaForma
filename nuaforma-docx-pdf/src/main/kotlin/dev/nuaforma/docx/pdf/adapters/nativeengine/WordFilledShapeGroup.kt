@@ -39,7 +39,15 @@ internal object WordFilledShapeGroup {
             listOf("positionH", "positionV").all { anchor.child(wp, it)?.attribute("", "relativeFrom") == "page" }
     }
 
+    fun paragraphWrap(drawing: XmlElement): String? {
+        val anchor = drawing.child(wp, "anchor") ?: return null
+        if (!matches(drawing) || anchor.child(wp, "positionH")?.attribute("", "relativeFrom") != "page" ||
+            anchor.child(wp, "positionV")?.attribute("", "relativeFrom") != "paragraph") return null
+        return listOf("wrapNone", "wrapTopAndBottom").singleOrNull { anchor.child(wp, it) != null }
+    }
+
     fun read(drawing: XmlElement, colors: WordThemeColors, pageRelative: Boolean = false,
+             paragraphWrap: String? = null,
              reject: (XmlElement, String) -> Nothing): Group {
         val story = if (pageRelative) "body" else "footer"
 
@@ -82,11 +90,16 @@ internal object WordFilledShapeGroup {
         valid(drawing, drawing.attributes.isEmpty() && drawing.elements().size == 1)
         WordDrawingOrder.validate(anchor, reject)
         val order = WordDrawingOrder.read(anchor, reject = reject)
-        val anchorNames = names(wp, "simplePos", "positionH", "positionV", "extent", "effectExtent", "wrapNone", "docPr", "cNvGraphicFramePr") + QName(a, "graphic")
+        val wrap = paragraphWrap ?: "wrapNone"
+        val anchorNames = names(wp, "simplePos", "positionH", "positionV", "extent", "effectExtent", wrap, "docPr", "cNvGraphicFramePr") +
+            QName(a, "graphic")
         valid(anchor, anchor.elements().all { it.name in anchorNames } && anchor.elements().map { it.name }.toSet().size == anchor.elements().size &&
             anchor.attribute("", "simplePos") in setOf(null, "0", "false") &&
             anchor.attribute("", "layoutInCell") in setOf(null, "1", "true") && anchor.attribute("", "locked") in setOf(null, "0", "false"))
-        plain(one(anchor, wp, "wrapNone"), emptySet())
+        plain(one(anchor, wp, wrap), emptySet())
+        if (wrap == "wrapTopAndBottom") {
+            valid(anchor, listOf("distT", "distB", "distL", "distR").all { anchor.attribute("", it) in setOf(null, "0") })
+        }
         anchor.child(wp, "simplePos")?.let { valid(it, point(it, "x", "y") == Point(0, 0)) }
         anchor.child(wp, "effectExtent")?.let { effect ->
             val sides = setOf("l", "t", "r", "b")
@@ -99,7 +112,7 @@ internal object WordFilledShapeGroup {
         drawingProperties(one(anchor, wp, "docPr"))
         anchor.child(wp, "cNvGraphicFramePr")?.let { emptyEditingLock(it, "graphicFrameLocks") }
         val left = fixedOffset(one(anchor, wp, "positionH"), if (pageRelative) "page" else "column")
-        val top = fixedOffset(one(anchor, wp, "positionV"), if (pageRelative) "page" else "paragraph")
+        val top = fixedOffset(one(anchor, wp, "positionV"), if (pageRelative && paragraphWrap == null) "page" else "paragraph")
         val extent = point(one(anchor, wp, "extent"), "cx", "cy")
         valid(anchor, extent.x in 12700..12_700_000 && extent.y in 12700..1_524_000)
         val graphic = one(anchor, a, "graphic")
@@ -107,14 +120,15 @@ internal object WordFilledShapeGroup {
         val data = one(graphic, a, "graphicData")
         valid(data, data.attributes == mapOf(QName("uri") to wpg) && data.elements().size == 1)
         val group = one(data, wpg, "wgp")
-        plain(group, names(wpg, "cNvGrpSpPr", "grpSpPr") + QName(wsp, "wsp"), repeated = QName(wsp, "wsp"))
+        plain(group, names(wpg, "cNvPr", "cNvGrpSpPr", "grpSpPr") + QName(wsp, "wsp"), repeated = QName(wsp, "wsp"))
+        group.child(wpg, "cNvPr")?.let(::drawingProperties)
         group.child(wpg, "cNvGrpSpPr")?.let { emptyEditingLock(it, "grpSpLocks") }
         val properties = one(group, wpg, "grpSpPr")
         plain(properties, names(a, "xfrm"))
         val groupTransform = one(properties, a, "xfrm")
         plain(groupTransform, names(a, "off", "ext", "chOff", "chExt"))
         valid(groupTransform, point(one(groupTransform, a, "off"), "x", "y") == Point(0, 0) &&
-            point(one(groupTransform, a, "chOff"), "x", "y") == Point(0, 0) &&
+            (groupTransform.child(a, "chOff")?.let { point(it, "x", "y") } ?: Point(0, 0)) == Point(0, 0) &&
             point(one(groupTransform, a, "ext"), "cx", "cy") == extent)
         val childSize = point(one(groupTransform, a, "chExt"), "cx", "cy")
         valid(groupTransform, childSize.x > 0 && childSize.y > 0)

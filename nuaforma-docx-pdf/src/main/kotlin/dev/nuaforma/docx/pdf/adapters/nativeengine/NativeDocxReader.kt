@@ -6954,8 +6954,9 @@ internal class NativeDocxReader(
             }
         }
 
-        fun readFilledShapeGroup(drawing: XmlElement, partRelations: Map<String, String>, pageRelative: Boolean): PdfTextBox {
-            val group = WordFilledShapeGroup.read(drawing, themeColors, pageRelative) { origin, message ->
+        fun readFilledShapeGroup(drawing: XmlElement, partRelations: Map<String, String>, pageRelative: Boolean,
+                                 paragraphWrap: String? = null): PdfTextBox {
+            val group = WordFilledShapeGroup.read(drawing, themeColors, pageRelative, paragraphWrap) { origin, message ->
                 source.current = origin
                 throw source.failure(message, provenance[origin] ?: activePart)
             }
@@ -6983,8 +6984,10 @@ internal class NativeDocxReader(
                     "Grouped artwork requires ordinary left-aligned text")
                 line.withExplicitLineBreaksOnly(!pageRelative && width < group.width)
             }
-            return PdfTextBox(left, group.top, width, group.height, text, if (pageRelative) PdfBoxAnchor.PAGE else PdfBoxAnchor.PARAGRAPH,
-                padding = PdfMargins(topPadding, rightPadding, bottomPadding, leftPadding), fill = group.fill)
+            val anchor = if (pageRelative && paragraphWrap == null) PdfBoxAnchor.PAGE else PdfBoxAnchor.PARAGRAPH
+            val wrap = if (paragraphWrap == "wrapTopAndBottom") PdfBoxWrap.TOP_BOTTOM else PdfBoxWrap.NONE
+            return PdfTextBox(left, group.top, width, group.height, text, anchor,
+                padding = PdfMargins(topPadding, rightPadding, bottomPadding, leftPadding), fill = group.fill, wrap = wrap)
                 .withBackgroundPath(group.path).withDrawingOrder(group.order).withVisibleTextOverflow(true)
         }
 
@@ -7341,6 +7344,7 @@ internal class NativeDocxReader(
                                 }
                             } == true
                         val placedBoxes = boxes.filterNot { it === vmlBodyGroup }.mapNotNull { drawing ->
+                            val groupedParagraphWrap = if (fields) null else WordFilledShapeGroup.paragraphWrap(drawing)
                             if (drawing in bodyArrows) {
                                 source.current = drawing
                                 val owner = bodyOwner ?: ellipseOwner
@@ -7362,6 +7366,15 @@ internal class NativeDocxReader(
                                 WordBodyRectangleGroup.read(drawing, page, themeColors, requireNotNull(bodyOwner)) { node, message ->
                                     source.current = node; reject(message)
                                 }
+                            } else if (groupedParagraphWrap != null) {
+                                source.current = drawing
+                                check(bodyOwner != null && !sectionHasBodyColumns && frames.size == 1 && images.isEmpty() &&
+                                    paragraph.background == null && paragraph.borders == null && paragraph.lines.isEmpty() &&
+                                    paragraph.listLabel == null && paragraph.format.textDirection == null &&
+                                    !paragraph.format.pageBreakBefore && paragraph.spaceBefore == 0f,
+                                    "Paragraph-relative grouped artwork requires one ordinary body anchor")
+                                readFilledShapeGroup(drawing, partRelations, pageRelative = true, paragraphWrap = groupedParagraphWrap)
+                                    .withAnchorParagraph(bodyOwner)
                             } else if (!fields && WordFilledShapeGroup.matchesBody(drawing)) {
                                 val canPlaceBeforeHost = !sectionHasBodyColumns &&
                                     (initialBody || unprintedBand(listOf(paragraph)) &&
