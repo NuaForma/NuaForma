@@ -1256,6 +1256,10 @@ internal class NativeDocxReader(
                         Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
             }
 
+            fun supportsGothicReferenceText(text: String): Boolean = text.codePoints().allMatch {
+                it == 0x203B || WordEastAsianFontSelection.usesEastAsianSlot(it)
+            }
+
             fun textRuns(run: PdfTextRun, face: Face, scriptFaceResolved: Boolean = false,
                          eastAsianHint: Boolean = false): List<PdfTextRun> {
                 val text = if (face.capitals) PdfCapitalization.display(run.text, face.languageTag, ::reject) else run.text
@@ -1280,8 +1284,10 @@ internal class NativeDocxReader(
                         } || modernCharacterGrid && topLevelBody && geometry.alignment == PdfAlignment.JUSTIFY &&
                         isMinchoGridLocale(face.eastAsianLanguageTag) && supportsMinchoGridHeading(text)) &&
                     WordEastAsianFontSelection.supportsJapaneseFrameText(text)
+                val gothicReferenceMark = topLevelBody && modernCharacterGrid && geometry.line != null &&
+                    face.eastAsianLanguageTag in setOf("ja-JP", "zh-TW") && '\u203B' in text && supportsGothicReferenceText(text)
                 val japaneseGothic = (topLevelBody || ordinaryEastAsianCell || japaneseFixedFrame || japaneseHeaderText) &&
-                    face.eastAsianLanguageTag == "ja-JP" &&
+                    (face.eastAsianLanguageTag == "ja-JP" || gothicReferenceMark) &&
                     WordEastAsianFontSelection.isGothic(face.eastAsianFamily ?: face.family) &&
                     WordEastAsianFontSelection.supportsJapaneseFrameText(text)
                 val mingPunctuation = usesTraditionalMingPunctuation(face.family, face.eastAsianFamily, face.eastAsianLanguageTag) &&
@@ -1372,7 +1378,7 @@ internal class NativeDocxReader(
                         face.eastAsianLanguageTag in setOf("ja-JP", "zh-TW") && WordEastAsianFontSelection.isGothic(eastAsianFamily) &&
                         WordEastAsianFontSelection.isGothic(face.family) && run.style.size in 8f..20f &&
                         text.codePoints().allMatch { WordEastAsianFontSelection.usesEastAsianSlot(it) ||
-                            ordinaryEastAsianCell && (it == 0x20 || it == 0x30FB && face.eastAsianLanguageTag == "ja-JP" ||
+                            gothicReferenceMark && it == 0x203B || ordinaryEastAsianCell && (it == 0x20 || it == 0x30FB && face.eastAsianLanguageTag == "ja-JP" ||
                                 geometry.alignment == PdfAlignment.JUSTIFY && it in 0x30..0x39) } &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val minchoGridHeading = modernCharacterGrid && topLevelBody && minchoBody && geometry.alignment == PdfAlignment.JUSTIFY &&
@@ -1726,6 +1732,9 @@ internal class NativeDocxReader(
                     geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY, PdfAlignment.RIGHT) &&
                     WordEastAsianFontSelection.isGothic(ascii) &&
                     WordEastAsianFontSelection.isGothic(runFonts?.value("eastAsia"))
+                val gothicReferenceMarkHint = directBodyText && modernCharacterGrid && geometry.line != null &&
+                    WordEastAsianFontSelection.isGothic(ascii) && WordEastAsianFontSelection.isGothic(runFonts?.value("eastAsia")) &&
+                    (properties?.one("lang")?.value("eastAsia") ?: base.eastAsianLanguageTag) in setOf("ja-JP", "zh-TW")
                 val chineseMinchoGridHint = topLevelBody && modernCharacterGrid && directHorizontalText &&
                     geometry.alignment == PdfAlignment.JUSTIFY && WordEastAsianFontSelection.isMincho(ascii) &&
                     WordEastAsianFontSelection.isMincho(runFonts?.value("eastAsia") ?: base.eastAsianFamily)
@@ -1734,7 +1743,7 @@ internal class NativeDocxReader(
                 fun matchesHintedEastAsianSlot(point: Int) = WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                     directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) ||
                     gothicCellGridHint && (point == 0x30FB || geometry.alignment == PdfAlignment.JUSTIFY && point in 0x30..0x39) ||
-                    chineseMinchoGridHint && point == 0x25CB ||
+                    chineseMinchoGridHint && point == 0x25CB || gothicReferenceMarkHint && point == 0x203B ||
                     traditionalMingHint && WordEastAsianFontSelection.isMingPunctuation(point)
                 val directEastAsianHint =
                     (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || gothicCellGridHint) &&
@@ -2569,11 +2578,13 @@ internal class NativeDocxReader(
             characterIndent?.let { indent ->
                 source.current = indent
                 val first = content.firstOrNull() as? PdfTextRun
+                val characterTracking = characterGrid?.takeIf { justifiedMinchoGrid && it.value("type") == "linesAndChars" }
+                    ?.value("charSpace")?.toIntOrNull()?.div(4096f)
                 check(ordinaryCharacterIndent && !fields && currentNoteKind == null && listEntry == null &&
                     !geometry.mirror && geometry.direction == null && contents == null && lineDrawings.isEmpty() &&
                     (!cellFirstLineCharacters || geometry.alignment == PdfAlignment.LEFT) &&
                     // A line-only grid supplies vertical pitch and does not change horizontal character units.
-                    (characterGrid == null || characterGrid.value("type") == "lines") &&
+                    (characterGrid == null || characterGrid.value("type") == "lines" || characterTracking != null) &&
                     qualifiedEastAsianFontSelection && first != null &&
                     first.text.isNotEmpty() && WordEastAsianFontSelection.usesEastAsianSlot(first.text.codePointAt(0)) &&
                     first.style.horizontalScale == 1f && first.style.characterSpacing == 0f &&
@@ -2588,9 +2599,10 @@ internal class NativeDocxReader(
                 }
 
                 // Word measures the paragraph edge with its inherited size and line offsets with the first printed size.
-                val left = characters("leftChars", base.size ?: 10f)
-                val firstLine = characters("firstLineChars", printedSize)
-                val hanging = characters("hangingChars", printedSize)
+                val tracking = characterTracking ?: 0f
+                val left = characters("leftChars", (base.size ?: 10f) + tracking)
+                val firstLine = characters("firstLineChars", printedSize + tracking)
+                val hanging = characters("hangingChars", printedSize + tracking)
                 check(firstLine == null || hanging == null && indent.value("hanging") == null,
                     "Character first-line and hanging indentation conflict")
                 geometry = if (hanging == null) geometry.copy(left = left ?: geometry.left, first = firstLine ?: geometry.first)
@@ -2780,6 +2792,10 @@ internal class NativeDocxReader(
                     (run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                         WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)) }
             val justifiedJapaneseGridHeading = (gothicGridParagraph || justifiedMinchoGrid) && alignment == PdfAlignment.JUSTIFY
+            val gothicReferenceHeading = topLevelBody && geometry.line != null && gothicGridParagraph &&
+                content.all { it is PdfTextRun && supportsGothicReferenceText(it.text) } &&
+                content.any { it is PdfTextRun && '\u203B' in it.text } &&
+                content.filterIsInstance<PdfTextRun>().map { it.style.fontId to it.style.size }.distinct().size == 1
             val alignedJapaneseGrid = modernCharacterGrid && qualifiedEastAsianFontSelection &&
                 (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || gothicGridParagraph || justifiedMinchoGrid) && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (run.text.all { it in ' '..'~' } ||
@@ -2787,7 +2803,7 @@ internal class NativeDocxReader(
                         run.style.languageTag == "zh-TW" && run.text.codePoints().allMatch {
                             it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
                         } || justifiedMinchoGrid && isMinchoGridLocale(run.style.languageTag) && supportsMinchoGridHeading(run.text) ||
-                        gothicGridDigits)
+                        gothicGridDigits || gothicReferenceHeading)
                 }
             geometry.wordWrap?.let { saved ->
                 source.current = saved
@@ -2899,7 +2915,7 @@ internal class NativeDocxReader(
                     val oneLineGothicLabel = gothicGridDigits && runs.all { run ->
                         run.text.none { it in compressibleEastAsianPunctuation && it != '\uFF1A' }
                     }
-                    val oneLineGridText = oneLineMinchoHeading || oneLineGothicLabel
+                    val oneLineGridText = oneLineMinchoHeading || oneLineGothicLabel || gothicReferenceHeading
                     check(runs.all { run ->
                         val printable = oneLineGridText || run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                             WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
@@ -2966,7 +2982,7 @@ internal class NativeDocxReader(
                         supportsMinchoGridHeading(run.text) || run.style.languageTag in wordLocales && run.text.codePoints().allMatch { point ->
                         !WordEastAsianFontSelection.usesEastAsianSlot(point) || point == 0xFF08 || point == 0xFF09 ||
                             alignedJapaneseGrid && point == 0x3000 ||
-                            gothicGridDigits && (point == 0xFF1A || point in 0xFF10..0xFF19 ||
+                            gothicReferenceHeading || gothicGridDigits && (point == 0xFF1A || point in 0xFF10..0xFF19 ||
                                 Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)) ||
                             Character.isLetter(point) && Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN
                     } }, "Default Japanese and Traditional Chinese line breaks require qualified horizontal text and punctuation")
@@ -3101,7 +3117,7 @@ internal class NativeDocxReader(
                     var remaining = 1000
                     textRuns.flatMap { run ->
                         val gridSymbols = gothicGridParagraph && run.style.languageTag == "ja-JP" && '\u30FB' in run.text ||
-                            justifiedMinchoGrid && '\u25CB' in run.text
+                            justifiedMinchoGrid && '\u25CB' in run.text || gothicReferenceHeading && '\u203B' in run.text
                         val spans = if (run.text.isEmpty()) emptyList() else
                             WordEastAsianFontSelection.segments(run.text, remaining, context, ::reject, japaneseFrame = gridSymbols)
                         remaining -= maxOf(1, spans.size)

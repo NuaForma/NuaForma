@@ -738,6 +738,47 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a justified Mincho grid keeps character-based hanging indentation`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:balanceSingleByteDoubleByteWidth/><w:compatSetting w:name="compatibilityMode"
+                w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="333" w:charSpace="2446"/>"""
+        val font = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+            <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/></w:rPr>"""
+        val width = (12f + 2446f / 4096f) * 2f
+        fun paragraph(indent: String) = read("MS Mincho", "both", "\u3000\u8cc7\u6599\uff5e\u25cb\u6848",
+            settings = settings, sectionProperties = grid, runProperties = font, paragraphProperties = indent,
+            defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+            japaneseFontHasPairPositioning = false)
+        val hanging = paragraph("""<w:ind w:left="900" w:hangingChars="200" w:hanging="100"/>""")
+        assertEquals(width, hanging.format.leftIndent, .001f)
+        assertEquals(-width, hanging.format.firstLineIndent, .001f)
+        val first = paragraph("""<w:ind w:firstLineChars="200" w:firstLine="100"/>""")
+        assertEquals(width, first.format.firstLineIndent, .001f)
+        assertTrue(hanging.explicitLineBreaksOnly)
+    }
+
+    @Test
+    fun `an exact Gothic grid line keeps the reference mark in either East Asian slot`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:balanceSingleByteDoubleByteWidth/><w:compatSetting w:name="compatibilityMode"
+                w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val spacing = """<w:spacing w:lineRule="exact" w:line="400"/>"""
+        val text = "\u203b\u6587\u4ef6\u306f\u8cc7\u6599"
+        for (locale in listOf("ja-JP", "zh-TW")) {
+            val font = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"
+                w:hint="eastAsia"/><w:lang w:eastAsia="$locale"/><w:sz w:val="22"/></w:rPr>"""
+            val rendered = read("MS Gothic", "both", text, settings = settings, sectionProperties = grid,
+                paragraphProperties = spacing, runProperties = font, defaultEastAsian = "MS Gothic",
+                defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman", japaneseFontHasPairPositioning = false)
+            assertTrue(rendered.eastAsianCharacterWrapping)
+            assertEquals(text, rendered.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+            assertTrue(rendered.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
