@@ -5773,8 +5773,27 @@ internal class NativeDocxReader(
                     }
                     // The flow renderer checks the painted bounds of text-relative tables and drawings
                     // on their actual page. Preserve the source restriction for the other anchor profiles.
+                    val followingParagraphPictures = if (closesNarrowSide) {
+                        body.elements().dropWhile { it !== table }.drop(1).filter { it.name == QName(word, "p") }.flatMap { later ->
+                            later.elements().filter { it.name == QName(word, "r") }.flatMap { run ->
+                                run.elements().filter { it.name == QName(word, "drawing") }.mapNotNull { it.elements().singleOrNull() }
+                            }
+                        }.filter { anchor ->
+                            val vertical = anchor.elements().singleOrNull { it.name == QName(wp, "positionV") }
+                            val offset = vertical?.elements()?.singleOrNull()?.takeIf { it.name == QName(wp, "posOffset") }
+                                ?.children?.filterIsInstance<XmlText>()?.singleOrNull()?.text?.trim()?.toLongOrNull()
+                            val wrap = anchor.elements().singleOrNull { it.name == QName(wp, "wrapSquare") }
+                            val effect = anchor.elements().singleOrNull { it.name == QName(wp, "effectExtent") }
+                            anchor.name == QName(wp, "anchor") && anchor.attribute("", "simplePos") in setOf(null, "0", "false") &&
+                                vertical?.attribute("", "relativeFrom") == "paragraph" && offset != null && offset >= 0L &&
+                                wrap?.attribute("", "wrapText") == "bothSides" &&
+                                anchor.attribute("", "distT") in setOf(null, "0") &&
+                                wrap.attribute("", "distT") in setOf(null, "0") && effect?.attribute("", "t") in setOf(null, "0")
+                        }.toSet()
+                    } else emptySet()
                     val otherObjects = !fixedBlankMarginTable && floatingOffset == null && body.descendants().any {
-                        it.name == QName(wp, "anchor") && it !in cellContentAnchors || it.name == QName(word, "pict")
+                        it.name == QName(wp, "anchor") && it !in cellContentAnchors && it !in followingParagraphPictures ||
+                            it.name == QName(word, "pict")
                     }
                     val separateOffsets = floating.size > 1 && body.descendants().none {
                         it.name.namespaceURI == word && it.name.localPart in setOf("footnoteReference", "endnoteReference")

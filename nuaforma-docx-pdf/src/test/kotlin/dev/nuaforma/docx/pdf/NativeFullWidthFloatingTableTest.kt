@@ -126,6 +126,56 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a later paragraph-relative picture does not occupy preceding floating table space`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val part = "word/document.xml"
+        val baseline = PdfFixture.unzip(template(support, floating = true, full = true, spareTwips = 265)).toMutableMap()
+        val relationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val rels = "word/_rels/document.xml.rels"
+        baseline[rels] = baseline.getValue(rels).decodeToString().replace("</Relationships>",
+            """<Relationship Id="followingLogo" Type="$relationship/image" Target="media/following-logo.png"/></Relationships>""").toByteArray()
+        val types = "[Content_Types].xml"
+        val declarations = baseline.getValue(types).decodeToString()
+        if ("image/png" !in declarations) baseline[types] = declarations.replace("</Types>",
+            """<Default Extension="png" ContentType="image/png"/></Types>""").toByteArray()
+        val logo = BufferedImage(4, 1, BufferedImage.TYPE_INT_RGB)
+        baseline["word/media/following-logo.png"] = ByteArrayOutputStream().also { ImageIO.write(logo, "png", it) }.toByteArray()
+        fun input(vertical: Int): ByteArray {
+            val picture = """<w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="$relationship">
+                <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" layoutInCell="1" behindDoc="0" locked="0" allowOverlap="1" relativeHeight="0">
+                    <wp:simplePos x="0" y="0"/>
+                    <wp:positionH relativeFrom="margin"><wp:posOffset>2518410</wp:posOffset></wp:positionH>
+                    <wp:positionV relativeFrom="paragraph"><wp:posOffset>$vertical</wp:posOffset></wp:positionV>
+                    <wp:extent cx="254000" cy="63500"/><wp:wrapSquare wrapText="bothSides"/>
+                    <wp:docPr id="50" name="Test logo"/>
+                    <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>
+                      <pic:nvPicPr><pic:cNvPr id="50" name="Test logo"/><pic:cNvPicPr/></pic:nvPicPr>
+                      <pic:blipFill><a:blip r:embed="followingLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                      <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="63500"/></a:xfrm>
+                        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+                    </pic:pic></a:graphicData></a:graphic>
+                </wp:anchor>
+            </w:drawing>"""
+            val document = baseline.getValue(part).decodeToString()
+            val after = paragraph("AFTER_TABLE")
+            val replaced = document.replace(after, after.replace("<w:r><w:t>", "<w:r>$picture</w:r><w:r><w:t>"))
+            return PdfFixture.zip(baseline + (part to replaced.toByteArray()))
+        }
+        val model = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(input(34925))
+        val table = model.blocks.indexOfFirst { it is PdfTable }
+        val picture = model.blocks.indexOfFirst { it is PdfParagraph && it.anchoredImages.isNotEmpty() }
+        assertTrue(table >= 0 && picture > table)
+        val output = ByteArrayOutputStream()
+        val failure = assertThrows(GenerationException::class.java) {
+            support.generate(input(-34925), "standard", output)
+        }
+        assertEquals(0, output.size())
+        assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("tblpPr"))
+    }
+
+    @Test
     fun `a narrow floating table still needs actual text wrapping support`() {
         val support = NativeWordFeatureSupport(temporary)
         val output = ByteArrayOutputStream()
