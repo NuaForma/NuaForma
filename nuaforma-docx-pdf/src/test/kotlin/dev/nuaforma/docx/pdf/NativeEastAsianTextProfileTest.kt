@@ -392,6 +392,26 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `modern Japanese character grids retain centered cell labels and Mincho indentation`() {
+        val settings = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
+            <w:b/><w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val cell = read("MS Gothic", "center", "東 京 日 本", settings = settings, sectionProperties = grid,
+            runProperties = gothic, inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
+        assertEquals(PdfAlignment.CENTER, cell.format.alignment)
+        assertTrue(cell.eastAsianCharacterWrapping)
+        assertEquals("東 京 日 本", cell.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+        val mincho = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS Mincho"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val heading = read("Times New Roman", "both", "\u3000\u3000資料説明", settings = settings, sectionProperties = grid,
+            runProperties = mincho, japaneseFontHasPairPositioning = false)
+        assertEquals(PdfAlignment.JUSTIFY, heading.format.alignment)
+        assertTrue(heading.explicitLineBreaksOnly)
+        assertEquals("\u3000\u3000資料説明", heading.runs.filterIsInstance<PdfTextRun>().joinToString("") { it.text })
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
