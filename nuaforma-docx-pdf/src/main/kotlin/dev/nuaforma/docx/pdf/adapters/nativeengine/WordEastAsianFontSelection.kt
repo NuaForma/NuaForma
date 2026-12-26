@@ -11,8 +11,10 @@ internal object WordEastAsianFontSelection {
     private val combiningMarks = setOf(Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(),
         Character.ENCLOSING_MARK.toInt())
 
-    private val officeChineseLineHeights = mapOf("STXihei" to 1079f / 1000, "STKaiti" to 1120f / 1000, "KaiTi" to 1f)
-    private val officeChineseNames = mapOf("华文细黑" to "STXihei", "华文楷体" to "STKaiti", "楷体" to "KaiTi")
+    private val officeChineseLineHeights = mapOf(
+        "STXihei" to 1079f / 1000, "STKaiti" to 1120f / 1000, "KaiTi" to 1f, "PMingLiU" to 1f,
+    )
+    private val officeChineseNames = mapOf("华文细黑" to "STXihei", "华文楷体" to "STKaiti", "楷体" to "KaiTi", "新細明體" to "PMingLiU")
 
     fun isQualifiedOfficeChineseFace(family: String?): Boolean = family != null && chineseMetricsFamily(family) in officeChineseLineHeights
 
@@ -34,6 +36,8 @@ internal object WordEastAsianFontSelection {
     fun isGothic(family: String?) = family.equals("MS Gothic", ignoreCase = true) || family == "ＭＳ ゴシック"
 
     fun isJapaneseFace(family: String?) = isGothic(family) || isMincho(family)
+
+    fun isTraditionalMing(family: String?) = family in setOf("PMingLiU", "新細明體")
 
     fun usesJapaneseFrameSlot(point: Int) = usesEastAsianSlot(point) || point == 0x203B || point == 0x25CB || point == 0x30FB
 

@@ -346,7 +346,8 @@ internal object PageLayouter {
                     val words = words(block.runs, measurer, format.textDirection != null, block.eastAsianCharacterWrapping,
                         defaultTabHyphenation, block.eastAsianLineBreakRules, keepNoteWithPrevious = label == null,
                         compressEastAsianPunctuation = compressEastAsianPunctuation,
-                        balanceEastAsianSpaceWidth = block.balanceEastAsianSpaceWidth)
+                        balanceEastAsianSpaceWidth = block.balanceEastAsianSpaceWidth,
+                        centeredPunctuation = block.centeredEastAsianPunctuation)
                     // Keep the original groups for line breaking, including punctuation kept with neighboring characters.
                     val groups = if (justifyEastAsian) words.map { word -> word.flatMap { fragment ->
                         if (fragment.text.length <= 1 || fragment.text.all { it in '0'..'9' || it == '.' } ||
@@ -450,12 +451,19 @@ internal object PageLayouter {
                         val excess = lineWidth - availableWidth()
                         if (compressEastAsianPunctuation && excess > .001f) {
                             val capacity = punctuationCapacity(line, atLineStart = true)
-                            if (excess <= capacity * block.eastAsianPunctuationCompressionFactor + .001f && capacity > 0f) {
-                                val fraction = minOf(excess / capacity, 1f)
+                            val lineEndCapacity = if (block.centeredEastAsianPunctuation)
+                                line.last().punctuationAllowance?.trailing ?: 0f else 0f
+                            if (excess <= punctuationCompressionLimit(block, capacity, lineEndCapacity) + .001f && capacity > 0f) {
+                                val lineEndReduction = minOf(excess, lineEndCapacity)
+                                val remainingCapacity = capacity - lineEndCapacity
+                                val fraction = if (remainingCapacity > 0f)
+                                    minOf((excess - lineEndReduction) / remainingCapacity, 1f) else 0f
                                 for ((index, fragment) in line.withIndex()) {
                                     val allowance = fragment.punctuationAllowance ?: continue
                                     val leading = if (index == 0) 0f else allowance.leading * fraction
-                                    val reduction = leading + allowance.trailing * fraction
+                                    val trailing = if (index == line.lastIndex && lineEndCapacity > 0f)
+                                        lineEndReduction else allowance.trailing * fraction
+                                    val reduction = leading + trailing
                                     line[index] = fragment.copy(paintOffset = fragment.paintOffset - leading,
                                         metrics = fragment.metrics.copy(width = fragment.metrics.width - reduction))
                                     lineWidth -= reduction
@@ -1056,15 +1064,17 @@ internal object PageLayouter {
                             WebAddressBreaks.isExplicitAddress(word.map { it.text })
                         if (!block.breakLongWords && !addressTooWideForColumn && placeWebAddress(word, wordWidth, spaceWidth)) continue
                         val excess = wordWidth - remainingBeforeWrap
-                        if (compressEastAsianPunctuation && excess > .001f &&
-                            excess <= (punctuationCapacity(line, atLineStart = true) +
-                                punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty())) *
-                                block.eastAsianPunctuationCompressionFactor + .001f) {
-                            line += spaces
-                            spaces.clear()
-                            line += if (scriptGap > 0f) listOf(word.first().copy(leadingScriptGap = scriptGap)) + word.drop(1) else word
-                            lineWidth += spaceWidth + wordWidth
-                            continue
+                        if (compressEastAsianPunctuation && excess > .001f) {
+                            val capacity = punctuationCapacity(line, atLineStart = true) +
+                                punctuationCapacity(word, atLineStart = line.isEmpty() && spaces.isEmpty())
+                            val lineEndCapacity = word.last().punctuationAllowance?.trailing ?: 0f
+                            if (excess <= punctuationCompressionLimit(block, capacity, lineEndCapacity) + .001f) {
+                                line += spaces
+                                spaces.clear()
+                                line += if (scriptGap > 0f) listOf(word.first().copy(leadingScriptGap = scriptGap)) + word.drop(1) else word
+                                lineWidth += spaceWidth + wordWidth
+                                continue
+                            }
                         }
                         if (block.hangingEastAsianPunctuation && (justifyEastAsian || format.alignment == PdfAlignment.LEFT) &&
                             permitMarginOverflow && lineArea == null &&
@@ -1651,6 +1661,16 @@ internal object PageLayouter {
         )
     }
 
+    private fun punctuationCompressionLimit(paragraph: PdfParagraph, capacity: Float, lineEndCapacity: Float): Float {
+        if (!paragraph.centeredEastAsianPunctuation) return capacity * paragraph.eastAsianPunctuationCompressionFactor
+        val interiorCapacity = capacity - lineEndCapacity
+        // An isolated pair ending the line can use both bearings. Allow for Word's twip-rounded advance at that edge.
+        if (lineEndCapacity > 0f && interiorCapacity <= lineEndCapacity + .001f)
+            return capacity * paragraph.eastAsianPunctuationCompressionFactor + .1f
+        val interiorFraction = if (lineEndCapacity == 0f) .825f else .75f
+        return (lineEndCapacity + interiorCapacity * interiorFraction) * paragraph.eastAsianPunctuationCompressionFactor
+    }
+
     private fun punctuationCapacity(line: List<Fragment>, atLineStart: Boolean): Float =
         line.withIndex().sumOf { (index, fragment) ->
             fragment.punctuationAllowance?.total(first = index == 0 && atLineStart)?.toDouble() ?: 0.0
@@ -1660,7 +1680,7 @@ internal object PageLayouter {
                       defaultTabHyphenation: Boolean = false, eastAsianRules: PdfEastAsianLineBreakRules? = null,
                       keepNoteWithPrevious: Boolean = true,
                       compressEastAsianPunctuation: Boolean = false,
-                      balanceEastAsianSpaceWidth: Boolean = false): List<List<Fragment>> {
+                      balanceEastAsianSpaceWidth: Boolean = false, centeredPunctuation: Boolean = false): List<List<Fragment>> {
         val groups = mutableListOf<MutableList<Fragment>>()
         var sourceOffset = 0
         var previousSpace: Boolean? = null
@@ -1747,10 +1767,10 @@ internal object PageLayouter {
                 while (start < end) {
                     val boundary = breaks?.nextSetBit(sourceOffset + start + 1) ?: -1
                     var limit = if (boundary < 0) end else minOf(end, boundary - sourceOffset)
-                    val punctuation = if (trimPunctuation && !space) EastAsianPunctuation.of(run.text[start]) else null
+                    val punctuation = if (trimPunctuation && !space) EastAsianPunctuation.of(run.text[start], centeredPunctuation) else null
                     if (punctuation != null) limit = start + 1
                     else if (trimPunctuation && !space) {
-                        val next = (start + 1 until limit).firstOrNull { EastAsianPunctuation.of(run.text[it]) != null }
+                        val next = (start + 1 until limit).firstOrNull { EastAsianPunctuation.of(run.text[it], centeredPunctuation) != null }
                         if (next != null) limit = next
                     }
                     val text = run.text.substring(start, limit)

@@ -15,12 +15,16 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private val spacing = IdentityHashMap<XmlElement, MutableMap<String, Boolean>>()
     var japanesePunctuationCompression: XmlElement? = null
         private set
+    var traditionalChinesePunctuationCompression: XmlElement? = null
+        private set
     private data class Switch(val part: String, val parent: XmlElement, val node: XmlElement, val enabled: Boolean)
 
     fun normalize(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String? = { null },
         eastAsianLanguage: Boolean = false, allowJapanesePunctuation: Boolean = false,
+        allowTraditionalChinesePunctuation: Boolean = false,
         failure: (String, XmlElement, String) -> NativeDocxReadException) {
-        normalizePunctuationCompression(parts, fieldText, eastAsianLanguage, allowJapanesePunctuation, failure)
+        normalizePunctuationCompression(parts, fieldText, eastAsianLanguage,
+            allowJapanesePunctuation, allowTraditionalChinesePunctuation, failure)
         val switches = mutableListOf<Switch>()
         for ((part, root) in parts) for (parent in root.descendants().filter { it.name.namespaceURI == word && it.name.localPart == "pPr" }) {
             val seen = mutableSetOf<String>()
@@ -94,7 +98,7 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
     private fun asciiLetterOrDigit(char: Char): Boolean = char in 'A'..'Z' || char in 'a'..'z' || char in '0'..'9'
 
     private fun normalizePunctuationCompression(parts: Map<String, XmlElement>, fieldText: (XmlElement) -> String?,
-        eastAsianLanguage: Boolean, allowJapanesePunctuation: Boolean,
+        eastAsianLanguage: Boolean, allowJapanesePunctuation: Boolean, allowTraditionalChinesePunctuation: Boolean,
         failure: (String, XmlElement, String) -> NativeDocxReadException) {
         val part = "word/settings.xml"
         val settings = parts[part] ?: return
@@ -123,6 +127,8 @@ internal class WordAutomaticTextSpacing(private val context: GenerationContext) 
             }
             if (value == "compressPunctuation" && allowJapanesePunctuation && !usesSavedNumbering) {
                 japanesePunctuationCompression = setting
+            } else if (value == "compressPunctuation" && allowTraditionalChinesePunctuation) {
+                traditionalChinesePunctuationCompression = setting
             } else if (value != "compressPunctuation" || eastAsianLanguage || eastAsianList ||
                 WordAuthoringMetadata.containsComplexText(parts.values) || containsText(parts.values, fieldText, ::couldBeCompressed))
                 throw failure(part, setting, "Active East Asian punctuation compression is not qualified")

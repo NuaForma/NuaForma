@@ -36,6 +36,38 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `centered East Asian punctuation shares its bearings after reserving the line ending`() {
+        val widths = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) = this@PdfLineBreakTest.measure.measure(text, style)
+
+            override fun ink(text: String, style: PdfTextStyle): TextMetrics {
+                val metrics = measure(text, style)
+                return when (text) {
+                    "（", "「" -> metrics.copy(inkLeft = 5f)
+                    "）", "」" -> metrics.copy(inkRight = 5f)
+                    "、" -> metrics.copy(inkLeft = 4f, inkRight = 6f)
+                    else -> metrics
+                }
+            }
+        }
+        val text = "甲乙（丙）、「丁戊」庚"
+        val p = paragraph(PdfTextRun(text, style)).withEastAsianCharacterWrapping(true)
+            .withEastAsianPunctuationCompression(true).withCenteredEastAsianPunctuation(true)
+        val lines = FlowLayouter.paragraph(p, 80f, widths).lines
+        val first = lines.first().filterIsInstance<PositionedText>()
+        assertEquals(text.dropLast(1), first.joinToString("") { it.text })
+        assertEquals("庚", lines.last().filterIsInstance<PositionedText>().joinToString("") { it.text })
+        assertEquals(16.25f, first.first { it.text == "（" }.x - first[0].x, .01f)
+        assertEquals(40.625f, first.first { it.text == "、" }.x - first[0].x, .01f)
+        assertEquals(75f, first.last().x - first[0].x, .01f)
+
+        val isolatedPair = p.copy(runs = listOf(PdfTextRun("議通知（附錄）請閱", style)))
+        val isolatedLines = FlowLayouter.paragraph(isolatedPair, 80f, widths).lines
+        assertEquals("議通知（附錄）請", isolatedLines.first().filterIsInstance<PositionedText>().joinToString("") { it.text })
+        assertEquals("閱", isolatedLines.last().filterIsInstance<PositionedText>().joinToString("") { it.text })
+    }
+
+    @Test
     fun `line breaks retain one paragraph and restart text at the continuation indent`() {
         val p = paragraph(PdfTextRun("ab", style), PdfLineBreak(style), PdfTextRun("cd", style),
             format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = 10f, exactLineHeight = 10f))

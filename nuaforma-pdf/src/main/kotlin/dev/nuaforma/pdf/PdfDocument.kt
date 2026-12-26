@@ -1100,7 +1100,8 @@ class PdfParagraph private constructor(
         val eastAsianLatinSpacing: PdfEastAsianLatinSpacing? = null,
         val inlineFrameMarginOverflow: Boolean = false, val hangingEastAsianPunctuation: Boolean = false,
         val centeredListMarker: Boolean = false, val eastAsianPunctuationCompression: Boolean = false,
-        val eastAsianPunctuationCompressionFactor: Float = 1f, val balanceEastAsianSpaceWidth: Boolean = false)
+        val eastAsianPunctuationCompressionFactor: Float = 1f, val balanceEastAsianSpaceWidth: Boolean = false,
+        val centeredEastAsianPunctuation: Boolean = false)
     /** Original constructors and Kotlin default-argument bridge remain binary compatible. */
     @JvmOverloads constructor(runs: List<PdfInline>, spaceBefore: Float = 0f, spaceAfter: Float = 8f,
         format: PdfParagraphFormat = PdfParagraphFormat(), listLabel: PdfListLabel? = null,
@@ -1184,6 +1185,12 @@ class PdfParagraph private constructor(
         return if (factor == eastAsianPunctuationCompressionFactor) this
             else withDecoration(decoration.copy(eastAsianPunctuationCompressionFactor = factor))
     }
+
+    /** Compress centered comma and period glyphs on both sides and trim line endings first. */
+    val centeredEastAsianPunctuation: Boolean = decoration.centeredEastAsianPunctuation
+
+    fun withCenteredEastAsianPunctuation(enabled: Boolean): PdfParagraph =
+        if (enabled == centeredEastAsianPunctuation) this else withDecoration(decoration.copy(centeredEastAsianPunctuation = enabled))
 
     /** Give ordinary spaces between or beside East Asian glyphs a half-em advance. */
     val balanceEastAsianSpaceWidth: Boolean = decoration.balanceEastAsianSpaceWidth

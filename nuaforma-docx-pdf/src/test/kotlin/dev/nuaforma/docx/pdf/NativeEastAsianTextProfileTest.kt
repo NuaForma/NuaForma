@@ -301,6 +301,30 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `modern Traditional Chinese Ming text preserves line leading and punctuation compression`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
+            <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="22"/></w:rPr>"""
+        fun paragraph(preferences: String, inCell: Boolean = false) =
+            read("Times New Roman", if (inCell) "both" else "left", "資料（案）、「文件」", settings = preferences,
+                runProperties = runs, defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman", inCell = inCell)
+        for (inCell in listOf(false, true)) {
+            val active = paragraph(settings, inCell)
+            val disabled = paragraph(settings.replace("compressPunctuation", "doNotCompress"), inCell)
+            assertTrue(active.eastAsianCharacterWrapping)
+            assertTrue(active.eastAsianPunctuationCompression)
+            assertFalse(disabled.eastAsianPunctuationCompression)
+            assertEquals(1f, active.eastAsianPunctuationCompressionFactor)
+            assertEquals(3.3f, (active.runs.single() as PdfTextRun).style.additionalLineLeading, .001f)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            paragraph(settings.replace("compressPunctuation", "compressPunctuationAndJapaneseKana"))
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
@@ -796,12 +820,13 @@ class NativeEastAsianTextProfileTest {
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
         noteParagraph: String? = null, footnoteWebAddress: String? = null,
-        japaneseFontHasPairPositioning: Boolean = true): PdfParagraph {
+        japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
         val fontStyle = defaultEastAsian?.let {
-            storedFont.replaceFirst("""w:hAnsi="$family"/>""", """w:hAnsi="$family" w:eastAsia="$it"/>""")
+            val complexFont = defaultComplexFont?.let { " w:cs=\"$it\"" }.orEmpty()
+            storedFont.replaceFirst("""w:hAnsi="$family"/>""", """w:hAnsi="$family" w:eastAsia="$it"$complexFont/>""")
         } ?: storedFont
         parts[styles] = (defaultEastAsianLanguage?.let {
             fontStyle.replace("</w:rPr></w:rPrDefault>",

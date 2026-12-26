@@ -388,7 +388,9 @@ internal class NativeDocxReader(
                 else -> null
             }
         }, hasEastAsianPunctuationLanguage,
-            allowJapanesePunctuation = wordCompatibilityMode in setOf("14", "15") && japaneseThemeAliases && hasEastAsianScript) { part, node, message ->
+            allowJapanesePunctuation = wordCompatibilityMode in setOf("14", "15") && japaneseThemeAliases && hasEastAsianScript,
+            allowTraditionalChinesePunctuation = wordCompatibilityMode == "15" && hasEastAsianScript &&
+                languageSetting?.value("eastAsia").equals("zh-TW", ignoreCase = true)) { part, node, message ->
             source.current = node
             source.failure(message, part)
         }
@@ -1197,6 +1199,7 @@ internal class NativeDocxReader(
             var qualifiedFrameQuotes = false
             var unqualifiedBodyQuotes = false
             var officeChineseFontSelection = false
+            var traditionalMingFontSelection = false
             var extendedSimSunLineSpacing = false
             var omittedJapaneseKerning = false
             val modernCharacterGrid = topLevelBody && modernTableAlignment &&
@@ -1339,6 +1342,8 @@ internal class NativeDocxReader(
                     qualifiedSimSunCell = qualifiedSimSunCell || ordinaryEastAsianCell && eastAsianFamily == "SimSun"
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
+                    traditionalMingFontSelection = traditionalMingFontSelection || officeChineseSpacing &&
+                        WordEastAsianFontSelection.isTraditionalMing(eastAsianFamily) && face.eastAsianLanguageTag == "zh-TW"
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
@@ -1662,7 +1667,7 @@ internal class NativeDocxReader(
                         child is XmlText && WordEastAsianFontSelection.supportsJapaneseFrameText(child.text)
                     } }
                 val japaneseHeaderHint = japaneseHeaderText && fontHint == "eastAsia" && geometry.direction == null &&
-                    link == null && storedFormat == null && properties?.one("rStyle") == null &&
+                    link == null && storedFormat == null && properties.one("rStyle") == null &&
                     contents.all { it.name == QName(word, "t") }
                 val ordinaryEastAsianHint = directEastAsianHint || fontHint == "eastAsia" && inheritsChineseFont ||
                     japaneseFixedFrameHint || inheritedJapaneseHint || japaneseHeaderHint
@@ -2661,7 +2666,13 @@ internal class NativeDocxReader(
                             it == 0x3000 || Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
                         })
                 }
+            val ordinaryTraditionalChineseText = modernTableAlignment && traditionalMingFontSelection &&
+                (topLevelBody || ordinaryEastAsianCell) &&
+                alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label == null && content.all { run ->
+                    run is PdfLineBreak || run is PdfTextRun && (run.style.languageTag == "zh-TW" || run.text.all { it in ' '..'~' })
+                }
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
+                ordinaryTraditionalChineseText ||
                 alignedJapaneseGrid ||
                 centeredChineseCell || parenthesizedLatinBody || justifiedChineseBody ||
                 ordinaryJapaneseParagraph && alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY)) &&
@@ -2717,11 +2728,11 @@ internal class NativeDocxReader(
             val chineseCellSoftBreak = ordinaryEastAsianCell && eastAsian && content.any { it is PdfLineBreak } &&
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun && run.style.languageTag == "zh-CN" &&
                     run.text.all { point -> Character.UnicodeScript.of(point.code) == Character.UnicodeScript.HAN || point in "、。" } }
-            val japanesePunctuation = "、。，．：；・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
+            val compressibleEastAsianPunctuation = "、。，．：；・（）［］｛｝〈〉《》「」『』【】〔〕〖〗〘〙〚〛"
             val compressJapanesePunctuation = automaticTextSpacing.japanesePunctuationCompression?.let {
                 val runs = content.filterIsInstance<PdfTextRun>()
                 val punctuation = runs.any { run -> run.text.any { character ->
-                    character in japanesePunctuation || character in "？！"
+                    character in compressibleEastAsianPunctuation || character in "？！"
                 } }
                 if (!punctuation) false else {
                     source.current = paragraph
@@ -2741,12 +2752,24 @@ internal class NativeDocxReader(
                     true
                 }
             } ?: false
+            val compressTraditionalChinesePunctuation = automaticTextSpacing.traditionalChinesePunctuationCompression != null &&
+                content.filterIsInstance<PdfTextRun>().any { run -> run.text.any { it in compressibleEastAsianPunctuation || it in "？！" } }
+            if (compressTraditionalChinesePunctuation) {
+                source.current = paragraph
+                check(eastAsian && ordinaryTraditionalChineseText && content.filterIsInstance<PdfTextRun>().all { run ->
+                    run.text.none { it in "？！" } && run.navigation == null && run.style.characterSpacing == 0f &&
+                        run.style.runBorder == null && run.style.baselineShift == 0f && run.style.background == null &&
+                        !run.style.underline && !run.style.strikethrough && run.style.horizontalScale == 1f
+                }, "Traditional Chinese punctuation compression requires ordinary horizontal Ming text")
+            }
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                 }
                 val wordLocales = setOf("ja-JP", "zh-TW")
-                if ((japaneseFixedFrame || compressJapanesePunctuation || ordinaryJapaneseParagraph || alignedJapaneseGrid) &&
+                if (ordinaryTraditionalChineseText) {
+                    PdfEastAsianLineBreakRules(cannotStartLine = "、。，．：；）］｝」』】", cannotEndLine = "（［｛「『【")
+                } else if ((japaneseFixedFrame || compressJapanesePunctuation || ordinaryJapaneseParagraph || alignedJapaneseGrid) &&
                     asianRuns.isNotEmpty() && asianRuns.all {
                     it.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(it.text)
                 }) {
@@ -2959,7 +2982,8 @@ internal class NativeDocxReader(
                 .withEastAsianCharacterWrapping(eastAsian)
                 .withEastAsianSpaceWidthBalancing(eastAsian && formatting.balanceEastAsianSpaceWidth && gridTracking == 0)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
-                .withEastAsianPunctuationCompression(compressJapanesePunctuation)
+                .withEastAsianPunctuationCompression(compressJapanesePunctuation || compressTraditionalChinesePunctuation)
+                .withCenteredEastAsianPunctuation(compressTraditionalChinesePunctuation)
                 .withEastAsianPunctuationCompressionFactor(if (compressJapanesePunctuation && modernTableAlignment) .5f else 1f)
                 .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
                     geometry.overflowPunctuation != false)
