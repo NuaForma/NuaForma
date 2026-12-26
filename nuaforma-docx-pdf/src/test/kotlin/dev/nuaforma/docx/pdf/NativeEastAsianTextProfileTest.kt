@@ -640,15 +640,17 @@ class NativeEastAsianTextProfileTest {
 
     @Test
     fun `balanced Gothic cells keep the gaps around half width numbers`() {
-        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/><w:adjustLineHeightInTable/>
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:balanceSingleByteDoubleByteWidth/><w:adjustLineHeightInTable/>
             <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
             <w:lang w:eastAsia="zh-TW"/><w:sz w:val="24"/></w:rPr>"""
-        fun paragraph(properties: String) = read("MS Gothic", "both", "\u65e5\u672c\uff1a\u306f", settings = settings,
+        fun paragraph(properties: String, extraSettings: String = "") = read("MS Gothic", "both", "\u65e5\u672c\uff1a\u306f",
+            settings = settings + extraSettings,
             sectionProperties = grid, runProperties = run, paragraphProperties = properties,
             defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "zh-TW", inCell = true,
-            cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false,
+            cellVerticalAlignment = "center", defaultComplexFont = "Times New Roman", japaneseFontHasPairPositioning = false,
             trailingRuns = """<w:r>$run<w:t>12</w:t></w:r><w:r>$run<w:t>&#x8CC7;&#x6599;</w:t></w:r>""",
             additionalCellParagraphProperties = "")
         val rendered = paragraph("")
@@ -658,6 +660,9 @@ class NativeEastAsianTextProfileTest {
         assertEquals(3435f / 8192f, digitStyle.characterSpacing)
         val disabled = paragraph("""<w:autoSpaceDN w:val="0"/>""")
         assertNull(disabled.eastAsianNumberSpacing)
+        val compressed = paragraph("", """<w:characterSpacingControl w:val="compressPunctuation"/>""")
+        assertEquals(rendered.runs, compressed.runs)
+        assertFalse(compressed.eastAsianPunctuationCompression)
     }
 
     @Test
@@ -672,6 +677,25 @@ class NativeEastAsianTextProfileTest {
             defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", japaneseFontHasPairPositioning = false)
         assertTrue(rendered.explicitLineBreaksOnly)
         assertTrue(rendered.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+    }
+
+    @Test
+    fun `Mincho grids keep kana and fullwidth wave symbols with the surrounding Han`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        for (locale in listOf("ja-JP", "zh-CN", "zh-TW")) {
+            val font = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho" w:hint="eastAsia"/>
+                <w:lang w:eastAsia="$locale"/><w:sz w:val="24"/></w:rPr>"""
+            val rendered = read("MS Mincho", "both", "\u3000\u8cc7\u6599\u306f\uff5e\u25cb\uff08\u6848\uff09",
+                settings = settings, sectionProperties = grid, runProperties = font,
+                defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman", japaneseFontHasPairPositioning = false)
+            assertTrue(rendered.eastAsianCharacterWrapping)
+            assertTrue(rendered.explicitLineBreaksOnly)
+            assertFalse(rendered.eastAsianPunctuationCompression)
+            assertTrue(rendered.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+        }
     }
 
     @Test
