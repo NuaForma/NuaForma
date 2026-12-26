@@ -43,7 +43,8 @@ internal object EastAsianLineBreaks {
         while (boundary < sequence.length) {
             if (boundary % 1024 < 2) PageLayouter.checkCancellation()
             val right = Character.codePointAt(sequence, boundary)
-            if ((eastAsian(left) || eastAsian(right)) && rules?.permitsBoundary(left, right) != false)
+            if (left != 0x00A0 && right != 0x00A0 && (eastAsian(left) || eastAsian(right)) &&
+                rules?.permitsBoundary(left, right) != false)
                 result.set(offset + boundary)
             left = right
             boundary += Character.charCount(right)

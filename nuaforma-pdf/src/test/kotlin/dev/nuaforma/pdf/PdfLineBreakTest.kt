@@ -21,6 +21,19 @@ class PdfLineBreakTest {
     private fun layout(p: PdfParagraph) = PageLayouter.layout(PdfDocument(page, listOf(p)), measure)
 
     @Test
+    fun `a nonbreaking space keeps adjacent Han text in the same group across runs`() {
+        val style = PdfTextStyle("regular", 10f)
+        fun offsets(space: String) = EastAsianLineBreaks.offsets(
+            listOf(PdfTextRun("甲乙", style), PdfTextRun(space, style), PdfTextRun("丙丁", style)),
+            rules = null, keepNoteWithPrevious = false)
+        val ordinary = offsets(" ")
+        assertTrue(ordinary[2] && ordinary[3])
+        val nonbreaking = offsets("\u00A0")
+        assertFalse(nonbreaking[2] || nonbreaking[3])
+        assertTrue(nonbreaking[1] && nonbreaking[4])
+    }
+
+    @Test
     fun `East Asian space balancing measures and wraps preserved mixed-script text`() {
         val widths = TextMeasurer { value, _ -> TextMetrics(
             value.sumOf { if (it == ' ') 2.5 else 10.0 }.toFloat(), 8f, 2f,

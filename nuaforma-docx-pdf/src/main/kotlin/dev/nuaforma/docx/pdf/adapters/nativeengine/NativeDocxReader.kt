@@ -2706,7 +2706,8 @@ internal class NativeDocxReader(
                 (topLevelBody || ordinaryEastAsianCell) &&
                 alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label == null && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun &&
-                        (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) || run.text.all { it in ' '..'~' })
+                        (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) ||
+                            run.text.all { it in ' '..'~' || it == '\u00A0' })
                 }
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
                 ordinaryTraditionalChineseText ||
@@ -3025,7 +3026,7 @@ internal class NativeDocxReader(
                 .withEastAsianSpaceWidthBalancing(eastAsian && formatting.balanceEastAsianSpaceWidth && gridTracking == 0)
                 .withEastAsianLineBreakRules(eastAsianLineBreaks ?: defaultEastAsianLineBreaks)
                 .withEastAsianPunctuationCompression(compressJapanesePunctuation || compressTraditionalChinesePunctuation)
-                .withCenteredEastAsianPunctuation(compressTraditionalChinesePunctuation)
+                .withCenteredEastAsianPunctuation(ordinaryTraditionalChineseText)
                 .withEastAsianPunctuationCompressionFactor(if (compressJapanesePunctuation && modernTableAlignment) .5f else 1f)
                 .withHangingEastAsianPunctuation(eastAsian && (hangingChinesePunctuation || chineseNoteText) &&
                     geometry.overflowPunctuation != false)

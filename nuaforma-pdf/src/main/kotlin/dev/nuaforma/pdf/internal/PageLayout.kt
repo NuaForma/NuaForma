@@ -337,6 +337,7 @@ internal object PageLayouter {
                             run.text.all { !it.isSurrogate() && (EastAsianLineBreaks.canJustifyCharacter(it.code) ||
                                 run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE && it in '0'..'9' ||
                                 containsLatinWord && (EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9') ||
+                                block.centeredEastAsianPunctuation && (it == ' ' || it == '\u00A0') ||
                                 scriptSpacing?.numbers != null && (it in '0'..'9' || it in ". …")) } &&
                             !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
                     val compressEastAsianPunctuation = block.eastAsianPunctuationCompression &&
