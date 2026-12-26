@@ -1322,7 +1322,7 @@ class PdfParagraph private constructor(
         require(minimumLineHeight == null || format.exactLineHeight == null && format.automaticLineSpacing == null) { "Conflicting minimum line policy" }
         require(justifiedSpaceCompression in 0f..0.5f) { "Invalid justified space compression" }
         require(lineGridPitch == null || lineGridPitch.isFinite() && lineGridPitch in 1f..14_400f &&
-            format.exactLineHeight == null && (format.automaticLineSpacing?.multiple ?: 1f) == 1f && contents == null &&
+            format.exactLineHeight == null && (format.automaticLineSpacing?.multiple ?: 1f) >= 1f && contents == null &&
             format.textDirection == null && this.runs.all {
                 it is PdfTextRun || it is PdfTab || it is PdfLineBreak ||
                     it is PdfPageBreak && !it.advancesColumn && it.followingParagraphMark == null

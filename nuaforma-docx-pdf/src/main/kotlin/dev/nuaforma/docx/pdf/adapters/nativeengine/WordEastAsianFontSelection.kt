@@ -70,9 +70,11 @@ internal object WordEastAsianFontSelection {
     fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing,
                  simSunFrameQuotes: Boolean = false, latinQuotes: Boolean = false,
                  latinCellEllipsis: Boolean = false, japaneseFrame: Boolean = false,
-                 traditionalMingPunctuation: Boolean = false, hintedMingPunctuation: Boolean = false): List<Segment> {
+                 traditionalMingPunctuation: Boolean = false, hintedMingPunctuation: Boolean = false,
+                 hintedMinchoHorizontalBar: Boolean = false): List<Segment> {
         fun eastAsian(point: Int) = usesEastAsianSlot(point) || simSunFrameQuotes && isFrameQuote(point) ||
-            japaneseFrame && usesJapaneseFrameSlot(point) || hintedMingPunctuation && isMingPunctuation(point)
+            japaneseFrame && usesJapaneseFrameSlot(point) || hintedMingPunctuation && isMingPunctuation(point) ||
+            hintedMinchoHorizontalBar && point == 0x2015
         val result = mutableListOf<Segment>()
         var start = 0
         var offset = 0

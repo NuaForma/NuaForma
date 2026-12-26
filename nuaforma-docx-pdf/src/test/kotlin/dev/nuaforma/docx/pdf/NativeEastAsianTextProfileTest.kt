@@ -821,6 +821,45 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `one and a half spacing keeps the line grid in an ordinary Gothic cell`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:adjustLineHeightInTable/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:sz w:val="22"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val paragraph = read("MS Gothic", "left", "連絡先の資料", settings = settings, sectionProperties = grid,
+            runProperties = run, paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""",
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+            inCell = true, japaneseFontHasPairPositioning = false)
+        assertEquals(17.4f, paragraph.lineGridPitch)
+        assertEquals(1.5f, paragraph.format.automaticLineSpacing?.multiple)
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+    }
+
+    @Test
+    fun `a hinted Japanese horizontal bar uses the Mincho character grid's full advance`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="333" w:charSpace="2446"/>"""
+        val font = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+            <w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val hinted = font.replace("""w:eastAsia="MS Mincho"/>""", """w:eastAsia="MS Mincho" w:hint="eastAsia"/>""")
+        val paragraph = read("MS Mincho", "left", "資料", settings = settings, sectionProperties = grid, runProperties = font,
+            defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+            paragraphProperties = """<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>""",
+            japaneseFontHasPairPositioning = false,
+            trailingRuns = """<w:r>$hinted<w:t>&#x2015;</w:t></w:r><w:r>$font<w:t>Client</w:t></w:r>""")
+        val runs = paragraph.runs.filterIsInstance<PdfTextRun>()
+        val bar = runs.single { it.text == "\u2015" }.style
+        assertEquals("MS-Mincho", bar.fontId)
+        assertEquals(2446f / 4096f, bar.characterSpacing)
+        assertEquals(2446f / 8192f, runs.single { it.text == "Client" }.style.characterSpacing)
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+    }
+
+    @Test
     fun `a justified Mincho grid keeps character-based hanging indentation`() {
         val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
             <w:compat><w:balanceSingleByteDoubleByteWidth/><w:compatSetting w:name="compatibilityMode"

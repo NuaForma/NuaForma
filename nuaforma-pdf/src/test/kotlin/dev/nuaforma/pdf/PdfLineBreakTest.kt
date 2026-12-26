@@ -101,6 +101,43 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `a fitted Japanese horizontal bar can stay at the end of a wrapped line`() {
+        val ordinary = PdfTextRun("\u2015", style)
+        val fitted = PdfTextRun(ordinary.text, style.withEastAsianDashAndEllipsis(true))
+        fun offsets(bar: PdfTextRun) = EastAsianLineBreaks.offsets(
+            listOf(PdfTextRun("資料一", style), bar, PdfTextRun("Client", style)),
+            rules = null, keepNoteWithPrevious = false)
+        assertFalse(offsets(ordinary)[4])
+        assertTrue(offsets(fitted)[4])
+    }
+
+    @Test
+    fun `a justified Japanese grid distributes space between the tracked glyphs`() {
+        val tracked = style.copy(languageTag = "ja-JP").withCharacterSpacing(1f)
+        val p = paragraph(PdfTextRun("甲乙丙丁戊", tracked),
+            format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, automaticLineSpacing = PdfAutomaticLineSpacing(1.5f)))
+            .withEastAsianCharacterWrapping(true)
+        val widths = TextMeasurer { text, font -> TextMetrics(text.length * (font.size + font.characterSpacing), 8f, 2f) }
+        val lines = FlowLayouter.paragraph(p, 40f, widths).lines
+        val first = lines.first().filterIsInstance<PositionedText>()
+        assertEquals("甲乙丙", first.joinToString("") { it.text })
+        assertEquals(listOf(0f, 14.5f, 29f), first.map { it.x })
+        assertEquals("丁戊", lines.last().filterIsInstance<PositionedText>().joinToString("") { it.text })
+    }
+
+    @Test
+    fun `automatic grid multiples scale and center each physical line slot`() {
+        val p = paragraph(PdfTextRun("first", style), PdfLineBreak(style), PdfTextRun("second", style),
+            format = PdfParagraphFormat(automaticLineSpacing = PdfAutomaticLineSpacing(1.5f)))
+            .withLineGridPitch(18f)
+        val result = layout(p)
+        assertEquals(2, result.lineBoxes.size)
+        val baselines = result.elements.filterIsInstance<PositionedText>().map { it.baseline }
+        assertEquals(listOf(26.5f, 53.5f), baselines)
+        assertEquals(18f, p.copy().lineGridPitch)
+    }
+
+    @Test
     fun `line breaks retain one paragraph and restart text at the continuation indent`() {
         val p = paragraph(PdfTextRun("ab", style), PdfLineBreak(style), PdfTextRun("cd", style),
             format = PdfParagraphFormat(leftIndent = 20f, firstLineIndent = 10f, exactLineHeight = 10f))

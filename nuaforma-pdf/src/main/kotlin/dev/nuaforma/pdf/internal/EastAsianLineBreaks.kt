@@ -16,6 +16,7 @@ internal object EastAsianLineBreaks {
     fun offsets(runs: List<PdfInline>, rules: PdfEastAsianLineBreakRules?, keepNoteWithPrevious: Boolean): BitSet {
         val breaks = BitSet()
         val noteStarts = BitSet()
+        val horizontalBarEnds = BitSet()
         var sourceOffset = 0
         val sequence = StringBuilder()
         for (run in runs) {
@@ -23,27 +24,33 @@ internal object EastAsianLineBreaks {
             if (run is PdfTextRun) {
                 if (keepNoteWithPrevious && run.semantics?.role == PdfSemanticRole.NOTE_REFERENCE)
                     noteStarts.set(sourceOffset + sequence.length)
+                if (run.style.eastAsianDashAndEllipsis) {
+                    for ((index, character) in run.text.withIndex()) {
+                        if (character == '\u2015') horizontalBarEnds.set(sourceOffset + sequence.length + index + 1)
+                    }
+                }
                 sequence.append(run.text)
             } else {
-                add(sequence, sourceOffset, breaks, rules)
+                add(sequence, sourceOffset, breaks, horizontalBarEnds, rules)
                 sourceOffset += sequence.length + 1
                 sequence.setLength(0)
             }
         }
-        add(sequence, sourceOffset, breaks, rules)
+        add(sequence, sourceOffset, breaks, horizontalBarEnds, rules)
         // A superscript note marker in ordinary body text follows the preceding character.
         breaks.andNot(noteStarts)
         return breaks
     }
 
-    private fun add(sequence: CharSequence, offset: Int, result: BitSet, rules: PdfEastAsianLineBreakRules?) {
+    private fun add(sequence: CharSequence, offset: Int, result: BitSet, horizontalBarEnds: BitSet,
+                    rules: PdfEastAsianLineBreakRules?) {
         if (sequence.isEmpty() || sequence.codePoints().noneMatch { isUnshapedScript(Character.UnicodeScript.of(it)) }) return
         var left = Character.codePointAt(sequence, 0)
         var boundary = Character.charCount(left)
         while (boundary < sequence.length) {
             if (boundary % 1024 < 2) PageLayouter.checkCancellation()
             val right = Character.codePointAt(sequence, boundary)
-            if (left != 0x00A0 && right != 0x00A0 && (eastAsian(left) || eastAsian(right)) &&
+            if (left != 0x00A0 && right != 0x00A0 && (eastAsian(left) || eastAsian(right) || horizontalBarEnds[offset + boundary]) &&
                 rules?.permitsBoundary(left, right) != false)
                 result.set(offset + boundary)
             left = right

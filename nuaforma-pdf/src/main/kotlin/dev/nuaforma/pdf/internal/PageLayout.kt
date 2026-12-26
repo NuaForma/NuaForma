@@ -331,6 +331,14 @@ internal object PageLayouter {
                     val scriptSpacing = scriptSpacing(block)
                     val containsLatinWord = block.eastAsianCharacterWrapping && format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.any { run -> run is PdfTextRun && run.text.any(EastAsianLineBreaks::isAsciiLetter) }
+                    val firstGridTracking = (block.runs.firstOrNull() as? PdfTextRun)?.style?.characterSpacing ?: 0f
+                    val trackedJapaneseJustification = format.automaticLineSpacing?.multiple == 1.5f &&
+                        firstGridTracking > 0f && firstGridTracking <= 2f &&
+                        block.runs.all { run -> run is PdfTextRun && run.style.languageTag == "ja-JP" &&
+                            run.style.characterSpacing == firstGridTracking && run.text.all {
+                                EastAsianLineBreaks.hasWideAdvance(it.code)
+                            }
+                        }
                     val justifyEastAsian = block.eastAsianCharacterWrapping && format.textDirection == null &&
                         format.alignment == PdfAlignment.JUSTIFY &&
                         block.runs.all { run -> run is PdfTextRun &&
@@ -339,7 +347,8 @@ internal object PageLayouter {
                                 containsLatinWord && (EastAsianLineBreaks.isAsciiLetter(it) || it in '0'..'9') ||
                                 block.centeredEastAsianPunctuation && (it == ' ' || it == '\u00A0' || EastAsianLineBreaks.isDashOrEllipsis(it.code)) ||
                                 scriptSpacing?.numbers != null && (it in '0'..'9' || it in ". …")) } &&
-                            !run.style.fontFeatures.active && run.style.characterSpacing == 0f && run.style.runBorder == null }
+                            !run.style.fontFeatures.active && (run.style.characterSpacing == 0f || trackedJapaneseJustification) &&
+                            run.style.runBorder == null }
                     val compressEastAsianPunctuation = block.eastAsianPunctuationCompression &&
                         block.eastAsianCharacterWrapping && format.textDirection == null &&
                         (label == null || block.centeredEastAsianPunctuation && label.value.level == 0 &&
@@ -1394,9 +1403,10 @@ internal object PageLayouter {
         val descent = maxOf(all.maxOfOrNull { it.naturalDescent } ?: 0f, pictureMarker?.descent ?: 0f)
         val naturalHeight = ascent + descent
         val gridHeight = p.lineGridPitch?.let { pitch -> kotlin.math.ceil(naturalHeight / pitch - .0001f) * pitch } ?: naturalHeight
-        val height = maxOf(gridHeight * multiple, minimumHeight ?: 0f)
+        val spacedHeight = gridHeight * multiple
+        val height = maxOf(spacedHeight, minimumHeight ?: 0f)
         checkAutomaticHeight(height, naturalHeight * minOf(1f, multiple))
-        val gridLeading = (gridHeight - naturalHeight) / 2f
+        val gridLeading = if (p.lineGridPitch == null) 0f else (spacedHeight - naturalHeight) / 2f
         return height to (ascent * minOf(1f, multiple) + gridLeading + if (minimumHeight != null) height - gridHeight else 0f)
     }
 
