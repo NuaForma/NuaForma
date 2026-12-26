@@ -232,7 +232,10 @@ internal object WordPictureMetadata {
             val dpi = extension.elements().singleOrNull()
             requireNode(extension, extension.attributes.size == 1 && extension.children.filterIsInstance<XmlText>().all { it.text.isBlank() } &&
                 dpi != null && dpi.isName(A14, "useLocalDpi"), reject)
-            requireNode(requireNotNull(dpi), dpi.attributes.size == 1 && dpi.attribute("", "val") in booleans && empty(dpi), reject)
+            requireNotNull(dpi)
+            // An omitted val uses the standard's true default for this editing/compression flag.
+            val supportedValue = dpi.attributes.isEmpty() || dpi.attributes.size == 1 && dpi.attribute("", "val") in booleans
+            requireNode(dpi, supportedValue && empty(dpi), reject)
             parent.children.remove(list)
         }
     }

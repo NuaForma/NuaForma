@@ -5339,8 +5339,8 @@ internal class NativeDocxReader(
                                 descendant.name.localPart in setOf("drawing", "pict", "object")
                             } }
                         val horizontalJapaneseGridCell = characterGrid != null && !automaticLayout && depth == 0 && position == null &&
-                            alignment == PdfVerticalAlignment.CENTER && span == 1 &&
-                            (cp.one("vMerge") == null || savedCharacterTableGrid && cp.one("vMerge")?.value("val") == "restart") &&
+                            alignment == PdfVerticalAlignment.CENTER && (span == 1 || savedCharacterTableGrid) &&
+                            (cp.one("vMerge") == null || span == 1 && savedCharacterTableGrid && cp.one("vMerge")?.value("val") == "restart") &&
                             cp.one("textDirection") == null && sourceBlocks.isNotEmpty() && sourceBlocks.all { paragraph ->
                                 val justification = paragraph.one("pPr")?.one("jc")?.value("val")
                                 paragraph.name == QName(word, "p") &&

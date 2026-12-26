@@ -795,6 +795,25 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a vertically centered Gothic cell spans columns in an exact saved character grid`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:compat><w:adjustLineHeightInTable/><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:kern w:val="0"/><w:sz w:val="22"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val paragraph = read("MS Gothic", "both", "参考資料のご案内", settings = settings, sectionProperties = grid,
+            runProperties = run, paragraphProperties = """<w:spacing w:line="360" w:lineRule="auto"/>""",
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+            inCell = true, implicitCellLayout = true, cellColumns = 3, leadingCellColumns = 2,
+            cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
+        assertEquals(17.4f, paragraph.lineGridPitch)
+        assertEquals(1.5f, paragraph.format.automaticLineSpacing?.multiple)
+        assertTrue(paragraph.eastAsianCharacterWrapping)
+        assertEquals(3435f / 4096f, paragraph.runs.filterIsInstance<PdfTextRun>().single().style.characterSpacing)
+    }
+
+    @Test
     fun `a left aligned Mincho grid keeps the hanging indent and half width Latin advance`() {
         val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
             <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/>

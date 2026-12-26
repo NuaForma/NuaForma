@@ -31,6 +31,14 @@ class WordPictureMetadataTest {
     }
 
     @Test
+    fun `local DPI metadata can omit the optional boolean value`() {
+        val explicit = normalize(extension = dpi("true"))
+        val implicit = normalize(extension = dpi("true").replace(" val=\"true\"", ""))
+        assertEquals(explicit.descendants().map { it.name }.toList(), implicit.descendants().map { it.name }.toList())
+        assertFalse(implicit.descendants().any { it.name.localPart == "extLst" })
+    }
+
+    @Test
     fun `unknown locks invalid booleans bounds and nested passive content are rejected`() {
         for (locks in listOf("""<a:picLocks noCrop="yes"/>""", """<a:picLocks noTextEdit="true"/>""",
             "<a:picLocks/><a:picLocks/>", "<a:picLocks>text</a:picLocks>", "<a:picLocks><a:noFill/></a:picLocks>"))
