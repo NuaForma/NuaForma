@@ -371,6 +371,27 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `Traditional Chinese Ming text preserves minimum line height with an explicit baseline`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
+            <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="22"/></w:rPr>"""
+        fun paragraph(alignment: String) = read("Times New Roman", "both", "資料（案）、「文件」", settings = settings,
+            runProperties = runs, paragraphProperties = """<w:spacing w:line="360" w:lineRule="atLeast"/>$alignment""",
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman")
+        for (alignment in listOf("", """<w:textAlignment w:val="baseline"/>""")) {
+            val result = paragraph(alignment)
+            assertEquals(18f, result.minimumLineHeight)
+            assertTrue(result.eastAsianCharacterWrapping)
+            assertTrue(result.eastAsianPunctuationCompression)
+        }
+        assertThrows(NativeDocxReadException::class.java) {
+            paragraph("""<w:textAlignment w:val="center"/>""")
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"

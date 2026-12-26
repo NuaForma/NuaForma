@@ -1200,6 +1200,7 @@ internal class NativeDocxReader(
             var unqualifiedBodyQuotes = false
             var officeChineseFontSelection = false
             var traditionalMingFontSelection = false
+            var traditionalMingMinimumHeight = false
             var extendedSimSunLineSpacing = false
             var omittedJapaneseKerning = false
             val modernCharacterGrid = topLevelBody && modernTableAlignment &&
@@ -1283,9 +1284,17 @@ internal class NativeDocxReader(
                     val pureInheritedChinese = topLevelBody && eastAsianFamily == "STKaiti" &&
                         face.family == "Candara" && face.eastAsianLanguageTag == "zh-CN" && !face.bold &&
                         geometry.automatic?.multiple == 1f && automaticTextSpacing.supportsSimplifiedChineseText(text)
+                    val traditionalMing = WordEastAsianFontSelection.isTraditionalMing(eastAsianFamily) &&
+                        WordEastAsianFontSelection.isTraditionalChinese(face.eastAsianLanguageTag)
+                    val qualifiedMingMinimum = traditionalMing && modernTableAlignment && topLevelBody &&
+                        !fields && currentNoteKind == null && !face.bold && geometry.line == null &&
+                        geometry.automatic == null && geometry.minimum?.let { it in 8f..36f } == true &&
+                        geometry.textAlignment?.value("val") in setOf(null, "baseline") &&
+                        geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                        text.codePoints().allMatch(WordEastAsianFontSelection::usesEastAsianSlot)
                     val officeChineseSpacing = officeChineseFace &&
-                        geometry.automatic?.multiple in setOf(1f, 1.15f) && geometry.minimum == null &&
-                        geometry.textAlignment == null && !face.italic &&
+                        (qualifiedMingMinimum || geometry.automatic?.multiple in setOf(1f, 1.15f) &&
+                            geometry.minimum == null && geometry.textAlignment == null) && !face.italic &&
                         (face.family == eastAsianFamily || face.family in setOf("Arial", "Times New Roman") || pureInheritedChinese) &&
                         run.style.size in 8f..16f
                     val simSunAndTimes = eastAsianFamily == "SimSun" && face.family == "Times New Roman"
@@ -1348,9 +1357,8 @@ internal class NativeDocxReader(
                     qualifiedSimSunCell = qualifiedSimSunCell || ordinaryEastAsianCell && eastAsianFamily == "SimSun"
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
-                    traditionalMingFontSelection = traditionalMingFontSelection || officeChineseSpacing &&
-                        WordEastAsianFontSelection.isTraditionalMing(eastAsianFamily) &&
-                        WordEastAsianFontSelection.isTraditionalChinese(face.eastAsianLanguageTag)
+                    traditionalMingFontSelection = traditionalMingFontSelection || officeChineseSpacing && traditionalMing
+                    traditionalMingMinimumHeight = traditionalMingMinimumHeight || officeChineseSpacing && qualifiedMingMinimum
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
@@ -2561,7 +2569,9 @@ internal class NativeDocxReader(
                 label.markerOutline == null && label.markerPicture == null && label.style.baselineShift == 0f &&
                 !label.style.underline && !label.style.strikethrough && label.style.background == null &&
                 label.style.runBorder == null && !label.highlightSuffix
-            geometry.textAlignment?.let { node ->
+            val explicitMingBaseline = traditionalMingMinimumHeight && geometry.textAlignment?.value("val") == "baseline" &&
+                label == null && content.all { it is PdfTextRun && WordEastAsianFontSelection.isTraditionalChinese(it.style.languageTag) }
+            geometry.textAlignment?.takeUnless { explicitMingBaseline }?.let { node ->
                 source.current = node
                 activePart = provenance[node] ?: activePart
                 val rendered = content.filterIsInstance<PdfTextRun>()
@@ -2696,7 +2706,7 @@ internal class NativeDocxReader(
             }
             val eastAsian = (allowEastAsianText || inlineEastAsianFrame || japaneseFixedFrame || japaneseHeaderText || chineseNoteText) &&
                 (ordinaryEastAsianWrapping || wrappingOfficeChinese) &&
-                geometry.direction == null && geometry.textAlignment == null &&
+                geometry.direction == null && (geometry.textAlignment == null || explicitMingBaseline) &&
                 (label == null || chineseBodyList && (justifiedChineseBody || parenthesizedLatinBody)) &&
                 contents == null && lineDrawings.isEmpty() && content.all { run ->
                     run is PdfLineBreak || (justifiedChineseBody || parenthesizedLatinBody) && run === chineseFootnote ||
