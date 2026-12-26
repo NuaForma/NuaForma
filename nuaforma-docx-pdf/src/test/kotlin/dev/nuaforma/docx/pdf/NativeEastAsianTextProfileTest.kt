@@ -613,6 +613,42 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `balanced Gothic cells keep the gaps around half width numbers`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/><w:adjustLineHeightInTable/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="24"/></w:rPr>"""
+        fun paragraph(properties: String) = read("MS Gothic", "both", "\u65e5\u672c\uff1a\u306f", settings = settings,
+            sectionProperties = grid, runProperties = run, paragraphProperties = properties,
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "zh-TW", inCell = true,
+            cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false,
+            trailingRuns = """<w:r>$run<w:t>12</w:t></w:r><w:r>$run<w:t>&#x8CC7;&#x6599;</w:t></w:r>""",
+            additionalCellParagraphProperties = "")
+        val rendered = paragraph("")
+        val gap = (12f + 3435f / 4096f) / 4f
+        assertEquals(PdfEastAsianNumberSpacing(gap, gap), rendered.eastAsianNumberSpacing)
+        val digitStyle = rendered.runs.filterIsInstance<PdfTextRun>().single { it.text == "12" }.style
+        assertEquals(3435f / 8192f, digitStyle.characterSpacing)
+        val disabled = paragraph("""<w:autoSpaceDN w:val="0"/>""")
+        assertNull(disabled.eastAsianNumberSpacing)
+    }
+
+    @Test
+    fun `Chinese Mincho circles and ideographic spaces occupy full width grid positions`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val run = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho" w:hint="eastAsia"/>
+            <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/></w:rPr>"""
+        val rendered = read("MS Mincho", "both", "\u3000\u25cb\u8cc7\u6599", settings = settings,
+            sectionProperties = grid, runProperties = run,
+            defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", japaneseFontHasPairPositioning = false)
+        assertTrue(rendered.explicitLineBreaksOnly)
+        assertTrue(rendered.runs.filterIsInstance<PdfTextRun>().all { it.style.characterSpacing == 3435f / 4096f })
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
