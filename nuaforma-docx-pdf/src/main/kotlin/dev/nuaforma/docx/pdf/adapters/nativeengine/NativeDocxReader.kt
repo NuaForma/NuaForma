@@ -5683,6 +5683,8 @@ internal class NativeDocxReader(
                         }
                 }
                 val finalTableWidth = if (automaticPercentageOutline != null) PdfPreferredWidth.points(automaticPercentageOutline.width)
+                // A repeating table reuses the fitted physical grid for the outlines on each fragment.
+                else if (modernFixedPercentageGrid != null && headerCount == 1) PdfPreferredWidth.points(savedWidth)
                 else if (legacyFixedPercentageGrid || legacyStyledPercentageGrid || savedPercentageCellGrid ||
                     modernStyledPercentageGrid && passiveStyledInnerRules || centeredMergedEdges && automaticLayout && mergedMonoEdges ||
                     centeredCompleteHeading && centeredSavedSpanningGrid) PdfPreferredWidth.points(savedWidth)

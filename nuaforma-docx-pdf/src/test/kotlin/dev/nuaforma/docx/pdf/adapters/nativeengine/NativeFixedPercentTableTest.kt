@@ -30,11 +30,18 @@ class NativeFixedPercentTableTest {
         val sides = """<w:tcBorders><w:left w:val="single" w:sz="8" w:color="FFFFFF"/>
             <w:right w:val="single" w:sz="8" w:color="FFFFFF"/></w:tcBorders>"""
         val bordered = read("2500", percentCells = true) { grid(it).replace("</w:tcPr>", "$sides</w:tcPr>") }
+        val repeating = read("2500", percentCells = true) {
+            grid(it).replace("</w:tcPr>", "$sides</w:tcPr>")
+                .replaceFirst("<w:tr>", """<w:tr><w:trPr><w:tblHeader/></w:trPr>""")
+        }
 
         assertEquals(234f, flat.columnWidths.sum(), .01f)
         assertEquals(0f, flat.leftIndent, .01f)
         assertEquals(listOf(119.5f, 113.5f), bordered.columnWidths)
         assertEquals(.5f, bordered.leftIndent, .01f)
+        assertEquals(1, repeating.repeatedHeaderRows)
+        assertEquals(bordered.columnWidths, repeating.columnWidths)
+        assertEquals(233f, requireNotNull(repeating.preferredWidth?.points), .01f)
         assertThrows(NativeDocxReadException::class.java) {
             read("2500", percentCells = true) { grid(it).replace("""<w:gridCol w:w="2390"/>""", """<w:gridCol w:w="2360"/>""") }
         }
