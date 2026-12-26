@@ -60,22 +60,38 @@ internal object TableLayouter {
         }.toSet()
         val consistentBorders = styles.size <= 1
         val complex = depth > 0 || source.rows.any { row -> row.cells.any { cell -> cell.columnSpan != 1 || cell.rowSpan != 1 || cell.blocks.any { it is PdfTable } } }
-        val fittedFixedOutlines = customBorders && !consistentBorders && depth == 0 && !band &&
-            source.widthPolicy == PdfTableWidthPolicy.FIXED && source.border == null && styles.map { it.color }.distinct().size == 1 &&
+        val proportionalOutline = customBorders && complex && !consistentBorders && depth == 0 && !band &&
+            source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT && source.border == null && styles.map { it.color }.distinct().size == 1 &&
+            source.alignment == PdfTableAlignment.LEFT && source.anchoredTopOffset == null && source.preferredWidth?.points != null &&
+            source.rows.all { row ->
+                row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 && row.continuationParagraph == null &&
+                    row.cells.all { cell ->
+                        cell.rowSpan == 1 && !cell.protectPreferredWidth && !cell.keepContentUnbroken &&
+                            (cell.columnSpan == 1 || cell.columnSpan == source.columnWidths.size) && cell.preferredWidth?.percent != null &&
+                            cell.borders?.let { sides ->
+                                listOf(sides.top, sides.bottom, sides.left, sides.right).all { it?.lineStyle == PdfLineStyle.SOLID }
+                            } == true && cell.blocks.all { it is PdfParagraph }
+                    }
+            }
+        val fittedOutlines = customBorders && !consistentBorders && depth == 0 && !band &&
+            (source.widthPolicy == PdfTableWidthPolicy.FIXED || proportionalOutline) &&
+            source.border == null && styles.map { it.color }.distinct().size == 1 &&
             source.alignment == PdfTableAlignment.LEFT && source.anchoredTopOffset == null && source.repeatedHeaderRows <= 1 &&
-            source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true &&
+            (proportionalOutline ||
+                source.preferredWidth?.points?.let { kotlin.math.abs(it - source.columnWidths.sum()) <= .051f } == true) &&
             styles.all { it.width in 1f..3f } && source.rows.all { row ->
                 row.cells.all { cell ->
                     cell.rowSpan == 1 && cell.borders?.let { edges ->
-                        edges.left == edges.right && listOf(edges.left, edges.right, edges.top, edges.bottom).all {
+                        (if (proportionalOutline) edges.left?.border == edges.right?.border else edges.left == edges.right) &&
+                            listOf(edges.left, edges.right, edges.top, edges.bottom).all {
                             it?.lineStyle == PdfLineStyle.SOLID
                         }
                     } == true
                 }
             }
-        val narrowTrailingSlot = fittedFixedOutlines && source.columnWidths.last() <= 2f &&
+        val narrowTrailingSlot = fittedOutlines && source.columnWidths.last() <= 2f &&
             source.rows.first().omittedTrailingColumns == 0 && source.rows.any { it.omittedTrailingColumns == 1 }
-        val completeRepeatedOutline = fittedFixedOutlines && source.repeatedHeaderRows == 1 &&
+        val completeRepeatedOutline = fittedOutlines && source.repeatedHeaderRows == 1 &&
             source.rows.all { row -> row.omittedLeadingColumns == 0 && row.omittedTrailingColumns == 0 &&
                 row.continuationParagraph == null && row.cells.all { cell -> cell.blocks.all { it is PdfParagraph } }
             }
@@ -121,15 +137,6 @@ internal object TableLayouter {
             source.rows.last().cells.singleOrNull()?.let {
                 it.columnSpan == source.columnWidths.size && requireNotNull(it.preferredWidth?.points) < source.columnWidths.sum() - .001f
             } == true
-        val proportionalOutline = mergedMonoEdges && source.alignment == PdfTableAlignment.LEFT &&
-            source.anchoredTopOffset == null && source.preferredWidth?.points != null &&
-            source.rows.all { row -> row.cells.all { cell ->
-                cell.rowSpan == 1 && !cell.protectPreferredWidth && !cell.keepContentUnbroken &&
-                    (cell.columnSpan == 1 || cell.columnSpan == source.columnWidths.size) && cell.preferredWidth?.percent != null &&
-                    cell.borders?.let { sides ->
-                        listOf(sides.top, sides.bottom, sides.left, sides.right).all { it?.lineStyle == PdfLineStyle.SOLID }
-                    } == true
-            } }
         val savedGrid = if ((mergedMonoEdges && !proportionalOutline || splitRepeatedOutline || savedOmittedGrid || shorterFullSpanGrid) &&
             source.widthPolicy == PdfTableWidthPolicy.AUTO_FIT) {
             AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)

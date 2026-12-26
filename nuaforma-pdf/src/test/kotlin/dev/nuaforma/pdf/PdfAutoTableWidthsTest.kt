@@ -40,9 +40,9 @@ class PdfAutoTableWidthsTest {
         val thick = PdfEdgeStroke(PdfBorder(3f, color))
         fun outlined(label: String, percentage: Float, span: Int = 1) = PdfTableCell(
             listOf(paragraph(label)), columnSpan = span, preferredWidth = PdfPreferredWidth.percent(percentage),
-            borders = PdfCellBorders(top = thin, right = thin, bottom = thick, left = thin),
+            borders = PdfCellBorders(top = thin, right = thin.copy(priority = 1), bottom = thick, left = thin),
         )
-        val source = PdfTable(listOf(90f, 110f), listOf(
+        val source = PdfTable(listOf(90f, 109f), listOf(
             PdfTableRow(listOf(outlined("First", 30f), outlined("Second", 70f))),
             PdfTableRow(listOf(outlined("Full row", 100f, 2))),
         ), border = null, repeatedHeaderRows = 1, widthPolicy = PdfTableWidthPolicy.AUTO_FIT,
@@ -54,6 +54,7 @@ class PdfAutoTableWidthsTest {
         assertEquals(140f, measured.table.columnWidths.last(), .01f)
         assertEquals(2, measured.table.rows.last().cells.single().columnSpan)
         assertEquals(thick, measured.table.rows.last().cells.single().borders?.bottom)
+        assertTrue(TableLayouter.canFragmentRow(measured, 1))
     }
 
     @Test
