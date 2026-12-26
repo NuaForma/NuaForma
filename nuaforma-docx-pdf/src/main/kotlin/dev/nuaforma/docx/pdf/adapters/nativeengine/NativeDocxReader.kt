@@ -1204,7 +1204,7 @@ internal class NativeDocxReader(
             var omittedJapaneseKerning = false
             val modernCharacterGrid = topLevelBody && modernTableAlignment &&
                 characterGrid?.value("type") == "linesAndChars" && (characterGrid.value("charSpace")?.toIntOrNull() ?: 0) > 0
-            var justifiedGothicGridHeading = false
+            var gothicGridParagraph = false
             val hasJapaneseInheritedFace = base.eastAsianLanguageTag == "ja-JP" &&
                 WordEastAsianFontSelection.isJapaneseFace(base.eastAsianFamily ?: base.family)
 
@@ -1317,8 +1317,9 @@ internal class NativeDocxReader(
                         geometry.textAlignment == null && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER, PdfAlignment.JUSTIFY) &&
                         run.style.size in 8f..20f && (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val gothicGridText = modernCharacterGrid && !face.italic && geometry.minimum == null &&
-                        geometry.textAlignment == null && (face.bold && geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY) ||
-                            !face.bold && geometry.alignment == PdfAlignment.RIGHT) &&
+                        geometry.textAlignment == null && (geometry.alignment == PdfAlignment.JUSTIFY ||
+                            face.bold && geometry.alignment == PdfAlignment.CENTER ||
+                            !face.bold && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.RIGHT)) &&
                         face.eastAsianLanguageTag in setOf("ja-JP", "zh-TW") && WordEastAsianFontSelection.isGothic(eastAsianFamily) &&
                         WordEastAsianFontSelection.isGothic(face.family) && run.style.size in 8f..20f &&
                         text.codePoints().allMatch(WordEastAsianFontSelection::usesEastAsianSlot) &&
@@ -1343,7 +1344,7 @@ internal class NativeDocxReader(
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
-                    justifiedGothicGridHeading = justifiedGothicGridHeading || gothicGridText && geometry.alignment == PdfAlignment.JUSTIFY
+                    gothicGridParagraph = gothicGridParagraph || gothicGridText
                     qualifiedSimSunCell = qualifiedSimSunCell || ordinaryEastAsianCell && eastAsianFamily == "SimSun"
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
@@ -2664,8 +2665,9 @@ internal class NativeDocxReader(
                 content.all { run -> run is PdfLineBreak || run is PdfTextRun &&
                     (run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                         WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)) }
+            val justifiedGothicGridHeading = gothicGridParagraph && alignment == PdfAlignment.JUSTIFY
             val alignedJapaneseGrid = modernCharacterGrid && qualifiedEastAsianFontSelection &&
-                (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedGothicGridHeading) && content.all { run ->
+                (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || gothicGridParagraph) && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (run.text.all { it in ' '..'~' } ||
                         run.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(run.text) ||
                         run.style.languageTag == "zh-TW" && run.text.codePoints().allMatch {
@@ -2877,7 +2879,11 @@ internal class NativeDocxReader(
                 if (run is PdfTextRun && run.style.automaticHyphenation != null) run.copy(style = run.style.withAutomaticHyphenation(null)) else run
             }
             val gridTracking = characterGrid?.takeIf { it.value("type") == "linesAndChars" }?.value("charSpace")?.toIntOrNull() ?: 0
-            val finalRuns = if (gridTracking == 0) printableRuns else {
+            // A source paragraph mark becomes a synthetic space for line metrics, without a character advance to track.
+            val emptyGridParagraph = runs.isEmpty() && label == null && contents == null && lineDrawings.isEmpty() &&
+                printableRuns.all { run -> run is PdfTextRun && run.text.isBlank() && run.navigation == null &&
+                    !run.style.underline && !run.style.strikethrough && run.style.background == null && run.style.runBorder == null }
+            val finalRuns = if (gridTracking == 0 || emptyGridParagraph) printableRuns else {
                 source.current = characterGrid
                 check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     (alignment == PdfAlignment.LEFT || modernTableAlignment && topLevelBody &&

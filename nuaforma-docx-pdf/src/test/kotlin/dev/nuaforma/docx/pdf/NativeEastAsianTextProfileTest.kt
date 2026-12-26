@@ -4,6 +4,7 @@ import dev.nuaforma.contracts.GenerationContext
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReadException
 import dev.nuaforma.docx.pdf.adapters.nativeengine.NativeDocxReader
 import dev.nuaforma.pdf.PdfAlignment
+import dev.nuaforma.pdf.PdfFontFeatures
 import dev.nuaforma.pdf.PdfKerning
 import dev.nuaforma.pdf.PdfEastAsianNumberSpacing
 import dev.nuaforma.pdf.PdfLineBreak
@@ -342,11 +343,31 @@ class NativeEastAsianTextProfileTest {
             runProperties = mincho, japaneseFontHasPairPositioning = false)
         assertEquals(PdfAlignment.JUSTIFY, justified.format.alignment)
         assertTrue(justified.explicitLineBreaksOnly)
+        val regular = gothic.replace("<w:b/>", "")
+        for ((saved, alignment) in listOf("both" to PdfAlignment.JUSTIFY, "left" to PdfAlignment.LEFT)) {
+            val text = read("MS Gothic", saved, "日本語資料。", settings = options, sectionProperties = grid,
+                runProperties = regular, japaneseFontHasPairPositioning = false)
+            assertEquals(alignment, text.format.alignment)
+            assertEquals(alignment == PdfAlignment.JUSTIFY, text.explicitLineBreaksOnly)
+            assertEquals(PdfFontFeatures(), (text.runs.single() as PdfTextRun).style.fontFeatures)
+        }
         assertEquals(PdfAlignment.CENTER, centered.format.alignment)
         assertTrue(centered.eastAsianCharacterWrapping)
         assertThrows(NativeDocxReadException::class.java) {
             read("MS Mincho", "center", "資料説明", settings = options, sectionProperties = grid, runProperties = mincho)
         }
+    }
+
+    @Test
+    fun `a blank justified paragraph keeps its vertical grid without character advances`() {
+        val settings = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val blank = read("MS Gothic", "both", "", settings = settings, sectionProperties = grid,
+            paragraphProperties = """<w:spacing w:lineRule="auto" w:line="240"/>""",
+            defaultEastAsian = "MS Gothic", defaultEastAsianLanguage = "ja-JP", japaneseFontHasPairPositioning = false)
+        assertEquals(PdfAlignment.JUSTIFY, blank.format.alignment)
+        assertEquals(17.4f, requireNotNull(blank.lineGridPitch), .001f)
+        assertTrue(blank.runs.all { it is PdfTextRun && it.text.isBlank() && it.style.characterSpacing == 0f })
     }
 
     @Test
