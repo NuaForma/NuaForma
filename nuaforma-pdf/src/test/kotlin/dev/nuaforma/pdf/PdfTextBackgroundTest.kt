@@ -44,6 +44,24 @@ class PdfTextBackgroundTest {
     }
 
     @Test
+    fun `a font metric background is independent of the physical line height`() {
+        val page = PdfPage(180f, 180f, PdfMargins(20f, 20f, 20f, 20f))
+        val shaded = style.withFontMetricBackground(true).copy(size = 12f)
+        assertNotEquals(style.copy(size = 12f), shaded)
+        assertEquals(style.copy(size = 12f), shaded.withFontMetricBackground(false))
+        val paragraph = PdfParagraph(listOf(PdfTextRun("Shade", shaded)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 30f))
+        val measured = PageLayouter.layout(PdfDocument(page, listOf(paragraph)), TextMeasurer { text, _ ->
+            TextMetrics(text.length * 8f, 9f, 3f, lineGap = 1f)
+        })
+        val text = measured.elements.filterIsInstance<PositionedText>().single()
+        val rectangle = requireNotNull(TextBackgrounds.rectangle(text, page.width, page.height))
+        assertEquals(30f, measured.lineBoxes.single().height)
+        assertEquals(text.baseline - 10f, rectangle.top)
+        assertEquals(13f, rectangle.height)
+        assertEquals(40f, rectangle.width)
+    }
+
+    @Test
     fun `opaque backgrounds are artifacts without replacing embedded searchable text`() {
         val paragraph = PdfParagraph(listOf(PdfTextRun("VISIBLE", style)), 0f, 0f, PdfParagraphFormat(exactLineHeight = 30f))
         val document = PdfDocument(PdfPage(200f, 150f, PdfMargins(20f, 20f, 20f, 20f)), listOf(paragraph))

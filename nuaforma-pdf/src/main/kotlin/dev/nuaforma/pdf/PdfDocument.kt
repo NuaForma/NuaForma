@@ -1364,6 +1364,7 @@ class PdfTextStyle private constructor(
         val syntheticBold: Boolean = false,
         val characterSpacing: Float = 0f,
         val background: PdfColor? = null,
+        val backgroundUsesFontMetrics: Boolean = false,
         val horizontalScale: Float = 1f,
         val lineMetricSize: Float? = null,
         val additionalLineLeading: Float = 0f,
@@ -1390,8 +1391,15 @@ class PdfTextStyle private constructor(
     /** Additional advance after each text character, in points; zero retains natural spacing. */
     val characterSpacing: Float get() = decoration.characterSpacing
 
-    /** Opaque background behind this run's advance inside its physical line box. */
+    /** Opaque background behind the run's horizontal advance. */
     val background: PdfColor? get() = decoration.background
+
+    /** Size the background using the font's natural metrics instead of the physical line box. */
+    val backgroundUsesFontMetrics: Boolean get() = decoration.backgroundUsesFontMetrics
+
+    fun withFontMetricBackground(enabled: Boolean): PdfTextStyle =
+        if (enabled == backgroundUsesFontMetrics) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(backgroundUsesFontMetrics = enabled))
 
     /** Horizontal glyph and natural advance scale; point-based tracking and kerning remain separate. */
     val horizontalScale: Float get() = decoration.horizontalScale
@@ -1499,6 +1507,7 @@ class PdfTextStyle private constructor(
     override fun equals(other: Any?): Boolean = other is PdfTextStyle && fontId == other.fontId &&
         java.lang.Float.compare(size, other.size) == 0 && color == other.color && languageTag == other.languageTag &&
         underline == other.underline && java.lang.Float.compare(baselineShift, other.baselineShift) == 0 && strikethrough == other.strikethrough && fontFeatures == other.fontFeatures && syntheticBold == other.syntheticBold && java.lang.Float.compare(characterSpacing, other.characterSpacing) == 0 && background == other.background && horizontalScale == other.horizontalScale && lineMetricSize == other.lineMetricSize &&
+        backgroundUsesFontMetrics == other.backgroundUsesFontMetrics &&
         additionalLineLeading == other.additionalLineLeading && underlineColor == other.underlineColor &&
         thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern &&
         underlineMetrics == other.underlineMetrics && runBorder == other.runBorder &&
@@ -1513,6 +1522,7 @@ class PdfTextStyle private constructor(
         if (fontFeatures.active) result = 31 * result + fontFeatures.hashCode()
         if (characterSpacing != 0f) result = 31 * result + characterSpacing.hashCode()
         if (background != null) result = 31 * result + background.hashCode()
+        if (backgroundUsesFontMetrics) result = 31 * result + true.hashCode()
         if (horizontalScale != 1f) result = 31 * result + horizontalScale.hashCode()
         if (lineMetricSize != null) result = 31 * result + lineMetricSize.hashCode()
         if (additionalLineLeading != 0f) result = 31 * result + additionalLineLeading.hashCode()
@@ -1527,6 +1537,7 @@ class PdfTextStyle private constructor(
 
     override fun toString(): String = "PdfTextStyle(fontId=$fontId, size=$size, color=$color, languageTag=$languageTag, underline=$underline, baselineShift=$baselineShift" +
         (if (strikethrough) ", strikethrough=true" else "") + (if (fontFeatures.active) ", fontFeatures=$fontFeatures" else "") + (if (syntheticBold) ", syntheticBold=true" else "") + (if (characterSpacing != 0f) ", characterSpacing=$characterSpacing" else "") + (background?.let { ", background=$it" } ?: "") + (if (horizontalScale != 1f) ", horizontalScale=$horizontalScale" else "") + (lineMetricSize?.let { ", lineMetricSize=$it" } ?: "") +
+        (if (backgroundUsesFontMetrics) ", backgroundUsesFontMetrics=true" else "") +
         (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") +
         (underlineMetrics?.let { ", underlineMetrics=$it" } ?: "") +
         (runBorder?.let { ", runBorder=$it" } ?: "") + (automaticHyphenation?.let { ", automaticHyphenation=$it" } ?: "") + ")"

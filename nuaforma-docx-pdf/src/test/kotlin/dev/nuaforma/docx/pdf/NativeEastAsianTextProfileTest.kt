@@ -456,6 +456,24 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `short shaded Traditional Ming headings keep their shading and punctuation`() {
+        val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
+            <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:b/><w:sz w:val="28"/><w:shd w:val="clear" w:color="auto" w:fill="B6D7EF"/></w:rPr>"""
+        val heading = read("Times New Roman", "both", "\u8cc7\u6599\uff08\u6587\u4ef6\uff09", settings = settings,
+            runProperties = runs, paragraphProperties = """<w:outlineLvl w:val="1"/><w:spacing w:lineRule="auto" w:line="240"/>""",
+            sectionProperties = """<w:docGrid w:type="lines" w:linePitch="360"/>""",
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman", bookmark = "ShadedHeading")
+        assertTrue(heading.explicitLineBreaksOnly)
+        assertFalse(heading.eastAsianPunctuationCompression)
+        val runsWithShading = heading.runs.filterIsInstance<PdfTextRun>()
+        assertTrue(runsWithShading.all { it.style.background != null && it.style.backgroundUsesFontMetrics })
+        assertEquals(listOf("ShadedHeading"), runsWithShading.flatMap { it.navigation?.destinations.orEmpty() }.map { it.name })
+    }
+
+    @Test
     fun `a level-zero Wingdings bullet keeps Traditional Ming punctuation and its hanging indent`() {
         val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
             <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>

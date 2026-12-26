@@ -530,8 +530,16 @@ internal object PageLayouter {
                             overflow("Line box exceeds remaining area height", height, availableHeight)
                         val baseline = top + (automatic?.second ?: format.exactLineHeight?.times(0.8f) ?: ascent)
 
-                        fun background(style: PdfTextStyle, advance: Float, offset: Float = 0f): TextBackground? =
-                            style.background?.takeIf { advance > 0f }?.let { TextBackground(advance, baseline - top, height, offset) }
+                        fun background(style: PdfTextStyle, advance: Float, offset: Float = 0f): TextBackground? {
+                            if (style.background == null || advance <= 0f) return null
+                            if (!style.backgroundUsesFontMetrics) return TextBackground(advance, baseline - top, height, offset)
+                            val text = measurer.measure("", style)
+                            val above = text.naturalAscent + text.lineGap
+                            val naturalHeight = above + text.naturalDescent
+                            if (!above.isFinite() || !naturalHeight.isFinite() || naturalHeight <= 0f)
+                                throw PdfRenderException(PdfFailureCode.INVALID_RESOURCE, "Text background requires natural font metrics")
+                            return TextBackground(advance, above, naturalHeight, offset)
+                        }
 
                         val paddedInlineImages = format.exactLineHeight != null && block.runs.any {
                             it is PdfImageRun && (it.padding != PdfMargins(0f, 0f, 0f, 0f) || it.clipToLine)

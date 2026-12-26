@@ -2860,16 +2860,29 @@ internal class NativeDocxReader(
                     run.text.codePoints().allMatch { point -> point == 0xFF1A ||
                         Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN }
                 }
+            val shadedTraditionalHeading = traditionalChinesePunctuation && eastAsian && ordinaryTraditionalChineseText &&
+                topLevelBody && gridPitch != null && alignment == PdfAlignment.JUSTIFY && label == null && geometry.outline != null &&
+                traditionalChineseRuns.size == content.size && traditionalChineseRuns.map { it.style }.distinct().singleOrNull()?.let { style ->
+                    style.background != null && !style.underline && style.size in 9f..16f &&
+                        WordEastAsianFontSelection.isTraditionalChinese(style.languageTag)
+                } == true && traditionalChineseRuns.all { run ->
+                    run.text.codePoints().allMatch { point -> point in setOf(0xFF08, 0xFF09, 0xFF0E, 0xFF1A) ||
+                        Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN }
+                }
+            val decoratedTraditionalHeading = underlinedTraditionalHeading || shadedTraditionalHeading
             if (traditionalChinesePunctuation) {
                 source.current = paragraph
                 check(eastAsian && ordinaryTraditionalChineseText && traditionalChineseRuns.all { run ->
-                    run.text.none { it in "？！" } && run.navigation == null && run.style.characterSpacing == 0f &&
-                        run.style.runBorder == null && run.style.baselineShift == 0f && run.style.background == null &&
+                    run.text.none { it in "？！" } &&
+                        (run.navigation == null || shadedTraditionalHeading && preservesEastAsianDestinations(run.navigation)) &&
+                        run.style.characterSpacing == 0f &&
+                        run.style.runBorder == null && run.style.baselineShift == 0f &&
+                        (run.style.background == null || shadedTraditionalHeading) &&
                         (!run.style.underline || underlinedTraditionalHeading) && !run.style.strikethrough &&
                         run.style.horizontalScale == 1f
                 }, "Traditional Chinese punctuation compression requires ordinary horizontal Ming text")
             }
-            val compressTraditionalChinesePunctuation = traditionalChinesePunctuation && !underlinedTraditionalHeading
+            val compressTraditionalChinesePunctuation = traditionalChinesePunctuation && !decoratedTraditionalHeading
             val defaultEastAsianLineBreaks = if (eastAsian && geometry.kinsoku != false && formatting.eastAsianLineBreaks == null) {
                 val asianRuns = content.filterIsInstance<PdfTextRun>().filter { run ->
                     run.text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot)
@@ -2982,6 +2995,9 @@ internal class NativeDocxReader(
                     val descent = kotlin.math.floor(size + 6.5f) * .12f
                     val thickness = kotlin.math.round(size * .052f / .12f) * .12f
                     run.copy(style = run.style.withUnderlineMetrics(PdfUnderlineMetrics(descent / size, thickness / size)))
+                }
+                shadedTraditionalHeading -> traditionalChineseRuns.map { run ->
+                    run.copy(style = run.style.withFontMetricBackground(true))
                 }
                 qualifiesGermanHyphenation || proofingOverrides == null -> outputRuns
                 else -> outputRuns.map { run ->
@@ -3127,7 +3143,7 @@ internal class NativeDocxReader(
                     PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
                 .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedJapaneseGridHeading ||
-                    traditionalMingBullet && topLevelBody || underlinedTraditionalHeading)
+                    traditionalMingBullet && topLevelBody || decoratedTraditionalHeading)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
