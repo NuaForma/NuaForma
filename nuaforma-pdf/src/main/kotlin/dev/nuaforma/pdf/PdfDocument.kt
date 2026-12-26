@@ -1375,6 +1375,7 @@ class PdfTextStyle private constructor(
         val runBorder: PdfRunBorder? = null,
         val automaticHyphenation: PdfAutomaticHyphenation? = null,
         val eastAsianPunctuationKerning: Boolean = false,
+        val eastAsianDashAndEllipsis: Boolean = false,
     )
     val strikethrough: Boolean get() = decoration.strike
     val fontFeatures: PdfFontFeatures get() = decoration.features
@@ -1385,6 +1386,13 @@ class PdfTextStyle private constructor(
     fun withEastAsianPunctuationKerning(enabled: Boolean): PdfTextStyle =
         if (enabled == eastAsianPunctuationKerning) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
             decoration.copy(eastAsianPunctuationKerning = enabled))
+
+    /** Distribute justification space between fullwidth dash and ellipsis glyphs. */
+    val eastAsianDashAndEllipsis: Boolean get() = decoration.eastAsianDashAndEllipsis
+
+    fun withEastAsianDashAndEllipsis(enabled: Boolean): PdfTextStyle =
+        if (enabled == eastAsianDashAndEllipsis) this else PdfTextStyle(fontId, size, color, languageTag, underline, baselineShift,
+            decoration.copy(eastAsianDashAndEllipsis = enabled))
 
     val syntheticBold: Boolean get() = decoration.syntheticBold
 
@@ -1511,7 +1519,7 @@ class PdfTextStyle private constructor(
         additionalLineLeading == other.additionalLineLeading && underlineColor == other.underlineColor &&
         thickUnderline == other.thickUnderline && underlinePattern == other.underlinePattern &&
         underlineMetrics == other.underlineMetrics && runBorder == other.runBorder &&
-        automaticHyphenation == other.automaticHyphenation
+        automaticHyphenation == other.automaticHyphenation && eastAsianDashAndEllipsis == other.eastAsianDashAndEllipsis
 
     override fun hashCode(): Int {
         var result = fontId.hashCode()
@@ -1523,6 +1531,7 @@ class PdfTextStyle private constructor(
         if (characterSpacing != 0f) result = 31 * result + characterSpacing.hashCode()
         if (background != null) result = 31 * result + background.hashCode()
         if (backgroundUsesFontMetrics) result = 31 * result + true.hashCode()
+        if (eastAsianDashAndEllipsis) result = 31 * result + true.hashCode()
         if (horizontalScale != 1f) result = 31 * result + horizontalScale.hashCode()
         if (lineMetricSize != null) result = 31 * result + lineMetricSize.hashCode()
         if (additionalLineLeading != 0f) result = 31 * result + additionalLineLeading.hashCode()
@@ -1538,6 +1547,7 @@ class PdfTextStyle private constructor(
     override fun toString(): String = "PdfTextStyle(fontId=$fontId, size=$size, color=$color, languageTag=$languageTag, underline=$underline, baselineShift=$baselineShift" +
         (if (strikethrough) ", strikethrough=true" else "") + (if (fontFeatures.active) ", fontFeatures=$fontFeatures" else "") + (if (syntheticBold) ", syntheticBold=true" else "") + (if (characterSpacing != 0f) ", characterSpacing=$characterSpacing" else "") + (background?.let { ", background=$it" } ?: "") + (if (horizontalScale != 1f) ", horizontalScale=$horizontalScale" else "") + (lineMetricSize?.let { ", lineMetricSize=$it" } ?: "") +
         (if (backgroundUsesFontMetrics) ", backgroundUsesFontMetrics=true" else "") +
+        (if (eastAsianDashAndEllipsis) ", eastAsianDashAndEllipsis=true" else "") +
         (if (additionalLineLeading != 0f) ", additionalLineLeading=$additionalLineLeading" else "") +
         (underlineMetrics?.let { ", underlineMetrics=$it" } ?: "") +
         (runBorder?.let { ", runBorder=$it" } ?: "") + (automaticHyphenation?.let { ", automaticHyphenation=$it" } ?: "") + ")"

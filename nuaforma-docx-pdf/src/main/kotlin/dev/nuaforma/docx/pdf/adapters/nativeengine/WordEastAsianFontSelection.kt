@@ -63,13 +63,16 @@ internal object WordEastAsianFontSelection {
                 left in openingPunctuation && right in openingPunctuation)
     }
 
+    fun isMingPunctuation(point: Int): Boolean = point == 0x2014 || point == 0x2026
+
     fun isFrameQuote(point: Int): Boolean = point == 0x201C || point == 0x201D
 
     fun segments(text: String, remaining: Int, context: GenerationContext, reject: (String) -> Nothing,
                  simSunFrameQuotes: Boolean = false, latinQuotes: Boolean = false,
-                 latinCellEllipsis: Boolean = false, japaneseFrame: Boolean = false): List<Segment> {
+                 latinCellEllipsis: Boolean = false, japaneseFrame: Boolean = false,
+                 traditionalMingPunctuation: Boolean = false, hintedMingPunctuation: Boolean = false): List<Segment> {
         fun eastAsian(point: Int) = usesEastAsianSlot(point) || simSunFrameQuotes && isFrameQuote(point) ||
-            japaneseFrame && usesJapaneseFrameSlot(point)
+            japaneseFrame && usesJapaneseFrameSlot(point) || hintedMingPunctuation && isMingPunctuation(point)
         val result = mutableListOf<Segment>()
         var start = 0
         var offset = 0
@@ -86,7 +89,8 @@ internal object WordEastAsianFontSelection {
             val point = text.codePointAt(offset)
             val asian = eastAsian(point)
             if (point > 0xFFFF || !asian && point !in 0x20..0x7E &&
-                !(latinQuotes && isFrameQuote(point)) && !(latinCellEllipsis && point == 0x2026))
+                !(latinQuotes && isFrameQuote(point)) && !(latinCellEllipsis && point == 0x2026) &&
+                !(traditionalMingPunctuation && isMingPunctuation(point)))
                 reject("Only ASCII and ordinary East Asian characters can use separate East Asian fonts")
             if (asian != selected) {
                 emit(offset)

@@ -503,6 +503,32 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a Traditional Ming grid keeps the explicit font choice for ellipsis and em dash`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>
+            <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val normal = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
+            <w:lang w:eastAsia="zh-TW"/><w:sz w:val="24"/></w:rPr>"""
+        val hinted = normal.replace("""w:eastAsia="PMingLiU"/>""", """w:eastAsia="PMingLiU" w:hint="eastAsia"/>""")
+        fun paragraph(text: String, extra: String = "") = read("Times New Roman", "both", text, settings = settings,
+            runProperties = normal, paragraphProperties = """<w:spacing w:lineRule="auto" w:line="240"/>""",
+            sectionProperties = """<w:docGrid w:type="lines" w:linePitch="360"/>""",
+            defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman", trailingRuns = extra)
+        val western = paragraph("資料……——文字")
+        assertTrue(western.eastAsianCharacterWrapping)
+        assertEquals(listOf("PMingLiU", "Times-New-Roman", "PMingLiU"),
+            western.runs.filterIsInstance<PdfTextRun>().map { it.style.fontId })
+        assertFalse(western.runs.filterIsInstance<PdfTextRun>().any { it.style.eastAsianDashAndEllipsis })
+        val eastern = paragraph("資料", """<w:r>$hinted<w:t>&#x2026;&#x2026;&#x2014;&#x2014;</w:t></w:r>
+            <w:r>$normal<w:t>&#x6587;&#x5B57;</w:t></w:r>""")
+        assertTrue(eastern.eastAsianCharacterWrapping)
+        val fullwidth = eastern.runs.filterIsInstance<PdfTextRun>().single { it.text == "……——" }.style
+        assertTrue(eastern.runs.filterIsInstance<PdfTextRun>().all { it.style.fontId == "PMingLiU" })
+        assertTrue(fullwidth.eastAsianDashAndEllipsis)
+        assertTrue(fullwidth.copy(size = 14f).eastAsianDashAndEllipsis)
+        assertNotEquals(fullwidth, fullwidth.withEastAsianDashAndEllipsis(false))
+    }
+
+    @Test
     fun `a level-zero Wingdings bullet keeps Traditional Ming punctuation and its hanging indent`() {
         val settings = """<w:characterSpacingControl w:val="compressPunctuation"/>
             <w:themeFontLang w:val="en-US" w:eastAsia="zh-TW"/>

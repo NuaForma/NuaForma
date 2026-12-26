@@ -1215,6 +1215,14 @@ internal class NativeDocxReader(
             var qualifiedFrameQuotes = false
             var unqualifiedBodyQuotes = false
             var officeChineseFontSelection = false
+            fun usesTraditionalMingPunctuation(latin: String?, eastAsian: String?, language: String?) =
+                modernTableAlignment && topLevelBody && currentNoteKind == null && !fields && lineGrid?.value("type") == "lines" &&
+                    geometry.snapToGrid && geometry.direction == null && geometry.line == null &&
+                    (geometry.automatic?.multiple ?: 1f) == 1f && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) &&
+                    latin == "Times New Roman" && WordEastAsianFontSelection.isTraditionalMing(eastAsian) &&
+                    WordEastAsianFontSelection.isTraditionalChinese(language)
+
+            var traditionalMingPunctuation = false
             var traditionalMingFontSelection = false
             var traditionalMingMinimumHeight = false
             var extendedSimSunLineSpacing = false
@@ -1273,10 +1281,13 @@ internal class NativeDocxReader(
                     face.eastAsianLanguageTag == "ja-JP" &&
                     WordEastAsianFontSelection.isGothic(face.eastAsianFamily ?: face.family) &&
                     WordEastAsianFontSelection.supportsJapaneseFrameText(text)
+                val mingPunctuation = usesTraditionalMingPunctuation(face.family, face.eastAsianFamily, face.eastAsianLanguageTag) &&
+                    text.codePoints().anyMatch(WordEastAsianFontSelection::isMingPunctuation)
+                traditionalMingPunctuation = traditionalMingPunctuation || mingPunctuation
                 val eastAsianFamily = (face.eastAsianFamily ?: face.family).takeIf {
                     !scriptFaceResolved && (face.eastAsianFamily != null || alternateEastAsianLanguage || it == "SimSun" ||
                         WordEastAsianFontSelection.isQualifiedOfficeChineseFace(it) || japaneseMincho || japaneseGothic) &&
-                        (hasFrameQuotes || text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) ||
+                        (hasFrameQuotes || mingPunctuation && eastAsianHint || text.codePoints().anyMatch(WordEastAsianFontSelection::usesEastAsianSlot) ||
                             (japaneseMincho || japaneseGothic) && text.codePoints().anyMatch(WordEastAsianFontSelection::usesJapaneseFrameSlot))
                 }
                 val symbolFont = if (!usesSmallCaps && !mixed && !face.bold && !face.italic &&
@@ -1407,11 +1418,14 @@ internal class NativeDocxReader(
                         } else if (geometry.line == null && eastAsianFamily == "SimSun") {
                             simSunAutomaticLineStyle(printedStyle)
                         } else printedStyle
+                    }.let { style ->
+                        if (mingPunctuation && eastAsianHint) style.withEastAsianDashAndEllipsis(true) else style
                     }
                     omittedJapaneseKerning = omittedJapaneseKerning || omitJapaneseKerning
                     WordEastAsianFontSelection.segments(text, 1_000 - emittedTextRuns, context, ::reject,
                         simSunFrameQuotes = hasFrameQuotes && quotesUseSimSun, latinQuotes = latinBodyQuotes || hasFrameQuotes && !quotesUseSimSun,
-                        latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman", japaneseFrame = japaneseMincho || japaneseGothic)
+                        latinCellEllipsis = ordinaryEastAsianCell && face.family == "Times New Roman", japaneseFrame = japaneseMincho || japaneseGothic,
+                        traditionalMingPunctuation = mingPunctuation, hintedMingPunctuation = mingPunctuation && eastAsianHint)
                         .map { span ->
                             val style = when {
                                 span.eastAsian -> eastAsianStyle
@@ -1712,10 +1726,13 @@ internal class NativeDocxReader(
                 val chineseMinchoGridHint = topLevelBody && modernCharacterGrid && directHorizontalText &&
                     geometry.alignment == PdfAlignment.JUSTIFY && WordEastAsianFontSelection.isMincho(ascii) &&
                     WordEastAsianFontSelection.isMincho(runFonts?.value("eastAsia") ?: base.eastAsianFamily)
+                val traditionalMingHint = directBodyText && usesTraditionalMingPunctuation(ascii, runFonts?.value("eastAsia"),
+                    properties?.one("lang")?.value("eastAsia") ?: base.eastAsianLanguageTag)
                 fun matchesHintedEastAsianSlot(point: Int) = WordEastAsianFontSelection.usesEastAsianSlot(point) ||
                     directFrameFont && WordEastAsianFontSelection.isFrameQuote(point) ||
                     gothicCellGridHint && (point == 0x30FB || geometry.alignment == PdfAlignment.JUSTIFY && point in 0x30..0x39) ||
-                    chineseMinchoGridHint && point == 0x25CB
+                    chineseMinchoGridHint && point == 0x25CB ||
+                    traditionalMingHint && WordEastAsianFontSelection.isMingPunctuation(point)
                 val directEastAsianHint =
                     (directBodyText || directFrameFont || directNoteFont || standaloneCellPunctuation || gothicCellGridHint) &&
                     fontHint == "eastAsia" && sameDirectLatinFace &&
@@ -2795,7 +2812,8 @@ internal class NativeDocxReader(
                 alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && (label == null || traditionalMingBullet) && content.all { run ->
                     run is PdfLineBreak || traditionalGridPageBreak && run is PdfPageBreak || run is PdfTextRun &&
                         (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) ||
-                            run.text.all { it in ' '..'~' || it == '\u00A0' })
+                            run.text.all { it in ' '..'~' || it == '\u00A0' ||
+                                traditionalMingPunctuation && WordEastAsianFontSelection.isMingPunctuation(it.code) })
                 }
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
                 ordinaryTraditionalChineseText ||

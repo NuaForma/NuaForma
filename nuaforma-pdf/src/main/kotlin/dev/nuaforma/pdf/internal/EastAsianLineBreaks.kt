@@ -53,6 +53,8 @@ internal object EastAsianLineBreaks {
 
     fun canJustifyCharacter(point: Int): Boolean = eastAsian(point) || point in 0x201C..0x201D || point == 0x30FB
 
+    fun isDashOrEllipsis(point: Int): Boolean = point == 0x2014 || point == 0x2026
+
     fun isAsciiLetter(char: Char): Boolean = char in 'A'..'Z' || char in 'a'..'z'
 
     fun hasWideAdvance(point: Int): Boolean =
