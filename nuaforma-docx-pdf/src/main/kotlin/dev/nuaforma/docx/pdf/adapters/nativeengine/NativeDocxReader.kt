@@ -1051,9 +1051,9 @@ internal class NativeDocxReader(
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
-                // A saved level indent keeps the cell marker inside the cell when the style would place it to the left.
-                val outsideCell = explicitCellBullet && result.left + result.first < 0f
-                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor || outsideCell))
+                // An explicit cell list takes its indent from the saved list level before direct paragraph overrides.
+                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor ||
+                    explicitCellBullet))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
                     allowCharacterIndent = property === direct && characterIndent != null && ordinaryCharacterIndent && !fields)

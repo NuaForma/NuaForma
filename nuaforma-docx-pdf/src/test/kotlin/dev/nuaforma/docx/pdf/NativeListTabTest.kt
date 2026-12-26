@@ -110,6 +110,14 @@ class NativeListTabTest {
         assertEquals(listOf(5.35f, 41.35f, 25f, 41.35f), stylesInCell.map { it.leftIndent })
         assertEquals(listOf(0f, -18f, -18f, -18f), stylesInCell.map { it.firstLineIndent })
         assertEquals(listOf(0f, 2.55f, 2.55f, 0f), stylesInCell.map { it.rightIndent })
+
+        val wider = parts + mapOf(
+            "word/styles.xml" to styles.replace("w:left=\"107\"", "w:left=\"900\"").toByteArray(),
+            "word/numbering.xml" to numbering.replace("w:left=\"827\"", "w:left=\"360\"").toByteArray(),
+        )
+        val widerDocument = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(wider))
+        val widerCell = (widerDocument.blocks.single() as PdfTable).rows.single().cells.single()
+        assertEquals(listOf(45f, 18f, 25f, 18f), widerCell.blocks.filterIsInstance<PdfParagraph>().map { it.format.leftIndent })
     }
 
     @Test
