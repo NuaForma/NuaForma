@@ -1013,6 +1013,14 @@ internal class NativeDocxReader(
                 savedTabPosition != null) savedTabPosition.toLong() - savedLeft else null
             val explicitBodyBullet = explicitBodyList && numberFormat == "bullet" &&
                 (directLeft == null || directLeft != levelLeft) && savedTabDelta in setOf(-1L, 0L, 1L)
+            val levelFonts = listEntry?.level?.one("rPr")?.one("rFonts")
+            val explicitCellBullet = bodyCell && modernTableAlignment && listEntry != null && numberFormat == "bullet" &&
+                direct?.one("numPr")?.one("numId")?.value("val")?.toIntOrNull()?.let { it > 0 } == true &&
+                listEntry.value.level == 0 && listEntry.value.text == "\uF0B7" &&
+                listEntry.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
+                levelFonts?.value("ascii").equals("Symbol", true) && levelFonts?.value("hAnsi").equals("Symbol", true) &&
+                levelLeft != null && levelLeft > 0 && (levelIndent?.value("hanging")?.toIntOrNull() ?: 0) > 0 &&
+                levelProperties?.one("tabs") == null
             val explicitBodyDecimal = explicitBodyList && numberFormat == "decimal" && savedTabDelta == 1L &&
                 listEntry.alignment == PdfAlignment.LEFT && listEntry.suffix == PdfListSuffix.TAB &&
                 levelProperties?.one("tabs") == null && direct.one("jc")?.value("val") == "left"
@@ -1043,8 +1051,9 @@ internal class NativeDocxReader(
                 Geometry(after = 8f, automatic = PdfAutomaticLineSpacing(278f / 240f)) else Geometry()
             var geometry = paragraphChain.fold(initialGeometry) { result, property ->
                 val allowsBodyOutline = if (property === direct) bodyCell else property in sourceProperties
-                // Explicitly numbered body paragraphs use level indentation before direct paragraph overrides.
-                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor))
+                // A saved level indent keeps the cell marker inside the cell when the style would place it to the left.
+                val outsideCell = explicitCellBullet && result.left + result.first < 0f
+                val numbered = if (property === direct && (explicitBodyBullet || explicitBodyDecimal || explicitOrdinalAnchor || outsideCell))
                     levelIndent?.let { paragraphIndentation(it, result) } ?: result else result
                 val resolved = paragraphProperties(property, numbered, themeColors, allowsBodyOutline,
                     allowCharacterIndent = property === direct && characterIndent != null && ordinaryCharacterIndent && !fields)

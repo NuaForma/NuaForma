@@ -77,6 +77,42 @@ class NativeListTabTest {
     }
 
     @Test
+    fun `a saved Symbol cell bullet uses its level indent before direct paragraph overrides`() {
+        val support = NativeWordFeatureSupport(temporary)
+        val base = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
+        val document = base.getValue("word/document.xml").decodeToString()
+        val settings = base.getValue("word/settings.xml").decodeToString()
+            .replace(Regex("""<w:compat\b.*?</w:compat>""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace("</w:settings>", """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
+        val styles = base.getValue("word/styles.xml").decodeToString().replace("</w:styles>",
+            """<w:style w:type="paragraph" w:styleId="IndentCell"><w:name w:val="Indented cell"/>
+                <w:pPr><w:ind w:left="107"/></w:pPr></w:style></w:styles>""")
+        val list = """<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"""
+        fun paragraph(properties: String) = """<w:p><w:pPr><w:pStyle w:val="IndentCell"/>$properties</w:pPr>
+            <w:r><w:t>List item</w:t></w:r></w:p>"""
+        val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>
+              <w:lvlText w:val="&#xF0B7;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="827" w:hanging="360"/></w:pPr>
+              <w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"""
+        val paragraphs = paragraph("") + paragraph("""$list<w:ind w:right="51"/>""") +
+            paragraph("""$list<w:ind w:left="500" w:right="51"/>""") + paragraph(list)
+        val table = """<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="3600"/><w:tblLayout w:type="fixed"/></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="3600"/></w:tcPr>
+            $paragraphs</w:tc></w:tr></w:tbl>"""
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", RegexOption.DOT_MATCHES_ALL).find(document)).value
+        val body = document.replace(Regex("""<w:body\b.*?</w:body>""", RegexOption.DOT_MATCHES_ALL), "<w:body>$table$section</w:body>")
+        val parts = base + mapOf("word/settings.xml" to settings.toByteArray(), "word/styles.xml" to styles.toByteArray(),
+            "word/numbering.xml" to numbering.toByteArray(), "word/document.xml" to body.toByteArray())
+        val rendered = NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }.read(PdfFixture.zip(parts))
+        val cell = (rendered.blocks.single() as PdfTable).rows.single().cells.single()
+        val stylesInCell = cell.blocks.filterIsInstance<PdfParagraph>().map(PdfParagraph::format)
+        assertEquals(listOf(5.35f, 41.35f, 25f, 41.35f), stylesInCell.map { it.leftIndent })
+        assertEquals(listOf(0f, -18f, -18f, -18f), stylesInCell.map { it.firstLineIndent })
+        assertEquals(listOf(0f, 2.55f, 2.55f, 0f), stylesInCell.map { it.rightIndent })
+    }
+
+    @Test
     fun `saved body bullets use the matching hanging indent with absent or rounded tab stops`() {
         val support = NativeWordFeatureSupport(temporary)
         val base = PdfFixture.unzip(support.bytes("/passive-print-metadata/numbering-name/control/a4/source.docx"))
