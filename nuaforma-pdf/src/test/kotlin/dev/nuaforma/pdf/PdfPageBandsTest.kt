@@ -62,6 +62,38 @@ class PdfPageBandsTest {
     }
 
     @Test
+    fun `successive margin changes apply only to new pages and keep the final footer switch`() {
+        fun newPage(name: String) = p(name).let { it.copy(format = it.format.copy(pageBreakBefore = true)) }
+        val blocks = listOf(p("Opening"), p("First continuation"), newPage("Middle"),
+            p("Second continuation"), newPage("Closing"))
+        val middle = page.margins.copy(top = 42f, bottom = 33f)
+        val closing = page.margins.copy(top = 51f, bottom = 36f)
+        val sequence = PdfPageSequence(page, blocks, PdfFlow(footer = band("Opening footer")))
+            .withContinuationLayout(closing, PdfPageBands(footer = band("Closing footer")), 3)
+            .withPageMarginChanges(listOf(PdfPageMarginChange(1, middle)))
+        val measure = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val document = dev.nuaforma.pdf.internal.DocumentTransforms.normalized(PdfDocument(listOf(sequence)))
+        val layout = dev.nuaforma.pdf.internal.DocumentLayouter.plain(document, measure, PdfRenderControl())
+
+        assertEquals(listOf(page.margins, middle, closing), layout.pages.map { it.page.margins })
+        val text = layout.pages.map { page ->
+            page.elements.filterIsInstance<PositionedText>().joinToString("") { it.text }.filterNot(Char::isWhitespace)
+        }
+        assertTrue(text[0].contains("Firstcontinuation") && text[0].contains("Openingfooter"))
+        assertTrue(text[1].contains("Secondcontinuation") && text[1].contains("Openingfooter"))
+        assertTrue(text[2].contains("Closingfooter") && !text[2].contains("Openingfooter"))
+
+        val latest = sequence.withPageMarginChanges(listOf(PdfPageMarginChange(1, middle), PdfPageMarginChange(2, closing)))
+        val switchedOnSamePage = dev.nuaforma.pdf.internal.DocumentLayouter.plain(PdfDocument(listOf(latest)), measure, PdfRenderControl())
+        assertEquals(listOf(page.margins, closing, closing), switchedOnSamePage.pages.map { it.page.margins })
+
+        val reserved = PdfPageSequence(page, blocks, PdfFlow(footer = band("Reserved footer").withContentReservation()))
+            .withPageMarginChanges(listOf(PdfPageMarginChange(1, middle), PdfPageMarginChange(3, closing)))
+        val reservedLayout = dev.nuaforma.pdf.internal.DocumentLayouter.plain(PdfDocument(listOf(reserved)), measure, PdfRenderControl())
+        assertEquals(listOf(page.margins.top, middle.top, closing.top), reservedLayout.pages.map { it.page.margins.top })
+    }
+
+    @Test
     fun `header side wrapping clears an unprinted leading line without moving body text`() {
         val plain = PdfPageBand(8f, 90f, listOf(p("Header"))).withContentReservation()
         val guarded = plain.withSideWrapBottom(38f)

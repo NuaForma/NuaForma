@@ -12,8 +12,9 @@ internal object PageBandReservation {
     }
 
     fun page(sequence: PdfPageSequence, index: Int, start: Int, estimate: DocumentLayout?, measurer: TextMeasurer,
-             localPage: Int? = null, useContinuationMargins: Boolean = localPage != null && localPage > 0): PdfPage {
-        val base = sequence.continuationMargins?.takeIf { useContinuationMargins }
+             localPage: Int? = null, useContinuationMargins: Boolean = localPage != null && localPage > 0,
+             pageMargins: PdfMargins? = null): PdfPage {
+        val base = (pageMargins ?: sequence.continuationMargins?.takeIf { useContinuationMargins })
             ?.let { sequence.page.copy(margins = it) } ?: sequence.page
         val flow = sequence.flow ?: return base
         if (sequence.pageBands.none { it.reserveContentSpace }) return base

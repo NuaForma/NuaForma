@@ -92,8 +92,13 @@ internal object DocumentTransforms {
             var start = 0
             val savedContinuationStart = sequence.continuationStartBlock
             var continuationStart: Int? = null
+            val marginChanges = sequence.pageMarginChanges.map { change ->
+                transformed += blocks(sequence.blocks.subList(start, change.startBlockIndex), key, Scope.BODY, start)
+                start = change.startBlockIndex
+                change.copy(startBlockIndex = transformed.size)
+            }
             if (savedContinuationStart != null && sequence.bodyColumnRegions.isEmpty()) {
-                transformed += blocks(sequence.blocks.subList(0, savedContinuationStart), key, Scope.BODY)
+                transformed += blocks(sequence.blocks.subList(start, savedContinuationStart), key, Scope.BODY, start)
                 start = savedContinuationStart
                 continuationStart = transformed.size
             }
@@ -112,6 +117,7 @@ internal object DocumentTransforms {
                 .withStartingPageParity(sequence.startingPageParity)
                 .withBodyColumnRegions(regions)
                 .withContinuationLayout(sequence.continuationMargins, pair(sequence.continuationBands, "$key-continuation"), continuationStart)
+                .withPageMarginChanges(marginChanges)
         }, document.maxPages, document.referenceTargets, document.notes.mapIndexed { index, note ->
             PdfNote(note.id, note.kind, note.number, blocks(note.paragraphs, "note$index", Scope.NOTE).map { it as PdfParagraph }, note.separator)
                 .withBlankContinuationNotice(note.blankContinuationNotice)

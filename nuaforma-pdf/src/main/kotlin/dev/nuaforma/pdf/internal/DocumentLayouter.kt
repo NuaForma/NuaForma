@@ -12,7 +12,8 @@ internal data class DocumentLayout(
 /** Body pagination and page-band resolution shared by ordinary and iterated documents. */
 internal object DocumentLayouter {
     private data class Pass(val layout: DocumentLayout, val sequences: List<Triple<Int, Int, Int>>,
-                            val pageSpecificBands: List<Boolean>, val firstContinuationPages: List<Int?>)
+                            val pageSpecificBands: List<Boolean>, val firstContinuationPages: List<Int?>,
+                            val marginChangesByPage: List<Map<Int, PdfMargins>>)
 
     fun plain(document: PdfDocument, measurer: TextMeasurer, control: PdfRenderControl): DocumentLayout {
         if (document.pageSequences.none { sequence -> sequence.pageBands.any { it.reserveContentSpace } })
@@ -27,7 +28,9 @@ internal object DocumentLayouter {
                 if (actual.pageSpecificBands[index]) (0 until count).all { local ->
                     val useContinuation = actual.firstContinuationPages[index]?.let { local >= it }
                         ?: (sequence.continuationStartBlock == null && local > 0)
-                    PageBandReservation.page(sequence, index, start, actual.layout, measurer, local, useContinuation) ==
+                    val margins = actual.marginChangesByPage[index].entries.lastOrNull { (page, _) -> page <= local }
+                        ?.value?.takeUnless { actual.firstContinuationPages[index]?.let { local >= it } == true }
+                    PageBandReservation.page(sequence, index, start, actual.layout, measurer, local, useContinuation, margins) ==
                         actual.layout.pages[offset + local].page
                 } else PageBandReservation.page(sequence, index, start, actual.layout, measurer) == actual.layout.pages[offset].page
             }
@@ -44,6 +47,7 @@ internal object DocumentLayouter {
         val sequences = mutableListOf<Triple<Int, Int, Int>>()
         val pageSpecificBands = mutableListOf<Boolean>()
         val firstContinuationPages = mutableListOf<Int?>()
+        val marginChangesByPage = mutableListOf<Map<Int, PdfMargins>>()
         var next = 1
         for ((sequenceIndex, sequence) in document.pageSequences.withIndex()) {
             control.checkActive()
@@ -146,20 +150,27 @@ internal object DocumentLayouter {
             val specific = sequence.flow?.let { flow ->
                 (flow.firstPageBands != null || flow.evenPageBands != null) && flow.bands.any { it.reserveContentSpace }
             } == true
-            val measured = mutableMapOf<Pair<Int, Boolean>, PdfPage>()
-            fun measurePage(local: Int, useContinuation: Boolean): PdfPage = measured.getOrPut(local to useContinuation) {
-                PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer, local, useContinuation)
-            }
-            val specificGeometry = specific || sequence.continuationMargins != null || sequence.continuationBands != null
+            val measured = mutableMapOf<Triple<Int, Boolean, PdfMargins?>, PdfPage>()
+            fun measurePage(local: Int, useContinuation: Boolean, margins: PdfMargins? = null): PdfPage =
+                measured.getOrPut(Triple(local, useContinuation, margins)) {
+                    PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer, local, useContinuation, margins)
+                }
+            val specificGeometry = specific || sequence.continuationMargins != null || sequence.continuationBands != null ||
+                sequence.pageMarginChanges.isNotEmpty()
             val geometry: ((Int) -> PdfPage)? = if (specificGeometry) {
                 { local -> measurePage(local, sequence.continuationStartBlock == null && local > 0) }
             } else null
             var firstContinuationPage: Int? = null
-            val continuation = sequence.continuationStartBlock?.let { block ->
-                if (notes.isNotEmpty())
-                    throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Continuation margins with page notes are not qualified")
+            val intermediateMargins = linkedMapOf<Int, PdfMargins>()
+            val closingContinuation = sequence.continuationStartBlock?.let { block ->
                 FlowLayouter.ContinuationGeometry(block, { local -> measurePage(local, true) }, { firstContinuationPage = it })
             }
+            val continuations = sequence.pageMarginChanges.map { change ->
+                FlowLayouter.ContinuationGeometry(change.startBlockIndex, { local -> measurePage(local, false, change.margins) },
+                    { local -> intermediateMargins[local] = change.margins })
+            } + listOfNotNull(closingContinuation)
+            if (continuations.isNotEmpty() && notes.isNotEmpty())
+                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Continuation margins with page notes are not qualified")
             val page = geometry?.invoke(0) ?: PageBandReservation.page(sequence, sequenceIndex, start, estimate, measurer)
             sequence.blocks.filterIsInstance<PdfParagraph>().forEach {
                 ParagraphBounds.check(it, page, allowFlowRightOverhang = sequence.flow != null && notes.isEmpty())
@@ -171,12 +182,13 @@ internal object DocumentLayouter {
                 notes.isNotEmpty() -> NoteFlowLayouter.layout(single, measurer, remaining, control, nominalBottom, geometry)
                 sequence.flow == null -> listOf(PageLayouter.layout(single, measurer))
                 else -> FlowLayouter.layout(single, measurer, remaining, sequence.suppressExactBottomLeading, nominalBottom,
-                    geometry, columnRegions, continuation)
+                    geometry, columnRegions, continuations)
             }
             if (start !in 0..9_999 || start + pages.size - 1 > 9_999) limit("Page-number range exceeded")
             sequences += Triple(layouts.size, pages.size, start)
             pageSpecificBands += specificGeometry
             firstContinuationPages += firstContinuationPage
+            marginChangesByPage += intermediateMargins
             layouts += pages
             displayNumbers += pages.indices.map { start + it }
             displayLabels += pages.indices.map { sequence.numbering.label(start + it) }
@@ -184,7 +196,7 @@ internal object DocumentLayouter {
         }
         return Pass(DocumentLayout(layouts, displayNumbers, displayLabels,
             sequenceCounts = sequences.withIndex().associate { (index, entry) -> "sequence$index" to entry.second }), sequences,
-            pageSpecificBands, firstContinuationPages)
+            pageSpecificBands, firstContinuationPages, marginChangesByPage)
     }
 
     private fun decorate(pass: Pass, document: PdfDocument, measurer: TextMeasurer): DocumentLayout {

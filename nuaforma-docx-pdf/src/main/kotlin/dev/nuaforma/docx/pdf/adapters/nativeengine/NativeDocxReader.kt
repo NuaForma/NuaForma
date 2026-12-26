@@ -515,13 +515,13 @@ internal class NativeDocxReader(
                 sectionStart(ranges.getOrNull(start + 2)?.first) != "continuous"
         }.toSet()
         val balancedContinuations = balancedColumnStarts.map { it + 1 }.toSet()
+        fun retainedMargins(section: XmlElement) = section.one("pgMar")?.attributes?.filterKeys {
+            it !in setOf(QName(word, "top"), QName(word, "bottom"))
+        }
         val fullWidthContinuousStarts = (1 until ranges.lastIndex).filter { start ->
             val opening = ranges[start].first
             val continuation = ranges[start + 1].first
             val layoutProperties = setOf("pgSz", "docGrid", "cols")
-            fun retainedMargins(section: XmlElement) = section.one("pgMar")?.attributes?.filterKeys {
-                it !in setOf(QName(word, "top"), QName(word, "bottom"))
-            }
             sectionStart(opening) in setOf(null, "nextPage") &&
                 sectionStart(continuation) == "continuous" &&
                 continuation.elements().all { it.name.localPart in layoutProperties || it.name.localPart in setOf("type", "pgMar") } &&
@@ -591,12 +591,15 @@ internal class NativeDocxReader(
             if (end - start < 3) continue
             val continuations = ranges.subList(start + 1, end).map { it.first }
             val permitted = matchingGeometry + bandNames + setOf("type", "footnotePr")
-            val identicalLayout = continuations.all { section ->
+            val sharedLayout = continuations.all { section ->
                 section.elements().all { it.name.namespaceURI == word && it.name.localPart in permitted } &&
-                    matchingGeometry.all { opening.one(it)?.attributes == section.one(it)?.attributes } &&
+                    matchingGeometry.all { property ->
+                        if (property == "pgMar") retainedMargins(opening) == retainedMargins(section)
+                        else opening.one(property)?.attributes == section.one(property)?.attributes
+                    } &&
                     inactiveNoteRestart(section)
             }
-            if (identicalLayout && continuations.dropLast(1).none { section -> section.elements().any { it.name.localPart in bandNames } }) {
+            if (sharedLayout && continuations.dropLast(1).none { section -> section.elements().any { it.name.localPart in bandNames } }) {
                 chainedFullWidth[start] = start until end
             }
         }
@@ -7994,22 +7997,36 @@ internal class NativeDocxReader(
             activePart = "word/document.xml"
             source.current = ranges[indices.last].first
             check(indices.drop(1).map(parsedSequences::get).all { segment ->
-                segment.page == first.page && segment.pageFrame == first.pageFrame &&
+                segment.page.width == first.page.width && segment.page.height == first.page.height &&
+                    segment.page.margins.left == first.page.margins.left && segment.page.margins.right == first.page.margins.right &&
+                    segment.pageFrame == first.pageFrame &&
                     segment.numbering == PdfPageNumbering() && segment.bodyColumns == null &&
                     segment.startingPageParity == null && segment.flow?.firstPageBands == null && segment.flow?.evenPageBands == null
             } && first.flow?.firstPageBands == null && first.flow?.evenPageBands == null && first.bodyColumns == null,
                 "Consecutive continuous sections require unchanged page geometry and numbering")
-            val opening = (indices.first until indices.last).flatMap { index ->
-                withoutInvisibleSectionMark(parsedSequences[index].blocks, ranges[index].second.last())
+            val marginChanges = mutableListOf<PdfPageMarginChange>()
+            val opening = mutableListOf<PdfBlock>()
+            var currentMargins = first.page.margins
+            for (index in indices.first until indices.last) {
+                val segment = parsedSequences[index]
+                val blocks = withoutInvisibleSectionMark(segment.blocks, ranges[index].second.last())
+                if (segment.page.margins != currentMargins) {
+                    check(opening.isNotEmpty() && blocks.isNotEmpty(), "A vertical margin change requires body content on both sides")
+                    marginChanges += PdfPageMarginChange(opening.size, segment.page.margins)
+                    currentMargins = segment.page.margins
+                }
+                opening += blocks
             }
             val following = withoutClosingMarkBeforeNextPage(last.blocks, indices.last)
             check(opening.isNotEmpty() && following.isNotEmpty(), "Consecutive continuous sections require body content")
             val bandChange = ranges[indices.last].first.elements().any { it.name.localPart in bandNames }
             val bands = last.flow?.let { PdfPageBands(it.header, it.footer) }.takeIf { bandChange }
+            val margins = last.page.margins.takeIf { it != currentMargins || bands != null && it != first.page.margins }
             return PdfPageSequence(first.page, opening + following, first.flow, first.numbering)
                 .withPageFrame(first.pageFrame).withExactBottomLeadingSuppression(first.suppressExactBottomLeading)
                 .withStartingPageParity(first.startingPageParity)
-                .withContinuationLayout(null, bands, opening.size.takeIf { bands != null })
+                .withContinuationLayout(margins, bands, opening.size.takeIf { margins != null || bands != null })
+                .withPageMarginChanges(marginChanges)
         }
 
         fun balancedColumnSequence(start: Int): PdfPageSequence {
@@ -8465,6 +8482,7 @@ internal class NativeDocxReader(
                     .withExactBottomLeadingSuppression(sequence.suppressExactBottomLeading).withStartingPageParity(sequence.startingPageParity)
                     .withBodyColumnRegions(sequence.bodyColumnRegions)
                     .withContinuationLayout(sequence.continuationMargins, sequence.continuationBands, sequence.continuationStartBlock)
+                    .withPageMarginChanges(sequence.pageMarginChanges)
             }
         }
         val pageBudget = when {

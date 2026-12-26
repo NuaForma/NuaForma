@@ -21,12 +21,13 @@ internal object FlowLayouter {
         nominalBottom: Float = document.page.height - document.page.margins.bottom,
         initialGeometry: ((Int) -> PdfPage)? = null,
         columnRegions: List<PdfBodyColumns> = emptyList(),
-        continuation: ContinuationGeometry? = null): List<PageLayout> {
+        continuations: List<ContinuationGeometry> = emptyList()): List<PageLayout> {
         val policy = requireNotNull(document.flow)
-        var firstContinuationPage = Int.MAX_VALUE
-        val pageGeometry = if (continuation == null) initialGeometry else {
+        val continuationsByBlock = continuations.associateBy(ContinuationGeometry::blockIndex)
+        val continuationsByPage = java.util.TreeMap<Int, ContinuationGeometry>()
+        val pageGeometry = if (continuations.isEmpty()) initialGeometry else {
             val opening = requireNotNull(initialGeometry)
-            val resolve: (Int) -> PdfPage = { index -> if (index >= firstContinuationPage) continuation.page(index) else opening(index) }
+            val resolve: (Int) -> PdfPage = { index -> continuationsByPage.floorEntry(index)?.value?.page?.invoke(index) ?: opening(index) }
             resolve
         }
         var page = document.page
@@ -258,9 +259,10 @@ internal object FlowLayouter {
 
         for ((blockIndex, block) in document.blocks.withIndex()) {
             PageLayouter.checkCancellation()
-            if (continuation?.blockIndex == blockIndex) {
+            continuationsByBlock[blockIndex]?.let { continuation ->
                 val emptyPage = pages.last().isEmpty() && top == page.margins.top && after == 0f
-                firstContinuationPage = if (emptyPage) pages.lastIndex else pages.size
+                val firstContinuationPage = if (emptyPage) pages.lastIndex else pages.size
+                continuationsByPage[firstContinuationPage] = continuation
                 continuation.started(firstContinuationPage)
                 if (emptyPage) {
                     page = requireNotNull(pageGeometry).invoke(pages.lastIndex)
