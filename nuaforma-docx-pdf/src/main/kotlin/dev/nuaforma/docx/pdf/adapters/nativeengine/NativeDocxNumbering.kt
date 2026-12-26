@@ -272,9 +272,10 @@ internal class NativeDocxNumbering(
         attrs(level, setOf("ilvl")); children(level, setOf("start", "numFmt", "lvlText", "lvlRestart", "isLgl", "pStyle", "suff", "lvlJc", "pPr", "rPr", "legacy", "lvlPicBulletId"))
         for (leaf in level.elements().filter { it.name.localPart !in setOf("pPr", "rPr", "legacy") }) { attrs(leaf, setOf("val")); children(leaf, emptySet()) }
         focus(level)
-        // Word may retain ordinal or ideographic gallery definitions unused by visible paragraphs.
+        // Word can store gallery formats that are never used by a visible list. Active formats are checked by rule().
         require(level.one("numFmt")?.value("val") in setOf(null, "none", "decimal", "decimalZero", "lowerLetter",
-                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal", "hebrew1", "hebrew2", "chosung")) { "Unsupported numbering format" }
+                "upperLetter", "lowerRoman", "upperRoman", "bullet", "ideographDigital", "ordinal", "hebrew1", "hebrew2",
+                "chosung", "aiueoFullWidth", "decimalEnclosedCircle", "decimalFullWidth")) { "Unsupported numbering format" }
         level.one("lvlText")?.let { text ->
             require(requireNotNull(text.value("val")) { "Missing list pattern value" }.length <= 128) { "Invalid list pattern" }
         }

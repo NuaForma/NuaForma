@@ -27,7 +27,7 @@ internal class WordSettingsMetadata(private val context: GenerationContext) {
     private val compatibilityNames = setOf("overrideTableStyleFontSizeAndJustification", "enableOpenTypeFeatures",
         "doNotFlipMirrorIndents", "differentiateMultirowTableHeaders")
     private val editorToggles = setOf("removePersonalInformation", "removeDateAndTime", "doNotUseMarginsForDrawingGridOrigin",
-        "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "hideSpellingErrors", "hideGrammaticalErrors",
+        "doNotAutoCompressPictures", "trackRevisions", "doNotTrackMoves", "doNotTrackFormatting", "hideSpellingErrors", "hideGrammaticalErrors",
         "displayBackgroundShape", "doNotShadeFormData", "styleLockTheme", "styleLockQFSet", "gutterAtTop", "savePreviewPicture", "formsDesign",
         "doNotEmbedSmartTags",
         "printPostScriptOverText")

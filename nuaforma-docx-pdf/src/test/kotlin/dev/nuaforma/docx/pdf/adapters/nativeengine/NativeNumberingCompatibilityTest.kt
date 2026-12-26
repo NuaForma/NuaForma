@@ -204,6 +204,24 @@ class NativeNumberingCompatibilityTest {
     }
 
     @Test
+    fun `Japanese gallery formats are passive unless used by visible numbering`() {
+        for (format in listOf("aiueoFullWidth", "decimalEnclosedCircle", "decimalFullWidth")) {
+            val extra = """<w:abstractNum w:abstractNumId="9">${level(0, format)}</w:abstractNum>
+                <w:num w:numId="9"><w:abstractNumId w:val="9"/></w:num>"""
+            val unselected = body(paragraph() + paragraph())
+            val numbers = NativeDocxNumbering(root(extra), unselected) { emptyList() }
+            assertEquals(listOf("1.", "2."), unselected.elements().map { requireNotNull(numbers.entry(it)).value.text })
+
+            var focus: XmlElement? = null
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                NativeDocxNumbering(root(extra), body(paragraph(9)), { focus = it }) { emptyList() }
+            }
+            assertEquals("Unsupported numbering format", failure.message)
+            assertEquals("lvl", focus?.name?.localPart)
+        }
+    }
+
+    @Test
     fun `unused numbering style references retain other lists and active references remain unsupported`() {
         val link = """<w:numStyleLink w:val="NumberingStyle"/>"""
         val abstract = """<w:abstractNum w:abstractNumId="9">$link</w:abstractNum>"""
