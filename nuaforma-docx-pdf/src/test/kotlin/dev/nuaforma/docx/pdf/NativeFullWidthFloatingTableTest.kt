@@ -103,6 +103,29 @@ class NativeFullWidthFloatingTableTest {
     }
 
     @Test
+    fun `a text-relative fixed table can reserve the line when its side gap stays narrow`() {
+        val support = NativeWordFeatureSupport(temporary)
+        for (spare in listOf(265, 480)) {
+            val inline = support.generate(template(support, floating = false, full = true, spareTwips = spare), "standard")
+            val floated = support.generate(template(support, floating = true, full = true, spareTwips = spare), "standard")
+            val markers = Regex("BEFORE_TABLE|FIRST_CELL|SECOND_CELL|AFTER_TABLE")
+            Loader.loadPDF(inline).use { expected ->
+                Loader.loadPDF(floated).use { actual ->
+                    val following = support.positions(actual, markers)
+                    assertTrue(following.isNotEmpty())
+                    assertEquals(support.positions(expected, markers), following)
+                }
+            }
+        }
+        val overflow = ByteArrayOutputStream()
+        val failure = assertThrows(GenerationException::class.java) {
+            support.generate(template(support, floating = true, full = true, spareTwips = 600), "standard", overflow)
+        }
+        assertEquals(0, overflow.size())
+        assertTrue(failure.diagnostics.single().sourceContext?.path.orEmpty().contains("tblpPr"))
+    }
+
+    @Test
     fun `a narrow floating table still needs actual text wrapping support`() {
         val support = NativeWordFeatureSupport(temporary)
         val output = ByteArrayOutputStream()

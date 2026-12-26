@@ -3916,6 +3916,9 @@ internal class NativeDocxReader(
             }?.let { borders -> WordTableBorders.uniformDoubleTable(borders) { origin, message -> source.current = origin; reject(message) } }
             val automaticLayout = layout != "fixed" && !reverseBandGrid && !savedOmissionGrid &&
                 !legacyOmittedAnchorGrid && doubleTableBorder == null
+            val fixedTextRelativeTable = position?.value("vertAnchor") == "text" && horizontalAnchor == null &&
+                floatingOffset == null && !automaticLayout && position.value("leftFromText") == "180" &&
+                position.value("rightFromText") == "180"
             val explicitRows = if (!automaticLayout && !fields && depth == 0 && !regions.active && position == null &&
                 tableWidth?.value("type") == "auto" && tableWidth.value("w") == "0") {
                 WordTableWidths.commonPhysicalGrid(rowNodes, savedWidths)
@@ -5328,7 +5331,9 @@ internal class NativeDocxReader(
                 val printable = if (exact) {
                     val exactFloatingArtworkGrid = position?.value("vertAnchor") == "text" && horizontalAnchor == null &&
                         floatingOffset == null && !automaticLayout && depth == 0 && headerCount == 0 && cellContentAnchors.isNotEmpty()
-                    check(!fields && (depth == 0 || frameTable && !automaticLayout) && (position == null || exactFloatingArtworkGrid) &&
+                    val fixedBodyRows = depth == 0 && headerCount == 0 && fixedTextRelativeTable
+                    check(!fields && (depth == 0 || frameTable && !automaticLayout) &&
+                        (position == null || exactFloatingArtworkGrid || fixedBodyRows) &&
                         (!hasVerticalMerges || fixedMergedFrame || savedExactBodyGrid) && leading == 0 && trailing == 0,
                         "Exact row heights require a flat body table")
                     resolved.map { cell ->
@@ -5696,8 +5701,9 @@ internal class NativeDocxReader(
                         check(savedWidth <= availablePageWidth + .001f,
                             "$coordinate-relative table exceeds the right page edge; required=$savedWidth pt; available=$availablePageWidth pt")
                     }
+                    val closesNarrowSide = fixedTextRelativeTable && spareWidth in 0f..24f
                     val widthFits = when {
-                        leftAnchorOverhang -> true
+                        closesNarrowSide || leftAnchorOverhang -> true
                         fixedBlankMarginTable -> spareWidth >= 24f
                         floatingCompleteColorGrid && !centeredFloating -> spareWidth + page.margins.right >= halfBorder - .001f
                         edgeAlignment == PdfTableAlignment.LEFT -> spareWidth in -.001f..1f
