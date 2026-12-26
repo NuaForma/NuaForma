@@ -1750,9 +1750,12 @@ internal object PageLayouter {
                 continue
             }
             run as PdfTextRun
-            val trimPunctuation = (compressEastAsianPunctuation || run.style.eastAsianPunctuationKerning) &&
-                horizontalEastAsian && run.navigation == null &&
-                run.style.characterSpacing == 0f && run.style.runBorder == null && run.style.baselineShift == 0f &&
+            val trackedJapaneseKerning = run.style.eastAsianPunctuationKerning && run.style.languageTag == "ja-JP" &&
+                run.style.characterSpacing > 0f
+            val untrackedPunctuation = run.style.characterSpacing == 0f &&
+                (compressEastAsianPunctuation || run.style.eastAsianPunctuationKerning)
+            val trimPunctuation = (untrackedPunctuation || trackedJapaneseKerning) &&
+                horizontalEastAsian && run.navigation == null && run.style.runBorder == null && run.style.baselineShift == 0f &&
                 !run.style.underline && !run.style.strikethrough && run.style.background == null
             if (enSpace in run.text && (bidi || horizontalEastAsian || run.style.fontFeatures.active ||
                     run.style.characterSpacing != 0f || run.style.runBorder != null))
@@ -1817,8 +1820,17 @@ internal object PageLayouter {
             }
             sourceOffset += run.text.length
         }
-        if (horizontalEastAsian && shaped.any { it is PdfTextRun && it.style.eastAsianPunctuationKerning })
-            groups.forEach(::kernEastAsianPunctuation)
+        if (horizontalEastAsian && shaped.any { it is PdfTextRun && it.style.eastAsianPunctuationKerning }) {
+            for (group in groups) {
+                kernEastAsianPunctuation(group)
+                // A tracked glyph can use its bearings for a contextual pair, but not for line compression.
+                for (index in group.indices) {
+                    val fragment = group[index]
+                    if (fragment.punctuationAllowance != null && (fragment.style?.characterSpacing ?: 0f) > 0f)
+                        group[index] = fragment.copy(punctuationAllowance = null)
+                }
+            }
+        }
         for (index in 1 until groups.lastIndex) {
             val gap = groups[index].singleOrNull() ?: continue
             val style = gap.style ?: continue
@@ -1875,11 +1887,15 @@ internal object PageLayouter {
             val rightAllowance = right.punctuationAllowance ?: continue
             if (!leftStyle.eastAsianPunctuationKerning || !rightStyle.eastAsianPunctuationKerning ||
                 leftStyle.fontId != rightStyle.fontId || leftStyle.size != rightStyle.size ||
-                leftStyle.horizontalScale != rightStyle.horizontalScale) continue
+                leftStyle.horizontalScale != rightStyle.horizontalScale ||
+                leftStyle.characterSpacing != rightStyle.characterSpacing) continue
             val before = EastAsianPunctuation.of(left.text.single())
             val after = EastAsianPunctuation.of(right.text.single())
-            if (before?.kernsWith(after) != true) continue
-            val reduction = minOf(leftStyle.size * leftStyle.horizontalScale / 2f, leftAllowance.trailing + rightAllowance.leading)
+            val trackedJapanesePair = leftStyle.characterSpacing > 0f && leftStyle.languageTag == "ja-JP" &&
+                rightStyle.languageTag == "ja-JP" && before == EastAsianPunctuation.CLOSING && right.text == "・"
+            if (before?.kernsWith(after) != true && !trackedJapanesePair) continue
+            val nominalHalfAdvance = (leftStyle.size * leftStyle.horizontalScale + leftStyle.characterSpacing) / 2f
+            val reduction = minOf(nominalHalfAdvance, leftAllowance.trailing + rightAllowance.leading)
             val trailing = minOf(reduction, leftAllowance.trailing)
             val leading = reduction - trailing
             group[index - 1] = left.copy(metrics = left.metrics.copy(width = left.metrics.width - trailing),

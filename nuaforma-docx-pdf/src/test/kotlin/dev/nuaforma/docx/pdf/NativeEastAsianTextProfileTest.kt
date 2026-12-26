@@ -188,6 +188,19 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `a blank unpainted line retains its physical fallback for character indentation`() {
+        val grid = """<w:docGrid w:type="lines" w:linePitch="360"/>"""
+        val spacing = """<w:spacing w:lineRule="auto" w:line="240"/>"""
+        fun paragraph(characters: String) = read("Times New Roman", "both", "", sectionProperties = grid,
+            paragraphProperties = spacing + """<w:ind w:firstLineChars="$characters" w:firstLine="480"/>""")
+        val blank = paragraph("200")
+        assertEquals(24f, blank.format.firstLineIndent)
+        assertEquals(18f, blank.lineGridPitch)
+        assertTrue(blank.runs.filterIsInstance<PdfTextRun>().all { it.text.isBlank() })
+        assertThrows(NativeDocxReadException::class.java) { paragraph("4001") }
+    }
+
+    @Test
     fun `horizontal SimSun body text enables East Asian wrapping on automatic and exact lines`() {
         val text = "東京都（資料）"
         val exactLine = """<w:spacing w:line="480" w:lineRule="exact"/>"""
@@ -735,6 +748,32 @@ class NativeEastAsianTextProfileTest {
         val savedPageBreaks = """<w:r><w:br w:type="page"/></w:r>""".repeat(2)
         assertEquals(printed.runs, paragraph("\u6587\u4ef6\u3000\u306e\u8cc7\u6599", true, savedPageBreaks).runs)
         assertThrows(NativeDocxReadException::class.java) { paragraph("\u6587\u4ef6 name", true) }
+    }
+
+    @Test
+    fun `a left aligned Mincho grid keeps the hanging indent and half width Latin advance`() {
+        val settings = """<w:themeFontLang w:val="en-US" w:eastAsia="ja-JP"/>
+            <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/>
+                <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="333" w:charSpace="2446"/>"""
+        val font = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+            <w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/></w:rPr>"""
+        val hinted = font.replace("""w:eastAsia="MS Mincho"/>""", """w:eastAsia="MS Mincho" w:hint="eastAsia"/>""")
+        fun paragraph(disableSpacing: Boolean): PdfParagraph {
+            val spacing = if (disableSpacing) """<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>""" else ""
+            return read("MS Mincho", "left", "\uff11\uff09\u6587\u4ef6\uff0c", settings = settings,
+                sectionProperties = grid, runProperties = font,
+                paragraphProperties = spacing + """<w:ind w:leftChars="100" w:left="756" w:hangingChars="200" w:hanging="504"/>""",
+                defaultEastAsian = "MS Mincho", defaultEastAsianLanguage = "ja-JP", defaultComplexFont = "Times New Roman",
+                japaneseFontHasPairPositioning = false,
+                trailingRuns = """<w:r>$hinted<w:t>PDF-X</w:t></w:r><w:r>$font<w:t>&#x8CC7;&#x6599;&#x30FB;&#x6848;</w:t></w:r>""")
+        }
+        val printed = paragraph(true)
+        assertTrue(printed.eastAsianCharacterWrapping)
+        assertEquals(-2f * (12f + 2446f / 4096f), printed.format.firstLineIndent, .001f)
+        val western = printed.runs.filterIsInstance<PdfTextRun>().single { it.text == "PDF-X" }
+        assertEquals(2446f / 8192f, western.style.characterSpacing, .001f)
+        assertThrows(NativeDocxReadException::class.java) { paragraph(false) }
     }
 
     @Test

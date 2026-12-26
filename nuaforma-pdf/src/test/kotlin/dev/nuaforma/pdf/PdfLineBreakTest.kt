@@ -296,6 +296,29 @@ class PdfLineBreakTest {
     }
 
     @Test
+    fun `tracked Japanese closing punctuation keeps half-grid kerning`() {
+        val tracked = style.copy(languageTag = "ja-JP").withCharacterSpacing(.6f).withEastAsianPunctuationKerning(true)
+        val withInk = object : TextMeasurer {
+            override fun measure(text: String, style: PdfTextStyle) =
+                this@PdfLineBreakTest.measure.measure(text, style).let { measured ->
+                    measured.copy(width = measured.width + text.length * style.characterSpacing)
+                }
+
+            override fun ink(text: String, style: PdfTextStyle): TextMetrics {
+                val metrics = measure(text, style)
+                return if (text == "）") metrics.copy(inkRight = 5f) else metrics
+            }
+        }
+        for (next in listOf('，', '・')) {
+            val source = paragraph(PdfTextRun("東）${next}京", tracked)).withEastAsianCharacterWrapping(true)
+                .withEastAsianLineBreakRules(PdfEastAsianLineBreakRules(cannotStartLine = "），・"))
+            val printed = FlowLayouter.paragraph(source, 60f, withInk).lines.single().filterIsInstance<PositionedText>()
+            assertEquals(4, printed.size)
+            for ((index, x) in listOf(0f, 10.6f, 15.9f, 26.5f).withIndex()) assertEquals(x, printed[index].x, .001f)
+        }
+    }
+
+    @Test
     fun `automatic East Asian number gaps stay between words on the same line`() {
         val source = paragraph(PdfTextRun("東12京大", style),
             format = PdfParagraphFormat(alignment = PdfAlignment.JUSTIFY, rightIndent = 145f, exactLineHeight = 10f))
