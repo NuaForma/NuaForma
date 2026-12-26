@@ -48,7 +48,8 @@ internal object DocumentTransforms {
                     .withDrawingOrder(block.drawingOrder).withAutoFit(block.autoFit).withPageAlignment(block.pageAlignment)
                     .withVisibleTextOverflow(block.visibleTextOverflow).withInlineParagraph(block.inlineParagraph, block.inlinePadding)
                     .withWrapPadding(block.wrapPadding).withWrapInsets(block.wrapInsets)
-                    .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withAnchorParagraph(block.anchorParagraphId)
+                    .withCornerRadius(block.cornerRadius).withBackgroundPath(block.backgroundPath).withFrameOutline(block.frameOutline)
+                    .withAnchorParagraph(block.anchorParagraphId)
                     .withLeadingTable(frameContent.firstOrNull() as? PdfTable).withPictureRightOverflow(block.pictureRightOverflow))
                 }
                 is PdfTable -> {

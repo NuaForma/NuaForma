@@ -85,7 +85,13 @@ class PdfPositionedModelBoundsTest {
         assertSame(path, vector.backgroundPath)
         assertSame(vector, vector.withBackgroundPath(path))
         assertNull(vector.withBackgroundPath(null).backgroundPath)
-        assertSame(path, frame(wrap = PdfBoxWrap.TOP_BOTTOM).withBackgroundPath(path).backgroundPath)
+        val inset = PdfFrameOutline(1f, 1f, 78f, 19f, PdfBorder(1f, fill))
+        val wrapped = frame(wrap = PdfBoxWrap.TOP_BOTTOM).withBackgroundPath(path).withFrameOutline(inset)
+        assertSame(path, wrapped.backgroundPath)
+        assertSame(inset, wrapped.withAnchorParagraph("owner").frameOutline)
+        assertThrows(IllegalArgumentException::class.java) {
+            wrapped.withFrameOutline(inset.copy(left = 0f))
+        }
         for (operation in listOf<() -> Unit>(
             { fixed.withCornerRadius(Float.NaN) },
             { fixed.withCornerRadius(-.01f) },

@@ -729,6 +729,15 @@ data class PdfTextBoxPageAlignment(
 enum class PdfVerticalAlignment { TOP, CENTER, BOTTOM }
 
 /** Positioned on the anchor's page; clockwise rotation is around the frame center. */
+/** A stroked rectangle within a text frame, measured from the frame's upper-left corner. */
+data class PdfFrameOutline(val left: Float, val top: Float, val width: Float, val height: Float, val border: PdfBorder) {
+    init {
+        require(left in 0f..14_400f && top in 0f..14_400f && width in .1f..14_400f && height in .1f..14_400f) {
+            "Invalid frame outline bounds"
+        }
+    }
+}
+
 class PdfTextBox private constructor(
     val left: Float, val top: Float, val width: Float, val height: Float,
     paragraphs: List<PdfParagraph>, val anchor: PdfBoxAnchor,
@@ -751,6 +760,7 @@ class PdfTextBox private constructor(
     val backgroundPath: PdfFillPath? = null,
     val leadingTable: PdfTable? = null,
     val pictureRightOverflow: Float = 0f,
+    val frameOutline: PdfFrameOutline? = null,
 ) : PdfBlock {
 
     @JvmOverloads constructor(left: Float, top: Float, width: Float, height: Float,
@@ -762,61 +772,67 @@ class PdfTextBox private constructor(
     ) : this(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, null, null, null, false, null, noInlinePadding, noInlinePadding, null)
 
     fun withDrawingOrder(order: PdfDrawingOrder?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, order, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     fun withAutoFit(mode: PdfTextBoxAutoFit?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, mode, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     fun withPageAlignment(alignment: PdfTextBoxPageAlignment?): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, alignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     /** Permit text beyond the frame's inner padding when its placement can safely retain the overflow. */
     fun withVisibleTextOverflow(enabled: Boolean): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit, pageAlignment, enabled, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     /** Additional clearance around the frame's text exclusion, in points. */
     fun withWrapPadding(padding: PdfMargins): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
         anchor, rotation, this.padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, autoFit,
-        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, padding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     fun withWrapInsets(insets: PdfRectangularWrapInsets?): PdfTextBox = if (insets == wrapInsets) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, insets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+            wrapPadding, anchorParagraphId, insets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     fun withAnchorParagraph(id: String?): PdfTextBox = if (id == anchorParagraphId) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, id, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     /** The radius of the outer frame corners in points. */
     fun withCornerRadius(radius: Float): PdfTextBox = if (radius == cornerRadius) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, wrapInsets, radius, backgroundPath, leadingTable, pictureRightOverflow)
+            wrapPadding, anchorParagraphId, wrapInsets, radius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     /** Paint an opaque outline instead of a rectangular background, clipped to the fixed frame. */
     fun withBackgroundPath(path: PdfFillPath?): PdfTextBox = if (path == backgroundPath) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, path, leadingTable, pictureRightOverflow)
+            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, path, leadingTable, pictureRightOverflow, frameOutline)
+
+    /** Paint an independent rectangular outline inside this fixed frame. */
+    fun withFrameOutline(outline: PdfFrameOutline?): PdfTextBox = if (outline == frameOutline) this else
+        PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
+            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, outline)
 
     /** A table printed before the frame's paragraphs. */
     fun withLeadingTable(table: PdfTable?): PdfTextBox = if (table == leadingTable) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, table, pictureRightOverflow)
+            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, table, pictureRightOverflow, frameOutline)
 
     /** Saved clearance to the right of a fixed frame for a standalone picture, in points. */
     fun withPictureRightOverflow(points: Float): PdfTextBox = if (points == pictureRightOverflow) this else
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, padding, fill, border, verticalAlignment,
             wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding,
-            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, points)
+            wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, points, frameOutline)
 
     internal val contentBlocks: List<PdfBlock>
         get() = leadingTable?.let { listOf(it) + paragraphs } ?: paragraphs
 
     internal fun resolvedSize(width: Float, height: Float): PdfTextBox = PdfTextBox(left, top, width, height, paragraphs,
-        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+        anchor, rotation, padding, fill, border, verticalAlignment, wrap, semantics, drawingOrder, null, pageAlignment, visibleTextOverflow, inlineParagraph, inlinePadding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     private companion object {
         val noInlinePadding = PdfMargins(0f, 0f, 0f, 0f)
@@ -826,12 +842,12 @@ class PdfTextBox private constructor(
     @JvmOverloads
     fun withInlineParagraph(paragraph: PdfParagraph?, padding: PdfMargins = noInlinePadding): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, anchor, rotation, this.padding, fill, border, verticalAlignment,
-            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow)
+            wrap, semantics, drawingOrder, autoFit, pageAlignment, visibleTextOverflow, paragraph, padding, wrapPadding, anchorParagraphId, wrapInsets, cornerRadius, backgroundPath, leadingTable, pictureRightOverflow, frameOutline)
 
     internal fun positionedInline(left: Float, top: Float): PdfTextBox =
         PdfTextBox(left, top, width, height, paragraphs, PdfBoxAnchor.PAGE, rotation, padding, fill, border,
             verticalAlignment, wrap, semantics, drawingOrder, autoFit, null, visibleTextOverflow, null, noInlinePadding, noInlinePadding, null,
-            cornerRadius = cornerRadius, backgroundPath = backgroundPath, leadingTable = leadingTable, pictureRightOverflow = pictureRightOverflow)
+            cornerRadius = cornerRadius, backgroundPath = backgroundPath, leadingTable = leadingTable, pictureRightOverflow = pictureRightOverflow, frameOutline = frameOutline)
 
     val paragraphs: List<PdfParagraph> = Collections.unmodifiableList(ArrayList(paragraphs))
     internal val isQuarterTurnParagraphLabel: Boolean
@@ -862,6 +878,14 @@ class PdfTextBox private constructor(
         require(backgroundPath == null || fill != null && autoFit == null && rotation == 0f && cornerRadius == 0f &&
             (wrap == PdfBoxWrap.NONE || wrap == PdfBoxWrap.TOP_BOTTOM && anchor == PdfBoxAnchor.PARAGRAPH)) {
             "A filled path requires a fixed unrotated frame without side wrapping or a corner radius"
+        }
+        frameOutline?.let { outline ->
+            val bleed = outline.border.width / 2f
+            require(autoFit == null && rotation == 0f && inlineParagraph == null && wrap != PdfBoxWrap.BOTH &&
+                outline.left >= bleed - .001f && outline.top >= bleed - .001f &&
+                outline.left + outline.width + bleed <= width + .001f && outline.top + outline.height + bleed <= height + .001f) {
+                "The outline must fit inside a fixed unrotated frame"
+            }
         }
         if (backgroundPath != null && border != null) {
             val inset = border.width / 2f

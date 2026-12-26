@@ -175,12 +175,15 @@ internal object BoxLayouter {
             overflow("Text exceeds frame content height", used, available)
         val outline = PositionedRectangle(0f, 0f, resolved.width, resolved.height, resolved.fill, resolved.border,
             cornerRadius = resolved.cornerRadius, fillPath = resolved.backgroundPath)
+        val innerOutline = resolved.frameOutline?.let {
+            PositionedRectangle(it.left, it.top, it.width, it.height, fill = null, border = it.border)
+        }
         val tableElements = mutableListOf<PositionedElement>()
         leadingTable?.let { measured ->
             TableLayouter.slice(measured, 0f, measured.contentEnd, padding.left + measured.table.leftIndent,
                 padding.top + extra, tableElements)
         }
-        val elements = listOf(outline) + tableElements + local.elements
+        val elements = listOfNotNull(outline, innerOutline) + tableElements + local.elements
         return PositionedBox(resolved, x, y, elements, contentHeight = layoutHeight, textClipTop = textClipTop,
             pictureRightClearance = pictureClearance)
     }

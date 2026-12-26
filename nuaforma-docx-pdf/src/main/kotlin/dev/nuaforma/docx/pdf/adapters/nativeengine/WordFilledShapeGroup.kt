@@ -5,7 +5,10 @@ import dev.nuaforma.docx.pdf.adapters.ooxml.XmlText
 import dev.nuaforma.pdf.PdfColor
 import dev.nuaforma.pdf.PdfDrawingOrder
 import dev.nuaforma.pdf.PdfFillPath
+import dev.nuaforma.pdf.PdfFillPathSegment
+import dev.nuaforma.pdf.PdfFrameOutline
 import dev.nuaforma.pdf.PdfMargins
+import dev.nuaforma.pdf.PdfPathPoint
 import javax.xml.namespace.QName
 
 /** Fixed artwork consisting of a closed background path and one overlaid rectangular text frame. */
@@ -21,7 +24,7 @@ internal object WordFilledShapeGroup {
         val content: XmlElement)
 
     data class Group(val left: Float, val top: Float, val width: Float, val height: Float, val fill: PdfColor,
-        val path: PdfFillPath, val text: TextFrame, val order: PdfDrawingOrder)
+        val path: PdfFillPath, val text: TextFrame, val order: PdfDrawingOrder, val frameOutline: PdfFrameOutline?)
 
     private data class Point(val x: Long, val y: Long)
 
@@ -156,10 +159,13 @@ internal object WordFilledShapeGroup {
         valid(rectangle, rectangle.attributes == mapOf(QName("prst") to "rect") && rectangle.elements().size <= 1 &&
             rectangle.elements().all { it.name == QName(a, "avLst") })
         rectangle.child(a, "avLst")?.let { plain(it, emptySet()) }
-        for (paint in listOf(painted, transparent)) {
-            paint.child(a, "ln")?.let { line ->
-                valid(line, line.elements().size == 1 && WordFramePaint.stroke(line, colors, reject) == null)
-            }
+        painted.child(a, "ln")?.let { line ->
+            valid(line, line.elements().size == 1 && WordFramePaint.stroke(line, colors, reject) == null)
+        }
+        val textBorder = transparent.child(a, "ln")?.let { line ->
+            val border = WordFramePaint.stroke(line, colors, reject)
+            valid(line, if (border == null) line.elements().size == 1 else paragraphWrap != null)
+            border
         }
         backdrop.child(wsp, "style")?.let { style ->
             val indices = mapOf("lnRef" to "2", "fillRef" to "1", "effectRef" to "0", "fontRef" to "minor")
@@ -187,9 +193,33 @@ internal object WordFilledShapeGroup {
             return Triple(origin, size, halfTurn)
         }
         val (paintOrigin, paintSize, halfTurn) = transform(painted, rotating = true)
-        valid(painted, paintOrigin == Point(0, 0))
-        val path = WordClosedFillPath.read(one(painted, a, "custGeom"), x(paintSize.x), y(paintSize.y), halfTurn, reject)
         val (textOrigin, textSize) = transform(transparent, rotating = false)
+        val frameOutline = textBorder?.let { border ->
+            val result = PdfFrameOutline(x(textOrigin.x), y(textOrigin.y), x(textSize.x), y(textSize.y), border)
+            val bleed = border.width / 2f
+            val availableWidth = extent.x / 12700f - result.left - bleed
+            val availableHeight = extent.y / 12700f - result.top - bleed
+            valid(transparent, result.left >= bleed - .001f && result.top >= bleed - .001f &&
+                availableWidth >= .1f && availableHeight >= .1f &&
+                result.width <= availableWidth + .051f && result.height <= availableHeight + .051f)
+            // The saved child stroke may extend past its group by one Word twip.
+            result.copy(width = minOf(result.width, availableWidth), height = minOf(result.height, availableHeight))
+        }
+        val stackedPaint = frameOutline != null && !halfTurn && paintOrigin.x == 0L && paintOrigin.y > 0L &&
+            kotlin.math.abs(paintOrigin.y - (textOrigin.y + textSize.y)) <= 12_700
+        valid(painted, paintOrigin == Point(0, 0) || stackedPaint)
+        val savedPath = WordClosedFillPath.read(one(painted, a, "custGeom"), x(paintSize.x), y(paintSize.y), halfTurn, reject)
+        val path = if (stackedPaint) {
+            val top = y(paintOrigin.y)
+            fun translate(point: PdfPathPoint) = point.copy(y = point.y + top)
+            PdfFillPath(translate(savedPath.start), savedPath.segments.map { segment ->
+                when (segment) {
+                    is PdfFillPathSegment.LineTo -> PdfFillPathSegment.LineTo(translate(segment.end))
+                    is PdfFillPathSegment.CubicTo -> PdfFillPathSegment.CubicTo(
+                        translate(segment.firstControl), translate(segment.secondControl), translate(segment.end))
+                }
+            })
+        } else savedPath
         for (shape in shapes) {
             val body = one(shape, wsp, "bodyPr")
             if (body.elements().isEmpty()) plain(body, emptySet()) else {
@@ -213,7 +243,7 @@ internal object WordFilledShapeGroup {
         val content = one(textBox, word, "txbxContent")
         valid(content, content.attributes.isEmpty() && content.elements().size in 1..4 && content.elements().all { it.name == QName(word, "p") })
         return Group(left, top, extent.x / 12700f, extent.y / 12700f, fill, path,
-            TextFrame(x(textOrigin.x), y(textOrigin.y), x(textSize.x), y(textSize.y), padding, content), order)
+            TextFrame(x(textOrigin.x), y(textOrigin.y), x(textSize.x), y(textSize.y), padding, content), order, frameOutline)
     }
 
     private fun XmlElement.child(ns: String, name: String): XmlElement? = elements().singleOrNull { it.name == QName(ns, name) }

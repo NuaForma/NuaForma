@@ -7005,7 +7005,9 @@ internal class NativeDocxReader(
             check(paragraphs.isNotEmpty(), "Grouped artwork requires printed text")
             val text = paragraphs.map { textParagraph ->
                 val line = readParagraph(textParagraph, partRelations, fields = !pageRelative, allowPageBreak = false)
-                check(line.format.alignment == PdfAlignment.LEFT && line.format.textDirection == null &&
+                val ordinaryAlignment = line.format.alignment == PdfAlignment.LEFT ||
+                    group.frameOutline != null && line.format.alignment == PdfAlignment.JUSTIFY
+                check(ordinaryAlignment && line.format.textDirection == null &&
                     line.runs.all { run -> run is PdfTextRun && run.navigation == null } &&
                     line.background == null && line.borders == null && line.lines.isEmpty() &&
                     line.listLabel == null && line.endDestinations.isEmpty(),
@@ -7016,7 +7018,8 @@ internal class NativeDocxReader(
             val wrap = if (paragraphWrap == "wrapTopAndBottom") PdfBoxWrap.TOP_BOTTOM else PdfBoxWrap.NONE
             return PdfTextBox(left, group.top, width, group.height, text, anchor,
                 padding = PdfMargins(topPadding, rightPadding, bottomPadding, leftPadding), fill = group.fill, wrap = wrap)
-                .withBackgroundPath(group.path).withDrawingOrder(group.order).withVisibleTextOverflow(true)
+                .withBackgroundPath(group.path).withFrameOutline(group.frameOutline)
+                .withDrawingOrder(group.order).withVisibleTextOverflow(true)
         }
 
         fun readBlocks(root: XmlElement, partRelations: Map<String, String>, fields: Boolean, headerOffset: Float? = null,
