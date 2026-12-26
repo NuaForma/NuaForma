@@ -497,7 +497,9 @@ internal object TableLayouter {
                     if (top - after <= available + .001f) {
                         // Word suppresses the part of the unpainted final paragraph spacing that cannot fit.
                         top = maxOf(top - after, available)
-                    } else if (fitExactRowBlankTail(blocks, pieces, available, measurer)) {
+                    } else if (fitExactRowBlankTail(blocks, pieces, available, measurer) ||
+                        source.widthPolicy == PdfTableWidthPolicy.FIXED && placement.cell.columnSpan == 1 &&
+                        clipExactRowPicture(blocks, pieces, available)) {
                         top = available
                     }
                 }
@@ -1174,6 +1176,20 @@ internal object TableLayouter {
         is PositionedRectangle -> element.copy(x = element.x + x, top = element.top + y, clip = element.clip?.translated(x, y))
         is PositionedTableBorder -> element.copy(x = element.x + x, top = element.top + y)
         is PositionedBox -> element.copy(x = element.x + x, top = element.top + y)
+    }
+
+    private fun clipExactRowPicture(blocks: List<PdfBlock>, pieces: MutableList<Piece>, available: Float): Boolean {
+        val paragraph = blocks.singleOrNull() as? PdfParagraph ?: return false
+        if (paragraph.runs.singleOrNull() !is PdfImageRun || paragraph.borders != null || paragraph.background != null)
+            return false
+        val piece = pieces.singleOrNull() ?: return false
+        val image = piece.elements.singleOrNull() as? PositionedImage ?: return false
+        val remaining = available - piece.top
+        if (remaining <= maxOf(0f, image.top) || image.top + image.image.height <= remaining + .001f) return false
+        // Word keeps the image scale and clips the bottom at the end of the fixed cell.
+        val bounds = RectangleClip(image.x, 0f, image.x + image.image.width, remaining)
+        pieces[0] = piece.copy(height = remaining, elements = listOf(image.copy(clip = image.clip?.intersect(bounds) ?: bounds)))
+        return true
     }
 
     private fun overflow(message: String): Nothing = throw PdfRenderException(PdfFailureCode.CONTENT_OVERFLOW, message)

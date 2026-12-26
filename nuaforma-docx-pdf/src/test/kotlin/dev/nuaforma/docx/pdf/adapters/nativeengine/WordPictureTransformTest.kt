@@ -5,6 +5,7 @@ import dev.nuaforma.docx.pdf.PdfFixture
 import dev.nuaforma.pdf.PdfAlignment
 import dev.nuaforma.pdf.PdfImageRun
 import dev.nuaforma.pdf.PdfParagraph
+import dev.nuaforma.pdf.PdfTable
 import dev.nuaforma.pdf.PdfTextRun
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -90,6 +91,37 @@ class WordPictureTransformTest {
         assertEquals(1.15f, throughStyle.format.automaticLineSpacing?.multiple)
         assertNotNull(throughStyle.pictureSpacingStyle)
         assertEquals(immediate.pictureSpacingStyle, throughStyle.pictureSpacingStyle)
+    }
+
+    @Test
+    fun `a fixed-height body cell preserves a single inline picture`() {
+        val source = requireNotNull(javaClass.getResourceAsStream("/picture-transform/a4-inline.docx")).use { it.readBytes() }
+        val parts = PdfFixture.unzip(source)
+        val part = "word/document.xml"
+        val original = parts.getValue(part).decodeToString()
+        val options = RegexOption.DOT_MATCHES_ALL
+        val drawing = requireNotNull(Regex("""<w:drawing>.*?</w:drawing>""", options).find(original)).value
+        val section = requireNotNull(Regex("""<w:sectPr\b.*?</w:sectPr>""", options).find(original)).value
+        val cell = """<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r>$drawing</w:r></w:p>"""
+        val table = """<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+            <w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+            <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            <w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:hRule="exact" w:val="3000"/></w:trPr>
+            <w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>$cell</w:tc></w:tr></w:tbl>"""
+        fun read(content: String): PdfTable {
+            val xml = original.substringBefore("<w:body>") + "<w:body>$content$section</w:body></w:document>"
+            return NativeDocxReader(GenerationContext()) { _, _, _ -> "regular" }
+                .read(PdfFixture.zip(parts + (part to xml.toByteArray()))).blocks.filterIsInstance<PdfTable>().single()
+        }
+        val row = read(table).rows.single()
+        assertNotNull(row.exactHeight)
+        assertFalse(row.allowSplit)
+        val paragraph = row.cells.single().blocks.single() as PdfParagraph
+        assertEquals(PdfAlignment.RIGHT, paragraph.format.alignment)
+        assertEquals(96f, (paragraph.runs.single() as PdfImageRun).image.width, .001f)
+        assertThrows(NativeDocxReadException::class.java) {
+            read(table.replace(cell, cell.replace("</w:p>", "<w:r><w:t>Caption</w:t></w:r></w:p>")))
+        }
     }
 
     @Test

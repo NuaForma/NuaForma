@@ -93,6 +93,22 @@ class PdfMinimumRowHeightTest {
     }
 
     @Test
+    fun `a fixed body row crops a single inline picture without resizing it`() {
+        val image = PdfImage(FoundationLetter.resource("/fixtures/nuaforma-icon-transparent.png"), 36f, 90f)
+        val picture = PdfParagraph(listOf(PdfImageRun(image)), 0f, 0f,
+            PdfParagraphFormat(alignment = PdfAlignment.RIGHT, automaticLineSpacing = PdfAutomaticLineSpacing(1f)))
+        val row = PdfTableRow(listOf(PdfTableCell(listOf(picture)))).withExactHeight(60f)
+        val layout = TableLayouter.measure(table(listOf(row)), measure, 100f)
+        assertEquals(listOf(60f), layout.heights)
+        val painted = mutableListOf<PositionedElement>()
+        TableLayouter.slice(layout, 0f, layout.contentEnd, 0f, 0f, painted)
+        val positioned = painted.filterIsInstance<PositionedImage>().single()
+        assertEquals(90f, positioned.image.height)
+        assertEquals(64f, positioned.x, .001f)
+        assertEquals(60f, requireNotNull(positioned.clip).bottom, .001f)
+    }
+
+    @Test
     fun `a fixed body row may shorten only unpainted trailing paragraph spacing`() {
         val content = paragraph("Fixed").copy(spaceAfter = 10f)
         val row = PdfTableRow(listOf(PdfTableCell(listOf(content))))

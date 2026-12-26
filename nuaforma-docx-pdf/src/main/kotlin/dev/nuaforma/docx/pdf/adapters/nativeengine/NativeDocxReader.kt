@@ -5329,6 +5329,9 @@ internal class NativeDocxReader(
                             cell.blocks.last() is PdfTextBox
                         val floatedPicture = exactFloatingArtworkGrid && paragraphs.singleOrNull()
                             ?.anchoredImages?.singleOrNull()?.anchorAtCellContentTop == true
+                        val singleInlinePicture = depth == 0 && !frameTable && !automaticLayout && !hasVerticalMerges &&
+                            cell.columnSpan == 1 && cell.verticalAlignment == PdfVerticalAlignment.TOP &&
+                            paragraphs.singleOrNull()?.runs?.singleOrNull() is PdfImageRun
                         val ordinary = paragraphs.isNotEmpty() && (paragraphs.size == cell.blocks.size || floatedFrame) &&
                             paragraphs.all { paragraph ->
                             paragraph.runs.all { run ->
@@ -5338,6 +5341,7 @@ internal class NativeDocxReader(
                                     } ?: true
                                     is PdfTab -> flexibleExactCells && run.navigation == null
                                     is PdfLineBreak -> flexibleExactCells
+                                    is PdfImageRun -> singleInlinePicture
                                     else -> false
                                 }
                             } && paragraph.endDestinations.isEmpty() && !paragraph.format.keepWithNext && paragraph.listLabel == null &&
