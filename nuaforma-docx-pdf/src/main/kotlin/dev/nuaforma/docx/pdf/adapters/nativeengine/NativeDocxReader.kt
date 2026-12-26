@@ -1348,7 +1348,7 @@ internal class NativeDocxReader(
                             ordinaryEastAsianCell && (it == 0x20 || it == 0x30FB && face.eastAsianLanguageTag == "ja-JP") } &&
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val minchoGridHeading = modernCharacterGrid && topLevelBody && minchoBody && geometry.alignment == PdfAlignment.JUSTIFY &&
-                        text.codePoints().allMatch { point -> point in setOf(0x3000, 0x30FC, 0xFF08, 0xFF09) ||
+                        text.codePoints().allMatch { point -> point in setOf(0x3000, 0x30FC, 0xFF08, 0xFF09, 0xFF0C) ||
                             Character.UnicodeScript.of(point) in setOf(Character.UnicodeScript.HAN,
                                 Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA) }
                     val japaneseHeaderFace = japaneseHeaderText && (japaneseMincho || japaneseGothic) && !face.italic &&
@@ -2652,6 +2652,10 @@ internal class NativeDocxReader(
                 content.filterIsInstance<PdfTextRun>().joinToString("") { it.text }.trimStart(' ') else ""
             check(!chineseNoteText || automaticTextSpacing.supportsMixedChineseFootnote(chineseNoteCharacters),
                 "Automatic spacing in a Chinese footnote requires ordinary Han or Latin text and numbers")
+            fun matchesJapaneseGridLatin(run: PdfTextRun): Boolean = justifiedMinchoGrid &&
+                !run.style.fontFeatures.standardLigatures &&
+                run.text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' }
+
             val disabledSpacingNeedsOneLine = if (defaultEastAsianSpacing != null && !eastAsianNumericFrame &&
                 !parenthesizedLatinBody && !chineseNoteText) {
                 val runs = content.filterIsInstance<PdfTextRun>()
@@ -2673,7 +2677,11 @@ internal class NativeDocxReader(
                             WordEastAsianFontSelection.usesEastAsianSlot(before.code) == WordEastAsianFontSelection.usesEastAsianSlot(after.code)
                     }
                 val needsSpacingDecision = hasEastAsianText && hasLatinText && !spacedFontSlots
-                val disabled = ordinarySpacedFontSlots && automaticTextSpacing.explicitlyDisabled(paragraphChain)
+                val japaneseMixedGrid = justifiedMinchoGrid && content.size == runs.size && runs.all { run ->
+                    matchesJapaneseGridLatin(run) || run.style.languageTag == "ja-JP" &&
+                        WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)
+                }
+                val disabled = (ordinarySpacedFontSlots || japaneseMixedGrid) && automaticTextSpacing.explicitlyDisabled(paragraphChain)
                 if (needsSpacingDecision && !disabled) {
                     source.current = paragraph
                     activePart = provenance[paragraph] ?: activePart
@@ -2761,7 +2769,8 @@ internal class NativeDocxReader(
                         chineseNoteText && (run is PdfNoteLabel || run is PdfTab) ||
                         run is PdfTextRun && (qualifiedEastAsianFontSelection || run.style.additionalLineLeading > 0f) &&
                         (preservesEastAsianDestinations(run.navigation) || preservesChineseNoteLink(run)) &&
-                        run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures
+                        (run.style.fontFeatures.kerning == PdfKerning.NONE && !run.style.fontFeatures.standardLigatures ||
+                            matchesJapaneseGridLatin(run))
                 } && content.filterIsInstance<PdfTextRun>().any { run ->
                     run.text.codePoints().anyMatch { point ->
                         Character.UnicodeScript.of(point) in horizontalEastAsianScripts || alignedJapaneseGrid && point == 0x3000
@@ -2976,7 +2985,8 @@ internal class NativeDocxReader(
                     label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
-                        run.style.fontFeatures == PdfFontFeatures() }, "Document character grid requires ordinary horizontal body text")
+                        (run.style.fontFeatures == PdfFontFeatures() || matchesJapaneseGridLatin(run)) },
+                    "Document character grid requires ordinary horizontal body text")
                 val tracking = gridTracking / 4096f
                 val textRuns = printableRuns.filterIsInstance<PdfTextRun>()
                 if (!formatting.balanceCharacterGrid) textRuns.map { run ->
@@ -2986,8 +2996,9 @@ internal class NativeDocxReader(
                         "Word character grid width balancing requires undecorated text without inline objects")
                     var remaining = 1000
                     textRuns.flatMap { run ->
+                        val japaneseMiddleDot = gothicGridParagraph && run.style.languageTag == "ja-JP" && '\u30FB' in run.text
                         val spans = if (run.text.isEmpty()) emptyList() else
-                            WordEastAsianFontSelection.segments(run.text, remaining, context, ::reject)
+                            WordEastAsianFontSelection.segments(run.text, remaining, context, ::reject, japaneseFrame = japaneseMiddleDot)
                         remaining -= maxOf(1, spans.size)
                         check(remaining >= 0, "Paragraph font-switch budget exceeded")
                         if (spans.isEmpty()) listOf(run) else spans.map { span ->

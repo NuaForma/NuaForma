@@ -504,6 +504,42 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `balanced Japanese grids keep the middle dot full-width`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val text = "日本語・資料"
+        val cell = read("MS Gothic", "both", text, settings = settings, sectionProperties = grid,
+            runProperties = gothic, paragraphProperties = """<w:spacing w:line="0" w:lineRule="atLeast"/>""",
+            inCell = true, cellVerticalAlignment = "center", japaneseFontHasPairPositioning = false)
+        val printed = cell.runs.filterIsInstance<PdfTextRun>().single()
+        assertEquals(text, printed.text)
+        assertEquals(3435f / 4096f, printed.style.characterSpacing)
+    }
+
+    @Test
+    fun `a justified Japanese grid heading keeps separate Latin tracking when automatic spacing is off`() {
+        val settings = """<w:compat><w:balanceSingleByteDoubleByteWidth/>
+            <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val font = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS Mincho"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val later = """<w:r>$font<w:t>ZX-ABC</w:t></w:r><w:r>$font<w:t>レール）</w:t></w:r>"""
+        val spacing = """<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>"""
+        fun paragraph(options: String) = read("Times New Roman", "both", "資料（文書，", settings = settings,
+            sectionProperties = grid, runProperties = font, paragraphProperties = options, defaultEastAsian = "MS Mincho",
+            defaultEastAsianLanguage = "ja-JP", japaneseFontHasPairPositioning = false, trailingRuns = later)
+        val heading = paragraph(spacing)
+        assertTrue(heading.explicitLineBreaksOnly)
+        val parts = heading.runs.filterIsInstance<PdfTextRun>()
+        assertEquals(3435f / 4096f, parts.first().style.characterSpacing)
+        assertEquals(3435f / 8192f, parts.single { it.text == "ZX-ABC" }.style.characterSpacing)
+        assertThrows(NativeDocxReadException::class.java) { paragraph("") }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"
@@ -999,7 +1035,8 @@ class NativeEastAsianTextProfileTest {
         cellColumns: Int = 1, hideCellMark: Boolean = false, leadingCellColumns: Int = cellColumns,
         cellVerticalAlignment: String? = null, numbering: String? = null, withFootnote: Boolean = false,
         noteParagraph: String? = null, footnoteWebAddress: String? = null,
-        japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null): PdfParagraph {
+        japaneseFontHasPairPositioning: Boolean = true, defaultComplexFont: String? = null,
+        trailingRuns: String = ""): PdfParagraph {
         val parts = PdfFixture.parts()
         val styles = "word/styles.xml"
         val storedFont = parts.getValue(styles).decodeToString().replace("DejaVu Sans", family)
@@ -1018,7 +1055,7 @@ class NativeEastAsianTextProfileTest {
         val call = if (hasFootnote) """<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>
             <w:footnoteReference w:id="1"/></w:r>""" else ""
         val paragraph = """<w:p><w:pPr><w:jc w:val="$alignment"/>$paragraphProperties</w:pPr>
-            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$call$end</w:p>""".trimIndent()
+            $start<w:r>$runProperties<w:t>$sample</w:t></w:r>$trailingRuns$call$end</w:p>""".trimIndent()
         val edges = listOf("top", "bottom", "left", "right").joinToString("") { """<w:$it w:type="dxa" w:w="0"/>""" }
         val grid = """<w:gridCol w:w="${4800 / cellColumns}"/>""".repeat(cellColumns)
         val span = if (leadingCellColumns == 1) "" else """<w:gridSpan w:val="$leadingCellColumns"/>"""

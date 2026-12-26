@@ -1690,8 +1690,11 @@ internal object PageLayouter {
         var previousSpace: Boolean? = null
         var sawSoftHyphen = false
         val shaped = shapingRuns(runs)
-        val horizontalEastAsian = eastAsianWrap && !bidi && shaped.none {
-            it is PdfTextRun && (it.style.fontFeatures.active || softHyphen in it.text)
+        val horizontalEastAsian = eastAsianWrap && !bidi && shaped.none { run ->
+            run is PdfTextRun && (softHyphen in run.text || run.style.fontFeatures.active &&
+                (run.style.fontFeatures.standardLigatures || run.text.any {
+                    !EastAsianLineBreaks.isAsciiLetter(it) && it !in '0'..'9' && it != '-'
+                }))
         }
         val breaks = if (horizontalEastAsian) EastAsianLineBreaks.offsets(shaped, eastAsianRules, keepNoteWithPrevious) else null
         val punctuationCache by lazy(LazyThreadSafetyMode.NONE) {
