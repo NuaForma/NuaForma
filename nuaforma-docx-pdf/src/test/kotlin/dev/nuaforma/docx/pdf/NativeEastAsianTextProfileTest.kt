@@ -307,12 +307,16 @@ class NativeEastAsianTextProfileTest {
             <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
         val runs = """<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="PMingLiU"/>
             <w:lang w:eastAsia="zh-TW"/><w:sz w:val="22"/></w:rPr>"""
-        fun paragraph(preferences: String, inCell: Boolean = false) =
+        fun paragraph(preferences: String, inCell: Boolean = false, locale: String = "zh-TW") =
             read("Times New Roman", if (inCell) "both" else "left", "資料（案）、「文件」", settings = preferences,
-                runProperties = runs, defaultEastAsian = "PMingLiU", defaultComplexFont = "Times New Roman", inCell = inCell)
+                runProperties = runs.replace("zh-TW", locale), defaultEastAsian = "PMingLiU",
+                defaultComplexFont = "Times New Roman", inCell = inCell)
         for (inCell in listOf(false, true)) {
             val active = paragraph(settings, inCell)
             val disabled = paragraph(settings.replace("compressPunctuation", "doNotCompress"), inCell)
+            val hongKong = paragraph(settings, inCell, "zh-HK")
+            assertEquals("zh-HK", (hongKong.runs.single() as PdfTextRun).style.languageTag)
+            assertTrue(hongKong.eastAsianPunctuationCompression)
             assertTrue(active.eastAsianCharacterWrapping)
             assertTrue(active.eastAsianPunctuationCompression)
             assertFalse(disabled.eastAsianPunctuationCompression)

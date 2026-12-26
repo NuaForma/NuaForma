@@ -1348,7 +1348,8 @@ internal class NativeDocxReader(
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
                     traditionalMingFontSelection = traditionalMingFontSelection || officeChineseSpacing &&
-                        WordEastAsianFontSelection.isTraditionalMing(eastAsianFamily) && face.eastAsianLanguageTag == "zh-TW"
+                        WordEastAsianFontSelection.isTraditionalMing(eastAsianFamily) &&
+                        WordEastAsianFontSelection.isTraditionalChinese(face.eastAsianLanguageTag)
                     extendedSimSunLineSpacing = extendedSimSunLineSpacing || (simSunAndTimes || pureSimSunBody) && singleLineSpacing
                     val eastAsianStyle = textStyle(face.copy(family = eastAsianFamily, highAnsiFamily = eastAsianFamily,
                         languageTag = face.eastAsianLanguageTag ?: face.languageTag)).let { style ->
@@ -2674,7 +2675,8 @@ internal class NativeDocxReader(
             val ordinaryTraditionalChineseText = modernTableAlignment && traditionalMingFontSelection &&
                 (topLevelBody || ordinaryEastAsianCell) &&
                 alignment in setOf(PdfAlignment.LEFT, PdfAlignment.JUSTIFY) && label == null && content.all { run ->
-                    run is PdfLineBreak || run is PdfTextRun && (run.style.languageTag == "zh-TW" || run.text.all { it in ' '..'~' })
+                    run is PdfLineBreak || run is PdfTextRun &&
+                        (WordEastAsianFontSelection.isTraditionalChinese(run.style.languageTag) || run.text.all { it in ' '..'~' })
                 }
             val ordinaryEastAsianWrapping = (alignment == PdfAlignment.LEFT || justifiedEastAsianFrame || justifiedChineseCell ||
                 ordinaryTraditionalChineseText ||
@@ -8839,6 +8841,7 @@ internal class NativeDocxReader(
                 val locale = when (language.lowercase()) {
                     "zh-cn" -> "zh-CN"
                     "zh-tw" -> "zh-TW"
+                    "zh-hk" -> "zh-HK"
                     "ja-jp" -> "ja-JP"
                     else -> null
                 }

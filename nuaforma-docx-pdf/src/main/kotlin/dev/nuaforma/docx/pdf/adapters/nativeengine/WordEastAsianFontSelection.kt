@@ -39,6 +39,8 @@ internal object WordEastAsianFontSelection {
 
     fun isTraditionalMing(family: String?) = family in setOf("PMingLiU", "新細明體")
 
+    fun isTraditionalChinese(language: String?) = language == "zh-TW" || language == "zh-HK"
+
     fun usesJapaneseFrameSlot(point: Int) = usesEastAsianSlot(point) || point == 0x203B || point == 0x25CB || point == 0x30FB
 
     fun supportsJapaneseFrameText(text: String): Boolean =
