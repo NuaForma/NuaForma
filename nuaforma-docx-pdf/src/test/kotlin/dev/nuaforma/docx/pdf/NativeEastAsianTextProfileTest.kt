@@ -325,6 +325,27 @@ class NativeEastAsianTextProfileTest {
     }
 
     @Test
+    fun `modern character-grid headings preserve single-line justification and centered text`() {
+        val options = """<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"""
+        val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
+        val gothic = """<w:rPr><w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+            <w:b/><w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>"""
+        val mincho = """<w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+            <w:kern w:val="2"/><w:lang w:eastAsia="zh-TW"/></w:rPr>"""
+        val justified = read("MS Gothic", "both", "日本語資料", settings = options, sectionProperties = grid,
+            runProperties = gothic, japaneseFontHasPairPositioning = false)
+        val centered = read("MS Mincho", "center", "資料説明", settings = options, sectionProperties = grid,
+            runProperties = mincho, japaneseFontHasPairPositioning = false)
+        assertEquals(PdfAlignment.JUSTIFY, justified.format.alignment)
+        assertTrue(justified.explicitLineBreaksOnly)
+        assertEquals(PdfAlignment.CENTER, centered.format.alignment)
+        assertTrue(centered.eastAsianCharacterWrapping)
+        assertThrows(NativeDocxReadException::class.java) {
+            read("MS Mincho", "center", "資料説明", settings = options, sectionProperties = grid, runProperties = mincho)
+        }
+    }
+
+    @Test
     fun `table cell tracking and line snapping are independent`() {
         val grid = """<w:docGrid w:type="linesAndChars" w:linePitch="348" w:charSpace="3435"/>"""
         val text = "東京都（資料）"

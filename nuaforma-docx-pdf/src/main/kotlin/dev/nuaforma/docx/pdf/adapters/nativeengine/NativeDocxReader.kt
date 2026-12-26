@@ -1204,6 +1204,7 @@ internal class NativeDocxReader(
             var omittedJapaneseKerning = false
             val modernCharacterGrid = topLevelBody && modernTableAlignment &&
                 characterGrid?.value("type") == "linesAndChars" && (characterGrid.value("charSpace")?.toIntOrNull() ?: 0) > 0
+            var justifiedGothicGridHeading = false
             val hasJapaneseInheritedFace = base.eastAsianLanguageTag == "ja-JP" &&
                 WordEastAsianFontSelection.isJapaneseFace(base.eastAsianFamily ?: base.family)
 
@@ -1237,7 +1238,10 @@ internal class NativeDocxReader(
                 val quotesUseSimSun = simSunFrame || timesFrame && eastAsianHint
                 val japaneseMincho = (japaneseFixedFrame || japaneseHeaderText || topLevelBody || ordinaryEastAsianCell) &&
                     WordEastAsianFontSelection.isMincho(face.eastAsianFamily ?: face.family) &&
-                    face.eastAsianLanguageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(text)
+                    (face.eastAsianLanguageTag == "ja-JP" || modernCharacterGrid && geometry.alignment == PdfAlignment.CENTER &&
+                        face.eastAsianLanguageTag == "zh-TW" && text.codePoints().allMatch {
+                            Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN || it == 0x3000
+                        }) && WordEastAsianFontSelection.supportsJapaneseFrameText(text)
                 val japaneseGothic = (topLevelBody || ordinaryEastAsianCell || japaneseFixedFrame || japaneseHeaderText) &&
                     face.eastAsianLanguageTag == "ja-JP" &&
                     WordEastAsianFontSelection.isGothic(face.eastAsianFamily ?: face.family) &&
@@ -1313,7 +1317,7 @@ internal class NativeDocxReader(
                         geometry.textAlignment == null && geometry.alignment in setOf(PdfAlignment.LEFT, PdfAlignment.CENTER, PdfAlignment.JUSTIFY) &&
                         run.style.size in 8f..20f && (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val gothicGridText = modernCharacterGrid && !face.italic && geometry.minimum == null &&
-                        geometry.textAlignment == null && (face.bold && geometry.alignment == PdfAlignment.CENTER ||
+                        geometry.textAlignment == null && (face.bold && geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.JUSTIFY) ||
                             !face.bold && geometry.alignment == PdfAlignment.RIGHT) &&
                         face.eastAsianLanguageTag in setOf("ja-JP", "zh-TW") && WordEastAsianFontSelection.isGothic(eastAsianFamily) &&
                         WordEastAsianFontSelection.isGothic(face.family) && run.style.size in 8f..20f &&
@@ -1324,7 +1328,7 @@ internal class NativeDocxReader(
                         (geometry.automatic?.multiple ?: 1f) in setOf(1f, 1.15f)
                     val features = run.style.fontFeatures
                     val omitJapaneseKerning = (gothicGridText || modernCharacterGrid &&
-                        geometry.alignment == PdfAlignment.RIGHT && minchoBody ||
+                        geometry.alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) && minchoBody ||
                         wordCompatibilityMode == "14" && (minchoBody || gothicBody || japaneseHeaderFace)) &&
                         features.kerning != PdfKerning.NONE && !features.standardLigatures &&
                         WordEastAsianFontSelection.supportsUnpositionedJapaneseText(text) &&
@@ -1339,6 +1343,7 @@ internal class NativeDocxReader(
                         run.style.runBorder == null && run.style.baselineShift == 0f,
                         "A separate East Asian font requires qualified horizontal body text and line spacing")
                     qualifiedEastAsianFontSelection = true
+                    justifiedGothicGridHeading = justifiedGothicGridHeading || gothicGridText && geometry.alignment == PdfAlignment.JUSTIFY
                     qualifiedSimSunCell = qualifiedSimSunCell || ordinaryEastAsianCell && eastAsianFamily == "SimSun"
                     qualifiedFrameQuotes = qualifiedFrameQuotes || hasFrameQuotes
                     officeChineseFontSelection = officeChineseFontSelection || officeChineseFace
@@ -2659,7 +2664,7 @@ internal class NativeDocxReader(
                     (run.text.all { it in ' '..'~' } || run.style.languageTag == "ja-JP" &&
                         WordEastAsianFontSelection.supportsJapaneseFrameText(run.text)) }
             val alignedJapaneseGrid = modernCharacterGrid && qualifiedEastAsianFontSelection &&
-                alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) && content.all { run ->
+                (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedGothicGridHeading) && content.all { run ->
                     run is PdfLineBreak || run is PdfTextRun && (run.text.all { it in ' '..'~' } ||
                         run.style.languageTag == "ja-JP" && WordEastAsianFontSelection.supportsJapaneseFrameText(run.text) ||
                         run.style.languageTag == "zh-TW" && run.text.codePoints().allMatch {
@@ -2874,7 +2879,7 @@ internal class NativeDocxReader(
                 source.current = characterGrid
                 check((topLevelBody || ordinaryEastAsianCell) && currentNoteKind == null && !fields && geometry.direction == null &&
                     (alignment == PdfAlignment.LEFT || modernTableAlignment && topLevelBody &&
-                        alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT)) &&
+                        (alignment in setOf(PdfAlignment.CENTER, PdfAlignment.RIGHT) || justifiedGothicGridHeading)) &&
                     label == null && contents == null && lineDrawings.isEmpty() &&
                     printableRuns.all { run -> run is PdfTextRun && run.navigation == null && run.style.runBorder == null &&
                         run.style.baselineShift == 0f && run.style.horizontalScale == 1f && run.style.characterSpacing == 0f &&
@@ -2998,7 +3003,7 @@ internal class NativeDocxReader(
                 .withEastAsianLatinSpacing(if (chineseNoteText && !automaticTextSpacing.explicitlyDisabled(paragraphChain, "autoSpaceDE")) {
                     PdfEastAsianLatinSpacing(9f / 4f, 9f / 5f)
                 } else null)
-                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine)
+                .withExplicitLineBreaksOnly(useExplicitLineBreaksOnly || disabledSpacingNeedsOneLine || justifiedGothicGridHeading)
         }
 
         fun readAnchoredImage(node: XmlElement, partRelations: Map<String, String>, pageBand: Boolean = false,
