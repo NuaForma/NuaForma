@@ -136,6 +136,32 @@ class PdfTableLayoutOptionsTest {
     }
 
     @Test
+    fun `a fixed empty leading cell can position a text frame inside a floating table`() {
+        val page = PdfPage(200f, 190f, PdfMargins(20f, 20f, 20f, 20f))
+        val measurer = TextMeasurer { value, _ -> TextMetrics(value.length * 5f, 8f, 2f) }
+        val paragraph = text.copy(format = PdfParagraphFormat(exactLineHeight = 14f))
+        val blank = paragraph.copy(runs = listOf(PdfTextRun(" ", style)))
+        fun table(top: Float) = PdfTable(listOf(160f), listOf(
+            PdfTableRow(listOf(PdfTableCell(listOf(blank,
+                PdfTextBox(10f, top, 60f, 32f, listOf(paragraph), padding = PdfMargins(1f, 1f, 1f, 1f)))))).withExactHeight(30f),
+            PdfTableRow(listOf(PdfTableCell(listOf(paragraph)))).withExactHeight(40f),
+        ), cellMargins = PdfMargins(0f, 0f, 0f, 0f), border = null).withTextRelativeTopOffset(1f)
+
+        val measured = TableLayouter.measure(table(8f), measurer, 160f, bodyPage = page)
+        val painted = mutableListOf<PositionedElement>()
+        TableLayouter.slice(measured, 0f, measured.contentEnd, 0f, 0f, painted)
+        val box = painted.filterIsInstance<PositionedBox>().single()
+        assertEquals(10f, box.x, .001f)
+        assertEquals(8f, box.top, .001f)
+        assertEquals(listOf(30f, 40f), measured.heights)
+
+        val overflow = assertThrows(PdfRenderException::class.java) {
+            TableLayouter.measure(table(40f), measurer, 160f, bodyPage = page)
+        }
+        assertEquals(PdfFailureCode.CONTENT_OVERFLOW, overflow.code)
+    }
+
+    @Test
     fun `an exact merged cell keeps its height when only the unused line descent overflows`() {
         val paragraph = text.copy(spaceAfter = 0f, format = PdfParagraphFormat(exactLineHeight = 14f))
         val table = PdfTable(listOf(100f), listOf(

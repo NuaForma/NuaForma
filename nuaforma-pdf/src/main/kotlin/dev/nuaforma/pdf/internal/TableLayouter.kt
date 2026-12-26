@@ -142,6 +142,7 @@ internal object TableLayouter {
             AutoTableWidths.resolveMixedBorderGrid(source, measurer, availableWidth, savedOmittedGrid, shorterFullSpanGrid)
         } else null
         val table = TableWidthResolver.resolve(savedGrid?.table ?: source, measurer, availableWidth)
+        val textRelativeCellFrames = source.textRelativeTopOffset != null && source.widthPolicy == PdfTableWidthPolicy.FIXED
         val horizontalRules = horizontalEdgesOnly(table, depth)
         val horizontalBorders = horizontalRules && styles.map { it.width }.distinct().size == 1
         val fittedMixedHorizontalRules = horizontalRules && !horizontalBorders && !band &&
@@ -381,10 +382,14 @@ internal object TableLayouter {
                         }
                         addPaths(block, paragraphTop)
                         anchoredFrames[blockIndex]?.let { box ->
-                            if (depth != 0 || band || bodyPage == null || placement.cell.rowSpan != 1 ||
-                                source.repeatedHeaderRows != 0 || source.anchoredTopOffset != null)
-                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell text frames require an ordinary body table")
                             val bleed = (box.border?.width ?: 0f) / 2f
+                            val fixedEmptyLeadingCell = textRelativeCellFrames && placement.column == 0 &&
+                                placement.cell.columnSpan == 1 && table.rows[placement.row].exactHeight != null &&
+                                blocks.size == 1 && isPlainEmptyParagraph(block) && box.top >= bleed &&
+                                box.left >= bleed && box.left + box.width + bleed <= width + .001f
+                            if (depth != 0 || band || bodyPage == null || placement.cell.rowSpan != 1 ||
+                                source.repeatedHeaderRows != 0 || source.anchoredTopOffset != null && !fixedEmptyLeadingCell)
+                                throw PdfRenderException(PdfFailureCode.UNSUPPORTED_TEXT, "Cell text frames require an ordinary body table")
                             val measured = BoxLayouter.layout(box.positionedInline(bleed, bleed), bodyPage, 0f, measurer)
                             // A cell anchor starts above any space before the owning text.
                             frames += measured.copy(x = box.left, top = paragraphTop - before + box.top)
@@ -546,6 +551,16 @@ internal object TableLayouter {
         }
         val offsets = mutableListOf(0f)
         heights.forEach { offsets += offsets.last() + it }
+        if (textRelativeCellFrames) {
+            for (cell in cells) for (frame in cell.frames) {
+                val row = cell.placement.row
+                val stroke = (frame.box.border?.width ?: 0f) / 2f
+                val bottom = offsets[row] + topInsets[row] + cell.margins.top + frame.top +
+                    maxOf(frame.box.height, frame.contentHeight) + stroke
+                if (bottom > offsets.last() + .001f)
+                    overflow("A text frame extends past the floating table; required=$bottom pt; available=${offsets.last()} pt")
+            }
+        }
         val fittedCellOutlineFlow = mergedMonoEdges && narrowTrailingSlot || completeRepeatedOutline || splitRepeatedOutline
         val terminalClosing = if (customBorders) maxOf(table.border?.width ?: 0f, cells.filter { it.placement.row + it.placement.cell.rowSpan == table.rows.size }.maxOfOrNull { cell ->
             cell.placement.cell.borders?.bottom?.border?.width ?: if (cell.placement.cell.borders == null) table.border?.width ?: 0f else 0f
